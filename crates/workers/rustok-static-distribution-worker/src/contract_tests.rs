@@ -43,7 +43,7 @@ fn crate_api_contract_specification_is_complete() {
     assert!(api_text.contains("## Verification & Test Coverage"));
 }
 
-fn sample_job_config() -> StaticDistributionJobConfig {
+pub(crate) fn sample_job_config() -> StaticDistributionJobConfig {
     let root = std::env::current_dir().expect("current dir");
     StaticDistributionJobConfig {
         contract: "rustok.static_distribution.job_config".to_string(),
@@ -93,7 +93,7 @@ fn job_config_validation_invariants() {
     assert!(config.validate_fields().is_err());
 }
 
-fn sample_publisher_config() -> StaticDistributionPublisherConfig {
+pub(crate) fn sample_publisher_config() -> StaticDistributionPublisherConfig {
     let root = std::env::current_dir().expect("current dir");
     StaticDistributionPublisherConfig {
         contract: "rustok.static_distribution.publisher_config".to_string(),
@@ -266,4 +266,67 @@ fn slsa_provenance_generation() {
         statement["predicate"]["runDetails"]["builder"]["id"],
         "https://rustok.dev/builders/static-distribution"
     );
+}
+
+pub(crate) fn sample_work_item(
+    platform_source_digest: String,
+) -> rustok_modules::ModuleStaticDistributionWorkItem {
+    use rustok_modules::{
+        ModuleStaticDistributionBuild, ModuleStaticDistributionBuildStatus,
+        ModuleStaticDistributionExecutorMode, ModuleStaticDistributionItem,
+        ModuleStaticDistributionPreparationSource, ModuleStaticDistributionWorkItem,
+        module_static_distribution_composition_digest,
+    };
+    let claim_id = Uuid::new_v4();
+    let digest = valid_digest();
+    let source_reference = format!("cas://{digest}");
+    let platform_source_reference = format!("cas://{platform_source_digest}");
+    let build_target = "x86_64-unknown-linux-gnu";
+    let items = vec![ModuleStaticDistributionItem {
+        promotion_id: Uuid::new_v4(),
+        promotion_revision: 1,
+        release_id: "fixture-release".into(),
+        module_slug: "external_fixture".into(),
+        module_version: "0.1.0".into(),
+        cargo_package: "external-fixture".into(),
+        entry_type: "NativeFixture".into(),
+        source_reference,
+        source_digest: digest.clone(),
+        dependency_lock_digest: digest.clone(),
+        executor_mode: ModuleStaticDistributionExecutorMode::StaticNative,
+    }];
+    let composition_digest = module_static_distribution_composition_digest(
+        &platform_source_reference,
+        &platform_source_digest,
+        &digest,
+        build_target,
+        &items,
+    )
+    .unwrap();
+    ModuleStaticDistributionWorkItem {
+        claim_id,
+        attempt_number: 1,
+        lease_expires_at: "2099-01-01T00:00:00Z".parse().unwrap(),
+        build: ModuleStaticDistributionBuild {
+            distribution_build_id: Uuid::new_v4(),
+            predecessor_build_id: None,
+            composition_revision: 1,
+            composition_digest,
+            platform_source_reference,
+            platform_source_digest,
+            toolchain_digest: digest,
+            build_target: build_target.into(),
+            preparation_source: ModuleStaticDistributionPreparationSource::Built,
+            bootstrap_receipt_digest: None,
+            status: ModuleStaticDistributionBuildStatus::Running,
+            requested_by: Uuid::new_v4(),
+            attempt_count: 1,
+            active_claim_id: Some(claim_id),
+            claimed_by: Some("fixture-runner".into()),
+            result: None,
+            failure: None,
+            completion_digest: None,
+            items,
+        },
+    }
 }

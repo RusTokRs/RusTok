@@ -49,11 +49,13 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    pub(super) fn from_env() -> Result<Self, Box<dyn Error>> {
+    pub(super) fn from_env() -> Result<Self, Box<dyn Error + Send + Sync>> {
         Self::from_executable(std::env::current_exe()?)
     }
 
-    pub(super) fn from_executable(executable: PathBuf) -> Result<Self, Box<dyn Error>> {
+    pub(super) fn from_executable(
+        executable: PathBuf,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let dir = std::env::var("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR")?;
         let mut digest = Sha256::new();
         let mut binary = File::open(&executable)?;
@@ -76,7 +78,8 @@ impl Fixture {
         &self,
         owner: impl ModuleStaticDistributionAgentPort + 'static,
         rollout_id: Uuid,
-    ) -> Result<(Uuid, ModuleStaticDistributionAssignmentReportReceipt), Box<dyn Error>> {
+    ) -> Result<(Uuid, ModuleStaticDistributionAssignmentReportReceipt), Box<dyn Error + Send + Sync>>
+    {
         self.with_controller(owner, |endpoint, tls, node| async move {
             let mut control = NativeDistributionAgentServiceClient::new(
                 endpoint.clone().tls_config(tls.clone())?.connect().await?,
@@ -178,7 +181,7 @@ impl Fixture {
         wrong_database: &str,
         release_id: Uuid,
         node_id: Uuid,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let reserve = TcpListener::bind("127.0.0.1:0").await?;
         let port = reserve.local_addr()?.port();
         let mut child = Command::new(&self.executable)
@@ -222,7 +225,7 @@ impl Fixture {
         db: &sea_orm::DatabaseConnection,
         release_id: Uuid,
         node_id: Uuid,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
         let mut url = url::Url::parse(&environment["DATABASE_URL"])?;
@@ -299,10 +302,10 @@ impl Fixture {
         environment: &BTreeMap<String, String>,
         agent: PathBuf,
         verify_active: F,
-    ) -> Result<(), Box<dyn Error>>
+    ) -> Result<(), Box<dyn Error + Send + Sync>>
     where
         F: FnOnce(u16) -> Fut,
-        Fut: std::future::Future<Output = Result<(), Box<dyn Error>>>,
+        Fut: std::future::Future<Output = Result<(), Box<dyn Error + Send + Sync>>>,
     {
         self.with_controller(owner, |endpoint, _tls, node| async move {
             let staged = layout.deployment_cache_entry(&self.digest)?;
@@ -366,7 +369,7 @@ impl Fixture {
         }).await
     }
 
-    pub(super) async fn verify_local_http(port: u16) -> Result<(), Box<dyn Error>> {
+    pub(super) async fn verify_local_http(port: u16) -> Result<(), Box<dyn Error + Send + Sync>> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         for route in ["/health", "/health/ready"] {
             let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
@@ -391,7 +394,7 @@ impl Fixture {
         port: u16,
         password: &str,
         profile: &str,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let token = Self::verify_installed_login(port, password).await?;
         let catalog = Self::install_fixture_json(
             port,
@@ -471,7 +474,7 @@ impl Fixture {
     pub(super) async fn verify_installed_content_demo(
         port: u16,
         import_demo: bool,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let data = Self::install_fixture_json(
             port,
             "/api/graphql",
@@ -499,16 +502,24 @@ impl Fixture {
             );
         }
 
-        for (locale, headline) in [
-            ("en", "One platform. Many solutions."),
-            ("ru", "Одна платформа. Множество решений."),
+        for (locale, headline, article_text) in [
+            (
+                "en",
+                "One platform. Many solutions.",
+                "RusToK is a universal modular platform built on Rust and Tokio.",
+            ),
+            (
+                "ru",
+                "Одна платформа. Множество решений.",
+                "RusToK — универсальная модульная платформа на Rust и Tokio.",
+            ),
         ] {
             let response = Self::install_fixture_json(
                 port,
                 "/api/graphql",
                 None,
                 serde_json::json!({
-                    "query": "query DemoPublic($locale: String!) { storefrontHomePage(locale: $locale) { title landing { locale html css artifactHash } } publicBlogPosts(filter: {locale: $locale, perPage: 20}) { items { slug effectiveLocale } nextCursor } forumStorefrontAudienceTopics(locale: $locale, perPage: 20) { items { slug } nextCursor } }",
+                    "query": "query DemoPublic($locale: String!) { storefrontHomePage(locale: $locale) { title landing { locale html css artifactHash } } publicBlogPosts(filter: {locale: $locale, perPage: 20}) { items { slug effectiveLocale } nextCursor } article: postBySlug(slug: \"welcome-to-rustok\", locale: $locale) { slug effectiveLocale contentPlainText } forumStorefrontAudienceTopics(locale: $locale, perPage: 20) { items { id slug effectiveLocale solutionReplyId } nextCursor } }",
                     "variables": {"locale": locale}
                 }),
             )
@@ -518,8 +529,13 @@ impl Fixture {
                 "public demo projection failed for {locale}"
             );
             let data = &response["data"];
-            let home = &data["storefrontHomePage"];
+            let home = data
+                .get("storefrontHomePage")
+                .ok_or("missing homepage projection")?;
             let blog = &data["publicBlogPosts"];
+            let article = data
+                .get("article")
+                .ok_or("missing Blog article projection")?;
             let forum = &data["forumStorefrontAudienceTopics"];
             let posts = blog["items"]
                 .as_array()
@@ -559,14 +575,33 @@ impl Fixture {
                     posts.iter().any(|post| post["slug"] == "welcome-to-rustok"
                         && post["effectiveLocale"] == locale)
                 );
+                assert_eq!(article["slug"], "welcome-to-rustok");
+                assert_eq!(article["effectiveLocale"], locale);
+                assert!(
+                    article["contentPlainText"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(article_text)),
+                    "public Blog article body missing for {locale}"
+                );
                 assert_eq!(topics.len(), 4);
                 assert!(
                     topics
                         .iter()
                         .any(|topic| topic["slug"] == "welcome-to-forum")
                 );
+                if locale == "ru" {
+                    let faq = topics
+                        .iter()
+                        .find(|topic| topic["slug"] == "first-run-faq")
+                        .ok_or("missing public Forum FAQ")?;
+                    Self::verify_installed_forum_faq(port, faq).await?;
+                }
             } else {
                 assert!(home.is_null(), "demo-off installation assigned a homepage");
+                assert!(
+                    article.is_null(),
+                    "demo-off installation exposed a Blog article"
+                );
                 assert!(
                     posts.is_empty(),
                     "demo-off installation published Blog posts"
@@ -580,10 +615,62 @@ impl Fixture {
         Ok(())
     }
 
+    async fn verify_installed_forum_faq(
+        port: u16,
+        faq: &serde_json::Value,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        assert_eq!(faq["effectiveLocale"], "ru");
+        let topic_id = Uuid::parse_str(faq["id"].as_str().ok_or("missing Forum FAQ identifier")?)?;
+        let reply_id = Uuid::parse_str(
+            faq["solutionReplyId"]
+                .as_str()
+                .ok_or("missing Forum accepted reply identifier")?,
+        )?;
+        let discussion = Self::install_fixture_json(
+            port,
+            "/api/graphql",
+            None,
+            serde_json::json!({
+                "query": "query DemoDiscussion($topicId: UUID!) { topic: forumStorefrontAudienceTopic(id: $topicId, locale: \"ru\") { id slug effectiveLocale bodyPlainText solutionReplyId canManageSolution } replies: forumStorefrontAudienceReplies(topicId: $topicId, locale: \"ru\", perPage: 20) { items { id topicId effectiveLocale isSolution contentPlainText } nextCursor } }",
+                "variables": {"topicId": topic_id.to_string()}
+            }),
+        )
+        .await?;
+        assert!(discussion["errors"].is_null(), "public Forum detail failed");
+        let thread = &discussion["data"]["topic"];
+        assert_eq!(thread["id"], topic_id.to_string());
+        assert_eq!(thread["slug"], "first-run-faq");
+        assert_eq!(thread["effectiveLocale"], "ru");
+        assert_eq!(thread["solutionReplyId"], reply_id.to_string());
+        assert_eq!(thread["canManageSolution"], false);
+        assert!(
+            thread["bodyPlainText"]
+                .as_str()
+                .is_some_and(|text| text.contains("Вопрос: На каких портах"))
+        );
+        let replies = &discussion["data"]["replies"];
+        assert!(replies["nextCursor"].is_null());
+        let items = replies["items"]
+            .as_array()
+            .ok_or("missing public replies")?;
+        assert_eq!(items.len(), 1);
+        let accepted = &items[0];
+        assert_eq!(accepted["id"], reply_id.to_string());
+        assert_eq!(accepted["topicId"], topic_id.to_string());
+        assert_eq!(accepted["effectiveLocale"], "ru");
+        assert_eq!(accepted["isSolution"], true);
+        assert!(
+            accepted["contentPlainText"]
+                .as_str()
+                .is_some_and(|text| text.contains("http://localhost:5150/admin"))
+        );
+        Ok(())
+    }
+
     pub(super) async fn verify_installed_login(
         port: u16,
         password: &str,
-    ) -> Result<String, Box<dyn Error>> {
+    ) -> Result<String, Box<dyn Error + Send + Sync>> {
         let login = Self::install_fixture_json(
             port,
             "/api/auth/login",
@@ -608,7 +695,7 @@ impl Fixture {
         path: &str,
         token: Option<&str>,
         body: serde_json::Value,
-    ) -> Result<serde_json::Value, Box<dyn Error>> {
+    ) -> Result<serde_json::Value, Box<dyn Error + Send + Sync>> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let body = serde_json::to_vec(&body)?;
         let auth = token
@@ -642,8 +729,8 @@ impl Fixture {
         rollout_id: Uuid,
         layout: InstanceLayout,
         environment: &BTreeMap<String, String>,
-        while_owned: impl std::future::Future<Output = Result<(), Box<dyn Error>>>,
-    ) -> Result<NativeServingObservation, Box<dyn Error>> {
+        while_owned: impl std::future::Future<Output = Result<(), Box<dyn Error + Send + Sync>>>,
+    ) -> Result<NativeServingObservation, Box<dyn Error + Send + Sync>> {
         self.with_controller(owner, |endpoint, tls, node| async move {
             prepare_instance_layout(&layout)?;
             let staged = layout.deployment_cache_entry(&self.digest)?;
@@ -701,10 +788,10 @@ impl Fixture {
         &self,
         owner: impl ModuleStaticDistributionAgentPort + 'static,
         run: F,
-    ) -> Result<T, Box<dyn Error>>
+    ) -> Result<T, Box<dyn Error + Send + Sync>>
     where
         F: FnOnce(Endpoint, ClientTlsConfig, Uuid) -> Fut,
-        Fut: std::future::Future<Output = Result<T, Box<dyn Error>>>,
+        Fut: std::future::Future<Output = Result<T, Box<dyn Error + Send + Sync>>>,
     {
         let node = Uuid::parse_str(super::FIXTURE_NODE)?;
         let read = |name: &str| fs::read(self.tls_dir.join(name));
@@ -745,23 +832,23 @@ impl Fixture {
         .into_tonic_service(config.max_message_size);
         let server = config.server()?.add_service(service);
         let (shutdown, stopping) = tokio::sync::oneshot::channel::<()>();
-        let mut task = tokio::spawn(server.serve_with_incoming_shutdown(
-            TcpIncoming::from(listener),
-            async {
+        let mut task = tokio::task::JoinSet::new();
+        task.spawn(
+            server.serve_with_incoming_shutdown(TcpIncoming::from(listener), async {
                 // Closing the sender is the fixture's graceful shutdown signal.
                 assert!(
                     stopping.await.is_err(),
                     "fixture shutdown must close the sender"
                 );
-            },
-        ));
+            }),
+        );
 
         let result = run(endpoint, tls, node).await;
         drop(shutdown);
-        match timeout(Duration::from_secs(5), &mut task).await {
-            Ok(done) => done??,
+        match timeout(Duration::from_secs(5), task.join_next()).await {
+            Ok(done) => done.ok_or("missing registered native controller task")???,
             Err(error) => {
-                task.abort();
+                task.abort_all();
                 return Err(error.into());
             }
         }

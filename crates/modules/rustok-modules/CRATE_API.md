@@ -746,3 +746,28 @@ verification.
 registry publication receipts. It enforces the existing publish-bundle byte
 limit, exact response size and SHA-256 before returning the body. It does not
 resolve authorization or provide general object-store access.
+
+
+## Native storage maintenance transport
+
+Linux-only AWS/Python maintenance adapters use the shared
+`rustok-runtime::native_process::OwnedNativeChild` for local subprocess
+ownership. They return bounded output only on expected leader status and
+observed cooperative-group quiescence. Setup failure, live residual
+members, unexpected exit, cancellation and timeout cannot authorize a
+credential or settle a provider effect. Existing owner admission, deadline,
+credential and external settlement rules remain authoritative.
+
+
+### Dynamic module build execution
+
+The immutable queued event must match tenant, request, project and attempt.
+Only the queued-to-running owner CAS grants execution. The
+`ModuleBuildExecutionFence` binds the original claim UUID and revision to
+that request; its domain-separated digest binds worker launcher evidence.
+A running claim is never replaced on lease expiry. Redelivery calls the
+worker's separate read-only recovery port; only an exact terminal result can
+settle the original claim, including after expiry. No result means unresolved
+evidence, not a retry permit. Migration 000352 prevents old claim replacement
+and destructive reset paths. Provider quiescence and operator resolution
+remain explicit deployment requirements.

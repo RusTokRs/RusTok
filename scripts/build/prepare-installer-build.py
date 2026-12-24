@@ -38,6 +38,52 @@ def run(*args, env=None, capture=False):
     ).stdout
 
 
+# Compare executable Cargo membership against the shipped owner catalog,
+# not a hand-maintained feature list. Neutral ports and shared orchestration
+# crates are not module owners; commerce-foundation is checkout-specific.
+CONTENT_OWNER_MANIFESTS = (
+    "modules.toml", "modules.content.toml", "modules.digital-case.toml",
+    "modules.marketplace.toml",
+)
+
+
+def content_owner_boundary():
+    catalogs = {
+        file: tomllib.loads((ROOT / file).read_text())["modules"]
+        for file in CONTENT_OWNER_MANIFESTS
+    }
+    content = catalogs["modules.content.toml"]
+    selected = {spec["crate"] for spec in content.values()}
+    known = {
+        spec["crate"] for modules in catalogs.values() for spec in modules.values()
+    }
+    return set(content), selected, (known - selected) | {"rustok-commerce-foundation"}
+
+
+def verify_content_boundary(plan, env):
+    require(plan["installer_cli_features"] == ["content"],
+            "Content boundary requires the exact Content profile")
+    slugs, selected, forbidden = content_owner_boundary()
+    require(len(plan["modules"]) == len(slugs) and set(plan["modules"]) == slugs,
+            "Content boundary requires the reviewed Content owners")
+    for package, features in [
+        ("rustok-server", plan["server_features"]),
+        ("rustok-cli", plan["installer_cli_features"]),
+    ]:
+        args = [
+            "cargo", "tree", "--locked", "-p", package, "--no-default-features",
+            "--features", ",".join(features), "--target", plan["target"],
+            "--edges", "normal,build", "--prefix", "none",
+        ]
+        graph = run(*args, env=env, capture=True)
+        packages = {line.split()[0] for line in graph.splitlines() if line.strip()}
+        missing = sorted((selected | {package}) - packages)
+        require(not missing, f"{package}: Content dependency graph lacks expected owners: {', '.join(missing)}")
+        unexpected = sorted(packages & forbidden)
+        require(not unexpected, f"{package}: unexpected Content owners: {', '.join(unexpected)}")
+        print(f"{package}: Content normal/build dependency boundary passed")
+
+
 def build_binary(package, features, plan, target_dir, env):
     args = [
         "cargo", "build", "--locked", "-p", package, "--bin", package,
@@ -99,6 +145,8 @@ def main():
     parser.add_argument("--output-dir", type=Path, required=True, help="New directory; never overwrites an existing result")
     parser.add_argument("--target-dir", type=Path, default=ROOT / "target" / "installer-preparation")
     parser.add_argument("--plan-only", action="store_true", help="Resolve exact server and CLI features without linking")
+    parser.add_argument("--verify-content-boundary", action="store_true",
+                        help="Check exact Content server/CLI dependency graphs without linking")
     parser.add_argument("--discard-intermediates", action="store_true",
                         help="Build in disposable separate target directories; retain only staged binaries and evidence")
     args = parser.parse_args()
@@ -118,6 +166,8 @@ def main():
             str(staged), str(ROOT / "apps/server/Cargo.toml"), env=env, capture=True,
         ))
         plan["manifest_sha256"] = args.manifest_sha256
+        if args.verify_content_boundary:
+            verify_content_boundary(plan, env)
         if args.plan_only:
             output.mkdir(parents=True, exist_ok=False)
             shutil.copyfile(staged, output / "modules.toml")

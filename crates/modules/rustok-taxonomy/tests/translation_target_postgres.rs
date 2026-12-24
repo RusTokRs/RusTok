@@ -5,13 +5,11 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_outbox_storage::{OutboxTransport, SysEventsMigration};
 use rustok_taxonomy::{
-    CreateTaxonomyTermInput, ModuleTermCreateInput, TaxonomyModule, TaxonomyScopeType,
-    TaxonomyService, TaxonomyTermKind, TaxonomyTranslationTargetProvider,
-};
-use rustok_test_utils::db::{
-    create_postgres_database, drop_postgres_database_if_exists, unique_postgres_database_name,
+    CreateTaxonomyTermInput, ModuleTermCreateInput, TaxonomyScopeType, TaxonomyService,
+    TaxonomyTermKind, TaxonomyTranslationTargetProvider, migrations::TaxonomyMigrationSource,
 };
 use rustok_test_utils::translation::assert_change_cursor_replay;
+use rustok_test_utils::{postgres_fixture::with_postgres_database, unique_postgres_database_name};
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, ReadTranslationResourceRequest,
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
@@ -357,15 +355,14 @@ async fn change_cursor_keeps_a_write_that_commits_after_a_later_insert() -> Test
         }
         return Ok(());
     };
-    let control = connect(&url).await?;
     let database_name = unique_postgres_database_name("taxonomy_change_order");
-    create_postgres_database(&control, &database_name).await?;
-    let url = rustok_test_utils::db::postgres_database_url(&url, &database_name);
-    let scenario = tokio::spawn(async move {
-        let db = connect(&url).await?;
+    // Only this isolated ordering scenario composes owner migrations. The
+    // canonical CAS/cursor cases above continue to require the server schema.
+    with_postgres_database(&url, &database_name, |fixture| async move {
+        let db = fixture.connection();
         let manager = SchemaManager::new(&db);
         SysEventsMigration.up(&manager).await?;
-        for migration in TaxonomyModule.migrations() {
+        for migration in TaxonomyMigrationSource.migrations() {
             migration.up(&manager).await?;
         }
 
@@ -385,7 +382,7 @@ async fn change_cursor_keeps_a_write_that_commits_after_a_later_insert() -> Test
                 },
             )
             .await?;
-        let independent = connect(&url).await?;
+        let independent = fixture.connect().await?;
         let fast_id = create_source_term(&independent, tenant_id, "Fast commit", "fast").await?;
         let provider = provider(independent);
         let context = read_context(tenant_id, "taxonomy-journal-commit-order");
@@ -425,9 +422,8 @@ async fn change_cursor_keeps_a_write_that_commits_after_a_later_insert() -> Test
             .await?;
         Ok::<_, Box<dyn StdError + Send + Sync>>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &database_name).await?;
-    scenario?
+    .await?;
+    Ok(())
 }
 
 async fn create_source_term(

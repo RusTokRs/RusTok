@@ -9,11 +9,8 @@ use std::{
     collections::BTreeSet,
     fs,
     path::{Component, Path, PathBuf},
-    process::Stdio,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    process::{Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
@@ -45,9 +42,10 @@ use rustok_sandbox::{
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
+
 use uuid::Uuid;
+
+mod cargo_process;
 
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_CARGO_MANIFEST_BYTES: u64 = 256 * 1024;
@@ -435,28 +433,7 @@ async fn init_project(request: CommandRequest) -> CliCoreResult<CommandOutcome> 
         );
     }
 
-    let initialized = initialize_created_target(&target, &rendered).await;
-    let report = match initialized {
-        Ok(report) => report,
-        Err(error) => {
-            let cleanup = match fs::symlink_metadata(&target) {
-                Ok(_) => fs::remove_dir_all(&target),
-                Err(cleanup_error) if cleanup_error.kind() == std::io::ErrorKind::NotFound => {
-                    Ok(())
-                }
-                Err(cleanup_error) => Err(cleanup_error),
-            };
-            return match cleanup {
-                Ok(()) => Err(error),
-                Err(cleanup_error) => Err(CliCoreError::CommandFailed {
-                    message: format!(
-                        "module initialization failed and {} could not be removed: {cleanup_error}; original error: {error}",
-                        target.display()
-                    ),
-                }),
-            };
-        }
-    };
+    let report = initialize_created_target(&target, &rendered).await?;
     Ok(report.outcome("Module project initialized"))
 }
 
@@ -464,9 +441,23 @@ async fn initialize_created_target(
     target: &Path,
     rendered: &RenderedModule,
 ) -> CliCoreResult<ProjectValidation> {
+    // The shared materializer exclusively creates the target and owns
+    // cleanup of its partial writes. If creation fails (including a racing
+    // creator), this caller has no authority to remove the path.
     write_rendered_project(target, rendered)?;
-    generate_lockfile(target).await?;
-    validate_project(target)
+    // Cargo can fail with unconfirmed process-tree settlement. Even after
+    // confirmed local exit, this path may have been replaced while the
+    // external command was running. Retain the incomplete project instead
+    // of recursively deleting by an unproven path; never overwrite it on
+    // a repeat init.
+    let retained = |error: CliCoreError| {
+        command_failed(format!(
+            "module initialization failed; incomplete project retained at {}: {error}",
+            target.display()
+        ))
+    };
+    generate_lockfile(target).await.map_err(retained)?;
+    validate_project(target).map_err(retained)
 }
 
 fn validate_project_command(request: CommandRequest) -> CliCoreResult<CommandOutcome> {
@@ -1043,62 +1034,6 @@ async fn generate_lockfile(root: &Path) -> CliCoreResult<()> {
     .await
 }
 
-/// Terminates a spawned Cargo invocation after a timeout or output
-/// overflow. On Unix the child runs in its own process group, so the
-/// whole group (Cargo plus rustc/build-script descendants) receives
-/// SIGKILL; elsewhere only the direct child can be killed. Failures are
-/// reported on stderr instead of being swallowed, because an
-/// unterminated build tree holds the target-directory lock into the
-/// next command.
-#[cfg(unix)]
-async fn terminate_cargo_tree(
-    child: &mut tokio::process::Child,
-    child_pid: Option<u32>,
-    stage: &str,
-) {
-    match child_pid
-        .and_then(|pid| i32::try_from(pid).ok())
-        .filter(|pid| *pid > 0)
-    {
-        Some(pid) => {
-            // SAFETY: kill() with a negative pid targets the process
-            // group whose id is the positive pid; the child was spawned
-            // as a process-group leader above.
-            let result = unsafe { libc::kill(-pid, libc::SIGKILL) };
-            if result != 0 {
-                tracing::warn!(
-                    stage,
-                    pid,
-                    error = %std::io::Error::last_os_error(),
-                    "failed to kill Cargo process group for stage"
-                );
-            }
-        }
-        None => {
-            if let Err(error) = child.kill().await {
-                tracing::warn!(stage, %error, "failed to kill Cargo child for stage");
-            }
-        }
-    }
-    if let Err(error) = child.wait().await {
-        tracing::warn!(stage, %error, "failed to reap Cargo child for stage");
-    }
-}
-
-#[cfg(not(unix))]
-async fn terminate_cargo_tree(
-    child: &mut tokio::process::Child,
-    _child_pid: Option<u32>,
-    stage: &str,
-) {
-    if let Err(error) = child.kill().await {
-        tracing::warn!(stage, %error, "failed to kill Cargo child for stage");
-    }
-    if let Err(error) = child.wait().await {
-        tracing::warn!(stage, %error, "failed to reap Cargo child for stage");
-    }
-}
-
 async fn run_cargo_command(
     root: &Path,
     target_dir: Option<&Path>,
@@ -1117,17 +1052,7 @@ async fn run_cargo_command(
         .env("RUSTUP_TOOLCHAIN", rust_toolchain)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    // Run Cargo in its own process group so a timeout or output overflow
-    // can terminate the whole build tree (rustc and build-script
-    // descendants), not just the direct child, which would leave
-    // orphaned compilers holding the target-directory lock.
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.as_std_mut().process_group(0);
-    }
+        .stderr(Stdio::piped());
     for name in [
         "PATH",
         "PATHEXT",
@@ -1166,95 +1091,7 @@ async fn run_cargo_command(
     if offline {
         command.env("CARGO_NET_OFFLINE", "true");
     }
-    let mut child = command.spawn().map_err(command_failed)?;
-    let child_pid = child.id();
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| command_failed("Cargo stdout pipe is unavailable"))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| command_failed("Cargo stderr pipe is unavailable"))?;
-    let budget = Arc::new(AtomicUsize::new(0));
-    let (failure_sender, mut failure_receiver) = tokio::sync::mpsc::channel(1);
-    let stdout_task = tokio::spawn(read_cargo_output(
-        stdout,
-        Arc::clone(&budget),
-        failure_sender.clone(),
-    ));
-    let stderr_task = tokio::spawn(read_cargo_output(stderr, budget, failure_sender.clone()));
-    let status = tokio::select! {
-        result = child.wait() => result.map_err(command_failed)?,
-        _ = tokio::time::sleep(timeout) => {
-            terminate_cargo_tree(&mut child, child_pid, stage).await;
-            stdout_task.abort();
-            stderr_task.abort();
-            return Err(command_failed(format!("Cargo stage `{stage}` timed out")));
-        }
-        failure = failure_receiver.recv() => {
-            terminate_cargo_tree(&mut child, child_pid, stage).await;
-            stdout_task.abort();
-            stderr_task.abort();
-            return Err(command_failed(failure.unwrap_or_else(|| {
-                format!("Cargo stage `{stage}` output reader stopped unexpectedly")
-            })));
-        }
-    };
-    drop(failure_sender);
-    let stdout = collect_cargo_output(stdout_task).await?;
-    let stderr = collect_cargo_output(stderr_task).await?;
-    if !status.success() {
-        let detail = if stderr.is_empty() { &stdout } else { &stderr };
-        return Err(command_failed(format!(
-            "Cargo stage `{stage}` failed with {status}: {}",
-            bounded_process_text(detail)
-        )));
-    }
-    Ok(())
-}
-
-async fn read_cargo_output<R>(
-    mut reader: R,
-    budget: Arc<AtomicUsize>,
-    failure_sender: tokio::sync::mpsc::Sender<String>,
-) -> CliCoreResult<Vec<u8>>
-where
-    R: AsyncRead + Unpin,
-{
-    let mut output = Vec::new();
-    let mut buffer = [0_u8; 16 * 1024];
-    loop {
-        let read = match reader.read(&mut buffer).await {
-            Ok(read) => read,
-            Err(error) => {
-                let message = format!("Cargo output read failed: {error}");
-                if let Err(send_err) = failure_sender.send(message.clone()).await {
-                    tracing::warn!(%send_err, "failed to notify failure_sender of cargo read failure");
-                }
-                return Err(command_failed(message));
-            }
-        };
-        if read == 0 {
-            return Ok(output);
-        }
-        let previous = budget.fetch_add(read, Ordering::AcqRel);
-        if previous.saturating_add(read) > MAX_LOCAL_CARGO_OUTPUT_BYTES {
-            let message = "Cargo output exceeded the local authoring limit".to_string();
-            if let Err(send_err) = failure_sender.send(message.clone()).await {
-                tracing::warn!(%send_err, "failed to notify failure_sender of cargo limit exceeded");
-            }
-            return Err(command_failed(message));
-        }
-        output.extend_from_slice(&buffer[..read]);
-    }
-}
-
-async fn collect_cargo_output(
-    task: tokio::task::JoinHandle<CliCoreResult<Vec<u8>>>,
-) -> CliCoreResult<Vec<u8>> {
-    task.await
-        .map_err(|error| command_failed(format!("Cargo output task failed: {error}")))?
+    cargo_process::run(&mut command, stage, timeout, MAX_LOCAL_CARGO_OUTPUT_BYTES).await
 }
 
 fn write_rendered_project(root: &Path, rendered: &RenderedModule) -> CliCoreResult<()> {
@@ -1291,10 +1128,11 @@ fn resolve_new_target(raw: &str) -> CliCoreResult<PathBuf> {
     let parent =
         fs::canonicalize(parent.unwrap_or_else(|| Path::new("."))).map_err(command_failed)?;
     let target = parent.join(name);
-    if fs::symlink_metadata(&target).is_ok() {
-        return Err(invalid_input("module init target already exists"));
+    match fs::symlink_metadata(&target) {
+        Ok(_) => Err(invalid_input("module init target already exists")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(target),
+        Err(error) => Err(command_failed(error)),
     }
-    Ok(target)
 }
 
 fn resolve_new_archive_output(raw: &str, source_root: &Path) -> CliCoreResult<PathBuf> {
@@ -1841,6 +1679,26 @@ mod tests {
         assert!(target.join(MODULE_ARTIFACT_SOURCE_MANIFEST_FILE).is_file());
 
         fs::remove_dir_all(root).expect("temporary root cleanup");
+    }
+
+    #[tokio::test]
+    async fn initialization_never_removes_a_target_created_by_another_actor() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("project");
+        // The caller has resolved an absent target, but a concurrent
+        // creator wins before the owner materializer attempts create-new.
+        let target = resolve_new_target(target.to_str().unwrap()).unwrap();
+        fs::create_dir(&target).unwrap();
+        let marker = target.join("foreign.txt");
+        fs::write(&marker, b"keep").unwrap();
+        let rendered = render(&ModuleTemplateInput {
+            slug: "sample_module".to_string(),
+            version: "0.1.0".to_string(),
+            display_name: "Sample Module".to_string(),
+        })
+        .unwrap();
+        assert!(initialize_created_target(&target, &rendered).await.is_err());
+        assert_eq!(fs::read(marker).unwrap(), b"keep");
     }
 
     #[test]

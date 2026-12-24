@@ -6,6 +6,8 @@ import { getLocale, getMessages } from "@rustok/next-fluent/server";
 import "../i18n";
 
 import { buildRequestSeoMetadata } from "@/shared/seo/request-site.server";
+import { getRequestCspNonce } from "@/shared/security/nonce";
+import { DocumentNonceProvider } from "@/shared/security/document-nonce";
 
 import { EnabledModulesProvider } from "./providers/enabled-modules-provider";
 
@@ -20,13 +22,16 @@ export default async function RootLayout({
 }) {
   const locale = await getLocale();
   const messages = await getMessages();
+  const nonce = await getRequestCspNonce();
 
   return (
     <html lang={locale}>
       <body className="min-h-screen bg-background text-foreground">
-        <FluentProvider locale={locale} messages={messages}>
-          <EnabledModulesProvider>{children}</EnabledModulesProvider>
-        </FluentProvider>
+        <DocumentNonceProvider nonce={nonce}>
+          <FluentProvider locale={locale} messages={messages}>
+            <EnabledModulesProvider>{children}</EnabledModulesProvider>
+          </FluentProvider>
+        </DocumentNonceProvider>
       </body>
     </html>
   );

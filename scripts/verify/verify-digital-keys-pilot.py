@@ -103,7 +103,7 @@ def optional_graph_violations(edges, env):
         package, _, active = line.partition("|")
         crate = package.split(" ", 1)[0]
         if crate in PILOT_EXCLUDED_CRATES or (
-                crate in {"rustok-media", "rustok-accounting"} and crate not in selected):
+                crate in {"rustok-media", "rustok-accounting", "rustok-digital-key"} and crate not in selected):
             violations.add(f"{crate}: outside the two pilot server compositions")
         active = active.removesuffix(" (*)")
         active_features = set(filter(None, active.split(",")))
@@ -114,9 +114,6 @@ def optional_graph_violations(edges, env):
             if crate == "flex":
                 # Shared donor fields are available without standalone Flex.
                 allowed = {"attached", "migrations"}
-            elif crate == "rustok-digital-key":
-                # Its migrations are the entire no-default-feature library.
-                allowed = set()
             if active_features != allowed:
                 violations.add(f"{crate}: unexpected features {active or '(none)'}; "
                                f"allowed {','.join(sorted(allowed)) or '(none)'}")
@@ -613,12 +610,15 @@ def check_scoped_schema(pg_bin, work, db, profile, *, database=None):
     require(profile in MANIFESTS, f"unknown schema profile {profile}")
     expectation = "NULL" if profile == "core" else "NOT NULL"
     if profile == "core":
-        excluded += ("accounting", "media")
+        excluded += ("accounting", "digital_key", "media")
     digest = sha256(",".join(sorted(excluded)).encode("ascii")).hexdigest()
     binding = f"m20250101_000000_bind_standard_scope_{digest}"
     observed = pilot_sql(pg_bin, work, db, database or profile, f"""
         SELECT to_regclass('public.media_assets') IS {expectation}
            AND to_regclass('public.accounting_journal_transactions') IS {expectation}
+           AND to_regclass('public.digital_key_batches') IS {expectation}
+           AND to_regclass('public.digital_key_invoices') IS {expectation}
+           AND to_regclass('public.digital_key_units') IS {expectation}
            AND to_regclass('public.carts') IS NULL
            AND to_regclass('public.checkout_operations') IS NULL
            AND to_regclass('public.customers') IS NULL

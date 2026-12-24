@@ -169,7 +169,7 @@ test('the composer cannot be closed or minimized while a post receipt is pending
   assert.ok(closeControls.length >= 3);
   for (const control of closeControls) assert.match(control, /disabled=\{state\.isSubmitting\}/);
   assert.match(composer, /onClick=\{minimize\}\s+disabled=\{state\.isSubmitting\}/);
-  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/composer.rs', 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/composer.rs', import.meta.url), 'utf8');
   assert.match(native, /disabled=move \|\| composer.get\(\).is_submitting\s+title=minimize_label/);
   assert.match(native, /disabled=move \|\| composer.get\(\).is_submitting\s+title=close_label/);
 });
@@ -299,8 +299,8 @@ test('a placed reply composer uses the existing editor, session and submission o
 
 test('native builder moves only an admitted single forum part source', async () => {
   const { runInNewContext } = await import('node:vm');
-  const bridge = readFileSync('crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', 'utf8');
-  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  const bridge = readFileSync(new URL('../../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   assert.match(native, /<\/Suspense>[\s\S]*?data-rustok-forum-part-source="composer-v1"[\s\S]*?<ForumComposer inline_reply_target/);
   assert.match(native, /\(!block_layout\.composer && !block_layout\.new_topic\)\.then\(\|\| view!/);
   const start = bridge.indexOf('  function placeForumWorkspace(script, previous) {');
@@ -339,10 +339,16 @@ test('native builder moves only an admitted single forum part source', async () 
         : selector.includes(`'${marker}'`) ? (duplicate ? [sourceRoot, {}] : [sourceRoot]) : [],
     };
     const script = { nonce: 'test', matches: () => true, parentElement: host };
+    const admittedOwners = new Set();
     runInNewContext(bridge.slice(start, end) + '\nplaceForumWorkspace(script);', {
       script, enabledModules: () => new Set(modules), landingRoot: () => body,
+      markOwnerSurface: node => admittedOwners.add(node),
     });
-    if (kind === 'workspace') return slot.children.includes(source);
+    if (kind === 'workspace') {
+      assert.equal(admittedOwners.has(source), slot.children.includes(source));
+      return slot.children.includes(source);
+    }
+    assert.equal(admittedOwners.has(sourceRoot), slot.children.includes(sourceRoot));
     return slot.children.includes(sourceRoot) && (kind !== 'topics' || slot.children.includes(controls));
   }
   for (const kind of ['categories', 'topics', 'opening', 'replies', 'outline', 'tags', 'composer', 'breadcrumbs', 'actions', 'new-topic', 'listing-header', 'feed-filters', 'related-topics']) {
@@ -360,7 +366,7 @@ test('native builder moves only an admitted single forum part source', async () 
 
 test('topic action block reuses route-owned handlers and gates', () => {
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
-  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   assert.equal(detail.match(/onClick=\{handleShare\}/g)?.length, 1);
   assert.match(detail, /slots\.actions \? createPortal\(<div lang=\{locale\}>\{topicActions\}<\/div>, slots\.actions\) : topicActions/);
   assert.match(detail, /navigator\.clipboard\.writeText\(forumTopicShareHref\(window\.location\.href\)\)/);
@@ -375,7 +381,7 @@ test('topic action block reuses route-owned handlers and gates', () => {
 
 test('native placement refreshes only the authoritative resources and retains stable controls', async () => {
   const { runInNewContext } = await import('node:vm');
-  const bridge = readFileSync('crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', 'utf8');
+  const bridge = readFileSync(new URL('../../../../../../crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js', import.meta.url), 'utf8');
   const start = bridge.indexOf('  function placeForumWorkspace(script, previous) {');
   const end = bridge.indexOf('\n  function cartAvailable', start);
   assert.ok(start >= 0 && end > start);
@@ -428,9 +434,11 @@ test('native placement refreshes only the authoritative resources and retains st
     }
   }
 
+  const admittedOwners = new WeakSet();
   const mount = runInNewContext(bridge.slice(start, end) + '\nplaceForumWorkspace;', {
     enabledModules: () => new Set(['pages', 'forum']),
     landingRoot: element => element.closest('[data-fly-page-body]'),
+    markOwnerSurface: node => admittedOwners.add(node),
   });
   const el = (attrs = {}, children = []) => new Element(attrs, children);
   const part = kind => el({ 'data-rustok-forum-part-source': kind + '-v1' });
@@ -474,6 +482,8 @@ test('native placement refreshes only the authoritative resources and retains st
   const topic = fixture(['opening', 'tags', 'replies', 'outline', 'composer', 'breadcrumbs', 'actions', 'related-topics'], initial.scope);
   const state = mount(topic.script);
   assert.equal(topic.slots['v1'].children[0], topic.source);
+  assert.equal(admittedOwners.has(topic.source), true);
+  assert.equal(admittedOwners.has(initial.thread.replies), true);
   assert.equal(topic.slots['replies-v1'].children[0], initial.thread.replies);
   assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
   assert.equal(topic.slots['related-topics-v1'].children[0], initial.thread.related);
@@ -486,6 +496,7 @@ test('native placement refreshes only the authoritative resources and retains st
     assert.equal(initial.thread[key].parentElement, null, key);
   }
   assert.deepEqual(topic.slots['related-topics-v1'].children, [updated.related]);
+  assert.equal(admittedOwners.has(updated.replies), true);
   assert.equal(initial.thread.related.parentElement, null);
   assert.equal(topic.slots['composer-v1'].children[0], initial.composer);
   assert.equal(topic.slots['breadcrumbs-v1'].children[0], initial.breadcrumbs);
@@ -570,8 +581,8 @@ test('native placement refreshes only the authoritative resources and retains st
 test('listing composer is placed once and uses the visible category without a second draft owner', () => {
   const listing = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
   const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
-  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
-  const nativeComposer = readFileSync('crates/modules/rustok-forum/storefront/src/ui/composer.rs', 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
+  const nativeComposer = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/composer.rs', import.meta.url), 'utf8');
   assert.equal(listing.match(/<Composer\s/g)?.length, 1);
   assert.match(listing, /inlineNewTopic=\{slots.newTopic \? \(token \? forumNewTopicTarget\(categories, selectedCategoryId\)/);
   assert.match(listing, /slots\.newTopic \? createPortal\(<div lang=\{locale\}>\{listingComposer\}<\/div>, slots\.newTopic\) : listingComposer/);
@@ -589,7 +600,7 @@ test('listing composer is placed once and uses the visible category without a se
 
 test('listing header moves the existing category presentation without duplicating it', () => {
   const listing = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
-  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   assert.equal(listing.match(/<ForumCategoryCover\s/g)?.length, 1);
   assert.match(listing, /slots\.listingHeader \? createPortal\(<div lang=\{locale\} className="min-w-0">\{listingHeader\}<\/div>, slots\.listingHeader\) : listingHeader/);
   assert.match(listing, /const listingHeader = \([\s\S]*?children.map\(child =>/);
@@ -603,7 +614,7 @@ test('listing header moves the existing category presentation without duplicatin
 test('placed feed filters share the existing selection and are not duplicated', () => {
   const listing = readFileSync(new URL('./forum-section.tsx', import.meta.url), 'utf8');
   const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
-  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   assert.match(listing, /hideFilters=\{Boolean\(slots.feedFilters\)\}/);
   assert.match(listing, /slots.feedFilters && createPortal\(<div lang=\{locale\} className="min-w-0 space-y-3">\{feedControls\}<\/div>, slots.feedFilters\)/);
   assert.match(listing, /const feedControls = \([\s\S]*?setActiveView\('topics'\); setSearchQuery\(query\);[\s\S]*?setActiveView\('topics'\); setActiveTab\(tab\);/);
@@ -617,7 +628,7 @@ test('placed feed filters share the existing selection and are not duplicated', 
 
 test('related discussions use the full-topic owner and do not leak an earlier viewer page', () => {
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
-  const native = readFileSync('crates/modules/rustok-forum/storefront/src/ui/leptos.rs', 'utf8');
+  const native = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   assert.match(detail, /relatedKey = auth && confirmedTopic \? JSON.stringify\(\[contentKey, confirmedTopic.categoryId\]\)/);
   assert.match(detail, /fetchStorefrontTopics\(\{[\s\S]*?categoryId: confirmedTopic.categoryId/);
   assert.match(detail, /!cancelled && relatedKeyRef.current === relatedKey/);

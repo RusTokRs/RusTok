@@ -42,13 +42,13 @@ The standalone `rustok-module-build-dispatcher` host requires the following envi
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- `ModuleBuildDelivery`: Validated queue delivery tuple (`delivery_id`, `request_id`, `tenant_id`) extracted from `module.build.queued` event envelopes.
+- `ModuleBuildDelivery`: Validated queue delivery tuple (`delivery_id`, `request_id`, `tenant_id`, `project_id`, `attempt`) extracted from `module.build.queued` event envelopes.
 - `ModuleBuildDispatcherConfig`: Strongly-typed configuration parsed with validation bounds and sanitized debug display.
 
 ### Domain Invariants
 1. **Result-First Acknowledgement**: External broker message delivery offsets are acknowledged only after a terminal result is durably stored in the database or an idempotent terminal state is verified.
 2. **No Cargo or Compiler Egress**: The dispatcher contains zero direct compilation tools, toolchains, or container runtimes; all build execution is delegated over mTLS gRPC.
-3. **Idempotent Redelivery Safety**: Duplicate deliveries encountering an already settled build (`NotQueued`) reload and validate the terminal owner record before acknowledging. An active execution claim (`ExecutionInProgress`) leaves the offset uncommitted without triggering another worker.
+3. **Idempotent Redelivery Safety**: Duplicate deliveries encountering an already settled build (`NotQueued`) reload and validate the terminal owner record before acknowledging. An active or expired execution claim can only recover an exact receipt read-only, leaving the offset uncommitted unless the original claim settles. `ReconciliationRequired` is not replay authority.
 4. **Envelope and Tenant Binding**: Event payloads must strictly match envelope correlation and tenant identifiers; nil UUIDs are rejected upfront.
 5. **Masked Sensitive Credentials**: Debug representations of connection configurations redact sensitive database connection strings and passwords.
 
@@ -57,7 +57,7 @@ The standalone `rustok-module-build-dispatcher` host requires the following envi
 - Produces: Does not directly publish outbox events; status transitions and outcome events are transactionally committed by `SeaOrmModuleBuildService`.
 
 ### Errors / Failure Codes
-- `ModuleBuildProtocolError`: Protocol-level errors surfaced during owner service dispatch (`NotQueued`, `ExecutionInProgress`, `WorkerUnavailable`, `Transport`, etc.).
+- `ModuleBuildProtocolError`: Protocol-level errors surfaced during owner service dispatch (`NotQueued`, `ExecutionInProgress`, `ReconciliationRequired`, `WorkerUnavailable`, `Transport`, etc.).
 - `String`: Explicit typed error strings for configuration and broker transport failures.
 
 ## Verification & Test Coverage

@@ -108,7 +108,9 @@ pub async fn publish_signed_oci_artifact(
         )
         .await
         .map_err(map_signing_error)?;
-    remaining(deadline)?;
+    credential_lease
+        .ensure_valid_for(remaining(deadline)?)
+        .map_err(map_credential_error)?;
     let signature_manifest = timeout_at(
         deadline,
         publisher.resolve_cosign_signature(target, &artifact),
@@ -117,6 +119,9 @@ pub async fn publish_signed_oci_artifact(
     .map_err(|_| SignedOciArtifactPublicationError::TimedOut)?
     .map_err(map_oci_publication_error)?;
     remaining(deadline)?;
+    credential_lease
+        .ensure_valid()
+        .map_err(map_credential_error)?;
     Ok(SignedOciArtifactPublicationReceipt {
         artifact,
         signature_manifest,

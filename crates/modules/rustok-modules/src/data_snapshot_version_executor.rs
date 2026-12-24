@@ -10,11 +10,12 @@ use rustok_secrets::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::process::Command;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 const MAX_PLAN: usize = 4 * 1024 * 1024;

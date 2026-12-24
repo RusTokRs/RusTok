@@ -32,12 +32,12 @@ use rustok_modules::{
     ControlPlaneInfrastructure, MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_CONSUMER_GROUP,
     MODULE_BUILD_PROTOCOL_VERSION, MODULE_BUILD_RUNTIME_ABI, MODULE_BUILD_SANDBOX_SCENARIO_PATH,
     MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD, ModuleBuildAuthoring,
-    ModuleBuildDependencyPolicy, ModuleBuildEvidence, ModuleBuildLimits, ModuleBuildMetrics,
-    ModuleBuildNetworkPolicy, ModuleBuildNextAction, ModuleBuildObligationState,
-    ModuleBuildOutcome, ModuleBuildProtocolError, ModuleBuildRequest, ModuleBuildResult,
-    ModuleBuildScenario, ModuleBuildSettlementError, ModuleBuildSource, ModuleBuildToolchain,
-    ModuleBuildValidationProfile, ModuleBuildWitContract, ModuleBuildWorker, ModuleCommandContext,
-    SeaOrmModuleBuildService,
+    ModuleBuildDependencyPolicy, ModuleBuildEvidence, ModuleBuildExecutionFence, ModuleBuildLimits,
+    ModuleBuildMetrics, ModuleBuildNetworkPolicy, ModuleBuildNextAction,
+    ModuleBuildObligationState, ModuleBuildOutcome, ModuleBuildProtocolError, ModuleBuildRequest,
+    ModuleBuildResult, ModuleBuildScenario, ModuleBuildSettlementError, ModuleBuildSource,
+    ModuleBuildToolchain, ModuleBuildValidationProfile, ModuleBuildWitContract, ModuleBuildWorker,
+    ModuleCommandContext, SeaOrmModuleBuildService,
 };
 use sea_orm::{
     ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
@@ -194,7 +194,9 @@ impl ModuleBuildWorker for TerminalWorker {
     async fn execute_build(
         &self,
         request: ModuleBuildRequest,
+        fence: ModuleBuildExecutionFence,
     ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+        fence.validate_against(&request)?;
         self.calls.fetch_add(1, Ordering::SeqCst);
         // The dispatcher has committed the execution claim but must not
         // acknowledge the outstanding queue notification yet.
@@ -211,6 +213,14 @@ impl ModuleBuildWorker for TerminalWorker {
             "live worker must not have a committed queue offset"
         );
         Ok(cancelled_result(&request))
+    }
+
+    async fn recover_completed(
+        &self,
+        _: ModuleBuildRequest,
+        _: ModuleBuildExecutionFence,
+    ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+        Err(ModuleBuildProtocolError::ReconciliationRequired)
     }
 }
 
@@ -238,6 +248,7 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
             name,
             "m20260716_000012_module_build_requests"
                 | "m20260822_000044_module_build_execution_claims"
+                | "m20261224_000352_module_build_execution_fence"
         ) {
             migration.up(&manager).await?;
             applied.push(name.to_owned());
@@ -247,7 +258,8 @@ async fn install_fixture(db: &DatabaseConnection) -> TestResult<()> {
         applied,
         [
             "m20260716_000012_module_build_requests",
-            "m20260822_000044_module_build_execution_claims"
+            "m20260822_000044_module_build_execution_claims",
+            "m20261224_000352_module_build_execution_fence"
         ]
     );
     Ok(())

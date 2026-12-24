@@ -1,5 +1,6 @@
 //! Whole-object reads through a file-local, explicitly typed StorageRuntime
-//! field. No receiver-name guessing or type propagation across modules.
+//! field. The known Modules upload owner also uses its parent's documented
+//! direct reexports; no generic cross-module type propagation.
 use super::{
     conditional_attributes, conditional_expression, conditional_statement, is_test_item,
     path_matches, strip_parens,
@@ -129,7 +130,80 @@ fn whole_object(expression: &Expr, fields: &BTreeSet<String>) -> Option<usize> {
     Some(bytes.method.span().start().line)
 }
 
-pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) -> Vec<usize> {
+const UPLOAD_OWNER: &str = "SeaOrmArtifactDataObjectUploadService";
+
+fn short_storage_name(name: &syn::Ident) -> bool {
+    name == "StorageRuntime" || name == "ObjectStoreExt"
+}
+
+fn ambiguous_upload_import(
+    tree: &UseTree,
+    parent: Option<&syn::Ident>,
+    from_super: bool,
+    remaining: &mut usize,
+) -> bool {
+    let Some(next) = remaining.checked_sub(1) else {
+        return true;
+    };
+    *remaining = next;
+    match tree {
+        UseTree::Path(path) => ambiguous_upload_import(
+            &path.tree,
+            Some(&path.ident),
+            from_super || (parent.is_none() && path.ident == "super"),
+            remaining,
+        ),
+        UseTree::Group(group) => group
+            .items
+            .iter()
+            .any(|item| ambiguous_upload_import(item, parent, from_super, remaining)),
+        UseTree::Name(item) if item.ident == "self" => parent.is_some_and(short_storage_name),
+        UseTree::Name(item) => short_storage_name(&item.ident),
+        UseTree::Rename(item) => short_storage_name(&item.rename),
+        UseTree::Glob(_) => !from_super,
+    }
+}
+
+fn canonical_upload_imports(path: &std::path::Path, file: &syn::File) -> bool {
+    // The current data/mod.rs publishes StorageRuntime and ObjectStoreExt
+    // directly to its child. Do not generalize a wildcard import in some
+    // other module into a storage type proof.
+    path.ends_with("crates/modules/rustok-modules/src/data/upload.rs")
+        && file.items.iter().any(|item| {
+            matches!(item, Item::Use(item)
+            if item.attrs.is_empty() && matches!(&item.tree, UseTree::Path(path)
+                if path.ident == "super" && matches!(path.tree.as_ref(), UseTree::Glob(_))))
+        })
+        && !file.items.iter().any(|item| match item {
+            Item::Use(item) => ambiguous_upload_import(&item.tree, None, false, &mut 256),
+            Item::Struct(item) => short_storage_name(&item.ident),
+            Item::Type(item) => short_storage_name(&item.ident),
+            Item::Trait(item) => short_storage_name(&item.ident),
+            Item::Mod(item) => short_storage_name(&item.ident),
+            Item::Enum(item) => short_storage_name(&item.ident),
+            _ => false,
+        })
+}
+
+fn local_read(statement: &Stmt, fields: &BTreeSet<String>) -> Option<usize> {
+    if conditional_statement(statement) {
+        return None;
+    }
+    let Stmt::Local(local) = statement else {
+        return None;
+    };
+    let init = local.init.as_ref()?;
+    if init.diverge.is_some() {
+        return None;
+    }
+    whole_object(&init.expr, fields)
+}
+
+pub(super) fn scan(
+    path: &std::path::Path,
+    file: &syn::File,
+    lines: &[crate::source::SourceLine<'_>],
+) -> Vec<usize> {
     if is_test_item(&file.attrs)
         || !lines
             .iter()
@@ -153,14 +227,16 @@ pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) ->
         if item.attrs.is_empty() && imports(&item.tree, root, name))
         })
     };
-    if !imported("object_store", "ObjectStoreExt") {
+    let inherited_upload = canonical_upload_imports(path, file);
+    if !imported("object_store", "ObjectStoreExt") && !inherited_upload {
         return Vec::new();
     }
-    let imported_storage = imported("rustok_storage", "StorageRuntime");
+    let imported_storage = imported("rustok_storage", "StorageRuntime") || inherited_upload;
     let mut owners = BTreeMap::new();
     for item in &file.items {
         if let Item::Struct(owner) = item
             && supported(&owner.attrs, &owner.generics)
+            && (!inherited_upload || owner.ident == UPLOAD_OWNER)
         {
             let fields: BTreeSet<_> = owner
                 .fields
@@ -171,7 +247,11 @@ pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) ->
                     {
                         return None;
                     }
-                    field.ident.as_ref().map(ToString::to_string)
+                    field
+                        .ident
+                        .as_ref()
+                        .filter(|name| !inherited_upload || *name == "storage")
+                        .map(ToString::to_string)
                 })
                 .collect();
             if !fields.is_empty() {
@@ -206,6 +286,7 @@ pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) ->
                 continue;
             };
             if method.sig.asyncness.is_none()
+                || (inherited_upload && method.sig.ident != "complete")
                 || !supported(&method.attrs, &method.sig.generics)
                 || !method.sig.receiver().is_some_and(|receiver| {
                     matches!(&receiver.kind, syn::ReceiverKind::Reference(_, _, None))
@@ -220,16 +301,21 @@ pub(super) fn scan(file: &syn::File, lines: &[crate::source::SourceLine<'_>]) ->
                 continue;
             }
             for statement in &method.block.stmts {
-                let Stmt::Local(local) = statement else {
-                    continue;
-                };
-                if conditional_statement(statement) {
-                    continue;
-                }
-                if let Some(init) = &local.init
-                    && init.diverge.is_none()
+                output.extend(local_read(statement, fields));
+                // Direct locals in a single visible for-body have the same
+                // receiver as the owning method. No recursion into nested
+                // branches, closures, async blocks or local item scopes.
+                if let Stmt::Expr(Expr::ForLoop(loop_), _) = statement
+                    && !conditional_statement(statement)
+                    && !loop_
+                        .body
+                        .stmts
+                        .iter()
+                        .any(|stmt| matches!(stmt, Stmt::Item(_)))
                 {
-                    output.extend(whole_object(&init.expr, fields));
+                    for inner in &loop_.body.stmts {
+                        output.extend(local_read(inner, fields));
+                    }
                 }
             }
         }

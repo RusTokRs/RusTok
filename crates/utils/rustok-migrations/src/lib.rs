@@ -386,6 +386,9 @@ mod composition {
                 if !cfg!(feature = "customer-schema") {
                     absent.push("customer");
                 }
+                if !cfg!(feature = "digital-key-schema") {
+                    absent.push("digital_key");
+                }
                 if !cfg!(feature = "forms-schema") {
                     absent.push("forms");
                 }
@@ -869,6 +872,12 @@ mod composition {
             InstallationSchema::Standard => &rustok_forum::migrations::ForumMigrationSource,
             InstallationSchema::Iggy => &rustok_forum::migrations::FreshIggyForumMigrationSource,
         };
+        #[cfg(feature = "moderation-schema")]
+        let moderation = if cfg!(feature = "checkout-schema") {
+            &rustok_moderation::migrations::ModerationMigrationSource::WithCheckoutHistory
+        } else {
+            &rustok_moderation::migrations::ModerationMigrationSource::Independent
+        };
         vec![
             super::ModuleMigrationSource::new(&rustok_modules::ModulesModule),
             super::ModuleMigrationSource::new(&rustok_tenant::TenantModule),
@@ -987,7 +996,7 @@ mod composition {
             #[cfg(feature = "moderation-schema")]
             super::ModuleMigrationSource::from_source(
                 rustok_moderation::migrations::MODULE_SLUG,
-                &rustok_moderation::migrations::ModerationMigrationSource,
+                moderation,
             ),
             #[cfg(feature = "content-schema")]
             super::ModuleMigrationSource::from_source(
@@ -999,6 +1008,7 @@ mod composition {
                 rustok_blog::migrations::MODULE_SLUG,
                 &rustok_blog::migrations::BlogMigrationSource,
             ),
+            #[cfg(feature = "digital-key-schema")]
             super::ModuleMigrationSource::from_source(
                 "digital_key",
                 &rustok_digital_key::migrations::DigitalKeyMigrationSource,
@@ -1607,6 +1617,7 @@ mod composition {
                     "content",
                     #[cfg(feature = "blog-schema")]
                     "blog",
+                    #[cfg(feature = "digital-key-schema")]
                     "digital_key",
                     #[cfg(feature = "comments-schema")]
                     "comments",
@@ -2231,6 +2242,93 @@ mod composition {
             }
         }
 
+        #[cfg(feature = "moderation-schema")]
+        #[test]
+        fn moderation_inventory_matches_checkout_selection() {
+            use rustok_core::MigrationSource;
+            use rustok_moderation::migrations::ModerationMigrationSource;
+
+            const FIRST: &str = "m20260720_000001_create_moderation_core";
+            const LEGACY: &str = "m20260713_000117_enforce_checkout_fulfillment_identity";
+            let independent = ModerationMigrationSource::Independent.migration_dependencies();
+            let combined = ModerationMigrationSource::WithCheckoutHistory.migration_dependencies();
+            assert_eq!(independent.len(), 4);
+            assert_eq!(combined.len(), 4);
+            assert_eq!(independent[0].migration, FIRST);
+            assert!(independent[0].after.is_empty());
+            assert_eq!(combined[0].after, vec![LEGACY]);
+            assert_eq!(independent[1..], combined[1..]);
+
+            let inventory = Migrator::inventory().expect("valid Standard inventory");
+            let moderation: Vec<_> = inventory
+                .entries()
+                .iter()
+                .filter(|entry| {
+                    matches!(&entry.owner, crate::MigrationOwner::Module { slug } if slug == "moderation")
+                })
+                .collect();
+            let expected = if cfg!(feature = "checkout-schema") {
+                &combined
+            } else {
+                &independent
+            };
+            assert_eq!(moderation.len(), expected.len());
+            for (entry, descriptor) in moderation.iter().zip(expected) {
+                assert_eq!(entry.migration, descriptor.migration);
+                assert_eq!(entry.after, descriptor.after);
+            }
+            assert_eq!(
+                inventory.migrations().iter().any(|name| name == LEGACY),
+                cfg!(feature = "checkout-schema")
+            );
+        }
+
+        // CI selects this exact test with moderation-schema alone. If the
+        // feature accidentally activates Checkout, the test must not exist and
+        // the CI's one-test assertion fails rather than reporting a false pass.
+        #[cfg(all(feature = "moderation-schema", not(feature = "checkout-schema")))]
+        #[tokio::test]
+        async fn moderation_inventory_is_independent_without_checkout() {
+            moderation_inventory_matches_checkout_selection();
+            let inventory = Migrator::inventory().expect("valid independent plan");
+            let checkout_owners = [
+                "cart",
+                "commerce",
+                "fulfillment",
+                "inventory",
+                "order",
+                "payment",
+            ];
+            assert!(!inventory.entries().iter().any(|entry| {
+                matches!(&entry.owner, crate::MigrationOwner::Module { slug } if checkout_owners.contains(&slug.as_str()))
+            }));
+
+            // Apply the actual four owner DDL steps without creating foreign
+            // owner tables. The historical ordering edge is not a DDL need.
+            let db = setup_test_db().await;
+            let manager = sea_orm_migration::SchemaManager::new(&db);
+            for migration in rustok_moderation::migrations::migrations() {
+                migration.up(&manager).await.unwrap();
+            }
+            for table in [
+                "moderation_reports",
+                "moderation_cases",
+                "moderation_decisions",
+                "moderation_application_operations",
+            ] {
+                assert!(manager.has_table(table).await.unwrap(), "missing {table}");
+            }
+            assert!(!manager.has_table("customers").await.unwrap());
+            assert!(!manager.has_table("orders").await.unwrap());
+            assert_eq!(
+                inventory.entries().iter().any(|entry| {
+                    matches!(&entry.owner, crate::MigrationOwner::Module { slug } if slug == "digital_key")
+                }),
+                cfg!(feature = "digital-key-schema")
+            );
+            db.close().await.unwrap();
+        }
+
         #[test]
         fn standard_journal_binding_rejects_other_optional_owners() {
             let expected = super::standard_binding();
@@ -2279,6 +2377,7 @@ mod composition {
                 ("ai", cfg!(feature = "ai-schema")),
                 ("content", cfg!(feature = "content-schema")),
                 ("customer", cfg!(feature = "customer-schema")),
+                ("digital_key", cfg!(feature = "digital-key-schema")),
                 ("region", cfg!(feature = "region-schema")),
                 ("profiles", cfg!(feature = "profiles-schema")),
                 ("social_graph", cfg!(feature = "social-graph-schema")),

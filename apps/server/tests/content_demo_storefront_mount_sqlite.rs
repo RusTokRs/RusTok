@@ -24,7 +24,8 @@ use rustok_api::module_policy::{
 use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
     ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
-    ModuleEffectivePolicyView, ResolvedRequestLocale, SiteLocaleAdmission, TenantContext,
+    ModuleEffectivePolicyView, ResolvedRequestLocale, SharedStaticModuleSettingsReader,
+    SharedStaticModuleSettingsTransactionReader, SiteLocaleAdmission, TenantContext,
     TenantContextExtension,
 };
 use rustok_channel::homepage_assignments::in_process_homepage_read_port;
@@ -139,7 +140,14 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
     ))
     .await?;
 
+    let schemas = rustok_distribution::compiled_module_settings_schemas();
     for &slug in MODULES {
+        let schema = schemas
+            .get(slug)
+            .ok_or_else(|| std::io::Error::other(format!("missing compiled settings: {slug}")))?
+            .as_ref()
+            .map_err(|error| std::io::Error::other(error.clone()))?;
+        let settings = rustok_modules::normalize_module_settings(slug, schema, json!({}))?;
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -148,7 +156,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
                 tenant_id.into(),
                 slug.into(),
                 1i32.into(),
-                "{\"builder\":{\"publish\":{\"enabled\":true}}}".into(),
+                settings.to_string().into(),
                 now.to_rfc3339().into(),
                 now.to_rfc3339().into(),
             ],
@@ -158,6 +166,12 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
 
     // 2. Run migrations for all affected domain modules
     let manager = SchemaManager::new(&db);
+    let tenant_identity = rustok_tenant::TenantModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261102_000002_tenant_identity_keys")
+        .ok_or_else(|| std::io::Error::other("missing Tenant identity migration"))?;
+    tenant_identity.up(&manager).await?;
     db.execute_unprepared(
         "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, UNIQUE (tenant_id, id))",
     ).await?;
@@ -239,7 +253,22 @@ impl MountedFixture {
         let owner_channel = ChannelService::new(db.clone())
             .get_channel_for_tenant(tenant_id, channel_id)
             .await?;
+        let settings = Arc::new(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+            db.clone(),
+        ));
+        let static_settings = SharedStaticModuleSettingsReader(settings.clone());
+        let forum_settings = static_settings
+            .settings(tenant_id, "forum")
+            .await?
+            .expect("installed Forum settings");
+        assert_eq!(forum_settings.enabled, Some(true));
+        assert_eq!(
+            forum_settings.settings["allow_anonymous_reading"],
+            json!(true)
+        );
         let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(static_settings)
+            .with_shared_value(SharedStaticModuleSettingsTransactionReader(settings))
             .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(ContentPolicy(
                 tenant_id,
             ))))
@@ -325,6 +354,21 @@ impl MountedFixture {
     }
 }
 
+// The fixture uses actual SSR anchor attributes, not synthetic owner IDs or a
+// guessed detail route. Only the generated ASCII routes are selected below.
+fn rendered_anchor_href(document: &str, matches: impl Fn(&str) -> bool) -> &str {
+    document
+        .split("<a ")
+        .skip(1)
+        .filter_map(|tag| {
+            let attributes = tag.split_once('>')?.0;
+            let href = attributes.split_once("href=\"")?.1;
+            Some(href.split_once('"')?.0)
+        })
+        .find(|href| matches(href))
+        .expect("expected owner link in mounted document")
+}
+
 #[tokio::test]
 async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> TestResult<()> {
     let clean = MountedFixture::new(false).await?;
@@ -343,7 +387,10 @@ async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> Te
         let clean_home = clean.document(&uri, locale).await?;
         assert!(!clean_home.contains(r#"data-fly-page-body="true""#));
         let page = demo.document(&uri, locale).await?;
-        assert!(page.contains(expected), "published {locale} landing missing");
+        assert!(
+            page.contains(expected),
+            "published {locale} landing missing"
+        );
         assert!(page.contains(r#"data-fly-style-id="hero-section""#));
         assert_eq!(page.matches(r#"data-fly-page-body="true""#).count(), 1);
         assert!(!page.contains("flyPageMeta"));
@@ -354,14 +401,59 @@ async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> Te
 
     // Follow the actual authored entry route into owner-backed views, rather
     // than using a mocked GraphQL response or injecting rendered article HTML.
-    let blog_path = "/en/modules/blog?view=archive";
-    let article = "Welcome to RusToK: a universal modular platform";
-    assert!(!clean.document(blog_path, "en").await?.contains(article));
-    assert!(demo.document(blog_path, "en").await?.contains(article));
+    for (locale, title, body) in [
+        (
+            "en",
+            "Welcome to RusToK: a universal modular platform",
+            "RusToK is a universal modular platform built on Rust and Tokio.",
+        ),
+        (
+            "ru",
+            "Добро пожаловать в RusToK: универсальная модульная платформа",
+            "RusToK — универсальная модульная платформа на Rust и Tokio.",
+        ),
+    ] {
+        let blog_path = format!("/{locale}/modules/blog?view=archive");
+        assert!(!clean.document(&blog_path, locale).await?.contains(title));
+        let archive = demo.document(&blog_path, locale).await?;
+        assert!(archive.contains(title));
+        let prefix = format!("/{locale}/");
+        let article_href = rendered_anchor_href(&archive, |href| {
+            href.starts_with(&prefix) && href.ends_with("?slug=welcome-to-rustok")
+        });
+        let article = demo.document(article_href, locale).await?;
+        assert!(article.contains(title));
+        assert!(article.contains(body), "localized article body missing");
+    }
 
     let forum_path = "/ru/modules/forum";
     let topic = "Добро пожаловать на форум RusToK! Правила и навигация";
     assert!(!clean.document(forum_path, "ru").await?.contains(topic));
-    assert!(demo.document(forum_path, "ru").await?.contains(topic));
+    let forum = demo.document(forum_path, "ru").await?;
+    assert!(
+        forum.contains(topic),
+        "published Forum demo topic missing from anonymous storefront"
+    );
+
+    // Follow the solved badge rendered by the actual Forum feed. Its topic and
+    // reply identifiers are allocated by the owners during this import.
+    let solution_href = rendered_anchor_href(&forum, |href| {
+        href.starts_with("/ru/forum/t/")
+            && href.contains("/first-run-faq?")
+            && href.contains("reply=")
+    })
+    .replace("&amp;", "&");
+    let solution_uri: axum::http::Uri = solution_href.parse()?;
+    let reply = url::form_urlencoded::parse(solution_uri.query().expect("reply query").as_bytes())
+        .find(|(key, _)| key == "reply")
+        .map(|(_, value)| value.into_owned())
+        .expect("accepted reply identifier");
+    let reply_id = Uuid::parse_str(&reply)?;
+    let thread = demo.document(&solution_href, "ru").await?;
+    assert!(thread.contains("Часто задаваемые вопросы (FAQ) по первому запуску сервера"));
+    assert!(thread.contains("Стандартный профиль scripts/dev-start.sh использует один сервер"));
+    let reply_anchor = format!("forum-reply-{reply_id}");
+    assert!(thread.contains(&format!(r#"id="{reply_anchor}""#)));
+    assert!(thread.contains(&format!("href=\"#{reply_anchor}\"")));
     Ok(())
 }

@@ -23,7 +23,10 @@ use tokio::sync::RwLock;
 
 mod deployment;
 mod layout;
+mod managed_startup;
 mod module_cache;
+#[cfg(any(unix, windows))]
+pub mod native_process;
 mod update_control;
 mod worker_stop;
 pub use update_control::{
@@ -35,6 +38,7 @@ mod windows_listener;
 #[cfg(windows)]
 pub use windows_listener::bind_exclusive_listener;
 
+pub use managed_startup::{ManagedCoreStartupFailure, ManagedCoreStartupStage};
 pub use worker_stop::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
 
 #[cfg(test)]

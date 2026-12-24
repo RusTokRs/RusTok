@@ -7202,6 +7202,42 @@ fn channel_auth_fact_tenant_binding_is_opt_in_contract_review() {
 }
 
 #[test]
+fn tenant_transport_guard_security_projection_retains_other_tenant_candidates() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/service.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"fn check(request: &rustok_api::RequestContext, tenant_id: uuid::Uuid) -> Result<()> {
+    if request.tenant_id != tenant_id { return Err(Error::Forbidden); }
+    let row = load();
+    if row.tenant_id != tenant_id { return Err(Error::Forbidden); }
+    Ok(())
+}
+fn fallback(tenant: Option<uuid::Uuid>) -> uuid::Uuid {
+    tenant.unwrap_or(uuid::Uuid::nil())
+}
+"#,
+    )
+    .unwrap();
+    let strict = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(strict.status.success(), "{strict:?}");
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let mut lines: Vec<_> = data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["pattern_id"] == "P-TENANT-FALLBACK-LEAK")
+        .map(|f| f["line"].as_u64().unwrap())
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [4, 8]);
+}
+
+#[test]
 fn security_projection_redacts_and_preserves_independent_scope() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -7587,6 +7623,97 @@ fn security_coverage_lists_only_explicit_executable_categories() {
 }
 
 #[test]
+fn security_coverage_reconciles_every_rule_with_family_and_full_catalog() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let full = doctor(&root, &["coverage", "--json"]);
+    let security = doctor(&root, &["coverage", "--security", "--json"]);
+    assert!(full.status.success() && security.status.success());
+    let full: Value = serde_json::from_slice(&full.stdout).unwrap();
+    let security: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert!(full.get("families").is_none());
+    let patterns = security["patterns"].as_object().unwrap();
+    let all = full["patterns"].as_object().unwrap();
+
+    let mut expected = std::collections::BTreeMap::<&str, [u64; 5]>::new();
+    let mut excluded = [0u64; 3];
+    for (id, coverage) in all {
+        let Some(entry) = patterns.get(id) else {
+            let index = match coverage.as_str().unwrap() {
+                "source" => 0,
+                "compiler" => 1,
+                "owner_review" => 2,
+                other => panic!("unknown coverage {other}"),
+            };
+            excluded[index] += 1;
+            continue;
+        };
+        assert_eq!(entry["coverage"], *coverage, "{id}");
+        let counts = expected
+            .entry(entry["family"].as_str().unwrap())
+            .or_default();
+        match coverage.as_str().unwrap() {
+            "source" => counts[0] += 1,
+            "compiler" => counts[1] += 1,
+            other => panic!("unexpected selected coverage {other}"),
+        }
+        counts[2] += u64::from(entry["contract_review"].as_bool().unwrap());
+        match entry["evidence_level"].as_str().unwrap() {
+            "potential_vulnerability" => counts[3] += 1,
+            "review_candidate" => counts[4] += 1,
+            other => panic!("unknown evidence level {other}"),
+        }
+    }
+    let fields = [
+        "source_rules",
+        "compiler_rules",
+        "contract_review_rules",
+        "potential_vulnerability_rules",
+        "review_candidate_rules",
+    ];
+    let families = security["families"].as_object().unwrap();
+    assert_eq!(families.len(), expected.len());
+    for (family, counts) in &expected {
+        for (field, count) in fields.iter().zip(counts) {
+            assert_eq!(families[*family][*field], *count, "{family}: {field}");
+        }
+    }
+    for (field, count) in [
+        "unclassified_source_rules",
+        "unclassified_compiler_rules",
+        "unclassified_owner_review_patterns",
+    ]
+    .iter()
+    .zip(excluded)
+    {
+        assert_eq!(security[*field], count, "{field}");
+    }
+    for index in 0..3 {
+        assert_eq!(
+            security[fields[index]],
+            expected.values().map(|counts| counts[index]).sum::<u64>()
+        );
+    }
+    assert_eq!(
+        patterns.len() as u64 + excluded.iter().sum::<u64>(),
+        all.len() as u64
+    );
+
+    let human = doctor(&root, &["coverage", "--security"]);
+    assert!(human.status.success());
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains(&format!(
+        "Outside this security projection: {} source rules, {} compiler rules, {} owner-review catalog patterns",
+        excluded[0], excluded[1], excluded[2]
+    )));
+    for (family, counts) in expected {
+        assert!(human.contains(&format!(
+            "{family}: {} source, {} compiler, {} contract review; {} potential vulnerability, {} review candidate (rule counts)",
+            counts[0], counts[1], counts[2], counts[3], counts[4]
+        )));
+    }
+}
+
+#[test]
 fn secret_debug_owner_review_is_advisory_and_redacted() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -7681,6 +7808,59 @@ impl std::fmt::Debug for ConnectorAckToken {
 }
 
 #[test]
+fn secret_debug_security_policy_projection_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-security/src/entities/policy.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-security/src/entities")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"struct Model { captcha_secret_key: Option<String> }
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Model")
+            .field("SYNTHETIC_CAPTCHA_DEBUG_SENTINEL", &self.captcha_secret_key)
+            .finish()
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(
+        String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_CAPTCHA_DEBUG_SENTINEL")
+    );
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_CAPTCHA_DEBUG_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-DEBUG-CONFIG-SECRET-REDACTION";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
+}
+
+#[test]
 fn auth_crypto_owner_review_is_advisory_and_classified() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -7732,6 +7912,40 @@ pub fn generate_refresh_token() -> String {
             "[source evidence omitted in security review]"
         );
     }
+}
+
+#[test]
+fn remote_credential_file_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/utils/rustok-secrets/src/remote.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"impl SecretResolver for KubernetesSecretResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString> {
+        let token = tokio::fs::read_to_string(&self.token_path).await.map_err(kubernetes_error)?; let marker = "SYNTHETIC_FILE_SENTINEL";
+        fetch(key, token).await
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_FILE_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_FILE_SENTINEL"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
 }
 
 #[test]
@@ -7922,6 +8136,84 @@ fn http_owner_whole_body_security_projection_uses_existing_rule() {
     let id = "P-RUST-HTTP-FULL-BODY-BUFFER";
     assert_eq!(report["findings"][0]["pattern_id"], id);
     assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+}
+
+#[test]
+fn captcha_http_owner_security_projection_uses_existing_body_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-security/src/adapters/captcha.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"#[cfg(feature = "captcha-http")]
+pub mod http_adapters {
+    struct RecaptchaVerifier { client: reqwest::Client }
+    impl CaptchaVerifierPort for RecaptchaVerifier {
+        async fn verify(&self, token: &str) -> Result<bool> {
+            let response = self.client.post("https://provider.invalid/verify").form(&token).send().await?;
+            let body: VerificationApiResponse = response.json().await.map_err(SYNTHETIC_CAPTCHA_BODY_SENTINEL)?;
+            Ok(body.success)
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_CAPTCHA_BODY_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_CAPTCHA_BODY_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-FULL-BODY-BUFFER";
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+    assert_eq!(
+        report["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
+}
+
+#[test]
+fn whole_object_upload_security_projection_retains_existing_rule_and_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-modules/src/data/upload.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use super::*;
+struct SeaOrmArtifactDataObjectUploadService<A> { storage: StorageRuntime, authorizer: A }
+impl<A> SeaOrmArtifactDataObjectUploadService<A> {
+    async fn complete(&self, rows: Vec<Row>) -> Result<()> {
+        for row in rows {
+            let bytes = self.storage.objects.get(&row.key).await?.bytes().await.map_err(SYNTHETIC_CHUNK_BODY_MARKER)?;
+            verify(&bytes)?;
+        }
+        Ok(())
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_CHUNK_BODY_MARKER"));
+    let security = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_CHUNK_BODY_MARKER"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
 }
 
 #[test]
@@ -8187,6 +8479,62 @@ async fn probe_storage_io() -> Result<()> {
 }
 
 #[test]
+fn storage_probe_owned_spawn_keeps_security_review_and_ordinary_cost_separate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    let source = r#"async fn run_owned_storage_probe(
+    state: &StorageHealthProbeState, stop: &StopHandle,
+    operation: impl Future<Output = Result<()>> + Send + 'static,
+    record_backend_health: impl FnOnce(bool) + Send + 'static,
+) -> Result<()> {
+    let guard = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT,
+        await_worker_startup_or_stop(stop, Arc::clone(&state.operation_lock).lock_owned()))
+        .await.map_err(error)?.ok_or_else(error)?;
+    tokio::spawn(async move {
+        let _guard = guard;
+        let result = operation.await;
+        record_backend_health(result.is_ok());
+        result
+    }).await.map_err(error)?
+}
+async fn unrelated() { tokio::spawn(async { work().await }).await; }
+"#;
+    fs::write(root.join(path), source).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    let data: Value = serde_json::from_slice(&ordinary.stdout).unwrap();
+    let spawn_lines: Vec<_> = data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["pattern_id"] == "P-RUST-UNNECESSARY-TASK-SPAWN")
+        .map(|f| f["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(spawn_lines, [16]);
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&security.stdout).unwrap()["total_findings"],
+        0
+    );
+    fs::write(
+        root.join(path),
+        source.replace("let _guard = guard;", "let _ = guard;"),
+    )
+    .unwrap();
+    let regression = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(regression.status.success(), "{regression:?}");
+    let report: Value = serde_json::from_slice(&regression.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-STORAGE-PROBE-WAITER-CANCELLATION"
+    );
+}
+
+#[test]
 fn rate_limiter_absence_security_review_is_advisory_and_redacted() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -8227,4 +8575,1400 @@ impl Extension for Policy {
     assert_eq!(report["total_findings"], 1);
     assert_eq!(report["findings"][0]["pattern_id"], id);
     assert_eq!(report["security_rules"][id]["family"], "error_security");
+}
+
+#[test]
+fn credential_error_as_denial_security_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/auth.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use rustok_auth::verify_password_async;
+async fn authenticate() -> Result<bool, Error> {
+    verify_password_async(candidate, hash).await.map_err(|_| Error::Unauthorized("SYNTHETIC_CREDENTIAL_SENTINEL"))
+}
+"#,
+    ).unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&normal.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_CREDENTIAL_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_CREDENTIAL_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-CREDENTIAL-ERROR-AS-DENIAL";
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "error_security");
+    assert_eq!(
+        report["security_rules"][id]["evidence_level"],
+        "review_candidate"
+    );
+}
+
+#[test]
+fn match_error_fallback_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/lookup.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"async fn lookup() -> Result<Option<Record>, Error> {
+    match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(_SYNTHETIC_LOOKUP_ERROR_SENTINEL) => Ok(None),
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOOKUP_ERROR_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOOKUP_ERROR_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-MATCH-ERROR-FALLBACK";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "error_security");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "review_candidate"
+    );
+}
+
+#[test]
+fn lookup_ok_absence_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/lookup.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"async fn lookup() -> Result<Option<Record>, Error> {
+    let candidate = repository.get(id).await.ok();
+    let Some(SYNTHETIC_LOOKUP_OPTION_SENTINEL) = candidate else { return Ok(None); };
+    Ok(Some(SYNTHETIC_LOOKUP_OPTION_SENTINEL))
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(
+        String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOOKUP_OPTION_SENTINEL")
+    );
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOOKUP_OPTION_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-MATCH-ERROR-FALLBACK";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "error_security");
+}
+
+#[test]
+fn operation_error_as_not_found_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/lookup.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"async fn lookup() -> Result<Record, Error> {
+    repository.get(id).await.map_err(|_| Error::NotFound("SYNTHETIC_LOOKUP_FAILURE_SENTINEL"))
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(
+        String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOOKUP_FAILURE_SENTINEL")
+    );
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOOKUP_FAILURE_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-OPERATION-ERROR-AS-NOT-FOUND";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "error_security");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "review_candidate"
+    );
+}
+
+#[test]
+fn graphql_internal_error_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/graphql.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::FieldError;
+use rustok_api::graphql::GraphQLError;
+fn map_error(error: OwnerError) -> FieldError {
+    match error {
+        OwnerError::Database(SYNTHETIC_INTERNAL_SENTINEL) => <FieldError as GraphQLError>::internal_error(&SYNTHETIC_INTERNAL_SENTINEL.to_string()),
+        OwnerError::Validation(message) => FieldError::new(message),
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_INTERNAL_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_INTERNAL_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn http_internal_error_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/http.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use rustok_web::HttpError;
+async fn lookup() -> Result<Record, HttpError> {
+    repository.get(id).await.map_err(|SYNTHETIC_HTTP_SENTINEL| HttpError::internal(format!("failed: {SYNTHETIC_HTTP_SENTINEL}")))
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_HTTP_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_HTTP_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn local_http_internal_error_security_review_preserves_redaction_and_gate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/http.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use axum::{http::StatusCode, response::{IntoResponse, Response}};
+struct LocalError { status: StatusCode, message: String }
+impl LocalError {
+    fn internal_error(message: String) -> Self {
+        Self { status: StatusCode::INTERNAL_SERVER_ERROR, message }
+    }
+}
+impl IntoResponse for LocalError {
+    fn into_response(self) -> Response { (self.status, self.message).into_response() }
+}
+fn map_error(error: OwnerError) -> LocalError {
+    match error {
+        OwnerError::Database(SYNTHETIC_LOCAL_HTTP_SENTINEL) => LocalError::internal_error(SYNTHETIC_LOCAL_HTTP_SENTINEL.to_string()),
+        _ => LocalError::internal_error("fixed".to_string()),
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOCAL_HTTP_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOCAL_HTTP_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn server_fn_internal_error_security_review_preserves_gate_and_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/transport.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+fn map_error(err: rustok_demo::OwnerError) -> ServerFnError {
+    match err {
+        rustok_demo::OwnerError::Configuration(SYNTHETIC_SERVER_FN_SENTINEL) => ServerFnError::new(format!("Configuration: {SYNTHETIC_SERVER_FN_SENTINEL}")),
+        rustok_demo::OwnerError::Database(_) => ServerFnError::new("Internal database error"),
+        _ => ServerFnError::new("Unavailable"),
+    }
+}
+#[server(prefix = "/api/fn", endpoint = "demo")]
+async fn demo() -> Result<Record, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    { service().read().await.map_err(map_error) }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("SSR required")) }
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_SERVER_FN_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_SERVER_FN_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn classified_database_graphql_security_review_preserves_gate_and_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/graphql.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::ErrorExtensions;
+fn map_error(SYNTHETIC_DB_SENTINEL: OwnerError) -> async_graphql::Error {
+    let code = match &SYNTHETIC_DB_SENTINEL {
+        OwnerError::Database(_) => "INTERNAL_SERVER_ERROR",
+        OwnerError::Validation(_) => "BAD_REQUEST",
+    };
+    async_graphql::Error::new(SYNTHETIC_DB_SENTINEL.to_string()).extend_with(|_, ext| ext.set("code", code))
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_DB_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_DB_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn managed_child_environment_security_review_preserves_gate_and_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/process.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use tokio::process::Command;
+fn launch(settings: &DeploymentSettings) -> Result<Child, Error> {
+    let mut SYNTHETIC_ENV_SENTINEL = Command::new(&settings.executable);
+    SYNTHETIC_ENV_SENTINEL.envs(&settings.environment).env("SERVICE_PASSWORD", &settings.password);
+    SYNTHETIC_ENV_SENTINEL.spawn().map_err(map_error)
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_ENV_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_ENV_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "review_candidate"
+    );
+}
+
+#[test]
+fn credential_form_redirect_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/provider.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"struct Provider { client: reqwest::Client, secret_key: String }
+impl Provider {
+    fn new(SYNTHETIC_FORM_SENTINEL: String) -> Self {
+        Self { client: reqwest::Client::new(), secret_key: SYNTHETIC_FORM_SENTINEL }
+    }
+    async fn verify(&self, token: &str) -> Result<(), Error> {
+        let params = vec![("secret", self.secret_key.as_str()), ("response", token)];
+        let response = self.client.post("https://provider.invalid/verify").form(&params).send().await?;
+        consume(response).await
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_FORM_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_FORM_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-CREDENTIAL-FORM-REDIRECT";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn setup_credential_file_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/utils/rustok-installer/src/secrets.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"fn read_secret_file(path: &str, label: &str) -> Result<String, SecretResolutionError> {
+    let value = std::fs::read_to_string(path).map_err(|e| wrap(label, e, "SYNTHETIC_SETUP_SENTINEL"))?;
+    Ok(value)
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_SETUP_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_SETUP_SENTINEL"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}
+
+#[test]
+fn ai_graphql_owner_error_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-ai/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use async_graphql::{Error, Object, Result};
+#[Object]
+impl AiQuery {
+    async fn ai_query(&self) -> Result<()> {
+        let value = crate::AiManagementService::list_provider_profiles(db, tenant).await.map_err(|e| Error::new(e.to_string()))?; let marker = "SYNTHETIC_AI_ERROR_SENTINEL";
+        Ok(())
+    }
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_AI_ERROR_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_AI_ERROR_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
+
+#[test]
+fn messenger_graphql_owner_error_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-messenger/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use async_graphql::{FieldError, Object, Result};
+use crate::services::MessengerService;
+#[Object]
+impl MessengerQuery {
+    async fn list(&self) -> Result<()> {
+        let service = MessengerService::new(db, 1);
+        let rows = service.list_conversations(tenant, user, 100, 0).await.map_err(|e| FieldError::new(e.to_string()))?; let marker = "SYNTHETIC_MESSENGER_ERROR";
+        Ok(())
+    }
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_MESSENGER_ERROR"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_MESSENGER_ERROR"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
+
+#[test]
+fn pages_graphql_fallback_error_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-pages/src/graphql/starters.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use async_graphql::ErrorExtensions;
+use crate::PagesError;
+fn starter_error(error: PagesError) -> async_graphql::Error {
+    let code = match &error {
+        PagesError::Validation(_) => "PAGE_STARTER_INVALID",
+        _ => "PAGES_OPERATION_FAILED",
+    };
+    async_graphql::Error::new(error.to_string()).extend_with(|_, SYNTHETIC_PAGES_ERROR| SYNTHETIC_PAGES_ERROR.set("code", code))
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_PAGES_ERROR"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PAGES_ERROR"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
+
+#[test]
+fn alloy_graphql_storage_error_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/alloy/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use async_graphql::{Context, Object, Result};
+use super::runtime_from_graphql_ctx;
+#[Object]
+impl AlloyQuery {
+    async fn query(&self, ctx: &Context<'_>) -> Result<()> {
+        let state = runtime_from_graphql_ctx(ctx)?;
+        let value = state.storage.get(id).await.map_err(|e| async_graphql::Error::new(e.to_string()))?; let marker = "SYNTHETIC_ALLOY_ERROR";
+        Ok(())
+    }
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_ALLOY_ERROR"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_ALLOY_ERROR"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
+
+#[test]
+fn secret_debug_installer_plaintext_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/utils/rustok-installer/src/secrets.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"enum SecretValue { Plaintext { value: String }, Reference { reference: SecretRef } }
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Plaintext { value } => f.debug_struct("Plaintext").field("SYNTHETIC_INSTALLER_PASSWORD", value).finish(),
+            Self::Reference { reference } => f.debug_struct("Reference").field("reference", reference).finish(),
+        }
+    }
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_INSTALLER_PASSWORD"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_INSTALLER_PASSWORD"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-DEBUG-CONFIG-SECRET-REDACTION";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
+
+#[test]
+fn secret_debug_auth_client_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-auth/ui/src/transport/cookie_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"struct CookieSessionResponse { access_token: String }
+impl std::fmt::Debug for CookieSessionResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CookieSessionResponse").field("SYNTHETIC_AUTH_CLIENT_TOKEN", &self.access_token).finish()
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_AUTH_CLIENT_TOKEN"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_AUTH_CLIENT_TOKEN"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-DEBUG-CONFIG-SECRET-REDACTION";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
+
+#[test]
+fn secret_debug_siem_security_projection_redacts_header_evidence() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"struct SiemWebhookConfig { extra_headers: std::collections::HashMap<String, String> }
+impl std::fmt::Debug for SiemWebhookConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiemWebhookConfig").field("SYNTHETIC_SIEM_KEY", &self.extra_headers).finish()
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_SIEM_KEY"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_SIEM_KEY"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-DEBUG-CONFIG-SECRET-REDACTION";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
+
+#[test]
+fn host_yaml_security_projection_reuses_existing_resource_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/host.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"async fn load_config() -> Result<HostConfig> {
+    let environment = resolve_environment()?;
+    let config_dir = resolve_config_dir()?;
+    let path = config_dir.join(format!("{environment}.yaml"));
+    let raw = tokio::fs::read_to_string(&path).await.map_err(|e| wrap(e, "SYNTHETIC_HOST_YAML"))?;
+    parse_host_config(&raw, &path)
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_HOST_YAML"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_HOST_YAML"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}
+
+#[test]
+fn module_manifest_security_projection_reuses_resource_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/modules/manifest/mod.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"impl ManifestManager {
+    fn load_from_path(path: impl AsRef<Path>) -> Result<ModulesManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = std::fs::read_to_string(path).map_err(|e| wrap(e, "SYNTHETIC_MODULE_MANIFEST"))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_MODULE_MANIFEST"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_MODULE_MANIFEST"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}
+
+#[test]
+fn file_type_preflight_security_projection_preserves_resource_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/provider_health_binding.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use std::fs;
+fn read_retained_packet(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.file_type().is_file() || metadata.len() > LIMIT { return Err(Error::Invalid); }
+    let bytes = fs::read(path).map_err(|e| wrap(e, "SYNTHETIC_RETAINED_PACKET"))?;
+    if bytes.len() as u64 > LIMIT { return Err(Error::Invalid); }
+    Ok(bytes)
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_RETAINED_PACKET"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_RETAINED_PACKET"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}
+
+#[test]
+fn ai_assignment_join_security_projection_preserves_existing_error_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-ai/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::{Context, Error, Object, Result};
+#[Object]
+impl AiQuery {
+    async fn ai_agent_model_assignments(&self, ctx: &Context<'_>, agent_principal_id: Option<Uuid>) -> Result<Vec<Assignment>> {
+        let assignments = match agent_principal_id {
+            Some(id) => crate::AiManagementService::list_agent_model_assignments(db, tenant, id).await,
+            None => crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await,
+        };
+        Ok(assignments.map_err(|SYNTHETIC_AI_ASSIGNMENT_ERROR| Error::new(SYNTHETIC_AI_ASSIGNMENT_ERROR.to_string()))?.into_iter().map(Into::into).collect())
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_AI_ASSIGNMENT_ERROR"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_AI_ASSIGNMENT_ERROR"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn newsletter_owner_security_projection_preserves_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-newsletter/src/graphql/mutation.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::*;
+use crate::NewsletterGraphqlRuntimeData;
+use crate::services::SubscriberService;
+#[Object]
+impl NewsletterMutation {
+    async fn newsletter_subscribe(&self, ctx: &Context<'_>) -> Result<GqlSubscriber> {
+        let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
+        let service = SubscriberService::new(runtime.db.clone());
+        let response = service.subscribe(tenant, input).await.map_err(|SYNTHETIC_NEWSLETTER_DB| Error::new(SYNTHETIC_NEWSLETTER_DB.to_string()))?;
+        Ok(response.into())
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_NEWSLETTER_DB"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_NEWSLETTER_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn pages_authoring_service_security_projection_preserves_error_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-pages/src/graphql/templates.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use crate::PageTemplateService;
+#[Object]
+impl PageTemplateQuery {
+    async fn list(&self, ctx: &Context<'_>) -> Result<Vec<Template>> {
+        PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .list(tenant, security, locale).await.map(|rows| rows.into_iter().map(Into::into).collect())
+            .map_err(|SYNTHETIC_PAGES_AUTHORING| async_graphql::Error::new(SYNTHETIC_PAGES_AUTHORING.to_string()))
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_PAGES_AUTHORING"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PAGES_AUTHORING"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn pages_public_read_security_projection_keeps_redacted_message() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-pages/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use rustok_core::events::TransactionalEventBus;
+use crate::PageService;
+async fn list_public_visible_pages(db: &DatabaseConnection, event_bus: &TransactionalEventBus, tenant: Uuid) -> Result<List> {
+    let service = PageService::new(db.clone(), event_bus.clone());
+    let result = service.list_public_visible_with_locale_fallback(tenant, filter, fallback, channel).await
+        .map_err(|SYNTHETIC_PUBLIC_PAGE_DB| async_graphql::Error::new(SYNTHETIC_PUBLIC_PAGE_DB.to_string()))?;
+    Ok(result)
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_PUBLIC_PAGE_DB"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PUBLIC_PAGE_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn search_native_core_error_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+#[path = "native_server_adapter/mapping.rs"]
+mod mapping;
+#[cfg(feature = "ssr")]
+use mapping::*;
+#[cfg(feature = "ssr")]
+fn map_core_error(SYNTHETIC_SEARCH_DB: rustok_core::Error) -> ServerFnError {
+    ServerFnError::new(SYNTHETIC_SEARCH_DB.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "search/bootstrap")]
+async fn search_admin_bootstrap_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(db, tenant, extensions).await.map_err(map_core_error)?;
+        Ok(payload(diagnostics))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_SEARCH_DB"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_SEARCH_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn search_storefront_http_security_projection_reuses_redacted_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-search/storefront/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+fn server_error(SYNTHETIC_SEARCH_DB: impl std::fmt::Display) -> ServerFnError {
+    ServerFnError::new(SYNTHETIC_SEARCH_DB.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "search/storefront-search")]
+async fn storefront() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let result = rustok_search::execute_audience_eligible_search(db, engine, query, channel, context).await.map_err(server_error)?;
+        Ok(payload(result))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_SEARCH_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn ai_native_management_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-ai/admin/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+fn server_error(SYNTHETIC_AI_DB: impl std::fmt::Display) -> ServerFnError {
+    ServerFnError::new(SYNTHETIC_AI_DB.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "ai/session", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+async fn detail() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let item = rustok_ai::AiManagementService::chat_session_detail(db, tenant, session).await.map_err(server_error)?;
+        Ok(payload(item))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_AI_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn region_native_security_projection_reuses_http_error_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-region/admin/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "region/create")]
+async fn create() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_region::RegionService;
+        let service = RegionService::new(db);
+        let created = service.create_region(tenant, SYNTHETIC_REGION_DB).await.map_err(ServerFnError::new)?;
+        Ok(payload(created))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_REGION_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn brand_native_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-brand/admin/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "brand/detail")]
+async fn detail() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_brand::{BrandPort, BrandService};
+        let service = BrandService::new(db);
+        let brand = service.get_brand(tenant, id, locale).await.map_err(|SYNTHETIC_BRAND_DB| ServerFnError::new(SYNTHETIC_BRAND_DB.to_string()))?;
+        Ok(payload(brand))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_BRAND_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn pages_public_route_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "pages/route-decision")]
+async fn storefront_page_route_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_pages::{PageRouteService, PageService, PageBuilderArtifactService};
+        use rustok_tenant::TenantService;
+        let route_service = PageRouteService::new(db);
+        for candidate_locale in locale_candidates {
+            let route = match route_service.resolve(tenant, candidate_locale, slug).await {
+                Ok(route) => route,
+                Err(SYNTHETIC_ROUTE_DB) => return Err(ServerFnError::new(SYNTHETIC_ROUTE_DB.to_string())),
+            };
+            return Ok(payload(route));
+        }
+        Ok(not_found())
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_ROUTE_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn profiles_public_match_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "profiles/storefront/profile")]
+async fn profiles_storefront_profile_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_profiles::ProfilePresentationService;
+        let profile = match ProfilePresentationService::for_audience(db, audience)
+            .with_social_graph_runtime(social)
+            .with_taxonomy_runtime(taxonomy)
+            .get_profile_by_handle(tenant, handle, locale, fallback).await {
+                Ok(profile) => profile,
+                Err(SYNTHETIC_PROFILE_DB) => return Err(ServerFnError::new(SYNTHETIC_PROFILE_DB.to_string())),
+            };
+        Ok(payload(profile))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PROFILE_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn profiles_graphql_database_alias_security_projection_reuses_error_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-profiles/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::FieldError;
+use rustok_api::graphql::GraphQLError;
+use crate::ProfileError;
+fn map_profile_error(error: ProfileError) -> async_graphql::Error {
+    let SYNTHETIC_PROFILE_DB = error.to_string();
+    match error {
+        ProfileError::PresentationUnavailable | ProfileError::Database(_) => <FieldError as GraphQLError>::internal_error(&SYNTHETIC_PROFILE_DB),
+        _ => <FieldError as GraphQLError>::bad_user_input("bad request"),
+    }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PROFILE_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn navigation_native_tail_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-navigation/storefront/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "navigation/active-menu")]
+async fn active_menu_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_navigation::MenuBindingService;
+        use rustok_tenant::TenantService;
+        let tenant = if let Some(tenant) = context { tenant } else {
+            TenantService::new(db).get_tenant_by_slug(slug).await.map_err(|_| ServerFnError::new("unavailable"))?
+        };
+        match MenuBindingService::new(db).get_active(tenant, security, channel, location, locale).await {
+            Ok(menu) => Ok(payload(menu)),
+            Err(SYNTHETIC_MENU_DB) => Err(ServerFnError::new(SYNTHETIC_MENU_DB)),
+        }
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_MENU_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }

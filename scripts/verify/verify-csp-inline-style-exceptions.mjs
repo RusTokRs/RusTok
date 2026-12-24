@@ -385,12 +385,14 @@ forbidMarkers("crates/modules/rustok-forum/storefront/src/core.rs", [
   "background:{value}",
 ]);
 requireMarkers("crates/modules/rustok-forum/storefront/src/ui/leptos.rs", [
-  "card.accent_class",
-  "absolute inset-y-0 left-0 w-1.5",
+  'class=format!("absolute inset-y-0 start-0 w-1.5 {}", card.accent_class)',
+  "absolute inset-y-0 start-0 w-1.5 bg-primary",
+  "absolute inset-y-0 start-0 w-1.5 bg-transparent",
 ]);
 forbidMarkers("crates/modules/rustok-forum/storefront/src/ui/leptos.rs", [
   "style=card.accent_style",
   "card.accent_style",
+  "absolute inset-y-0 left-0 w-1.5",
 ]);
 requireMarkers("crates/ui/fly/leptos/src/editor.rs", [
   "fn layer_indent_class",

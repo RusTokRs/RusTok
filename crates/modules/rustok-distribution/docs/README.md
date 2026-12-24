@@ -130,3 +130,32 @@ owns draft checks, document conversion, revisions and receipts. The [Product bin
 uses the host-selected Product port profiles and restricts writes to localized
 copy. The [Media binding](../src/ai_media.rs) calls the Media localized import port.
 Media commits the upload and its recovery receipt together. Run the [verification commands](../../../../docs/modules/module-presets-plan.md#remaining-ai-pair-conversions).
+
+
+The independent Product/Index PostgreSQL display-tag federation and
+standalone Variant replay scenarios use a single exclusive two-database
+supervisor; partial acquisition cannot delete a foreign colliding database.
+Federation preserves its independent single-session pools and abort-on-drop
+gRPC server; standalone replay registers the direct Product process before
+readiness. The scoped Test utilities workflow executes the exact in-process
+gRPC federation case and compiles the replay harness. Live separate-process
+Variant replay remains maintainer evidence.
+
+
+The ignored Inventory owner baseline/replay and channel projection lifecycle
+uses two exclusively owned databases in one group. The source preserves its
+generated schema and one-session connection; separate lock contenders use
+registered independent pools on that database, and the destination is
+provisioned only in the owned Index database. The scoped CI compiles this
+combined owner harness without running the heavy lifecycle scenario.
+
+
+The independent Commerce/Index comparison now also owns the two physical
+databases as one exclusive group. Its generated Index schema, named
+single-session migration/work/source/mutation/query/writer connections,
+and fresh query runtime are registered on the Index fixture, and optional
+Marketplace lock contenders are registered on the Commerce fixture. Existing
+schema-only comparison tests retain their external-database contract. The
+targeted CI checks the standalone comparison with Inventory, Pricing,
+Region and Marketplace Listing features enabled; heavy comparison execution
+remains manual.

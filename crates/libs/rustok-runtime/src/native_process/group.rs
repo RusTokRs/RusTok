@@ -1,11 +1,13 @@
-//! Linux process-group containment for trusted native role processes.
+//! Unix process-group containment for trusted native role processes.
 //!
 //! The leader is retained as a waitable child until group inspection and
 //! signaling finish. Never address a numeric PGID after its leader is reaped.
 //! This covers cooperating members of the original group, not escaped
 //! descendants, independent child reapers, or an abrupt supervisor death.
 
-use std::{fs, io, mem::MaybeUninit, process::ExitStatus, time::Duration};
+#[cfg(target_os = "linux")]
+use std::fs;
+use std::{io, mem::MaybeUninit, process::ExitStatus, time::Duration};
 use tokio::{
     process::Child,
     time::{sleep, timeout},
@@ -13,6 +15,7 @@ use tokio::{
 
 const POLL: Duration = Duration::from_millis(15);
 const STOP_LIMIT: Duration = Duration::from_secs(3);
+#[cfg(target_os = "linux")]
 const MAX_PROC_ENTRIES: usize = 131_072;
 
 pub(super) fn child_pid(id: Option<u32>) -> io::Result<libc::pid_t> {
@@ -63,11 +66,27 @@ pub(super) fn exact_group(child: &Child) -> io::Result<libc::pid_t> {
 }
 
 pub(super) fn exact_group_pid(pid: libc::pid_t) -> io::Result<libc::pid_t> {
+    #[cfg(target_os = "linux")]
     exited_without_reaping(pid)?;
+    // Darwin's live process lookup can no longer see an unreaped zombie.
+    // The positive PID is still pinned by waitid, and the stock command
+    // was made its own group leader before exec. Never apply this exception
+    // to a running child or a missing/reaped child.
+    #[cfg(not(target_os = "linux"))]
+    if exited_without_reaping(pid)? {
+        return Ok(pid);
+    }
     // SAFETY: getpgid observes the positive waitable child's group ID.
     let pgid = unsafe { libc::getpgid(pid) };
     if pgid < 0 {
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        // On Unix implementations that omit zombies from getpgid, the
+        // leader may have exited between the two non-consuming reads.
+        #[cfg(not(target_os = "linux"))]
+        if error.raw_os_error() == Some(libc::ESRCH) && exited_without_reaping(pid)? {
+            return Ok(pid);
+        }
+        return Err(error);
     }
     if pgid != pid {
         return Err(io::Error::other(
@@ -106,6 +125,7 @@ pub(super) fn signal_group(pid: libc::pid_t) -> io::Result<()> {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn parse_stat(stat: &[u8]) -> io::Result<(u8, libc::pid_t)> {
     // comm may contain spaces, parentheses and non-UTF-8 bytes. Only the
     // final ") " separates it from the ASCII state/ppid/pgrp columns.
@@ -128,6 +148,7 @@ fn parse_stat(stat: &[u8]) -> io::Result<(u8, libc::pid_t)> {
     Ok((state, group))
 }
 
+#[cfg(target_os = "linux")]
 fn has_executing_members(pgid: libc::pid_t) -> io::Result<bool> {
     for (index, entry) in fs::read_dir("/proc")?.enumerate() {
         if index >= MAX_PROC_ENTRIES {
@@ -164,6 +185,7 @@ fn has_executing_members(pgid: libc::pid_t) -> io::Result<bool> {
     Ok(false)
 }
 
+#[cfg(target_os = "linux")]
 async fn group_has_executing_members(pid: libc::pid_t) -> io::Result<bool> {
     let pgid = exact_group_pid(pid)?;
     tokio::task::spawn_blocking(move || has_executing_members(pgid))
@@ -171,27 +193,34 @@ async fn group_has_executing_members(pid: libc::pid_t) -> io::Result<bool> {
         .map_err(io::Error::other)?
 }
 
-/// Check after leader exit but BEFORE reaping. A successful leader exit is
-/// not a successful drain if any executing group member remains. Keep the
-/// leader waitable on failure so the owner can still stop the exact group.
-/// Repeating inspection is a conservative observation, not atomic cgroup
-/// emptiness evidence; trusted processes must not change/escape this group.
+/// Observe leader exit BEFORE reaping. On Linux a successful leader exit
+/// is insufficient if any executing group member remains. Keep the leader
+/// waitable on failure so the owner can still stop its exact group. Linux
+/// repeated inspection is conservative, not atomic cgroup emptiness; other
+/// Unix targets observe the direct leader without a group membership scan.
 pub(super) async fn observe_clean(pid: libc::pid_t) -> io::Result<()> {
     let pid = exact_group_pid(pid)?;
     while !exited_without_reaping(pid)? {
         sleep(POLL).await;
     }
-    if group_has_executing_members(pid).await? {
-        return Err(io::Error::other(
-            "native child exited with executing process-group members",
-        ));
+    #[cfg(target_os = "linux")]
+    {
+        if group_has_executing_members(pid).await? {
+            return Err(io::Error::other(
+                "native child exited with executing process-group members",
+            ));
+        }
+        sleep(POLL).await;
+        if group_has_executing_members(pid).await? {
+            return Err(io::Error::other(
+                "native process-group did not remain quiescent",
+            ));
+        }
     }
-    sleep(POLL).await;
-    if group_has_executing_members(pid).await? {
-        return Err(io::Error::other(
-            "native process-group did not remain quiescent",
-        ));
-    }
+    // Other Unix platforms have exact leader identity and verified group
+    // signaling, but not an implemented group-membership observation.
+    // Authoring drains the output pipes before reap; do not call this
+    // direct-leader observation a whole-group quiescence certificate.
     Ok(())
 }
 
@@ -225,9 +254,19 @@ pub(super) async fn observe_forced(
     signal()?;
     timeout(STOP_LIMIT, async {
         loop {
-            if exited_without_reaping(pid)? && !group_has_executing_members(pid).await? {
-                sleep(POLL).await;
+            if exited_without_reaping(pid)? {
+                #[cfg(target_os = "linux")]
                 if !group_has_executing_members(pid).await? {
+                    sleep(POLL).await;
+                    if !group_has_executing_members(pid).await? {
+                        return Ok(());
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    // The direct leader exited; request group stop again
+                    // while it is still pinned, without claiming group proof.
+                    signal()?;
                     return Ok(());
                 }
             }
@@ -244,7 +283,7 @@ pub(super) async fn observe_forced(
     })?
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

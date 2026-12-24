@@ -55,8 +55,10 @@ The security command projects the same existing diagnostics through an
 explicit initial security-family classification in the executable catalog.
 It includes classified contract-review advisories automatically. It is
 not a new analyzer, vulnerability proof, or aggregator of CodeQL and other
-external reports. The ordinary hygiene command, reports and gate policy
-are unchanged. The security report retains stable IDs, rule names, impact,
+external reports. Security coverage shows the rule counts for each primary
+family and the source/compiler/owner-review counts outside the selection.
+These counts are an inventory, not vulnerability or scanned-code coverage.
+The ordinary hygiene command, reports and gate policy are unchanged. The security report retains stable IDs, rule names, impact,
 confidence, evidence kind, displayed path and line; source snippets,
 dynamic messages and suggestions are omitted deliberately. Each classified
 rule supplies a fixed, reviewed description of the detected pattern and

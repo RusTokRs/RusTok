@@ -18,6 +18,9 @@ async fn test_snapshot_readiness_and_attestation_lifecycle() {
         .up(&SchemaManager::new(&database))
         .await
         .expect("outbox migration");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -208,6 +211,9 @@ async fn test_platform_recovery_evidence_and_no_automatic_restore_invariant() {
         .up(&SchemaManager::new(&database))
         .await
         .expect("outbox migration");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&database))

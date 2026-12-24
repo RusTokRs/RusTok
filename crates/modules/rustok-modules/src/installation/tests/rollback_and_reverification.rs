@@ -54,6 +54,9 @@ async fn owner_reverification_guards_active_and_stale_policy_before_marking_fail
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -204,6 +207,9 @@ async fn tenant_activation_rejects_a_platform_navigation_collision() {
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -299,6 +305,9 @@ async fn platform_activation_rejects_a_tenant_navigation_collision() {
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -394,6 +403,9 @@ async fn rollback_rejects_a_tenant_collision_with_the_predecessor_ui() {
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -534,6 +546,9 @@ async fn rollback_replays_an_exact_command_after_the_source_state_changes() {
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -964,6 +979,9 @@ async fn governed_activation_uses_only_its_persisted_predecessor_holds() {
         .up(&schema)
         .await
         .expect("outbox");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in crate::ModulesModule.migrations() {
         migration.up(&schema).await.expect("module migration");
     }
@@ -1123,6 +1141,9 @@ async fn test_transition_rollback_operation_resolves_and_recovers_predecessor() 
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -1354,6 +1375,9 @@ async fn lifecycle_rejects_inconsistent_descriptor_identity_before_serving_or_in
         .up(&SchemaManager::new(&database))
         .await
         .unwrap();
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in crate::ModulesModule.migrations() {
         migration.up(&SchemaManager::new(&database)).await.unwrap();
     }

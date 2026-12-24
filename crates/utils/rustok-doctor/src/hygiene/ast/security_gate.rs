@@ -1,5 +1,13 @@
-//! Reusable advisory for a missing enforcement dependency in an async-graphql
-//! execution extension. Optional document classification alone is not a limiter.
+//! Reusable security-boundary advisories: missing GraphQL enforcement and
+//! loss of typed credential-verification outcomes and public error messages.
+mod child_environment;
+mod credential_errors;
+mod credential_form;
+mod graphql_public_error;
+mod http_local_carrier;
+mod http_public_error;
+mod public_error_common;
+mod server_fn_public_error;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
@@ -200,10 +208,54 @@ impl<'ast> Visit<'ast> for RateCheck<'_> {
     fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
 }
 
-pub(in crate::hygiene) fn scan(file: &syn::File) -> Vec<AstFinding> {
+pub(in crate::hygiene) fn scan(
+    path: &std::path::Path,
+    file: &syn::File,
+    source: &str,
+) -> Vec<AstFinding> {
     let extension = graphql_import(file, "Extension");
     let next_execute = graphql_import(file, "NextExecute");
-    let mut findings = Vec::new();
+    // The recognized identifiers must occur verbatim in the source. Avoid
+    // an additional AST traversal for files without credential verifiers.
+    let mut findings =
+        if source.contains("verify_password") || source.contains("verify_client_secret") {
+            credential_errors::scan(file)
+        } else {
+            Vec::new()
+        };
+    if source.contains("reqwest")
+        && source.contains("form")
+        && (source.contains("secret") || source.contains("password") || source.contains("api_key"))
+    {
+        findings.extend(credential_form::scan(file));
+    }
+    if source.contains("Command") && source.contains("envs") && source.contains("spawn") {
+        findings.extend(child_environment::scan(file));
+    }
+    if (source.contains("GraphQLError") || source.contains("async_graphql"))
+        && (source.contains("internal_error") || source.contains("new"))
+    {
+        findings.extend(graphql_public_error::scan(path, file));
+    }
+    if (source.contains("rustok_web")
+        && source.contains("HttpError")
+        && (source.contains("internal") || source.contains("INTERNAL_SERVER_ERROR")))
+        || (source.contains("IntoResponse") && source.contains("INTERNAL_SERVER_ERROR"))
+    {
+        findings.extend(http_public_error::scan(file));
+    }
+    if source.contains("ServerFnError")
+        && source.contains("leptos::prelude")
+        && (source.contains("map_err")
+            || (path.ends_with(
+                "crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs",
+            ) && source.contains("storefront_page_route_native"))
+            || (path.ends_with(
+                "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs",
+            ) && source.contains("profiles_storefront_profile_native")))
+    {
+        findings.extend(server_fn_public_error::scan(path, file));
+    }
     for item in &file.items {
         let Item::Impl(implementation) = item else {
             continue;

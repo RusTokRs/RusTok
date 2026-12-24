@@ -137,7 +137,7 @@ for (const forbidden of [
 }
 
 hasAll(fixture, [
-  'create_postgres_database(&admin, &name).await',
+  'create_postgres_database_with_template(&admin, &name, template0).await',
   'worker.abort()',
   'worker.await',
   'cleanup.extend(children.reap_all().await)',
@@ -146,7 +146,12 @@ hasAll(fixture, [
 ], 'exclusive PostgreSQL supervisor');
 hasAll(fixtureChild, [
   'command.kill_on_drop(true).spawn()?',
-  'children.push(Arc::clone(&child))',
+  'children.push(PostgresChild {',
+  'child: Arc::clone(&child)',
+  'completion: completion.clone()',
+  'child.terminate().await',
+  'CleanupFailure::UnconfirmedDescendantCompletion',
+  'CleanupFailure::UnconfirmedExternalCompletion',
   'child.start_kill()?',
   'child.wait().await?',
   'CleanupFailure::ReapChild(error)',

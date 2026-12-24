@@ -640,7 +640,7 @@ without evidence of a failure is recorded separately below.
 | `P-OUTBOX-RECEIPT-RELEASE-FINGERPRINT` | Deleting a receipt to release a transient failure also frees the key for a different request. Keep the original identity and fingerprint; transition to released under the live token, rotate the token, and permit only exact-request re-admission via a fenced CAS. Category: persistence; dimensions: identity, concurrency and state transitions. Detect with `rg -n 'release_retryable|STATUS_RELEASED' crates/libs/rustok-outbox-storage/src/idempotency.rs`. Source regression unrun. | [Receipts](../../crates/libs/rustok-outbox-storage/src/idempotency.rs) |
 | `P-OUTBOX-SLOT-BOUND-RELAY-PASS` | Claiming a full batch before dispatch consumes leases while rows wait, and lifetime-counter deltas include other calls. Bound reservations to available execution slots, serialize clone passes through task teardown, advance an ordered cursor, and count joined durable outcomes. Category: concurrency; dimensions: admission, cancellation and metrics. Detect with `rg -n process_pending_once_report crates/modules/rustok-outbox/src/relay.rs`. Source regressions unrun. | [Relay](../../crates/modules/rustok-outbox/src/relay.rs) |
 | `P-REGISTRY-ATTACHMENT-EVIDENCE-ABA` | A same-byte reupload can share a timestamp with an earlier signature; even a different timestamp can prevent recording identical facts again under an unscoped digest. Under the aggregate lock, derive the attachment occurrence from the unique exact upload receipt, include it in the author evidence fingerprint, and require that witness on validation, publication, contract assembly and exact replay. For build/admission facts bind the exact committed stage as well, compare manifest/payload/signature identities, and retain immutable admission history so a same-byte restage can record new facts without replacing prior decisions. Published reads select the originally recorded admission digest. Bind owner-pass events and atomic approval to the same current witness; make stage receipts immutable so a revision cannot be reused for different facts. Keep historical unbound evidence without treating it as current. Detect `rg -n 'author.created_at|current_author_signature_sql' crates/modules/rustok-modules/src/governance`. Category: persistence and authorization; dimensions: identity, temporal correctness, concurrency. | [Owner witness](../../crates/modules/rustok-modules/src/governance/receipts.rs), [Evidence writer](../../crates/modules/rustok-modules/src/governance/evidence.rs) |
-| `P-OUTBOX-DATABASE-LEASE-CLOCK` | Process-local clocks could prematurely reclaim distributed leases. Timestamp-only receipt CAS could miss a same-tick token change. Use SQL wall time, monotonic dispatch budgets, fresh relay tokens and prior receipt-token predicates. Bound intervals and check temporal arithmetic. Category: concurrency; dimensions: temporal authority and arithmetic. Detect with `rg -n database_now crates/libs/rustok-outbox-storage crates/modules/rustok-outbox`. Source regressions unrun. | [Storage](../../crates/libs/rustok-outbox-storage/src/lib.rs), [Relay](../../crates/modules/rustok-outbox/src/relay.rs) |
+| `P-OUTBOX-DATABASE-LEASE-CLOCK` | Process-local clocks could prematurely reclaim distributed leases. Timestamp-only receipt CAS could miss a same-tick token change. Use SQL wall time, monotonic dispatch budgets, fresh relay tokens and prior receipt-token predicates. Bound intervals and check temporal arithmetic. A raw queue fixture stamped with host time can also violate the SQLite millisecond creation-time fence (CI run 51676055364). For relay tests seed with `OutboxTransport::new(db).publish(envelope).await` to exercise the real database-clock and identity admission instead of an independent timestamp. Category: concurrency; dimensions: temporal authority and arithmetic. Detect with `rg -n database_now crates/libs/rustok-outbox-storage crates/modules/rustok-outbox`. Source regressions unrun. | [Storage](../../crates/libs/rustok-outbox-storage/src/lib.rs), [Relay](../../crates/modules/rustok-outbox/src/relay.rs) |
 | `P-AUTH-TRANSACTION-RETRY-AUTHORITY` | Generic string-filtered retries cannot distinguish aborted transactions from uncertain commits; consent revocation also discarded driver failures. Preserve typed statement SQLSTATE, consume the transaction with explicit rollback and bounded backoff, then redo clock and live credential admission. Never replay commit errors or external effects. Detect with `rg -n 'rollback_for_transaction_retry|revoke_locked_user_consent' crates/libs/rustok-core apps/server/src/services`. Category: concurrency; dimensions: authorization and outcome semantics. Source regressions unrun. | [Core](../../crates/libs/rustok-core/src/resilience/retry.rs), [Host](../../apps/server/src/services/auth_admin_mutation_provider.rs) |
 | `P-RBAC-DURABLE-CACHE-FILL` | A raw relation mutation could race a cache miss after the grant read without advancing the process token. Bind production cache fills to the original owner revision; after publication compare both grants and revision coherently and recheck the local token. Bound hits use the same check, rejecting ABA and equal counters with different grants after replacement. Final human credential admission and asynchronous scope revalidation must likewise require effective coverage of every admitted permission in the same typed revision/grant observation; revision equality alone is insufficient after restore. Preserve narrower OAuth/module ceilings without widening the snapshot. Detect with `rg -n 'static_actor_authority_covers_on|read_typed_grants_and_revision' crates/modules/rustok-rbac/src apps/server/src`. Raw spelling mismatches require one coherent typed grant/revision observation, using the canonical parser, never two independent reads. Two absent observations are not a revision: retry a nonempty revision-aware fill before publication when the subject has no revision. Category: authorization; dimensions: TOCTOU, ABA and cache coherence. Source regressions unrun. | [Owner](../../crates/modules/rustok-rbac/src/services/relation_permission_resolver.rs), [Adapter](../../apps/server/src/services/rbac_runtime.rs) |
 | `P-RBAC-DURABLE-REQUEST-REVISION` | Initial admission compared static membership/role revisions but discarded them, allowing unchanged cached ceilings after raw-DML ABA. Retain the exact original owner revision, compare at asynchronous scope-aware service and GraphQL root admission, invalidate on drift or unavailable evidence and recheck the local epoch/deadline after the read. WS revalidation compares the revision. Category: authorization; dimensions: ABA, temporal authority, failure completeness. Source regressions unrun. | [Scope](../../apps/server/src/services/rbac_request_scope.rs), [Owner](../../crates/modules/rustok-rbac/src/role_grant_revision.rs) |
@@ -2692,6 +2692,7 @@ let category = self.taxonomy()?
      let tenant_id = tenant_id.ok_or(DomainError::TenantNotFound)?;
      ```
   2. Do not use dummy nil UUIDs as wildcard or fallback selectors. Verify that absent and wrong-tenant requests cannot reach another tenant’s rows. The scanner recognizes explicit tenant selectors and assignments, and cannot establish identity flow through wrappers.
+  3. An early direct rejection of an immutable typed `rustok_api::AuthContext` or `RequestContext` input against the `uuid::Uuid` tenant parameter is input validation, not evidence of a database row loaded without tenant filtering. Doctor distinguishes these narrow, explicit same-line guards before other statements (including a prefix of other direct rejecting guards), with canonical qualified or explicitly imported type names. Unknown/shadowed types, compound conditions, ambiguous same-line occurrences, and actual loaded-row checks remain review candidates. The `Tenant Fallback Leakage` diagnostic is unaffected. Keep these fail-closed guards; their classification does not establish overall tenant safety.
 
 ---
 
@@ -4889,7 +4890,9 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
   subset recognizes top-level unconditional raw fields only at canonical
   owner files. Supported raw shapes are `String`, `Option<String>`,
   `serde_json::Value`, `Vec<String>`, `BTreeMap<String, String>`, and the
-  exact acknowledgement nonce type in the connector enum.
+  exact acknowledgement nonce type in the connector enum. For the core
+  SIEM webhook extra_headers field only, also recognize
+  `HashMap<String, String>` (including its std-qualified form).
   - Host/Cache: `RegistryRemoteExecutorSettings.shared_token`, historical
     `CacheSettings.redis_url` and current `CacheDeploymentSettings.redis_url`,
     `EmailSettings.{from,reset_base_url}`, `SmtpSettings.{username,password}`,
@@ -4914,11 +4917,43 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
     redirect, state and code challenge (and consent CSRF), and revocation
     token/client secret. Public metadata that these explicit formatter
     contracts intentionally expose is not treated as a secret by name.
+  - Auth clients: the [admin form owner](../../crates/modules/rustok-auth/admin/src/core.rs)
+    LoginRequest/RegisterRequest/PasswordResetRequest and ChangePasswordRequest
+    raw credentials/identity input fields, confirmation and email-change
+    credential fields, plus [cookie session response](../../crates/modules/rustok-auth/ui/src/transport/cookie_adapter.rs)
+    access_token. The canonical [admin DTOs](../../crates/modules/rustok-auth/admin/src/model.rs)
+    CreateUserInput/password, IssuedUserInvite/token, [request context](../../crates/modules/rustok-auth/admin/src/transport/mod.rs)
+    token and [shared UI session](../../crates/ui/rustok-ui-auth/src/lib.rs)
+    token are explicitly redacted current controls. This does not classify
+    their intentionally displayed metadata or change client transport/wire
+    serialization.
+  - Security: the tenant policy [domain](../../crates/modules/rustok-security/src/domain/mod.rs)
+    `SecurityPolicy`, [update input](../../crates/modules/rustok-security/src/dto/mod.rs)
+    `UpdateSecurityPolicyInput`, and [persistence model](../../crates/modules/rustok-security/src/entities/policy.rs)
+    `Model` each retain raw `captcha_secret_key` and derive Debug. Select
+    that field at those three exact owner paths, not the intentionally public
+    CAPTCHA site key or other same-named ORM models. This does not classify
+    wire serialization or establish a reachable log sink.
+  - Core SIEM: [SiemWebhookConfig](../../crates/libs/rustok-core/src/security/audit.rs)
+    retains raw URL, optional authorization header and static extra headers
+    (e.g. provider API keys). Its nested SecurityConfig/SiemConfig wrappers
+    are not separately flagged. Review only that owner field for the raw
+    HashMap shape, not other maps or wrapped/redacting values. This does not
+    establish that the exporter is wired by a host or that Debug is logged.
+  - Installer: the [SecretValue](../../crates/utils/rustok-installer/src/secrets.rs)
+    Plaintext named variant's raw String value carries the database URL or
+    administrator password nested in the installer plan. Review the
+    enum's derive or direct match-arm formatter, not the intentionally
+    visible reference locator or every outer plan wrapper. The
+    [seed request owners](../../crates/utils/rustok-installer/src/seed.rs)
+    expose raw password and optional demo customer password fields;
+    their existing explicit redaction is a clean regression control.
   Reports recognize Debug derives and direct raw `self.field` references
   in the single-expression formatter-parameter
   `debug_struct(...).field(...).finish()` chain. The acknowledgement
-  enum additionally admits direct forwarding of the sensitive named
-  binding in an unguarded `match self` IggySdk arm. A misleading
+  and Installer plaintext enums additionally admit direct forwarding of
+  the sensitive named binding in an unguarded `match self` IggySdk or
+  Plaintext arm, respectively. A misleading
   configured-state label does not make a raw field safe. This is a
   heuristic owner review before a reachable log sink is established;
   conditional declarations, unrelated types, wrapping secret types,
@@ -4928,6 +4963,18 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
 - **Fast detection:** `rg -n 'derive\\(.*Debug|password|secret|token|api_key|redis_url|endpoint_url|environment|arguments|uri' apps/server/src crates/modules/rustok-iggy/src crates/modules/rustok-iggy-connector/src crates/utils/rustok-storage/src`; manually inspect every match where a derived Debug type contains a credential, URL or opaque token.
 - **Evidence:** [Server settings](../../apps/server/src/common/settings.rs), [Host config](../../apps/server/src/host.rs), [Iggy config](../../crates/modules/rustok-iggy/src/config.rs), [Iggy connector](../../crates/modules/rustok-iggy-connector/src/lib.rs), [Storage config](../../crates/utils/rustok-storage/src/runtime.rs). Source regressions authored; compilation and execution remain maintainer verification.
 
+
+### P-RUST-CREDENTIAL-FORM-REDIRECT — do not replay a credential form outside provider authority
+
+- **Category:** Information exposure and HTTP destination authority. **Review:** A visible file-local reqwest Client constructor permits the default redirect policy (including a default-client fallback after a configured builder failure), and the same typed owner sends an explicit configured credential in a form to a fixed HTTPS provider endpoint. HTTP 307/308 may replay the request body to the redirect target. The bounded selector requires a direct client field and constructor, a matching owned credential field in a literal form pair, a direct awaited POST/form/send chain, and no opaque mutation of the form. A simple optional remote-IP enrichment is supported. Custom clients, unknown redirect policies, unrelated form inputs, unrecognized transformations and ambiguous symbols remain owner review. This is not generic URL taint, transport encryption or provider identity verification.
+- **Correction:** Reject redirects for credential-bearing forms, including failure fallback clients, or prove a separate destination-bound policy that cannot replay the secret outside authorized authority. Preserve bounded failure semantics without disclosing credentials.
+- **Evidence:** [Security HTTP verification adapters](../../crates/modules/rustok-security/src/adapters/captcha.rs). Isolated loopback HTTP 307/308 responses replay synthetic form bytes under reqwest default behavior; explicit redirect rejection prevents the second request. No real providers or credentials are exercised.
+
+### P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT — explicit child inputs do not clear inherited environment
+
+- **Category:** Information exposure and managed process admission. **Review:** A locally constructed std/Tokio Command uses a configured executable and its sibling explicit environment map, sets a corresponding credential field from the same parameter, and directly spawns without clearing inherited environment. The bounded source selector follows only a short sequence of non-escaping builder calls, including simple branches with only recognized builder operations; unknown calls, aliases, unsupported conditional imports, cleared environments and helper-owned commands remain unassessed. Matching production cfg import/function predicates are supported without evaluating target configurations. `envs` adds or replaces entries, and `env_remove` removes only explicitly named entries; neither establishes a least-authority environment boundary.
+- **Correction:** Confirm the owner deployment contract. If isolation is required, clear inherited environment before supplying the approved inputs, preserving explicit executable lookup and necessary platform/runtime configuration. Do not remove required operator credentials indiscriminately. This is a review candidate, not proof actual host secrets are present or accessed.
+- **Evidence:** [Iggy bundled child startup](../../crates/modules/rustok-iggy-connector/src/lib.rs) uses an explicit configured map and dedicated broker credentials; [native role command](../../crates/libs/rustok-runtime/src/native_process.rs) provides a cleared-environment control. Synthetic isolated parent/child tests observe marker inheritance versus a cleared environment without reading genuine secrets.
 
 ## 5. Rust-Specific Semantic Hygiene
 
@@ -5089,18 +5136,98 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
 - **Control-writer ownership:** An independent ingress deadline alone does not stop worker admission while the supervisor holds stdin. Own the sole writer in an independently timed task before worker admission; retain the accepted owner lease across observation, bound every claim handoff, cancel uncertain writes and cancelled or mismatched host replies without replay, and drop the writer on expiry. For paused successor boot, retain the original local hold and transfer from launch only on a live exact boot acknowledgement. Narrow Update's hold to traffic/ingress and extend it only on exact serving adoption or renewal; never extend Recovery's bounded diagnostic hold. Require an explicit, acknowledged EOF inside the original stop window before producing clean-stop evidence. Timeout or watchdog EOF requests ordinary shutdown, not proof of worker cessation.
 - **Post-EOF escalation:** A shutdown request is not termination evidence. For stock native children arm an independent bounded grace timer when the sole writer closes. Signal only the exact original process capability: on Linux pin the waitable group leader and serialize signals with the sole owner's final nonblocking reap/abandonment; on Windows hold the duplicated actual process handle. Force intent must become sticky before the first signal. The timer never reaps or proves clean exit. Do not expose raw mutable child access, and never signal an unpinned numeric PID/PGID after owner settlement.
 - **Kernel parent-death boundary:** In-agent watchdogs and `kill_on_drop` cannot run after an abrupt agent crash. Install Linux `PR_SET_PDEATHSIG(SIGKILL)` before executing the direct role; capture the expected parent PID before fork and verify it after setting the signal to reject prior reparenting. Fail spawn on either error. The signal is thread-parent scoped, not inherited across fork, and may be cleared on privileged exec or credential change; a trusted role must not clear it. Do not convert forced death into clean exit evidence or claim full process-tree containment from a direct-role signal.
-- **Spawn attempt fence:** Tokio's process spawn may create a standard child before failing async pipe or reaper registration, so an error does not establish that no process ran. Latch the managed launch fence before invoking spawn and reject a second attempt. Retain it on all errors. For stock native roles own the original standard OS child and exact stop capability before converting individual async pipes. Force bounded settlement on partial setup failure; start the independent abandonment reaper before OS creation, transfer only unreaped exclusive handles after signal detachment, and never publish clean evidence from its polls. Do not reuse a standard child's numeric ID after reap. Detect `rg -n 'spawn_attempted|spawn_with_registration|ChildStdin::from_std|ChildStdout::from_std' crates/workers/rustok-artifact-node-agent/src`.
-- **Detection:** Inspect unbounded local ingress construction, accepted heartbeat-to-deadline propagation, same-expiry replay, control writer ownership and claim handoff across await points. Search for `rg -n 'kill_on_drop|PR_SET_PDEATHSIG|pre_exec' crates/workers/rustok-artifact-node-agent/src/native_process*` to distinguish in-agent cleanup from pre-exec kernel parent-death arming.
-- **Regression:** [Lease budget](../../crates/workers/rustok-artifact-node-agent/src/native_lease.rs), [local ingress](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/ingress.rs), [first-install handoff](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/first_install/supervisor.rs), [sole control writer](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/control_pipe.rs), [successor supervision](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/launch.rs), [native stop guard](../../crates/workers/rustok-artifact-node-agent/src/native_process/stop_guard.rs), [termination fixtures](../../crates/workers/rustok-artifact-node-agent/src/native_process/termination.rs), [Linux parent-death fixtures](../../crates/workers/rustok-artifact-node-agent/src/native_process/parent_death.rs). Cover abrupt agent SIGKILL, spawning-thread exit, pre-arm reparent rejection, autonomous force after EOF, zero leader exit with surviving members, no signal after reap, unrelated group isolation, partial frame, cancelled host acknowledgement, same-expiry cap, live renewal, old-window handoff and held TCP connection expiry without supervisor polls.
+- **Spawn attempt fence:** Tokio's process spawn may create a standard child before failing async pipe or reaper registration, so an error does not establish that no process ran. Latch the managed launch fence before invoking spawn and reject a second attempt. Retain it on all errors. For stock native roles and trusted AWS/Python maintenance tools use the shared runtime owner: retain the original standard OS child and exact stop capability before converting individual async pipes. Force bounded settlement on partial setup failure; start the independent abandonment reaper before OS creation, transfer only unreaped exclusive handles after signal detachment, and never publish clean evidence from its polls. Do not reuse a standard child's numeric ID after reap. Join non-reaping leader observation with bounded stdin/stdout/stderr under the original deadline when a residual member could hold a pipe open. Keep the leader pinned through pipe completion and cancel all arms on error; never start a fresh deadline after leader exit or detach output-reader tasks. Local authoring permits no new execution budget for forced cleanup. Detect `rg -n 'spawn_attempted|spawn_with_registration|ChildStdin::from_std|ChildStdout::from_std' crates/libs/rustok-runtime/src crates/workers/rustok-artifact-node-agent/src crates/modules/rustok-modules/src`.
+- **Detection:** Inspect unbounded local ingress construction, accepted heartbeat-to-deadline propagation, same-expiry replay, control writer ownership and claim handoff across await points. Search for `rg -n 'kill_on_drop|PR_SET_PDEATHSIG|pre_exec' crates/libs/rustok-runtime/src/native_process*` to distinguish in-agent cleanup from pre-exec kernel parent-death arming.
+- **Regression:** [Lease budget](../../crates/workers/rustok-artifact-node-agent/src/native_lease.rs), [local ingress](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/ingress.rs), [first-install handoff](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/first_install/supervisor.rs), [sole control writer](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/control_pipe.rs), [successor supervision](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/launch.rs), [native stop guard](../../crates/libs/rustok-runtime/src/native_process/stop_guard.rs), [termination fixtures](../../crates/workers/rustok-artifact-node-agent/src/native_process/termination.rs), [Linux parent-death fixtures](../../crates/libs/rustok-runtime/src/native_process/parent_death.rs), [storage maintenance fixtures](../../crates/modules/rustok-modules/src/storage_process.rs), [Cargo authoring fixtures](../../crates/modules/rustok-modules/cli/src/cargo_process.rs). Cover combined stdout/stderr budget, inherited pipes after leader exit, expected leader status with live residual members, abrupt agent SIGKILL, spawning-thread exit, pre-arm reparent rejection, autonomous force after EOF, zero leader exit with surviving members, no signal after reap, unrelated group isolation, partial frame, cancelled host acknowledgement, same-expiry cap, live renewal, old-window handoff and held TCP connection expiry without supervisor polls.
+
+### P-AUTHORING-INIT-CLEANUP-OWNERSHIP — Absent-path preflight is not deletion authority
+
+- **Category:** filesystem ownership; **Dimensions:** concurrency, failure behavior.
+- **Observed defect:** the init caller removed its target on any error, even
+  when create-new lost a race to a different creator or the external Cargo
+  process had not been conclusively stopped. The initial absence check did
+  not establish rights to remove a later path.
+- **Remediation:** leave partial-write cleanup to the owner materializer
+  that successfully created the directory. Once the materializer returns
+  success and an external command may run, retain the incomplete project
+  on failure rather than recursively deleting by an unverified path.
+- **Detection/regression:** `rg -n 'resolve_new_target|initialize_created_target|remove_dir_all' crates/modules/rustok-modules/cli/src/lib.rs`;
+  [CLI initialization race test](../../crates/modules/rustok-modules/cli/src/lib.rs).
 
 ### P-RUST-ASYNC-TERMINATION-PROOF — Cancellation is not quiescence
 
 - **Category:** Runtime and resource lifecycle. **Logic dimensions:** cancellation, completion, state integrity and side-effect ordering.
 - **Failure:** Aborting an acceptor or dropping a JoinSet requests cancellation without joining admitted connections. Dropping a lease-watched process future can lose its owned child handle before termination and reaping are observed. Treating a forced or previously observed exit as clean drain can prematurely release an execution fence.
 - **Canonical remediation:** Signal terminal withdrawal, close admission, join all admitted tasks, and retain join errors across repeated waits. Keep the child outside cancellable observation, request EOF only after the final authority check, explicitly terminate and wait on failure, and never turn forced/uncertain cleanup into a clean exit receipt. Direct-child settlement does not establish descendant or provider quiescence.
+- **Cooperative build workspace fence:** An OS lock held by an async caller is
+  released on cancellation before an abandoned process is necessarily settled.
+  Persist an unresolved launch marker under that same lock before spawn; only
+  timely ordinary settlement or proof of no launch clears it. Forced cleanup
+  does not prove reusable shared outputs. Reject a nonempty marker even after
+  the old OS lock is released, and reconcile actual processes and outputs before
+  explicit recovery. [Local Cargo/Trunk workspace regressions](../../crates/utils/rustok-build/src/execution.rs).
+- **Static build attempt evidence:** A create-only receipt can exist before
+  its launcher exits or even while an interrupted child still writes outputs.
+  Reserve one durable launch per exact claim/attempt before spawn, accept a
+  receipt only after timely successful launcher settlement, and bind replay
+  to the raw validated receipt digest. An interrupted attempt cannot rerun or
+  delete its earlier workspace; a new owner claim receives a different path.
+  [Launcher settlement regressions](../../crates/workers/rustok-static-distribution-worker/src/executor.rs).
+- **Dynamic module build workspaces:** A duplicate delivery that removes a
+  request-ID directory can erase an incumbent's live inputs and replace
+  its output path. Reserve a create-only request/attempt directory before
+  extraction; never clean an existing or externally started workspace
+  on Drop. Only conclusively returned prelaunch errors may release their
+  own reservation. Keep the validated terminal result in a synced,
+  create-only bounded receipt bound to the request digest outside the job
+  mount; replay exact results without new external work. Join optional
+  stdin and aggregate stdout/stderr with non-reaping exit observation
+  under the original deadline. A local receipt is neither distributed
+  idempotency nor a remote-container stop proof.
+  [Dynamic worker regressions](../../crates/workers/rustok-module-build-worker/src/runner.rs).
+- **Build output identity and executable pins:** A metadata-before-path-read
+  check permits symlink/FIFO/directory substitution or file growth. An
+  artifact validator that rereads a mutable descriptor or passes a checked
+  pathname to another tool can validate one object and publish another.
+  Retain the original output directory descriptor before launch; use
+  single-leaf no-follow opens, inspect inode type before I/O, reject links,
+  bound actual bytes and recheck digest at every data boundary. Pass the
+  verified component bytes over stdin and the sealed finalized descriptor
+  value directly to publication. Pin deployment tool hashes at construction,
+  readiness and immediately before invocation, binding remote receipt and
+  local replay scope to the expected tool identity. This is not atomic
+  exec-by-descriptor or proof of remote source/cache freeze.
+  [Output regressions](../../crates/workers/rustok-module-build-worker/src/output.rs),
+  [publication regressions](../../crates/workers/rustok-module-build-worker/src/artifact.rs).
+  Detect: `rg -n 'symlink_metadata|fs::read|File::open|Command::new' crates/workers/rustok-module-build-worker/src`.
+- **Signing cache and credential ceiling:** Releasing an async cache lock
+  after dropping a child future does not establish that the old updater
+  stopped. Take the cache generation out of the reusable slot before
+  launch; only timely clean settlement may return it. Recheck the fixed
+  executable and exact remaining credential lifetime after lock acquisition
+  and staging; an original monotonic lease ceiling and sticky observed
+  expiry prevent wall-clock rollback from restoring authority. Pipe EOF,
+  non-reaping leader observation and final reap share one broker deadline.
+  [Publication regressions](../../crates/utils/rustok-build-publication/src/signing.rs).
+- **Independent verification window:** A new timeout per trust-root candidate
+  or predicate can renew verification authority, and a signer identity
+  shared by active and retiring roots cannot establish which root verified.
+  Cap the actual retiring-root window by its exclusive expiry and the one
+  original request deadline, check the exact root through evidence admission,
+  and stop fallback on operational failure. Bound raw output and require
+  structured signature evidence of the same OCI manifest after observed
+  process settlement. Do not forward the worker's ambient environment,
+  including listener secrets and CLI policy overrides: clear it and import
+  only supported, explicitly selected deployment credential/trust inputs.
+  Isolate the updater in a create-private (0700) cache directory, take it
+  out of the reusable slot before launch, and restore only after timely
+  successful process settlement. The original deadline includes lock wait.
+  This is not whole-tree or provider isolation. Detect with
+  `rg -n 'env_clear|TUF_ROOT|cache.take|trust_home.lock' crates/workers/rustok-verification-worker/src`.
+  [Verification regressions](../../crates/workers/rustok-verification-worker/src/cosign.rs).
 - **Detection:** Inspect `JoinSet::drop`, `JoinHandle::abort`, `kill_on_drop`, lost lease and `Child::wait` branches where callers publish a stop receipt or release launch authority.
 - **Linux native group settlement:** A zero exit of the group leader is insufficient when adopted descendants still execute. Keep the original positive leader PID waitable using non-reaping status reads, validate its own group before signaling and inspect members before leader reap. Reject clean settlement on observed executing members; force cleanup only the verified group, never reuse a numeric PGID after reaping. A cancellation Drop can signal but cannot confirm completion. Cooperative process-group inspection is not proof of escaped descendants or Windows job containment.
-- **Regression:** [Ingress](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/ingress.rs), [owned child termination](../../crates/workers/rustok-artifact-node-agent/src/native_process/termination.rs), [Linux group](../../crates/workers/rustok-artifact-node-agent/src/native_process/group.rs). Exercise a live socket, terminal cancellation, repeated close failure, zero leader exit with a live residual member, unrelated group preservation and forced reaping; retain the fence for missing proof.
+- **Regression:** [Ingress](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/ingress.rs), [owned child termination](../../crates/workers/rustok-artifact-node-agent/src/native_process/termination.rs), [Linux group](../../crates/libs/rustok-runtime/src/native_process/group.rs). Exercise a live socket, terminal cancellation, repeated close failure, zero leader exit with a live residual member, unrelated group preservation and forced reaping; retain the fence for missing proof.
 
 ### P-RUST-DROP-BLOCKING — Keep destructors non-blocking and non-failing
 
@@ -5161,9 +5288,16 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 - **Canonical review:** apply byte budgets, framing and suitable deadlines where the input can be large or untrusted. Retain full reads under proven external limits.
 - **Additional source evidence:** a checked metadata length used as a Vec's initial capacity is not a bound on later reads. The narrow manual-loop observation tracks the same reader, metadata and accumulator, an EOF break and slice append without a visible running-byte check. Extra statements, a distinct reader, bounded-reader setup and digest-only loops are not promoted. This reports a review lead, not proof that the external input is unbounded.
 - **Whole-file preflight evidence:** a qualified std/Tokio metadata length guard returning before a read on the same visible path does not constrain the bytes actually consumed by a later qualified whole-file helper or by the exact freshly opened local standard reader / empty Vec / UFCS read shape. The syntax check admits only adjacent returning metadata guards with a visible upper bound and a bounded predicate walk. Additional operations, different paths, opaque predicates, bounded take adapters and general stored readers remain outside this observation. Review owner-proven immutable or externally bounded inputs; no race or contract violation is inferred solely from this source shape.
-- **Imported file preflight:** in a file-root function or impl method, recognize explicit root imports of `std::fs` (including grouped `fs::{self, ...}`), adjacent returning size/type guards on that same path, and either a direct propagated/returned `fs::read`/`read_to_string` result or the exact fresh-file/empty Vec/`read_to_end` method shape. A simple `u64` cast on the limit and a `Result` match returning unchanged metadata on success and returning from each error arm are admitted. Local item shadows, nested roots, unresolved aliases, arbitrary match results, intervening operations and bounded readers are excluded. Named local constants are not treated as imports.
+- **Imported file preflight:** in a file-root function or impl method, recognize explicit root imports of `std::fs` (including grouped `fs::{self, ...}`), adjacent returning size/type guards on that same path, and either a direct propagated/returned `fs::read`/`read_to_string` result or the exact fresh-file/empty Vec/`read_to_end` method shape. The equivalent negated `metadata.file_type().is_file()` guard on the same metadata binding is recognized as a type check, not a size limit; the [Pages retained health packet](../../crates/modules/rustok-pages/src/provider_health_binding.rs) demonstrates full materialization before a late length check. A simple `u64` cast on the limit and a `Result` match returning unchanged metadata on success and returning from each error arm are admitted. Local item shadows, nested roots, unresolved aliases, arbitrary match results, intervening operations and bounded readers are excluded. Named local constants are not treated as imports.
 
-- **Object store whole-body evidence:** an inherent async method on a file-root struct with an explicit `rustok_storage::StorageRuntime` field (qualified or direct root import) and root `object_store::ObjectStoreExt` import initializes a local using the exact `self.<field>.objects.get(key).await?.bytes().await?` chain, allowing propagated error mapping at both calls. The runtime owns an `Arc<dyn ObjectStore>`; `GetResult::bytes` materializes the returned object before a caller can check its actual contents. This is a resource-budget advisory, not proof that external bounds are absent. Ranged `get_opts`, streaming, unknown receivers, local item shadows, conditional roots, generic type shadows and unresolved module/glob imports are excluded. Review expected size and running byte bounds without changing version or integrity contracts.
+- **Remote credential/trust file evidence:** the same rule recognizes the four canonical local file reads in [Vault and Kubernetes remote resolver adapters](../../crates/utils/rustok-secrets/src/remote.rs): the bound Vault Kubernetes service-account token, the Kubernetes resolver's own token path, and asynchronous/synchronous in-cluster CA loading. The exact qualified whole-file helpers or opened CA file / empty Vec / read-to-end block are recognized in the named owner methods; unrelated files, unknown owners, bounded helper or take-based readers and changed path/binding shapes are excluded. A constructor-selected credential path is not an enforced byte cap. Preserve owner-approved projected-volume symlink rotation and typed error/UTF-8 behavior; separately establish regular-file admission and maximum-plus-one rejection. This is a resource observation, not the tenant-controlled mount path containment rule and not proof of a deployed oversized credential.
+- **Setup credential file evidence:** the same rule recognizes the [AI deployment Vault token configuration](../../crates/modules/rustok-ai/src/runtime_extensions.rs) and [installer local secret and dotenv reads](../../crates/utils/rustok-installer/src/secrets.rs). The exact owner functions consume qualified standard whole-file reads with mapped error propagation, bound token/file path or dotenv reference split. Unknown roots, explicit std shadows, alternate binding paths, conditional/generic functions and bounded helpers are excluded. Enforce a byte limit on the complete input before trimming a token or parsing a dotenv key; preserve UTF-8, newline semantics, explicit error propagation and operator-approved path/rotation behavior. This does not prove tenant path selection or require a single common numerical cap for different owners.
+
+- **Host deployment YAML evidence:** the canonical [host startup loader](../../apps/server/src/host.rs) reads the operator-selected environment YAML with qualified Tokio read_to_string before parse_host_config. Recognize the adjacent immutable path constructed from config_dir and the environment YAML filename, direct propagated read and the same borrowed path/raw parser arguments in load_config. Alternate paths, conditional/generic functions, local item or competing Tokio root imports and bounded helpers are excluded. Strict schema validation and secret-redacted diagnostics do not constrain the input byte count; preserve these behaviors and reject oversized input before parsing. The bounded JWT keyring read in the same owner is not a match. This is not a tenant path or YAML parser exploit claim.
+
+- **Server module manifest evidence:** review the six canonical local reads of composition and package TOML in [ManifestManager](../../apps/server/src/modules/manifest/mod.rs), [co-requisites](../../apps/server/src/modules/manifest/corequisites.rs), and [package validation](../../apps/server/src/modules/manifest/validation.rs). The exact same-path qualified std/Tokio whole-file operations are followed by TOML/co-requisite parsing, including the direct optional-package Result match forwarding the successful raw value. Recognize only the documented owner paths/functions and their local contract reexports, not arbitrary globs, competing roots, conditional/generic declarations, alternate paths, deferred bodies or bounded readers. Preserve required versus optional package missing/error handling, UTF-8, and package authority while enforcing actual bytes read before interpretation. These are local operator/package inputs; no tenant path injection or manifest exploit is inferred.
+
+- **Object store whole-body evidence:** an inherent async method on a file-root struct with an explicit `rustok_storage::StorageRuntime` field (qualified or direct root import) and root `object_store::ObjectStoreExt` import initializes a local using the exact `self.<field>.objects.get(key).await?.bytes().await?` chain, allowing propagated error mapping at both calls. Direct locals in the method and in one immediate `for` body are recognized. The canonical [Modules upload completion](../../crates/modules/rustok-modules/src/data/upload.rs) also uses its parent's documented StorageRuntime/ObjectStoreExt reexports via `super::*`; Doctor recognizes this exact owner and method, not arbitrary wildcard modules. It rejects competing imports, unknown owners and over-budget import trees. The runtime owns an `Arc<dyn ObjectStore>`; `GetResult::bytes` materializes the selected object before a caller can check its actual contents. This is a resource-budget advisory, not proof that external bounds are absent. Ranged `get_opts`, streaming, unknown receivers, local item shadows, conditional roots, generic type shadows, nested/deferred bodies and unrelated module/glob imports are excluded. Review expected size and running byte bounds without changing version or integrity contracts.
 
 ### P-RUST-HTTP-FULL-BODY-BUFFER — Bound full HTTP response materialization
 
@@ -5171,6 +5305,7 @@ Reference: [Rust API Guidelines — destructors](https://rust-lang.github.io/api
 - **Canonical review:** enforce a response-byte budget while streaming unless an independent enforceable bound exists. Retain bounded full-body reads when appropriate.
 - **Header preflight evidence:** in an async function or method, an initial returning `response.content_length().is_some_and(|length| length > limit)` guard on an explicitly typed `reqwest::Response` parameter does not bound the immediately following awaited `bytes`, `text` or `json` whole-body read. An absent length bypasses the guard; an after-read length check cannot prevent materialization. This narrow syntactic review does not resolve aliases, intervening operations or external size limits. Bounded chunk/stream accumulation is not a match.
 - **Stored owner responses:** Doctor's existing rule also recognizes the historical Stripe `post_form`, artifact HTTP `invoke` and Automation HTTP step `execute` owners: a canonical local request builder is sent (or the artifact's built request is executed), the recognized response is inspected for status/headers/length, then immediately consumed with an awaited whole-body read. Unknown response uses, transfers, shadows and noncanonical request builders end the review. This does not generalize to arbitrary stored response types, aliases or control flow.
+- **CAPTCHA provider responses:** the same rule recognizes the current `TurnstileVerifier` and `RecaptchaVerifier` in [Security's HTTP adapters](../../crates/modules/rustok-security/src/adapters/captcha.rs): file-local typed `reqwest::Client`, canonical inline production module and trait method, direct fixed HTTPS POST/form/send, then a stored response consumed through awaited `json`, `text` or `bytes`. A request timeout limits duration, not retained response bytes; a header length check alone also is not an enforced byte cap. Unrecognized client types, conditional alternatives, aliases, transfers, opaque response uses, bounded decoders or streaming chunk reads remain outside this selector. The observed provider timeout does not establish an actual response size or remote exploit.
 
 ### P-RUST-IO-ERROR-DISCARDED — Preserve filesystem error classification
 
@@ -5532,6 +5667,7 @@ runtime behavior. These patterns are not blanket bans.
 
 - **Category:** Async lifecycle and scheduling. **Failure:** spawning a task for every small sequential operation adds scheduling, task-allocation, and supervision overhead, and may detach errors or lifecycle ownership.
 - **Canonical review:** await directly when the caller owns the operation and no independent concurrency is required. Spawn when independent progress, concurrency, or a deliberate task-lifecycle boundary is needed; retain and supervise the handle when completion matters.
+- **Owner boundary:** the [Storage health probe](../../apps/server/src/services/storage_health_probe.rs) must retain its admitted per-runtime guard inside an independently owned task until the write/read/cleanup and result observation complete, even when its HTTP/GraphQL waiter is cancelled. Doctor recognizes the exact propagated lock admission, named guard move and operation/record/tail sequence at this file's canonical task call, and does not recommend inlining that specific spawn. Missing, wild-card-discarded or prematurely released guards still receive the independent cancellation advisory; unknown ownership and other spawns continue through ordinary review.
 - **Evidence:** [Tokio — tasks and channels](https://tokio.rs/tokio/tutorial); existing Doctor rule `P-ORPHAN-SPAWN` covers a narrower lost-task-handle symptom.
 
 ### P-RUST-LOCK-CONTENTION — Reduce measured contention before replacing synchronization primitives
@@ -5692,13 +5828,18 @@ runtime behavior. These patterns are not blanket bans.
 
 ### P-RUST-MATCH-ERROR-FALLBACK — Match error replaced with success or default
 
-- **Category:** Branch completeness and local invariant integrity. **Review:** Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Intentional recovery remains valid.
+- **Category:** Branch completeness and local invariant integrity. **Review:** Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Also detects a direct Ok(Some(...)) success arm paired with Ok(None) on Err(_) or a plain underscore-prefixed error binding, including direct explicit returns. Also detects direct get/find/lookup/load/fetch/read/query-shaped calls (including await, excluding _or_ operations) followed by .ok() and an explicit successful-absence boundary: a direct or immediately adjacent single-binding Some let-else returning Ok(None), or a direct Ok wrapper. A classified missing-entity variant, propagated error, side-effecting recovery, intervening statements, unknown chains or bare Option conversion is not inferred as unconditional successful absence. Intentional recovery or concealment remains valid.
 - **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
 
 ### P-RUST-RATE-LIMITER-ABSENCE-BYPASS — Missing enforcement must not delegate required operations
 
 - **Category:** Error-security and resource admission. **Review:** In an identified async-graphql execution extension, an absent optional limiter extracted from its field causes direct delegation to the next executor while the same limiter is used for a later rate-limit check. Applies across module owners, not to an absent document-policy classifier, disabled-but-present limiter or arbitrary Option fallback. Historical Auth correction `22208d9ea5c803a04c7dbbfbb4339e15ce1030da`; current Blog extension supplies independent source evidence.
 - **Correction:** Decide whether the selected operation requires enforcement before delegation. Keep an explicit disabled policy separate from unavailable required enforcement; preserve legitimate unclassified routes and typed availability failures. This is a review candidate, not proof that a particular missing dependency is reachable in production.
+
+### P-RUST-CREDENTIAL-ERROR-AS-DENIAL — Verification unavailability is not invalid credentials
+
+- **Category:** Error-security and credential outcome integrity. **Review:** A direct call to a recognized fallible RusToK password or OAuth client-secret verifier (qualified path or explicit file-level import) immediately replaces its Result error with a fixed credential-denial variant/constructor, false, the boolean default or an identity-mapped false fallback. The source shape excludes unrecognized verifiers, input parsing, classified adapters, nested modules and ambiguous local bindings/imports. It does not infer arbitrary aliases or prove the effective protocol policy. Historical OAuth correction `07fd9f805550060332728873f5e41486bb2be747`.
+- **Correction:** Preserve the distinction between unavailable verification and a definitive negative match through the owning error boundary; only a completed negative result establishes invalid credentials. Preserve retry, rate-limit and accounting semantics while keeping public messages non-disclosing. This is a nonblocking review candidate, not an authentication bypass or a requirement to expose backend details.
 
 ### P-RUST-VALIDATION-FAIL-OPEN — Validation fallback permits success
 
@@ -5925,6 +6066,38 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
 - **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-OPERATION-ERROR-AS-NOT-FOUND — Unclassified failure translated into missing entity
+
+- **Category:** Error-security and outcome integrity. **Review:** A direct lookup-shaped call, access/visibility check or recognized environment/path canonicalization operation immediately maps every error through a wildcard adapter to a qualified NotFound-shaped variant/constructor, including a single Result::map function-path adapter preserving the error. Also detects a direct is_err check (including one of at most sixteen visible OR alternatives) leading to a sole explicit Err(NotFound-shaped) return. The actual return type and error policy are unresolved. Named error adapters, classified error matches, side-effecting recovery, AND guards, mere input validation, unrelated calls and explicit access-denial concealment remain distinct.
+- **Correction:** Preserve operational error classification and map only the documented actual absence or intentionally concealed outcome to NotFound; preserve non-disclosing messages and internal availability/retry evidence. This is a review candidate, not proof of an authorization bypass or a requirement to expose backend information.
+
+### P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE — Internal diagnostic forwarded to GraphQL message
+
+- **Category:** Information exposure and error boundaries. **Review:** A recognized RusToK GraphQLError internal_error constructor directly receives the bound raw error or its to_string in an error adapter/arm; or a recognized async-graphql Error/FieldError new constructor receives the raw binding from a conventional typed internal-error variant or a direct SeaORM Entity read. Qualified paths or explicit file-level imports are required, and the direct source and message binding must match. A generic owner lookup with a potentially public error, static message, explicit public validation variant, classified helper, unrelated constructor or ambiguous local scope is not selected. A returned INTERNAL_ERROR code does not sanitize its message. A two-statement typed owner adapter is additionally selected when an immutable adjacent code binding matches the same borrowed error, explicitly maps an unguarded same-type `Database(_)` arm to INTERNAL_ERROR or INTERNAL_SERVER_ERROR, and returns an identified GraphQL constructor of the original error's whole `to_string()` followed by the visible `ErrorExtensions::extend_with` closure setting exactly the bound code. Generic Storage wrappers, dynamic classification, unrecognized extensions, additional transformations and explicitly bounded messages are not inferred by this whole-error selector.
+- **Pages owner fallback:** the exact [page mutation mapper](../../crates/modules/rustok-pages/src/graphql/mutation.rs) and [starter mapper](../../crates/modules/rustok-pages/src/graphql/starters.rs) are also selected when their explicitly imported or crate-qualified PagesError is borrowed in the same two-statement classification, with a final unguarded literal wildcard `PAGES_OPERATION_FAILED`, followed by the same whole-error message and code extension. [PagesError::Database](../../crates/modules/rustok-pages/src/error.rs) retains the backend diagnostic in Display; its RichError conversion instead bounds the public message while retaining the source separately. Other wildcard-coded errors, artifact audit/repair's fixed public messages, different codes, unknown types or transformations are not inferred.
+- **Pages domain query boundary:** the exact [Pages read owner](../../crates/modules/rustok-pages/src/graphql/query.rs) uses PageService with the typed DatabaseConnection and TransactionalEventBus bindings or public-list helper parameters, and PageBuilderArtifactService with its known type-preserving cache builder. Recognize reviewed PagesResult methods, direct success-only map, the two canonical slug-read branches and the page lookup’s raw Err binding. Its explicit not-found and public-forbidden concealment branches remain outside this disclosure check. Preserve those visibility/error distinctions while projecting backend failures safely. Unknown services, rejected roots, altered branch/value shapes, deferred or shadowed bindings and separately mapped errors are excluded.
+- **Pages authoring owner boundary:** the exact [scenario-baseline](../../crates/modules/rustok-pages/src/graphql/scenario_baseline.rs), [site-symbol](../../crates/modules/rustok-pages/src/graphql/symbols.rs), and [layout-template](../../crates/modules/rustok-pages/src/graphql/templates.rs) GraphQL owners use reviewed PagesResult methods on direct constructors from an identified DatabaseConnection or the scenario owner’s immutable local service. A single success-value Result::map preserves the raw Database error. Require explicit owner imports and typed context; reject competing roots, local binding shadows, unknown receivers/arity, deferred bodies and unrelated owners. Generic serialization/validation errors and calls to the existing mapped error adapter are not duplicate candidates for this selector.
+- **Newsletter owner boundary:** the exact [Newsletter query](../../crates/modules/rustok-newsletter/src/graphql/query.rs) and [mutation](../../crates/modules/rustok-newsletter/src/graphql/mutation.rs) roots use an explicitly typed GraphQL runtime Arc, local SubscriberService or CampaignService constructor from its DatabaseConnection, and the immediately adjacent reviewed NewsletterResult method. [NewsletterError](../../crates/modules/rustok-newsletter/src/error.rs) Database retains the underlying diagnostic in Display. Admit the canonical GraphQL prelude and owner DTO glob only after checking their origin; competing imports, runtime shadows, unknown service shapes, interposed work and deferred calls are excluded. The public confirmation mapper selects the static InvalidConfirmation message or a fixed temporary-unavailability fallback and remains a clean control, as does the bounded [campaign command port](../../crates/modules/rustok-newsletter/src/ports/mod.rs) database-error projection.
+- **AI owner boundary:** At the exact [AI GraphQL query](../../crates/modules/rustok-ai/src/graphql/query.rs), [mutation](../../crates/modules/rustok-ai/src/graphql/mutation.rs) and [subscription](../../crates/modules/rustok-ai/src/graphql/subscription.rs) roots, select a direct awaited crate-qualified AiManagementService call to an explicitly reviewed AiResult-returning method with its known arity, immediately mapped to an identified GraphQL message from the bound raw error. [AiError](../../crates/modules/rustok-ai/src/error.rs) retains internal Runtime, Provider, Serialization and Transport details; the service's db_err maps a backend Display into Runtime. The exact AI assignment query additionally admits the immutable Result of the two direct list_agent_model_assignments/list_tenant_agent_model_assignments match arms, immediately consumed by the returned collection with the same raw error mapper. Both branches return the same AiResult and map database errors to Runtime. A static safe message, structured-policy PortError code, unrelated validation API, qualified other service, unknown method, alternative local result alias, multi-statement branch or deferred closure is not inferred as this owner flow.
+- **Messenger owner boundary:** At the canonical [Messenger query](../../crates/modules/rustok-messenger/src/graphql/query.rs) and [mutation](../../crates/modules/rustok-messenger/src/graphql/mutation.rs) Object roots, require the immediately following statement of an explicit imported/qualified MessengerService constructor or typed GraphQL context-data runtime binding. The precise optional device-key builder keeps the same service in both branches; the immediately following pagination alternatives are also inspected. Select only the reviewed MessengerResult methods and arities returning the raw bound error through a recognized GraphQL constructor. [MessengerError](../../crates/modules/rustok-messenger/src/error.rs) retains Database/Internal diagnostics; its HTTP mapping deliberately redacts those variants. Unknown/shadowed receivers, nested/deferred calls, intervening statements, unrelated E2EE validation or bounded public messages are not inferred. No generic receiver type or arbitrary local flow is resolved.
+- **Alloy owner boundary:** the exact [Alloy query](../../crates/modules/alloy/src/graphql/query.rs) and [mutation](../../crates/modules/alloy/src/graphql/mutation.rs) roots directly bind the typed scoped runtime through the canonical GraphQL context helper. Its storage and execution-log field types are defined in [ScopedAlloyRuntime](../../crates/modules/alloy/src/runtime.rs); the reviewed methods and argument counts return ScriptResult, and [ScriptError::Storage](../../crates/modules/alloy/src/error.rs) retains backend details. Select immediate raw error adapters after the direct awaited field call, one direct success-only Result::map or two fully recognized direct match alternatives; also recognize an explicit Err binding on the direct result. Require a single immutable runtime binding and exclude conflicting bindings, local items, opaque macro references to that runtime/context and deferred bodies. Do not infer arbitrary service calls, safe AlloyAuthoringError or cron error types, explicit known absence, or static public messages.
+- **Profiles classified alias:** the exact [query](../../crates/modules/rustok-profiles/src/graphql/query.rs) and [mutation](../../crates/modules/rustok-profiles/src/graphql/mutation.rs) owner `map_profile_error(ProfileError)` first creates the whole Display alias and then selects an explicitly classified `ProfileError::Database(_)` match alternative, including an unguarded grouped OR arm, that passes the alias to the canonical `<FieldError as GraphQLError>::internal_error`. The transparent database variant retains DbErr, and that helper assigns the code without changing the message. Admit only the verified owner imports and DTO glob, exact adjacent immutable alias, same matched error and canonical sink. Exclude arbitrary aliases, other owners, guarded cases, fixed/bounded messages and ordinary validation or absence classifications.
+- **Correction:** Map each owner error to a documented, bounded, non-disclosing public message. Preserve safe internal diagnostic evidence separately. This is a source review candidate, not proof that a deployed response contains a secret or that every Display implementation is sensitive.
+
+### P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE — Internal diagnostic forwarded to HTTP message
+
+- **Category:** Information exposure and error boundaries. **Review:** An identified rustok_web HttpError internal constructor (or new with a recognized explicit HTTP 500 status) receives the raw bound failure, to_string, direct format! interpolation or a directly adjacent string alias of the matched error. A file-local, one-argument helper forwarding verbatim to the canonical constructor, including the host's explicit http_error adapter, is also recognized. A local named-field carrier is recognized only when its direct constructor (or one transparent fixed-500 wrapper) stores the status and raw String message, and its identified Axum IntoResponse converts the status/message tuple directly or exposes that message through Json and an identified, single-tail Serde envelope projection. Custom serializers, skipped fields, unrecognized vector macros, unknown transformations and ambiguous local types are not inferred. The same HTTP rule also checks Leptos `ServerFnError::new`/ `ServerError` for a matching conventional internal variant in a visible, file-local typed RusToK mapper whose result is directly returned by a recognized default `#[server]` endpoint via `.map_err(mapper)`, including the explicit SSR/non-SSR tail-block contract. Canonical Leptos prelude and unambiguous local bindings are required; custom encoders, unreturned mappings, ordinary validation and unrelated error types are not selected. The pinned server-function encoder serializes the diagnostic into the HTTP 500 body. Static public messages, non-500 status, ordinary validation, recognized error-policy helpers, unrelated constructors and unmodeled response tuples/types are not inferred. No resolved type or arbitrary dataflow.
+- **Correction:** Preserve the client-visible status and stable code but issue a bounded non-disclosing message; retain appropriate internal diagnostic context. This is a source review candidate, not proof that a deployed response contains a secret.
+
+- **Search admin SSR owner:** at [native_server_adapter.rs](../../crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs), the exact map_core_error(rustok_core::Error) mapper forwards whole Display. A default HTTP server endpoint demonstrably propagates a reviewed direct Search diagnostics, analytics or dictionary database-backed result via map_err(map_core_error)? inside its explicit SSR block. Admit only the known DTO mapping module glob and noncompeting local context imports for this path. Unknown calls/arity, unpropagated or deferred results, other globs, shadows, custom codecs and bounded messages are excluded. The GraphQL sibling explicitly bounds internal core-error variants and is a negative control.
+- **Search settings and storefront SSR owners:** the exact Search admin adapter also directly forwards the qualified two-argument `SearchSettingsService::load_effective` `DbErr` via `.await.map_err(ServerFnError::new)?`. The [storefront adapter](../../crates/modules/rustok-search/storefront/src/transport/native_server_adapter.rs) shares a raw `server_error(impl std::fmt::Display)` mapper; admit it only on proven immediate propagation of the qualified five-argument `execute_audience_eligible_search` core result from an explicit default SSR endpoint. Report the shared mapper once and direct constructor sites individually. Unqualified or unknown calls, ordinary extractor and validation errors, unknown globs, shadows, custom codecs and bounded messages are excluded.
+- **AI admin SSR owner:** at [native_server_adapter.rs](../../crates/modules/rustok-ai/admin/src/transport/native_server_adapter.rs), admit the unique raw `server_error(impl std::fmt::Display)` only when a reviewed qualified `rustok_ai::AiManagementService` AiResult immediately propagates from an explicit SSR endpoint. The service's db_err maps backing diagnostics to AiError::Runtime. The exact canonical [AuthorizedBrowserClient](../../crates/modules/rustok-auth/ui/src/ui/leptos/client.rs) changes browser metadata while retaining standard response wire types; the pinned macro chooses Client separately from Protocol. Allow this exact client option solely for the AI owner; unknown clients, protocol/codec overrides, shadows, deferred/unused errors and bounded messages remain excluded. Share the reviewed arity catalog with the GraphQL owner selector; report the shared mapper once.
+- **Region admin SSR owner:** the exact [native adapter](../../crates/modules/rustok-region/admin/src/transport/native_server_adapter.rs) forwards the database-backed RegionResult via `ServerFnError::new` (the transparent Database variant preserves DbErr). Require the explicit owner import, unique immutable local RegionService constructor and exact method/arity; allow the known list success-only iterator chain. The get_region site is admitted only in the unique typed load_region_detail helper whose awaited result is directly returned by an admitted endpoint using that service. Report the three direct sites and shared detail helper, not every caller. Exclude other types, shadows, deferred/discarded results, uncalled helpers, unmodeled projections, custom codecs and bounded messages. The [owner Region read port](../../crates/modules/rustok-region/src/services/region/read_port.rs) classifies Database into a fixed unavailable message and is a clean control.
+- **Brand admin SSR owner:** the exact [native adapter](../../crates/modules/rustok-brand/admin/src/transport/native_server_adapter.rs) forwards raw BrandResult errors through `.await.map_err(|e| ServerFnError::new(e.to_string()))?` on directory/detail reads and the returned create/update/delete command branches. Require canonical BrandService and BrandPort imports, the unique immutable local constructor (or exact logo/event-bus builder chain), the reviewed method/arity, direct closure binding and immediate propagation. Only the explicit returned command match with visible unguarded corresponding arms is admitted. Share the local service proof with Region; exclude unknown ports/builders/traits, competing bindings, deferred/discarded results, custom codecs and bounded messages. The [public Brand port](../../crates/modules/rustok-brand/src/services/brand/public_ports.rs) bounds Database/Outbox failures; it is a clean control.
+- **Public Pages route SSR owner:** the exact [host route adapter](../../crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs) exposes raw TenantResult/PagesResult diagnostics from the fallback tenant lookup, route resolution, page get and public artifact-existence check. Require the canonical explicit owner imports, the unique immutable local PageRouteService constructor, the known inline constructors/method arities, explicit default server endpoint and direct propagation through the visible else/locale-loop statements. The route/page unguarded Err(binding) arms explicitly return Err(ServerFnError::new(raw)); the other two calls immediately propagate via the canonical constructor/raw closure. Preserve intentional not-found, conflict and forbidden handling. Reject other owners, shadowed bindings, deferred code, unknown loops/constructors, guarded raw arms and custom codecs. The match-only source prefilter explicitly admits this exact native owner.
+- **Public Profiles SSR owner:** the exact [native adapter](../../crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs) returns unguarded `Err(error)` from the reviewed ProfilePresentationService handle lookup via `return Err(ServerFnError::new(error.to_string()))`. Require the canonical service import, exact for_audience constructor, type-preserving social/taxonomy builder chain, method/arity, explicit default SSR endpoint and visible direct match, with unambiguous bindings. ProfileError::Database transparently retains DbErr; the ProfileByHandleNotFound arm deliberately conceals absence/visibility and is excluded. Share the Pages match-return proof; admit the exact match-only Profiles owner in the prefilter. Unknown owners/builders, custom codecs, shadowing, guarded errors, deferred code, bounded messages and local unreturned results remain excluded.
+- **Pages data and Navigation storefront SSR owners:** the exact [Pages data adapter](../../crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs) and [Navigation active-menu adapter](../../crates/modules/rustok-navigation/storefront/src/transport/native_server_adapter.rs) share the database-backed raw TenantService fallback proof. Pages additionally propagates its immutable PageService public slug/list reads and the selected-page branch's PageBuilderArtifactService cache-builder lookup through the canonical constructor; its success-only map preserves error propagation. Navigation returns the visible active-menu match with raw remaining Err(binding) mapped into ServerFnError. Require canonical owner imports, the exact documented constructors/builders, method arity and direct ? or returned match boundary; no arbitrary match/alias inference. Bounded channel errors, deliberate menu/locale absence and request-only homepage fail-closed behavior stay excluded.
+
 ### P-RUST-GRPC-ERROR-STATUS-MISMATCH — Error variant translated to incompatible gRPC status
 
 - **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
@@ -6097,7 +6270,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-MAYBEUNINIT-PROOF: detects assume_init family operations; it does not track which fields or elements were initialized.
 - P-RUST-ZEROED-INVALID-TYPE: detects calls named zeroed; it does not resolve the result type's valid bit patterns.
 - P-RUST-PIN-UNSAFE-PROJECTION: detects unchecked Pin construction and projection operations; it does not prove the pointee's address-stability contract.
-- P-RUST-UNSAFE-BLOCK-INVARIANT: reports unsafe blocks without a nearby SAFETY: comment in a small source window. A nearby comment is not proof of soundness, and a documented invariant outside the window may produce a candidate.
+- P-RUST-UNSAFE-BLOCK-INVARIANT: reports unsafe blocks without a nearby real comment with a leading case-insensitive SAFETY: label in a small source window. Arbitrary prose containing the label, such as TODO or UNSAFETY:, is not a recognized rationale. A nearby comment is not proof of soundness, and a documented invariant outside the window may produce a candidate.
 
 - P-RUST-REFERENCE-COUNTING-OVERUSE: detects Rc::new/Arc::new immediately viewed via a narrow read-only method, or assigned to an immutable untyped local whose subsequent visible block uses are exclusively narrow read methods. Moves, clone calls, unknown uses, macros, closures, nested items and shadowing invalidate local candidates. The local suffix must contain at most 64 statements; conditional boundaries and incomplete scans invalidate the candidate. It does not prove that a representation or shared lifetime is unnecessary.
 - P-RUST-UNNECESSARY-NESTED-INDIRECTION: detects direct Box/Rc/Arc type nesting with conventional standard-library spellings. Aliases, custom pointer types, recursive representation and actual memory access costs are not resolved.
@@ -6110,7 +6283,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-REUSE-HOT-ALLOCATIONS: detects local Vec/String::with_capacity with a positive integer literal inside a repeated loop region. It does not establish allocator calls or whether the value escapes each iteration.
 - P-RUST-UNPLANNED-COLLECTION-GROWTH: detects a mutable Vec::new binding immediately followed by an exclusive literal range loop with at least 32 iterations and a sole direct push of the loop binding into that Vec. It does not evaluate general bounds or prove an allocation strategy is optimal.
 - P-RUST-BLOCK-ON-IN-ASYNC: detects qualified synchronous block_on functions from futures, pollster, async-std and Tokio runtime UFCS inside async bodies. The execution context resets for nested synchronous functions and closures. Unresolved receiver methods and imports are outside the check.
-- P-RUST-UNNECESSARY-TASK-SPAWN: detects a qualified Tokio spawn call immediately awaited; panic, cancellation, task-local state and scheduling semantics must be reviewed before removing the task.
+- P-RUST-UNNECESSARY-TASK-SPAWN: detects a qualified Tokio spawn call immediately awaited; panic, cancellation, task-local state and scheduling semantics must be reviewed before removing the task. The positively identified retained-guard Storage probe call is excluded by its exact AST anchor; generic, unknown and regressed task shapes retain the ordinary review.
 - P-RUST-UNBOUNDED-TASK-FANOUT: detects a qualified Tokio spawn result pushed directly into a collection inside a loop. It does not prove missing admission, unbounded input or actual concurrency; bounded workloads may match.
 
 - P-RUST-ASYNC-MUTEX-OVERUSE: detects a single tail expression inspecting len/is_empty directly on lock().await of an explicitly typed Tokio Mutex parameter, or the corresponding immediate qualified Tokio Mutex::lock UFCS expression in an async body. It does not resolve aliases, other callers, lock contention, or general guard lifetimes.
@@ -6169,7 +6342,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-FLUSH-IN-LOOP: detects qualified std::io::Write::flush and Tokio AsyncWriteExt::flush in repeated loop regions. Receiver types, batching and protocol contracts remain unresolved.
 - P-RUST-UNBUFFERED-FILE-BYTES: detects std::io::Read::bytes(std::fs::File::open(...)?) and the corresponding immediate method call. Buffered and stored readers are excluded.
 - P-RUST-INTERVAL-RECREATED-IN-LOOP: detects qualified Tokio interval and interval_at constructors in repeated loop regions, not existing timer ticks.
-- P-RUST-HTTP-FULL-BODY-BUFFER: detects immediate bytes/text/json calls on direct reqwest::get(...).await? responses and the typed initial Content-Length preflight / adjacent awaited whole-body read described above. The three documented stored-response owners are also recognized; other stored responses, unresolved aliases, other predicates and streaming are excluded. No actual body size or independent external limit is inferred.
+- P-RUST-HTTP-FULL-BODY-BUFFER: detects immediate bytes/text/json calls on direct reqwest::get(...).await? responses and the typed initial Content-Length preflight / adjacent awaited whole-body read described above. The documented Stripe, artifact HTTP, Automation and Security CAPTCHA stored-response owners are also recognized; other stored responses, unresolved aliases, other predicates and streaming are excluded. No actual body size or independent external limit is inferred.
 - P-CLIENT-PER-REQUEST additionally recognizes qualified reqwest async/blocking Client::builder() and convenience get calls inside repeated loop regions as advisory AST findings, without proving a builder produces a client or a request executes.
 
 - P-RUST-CONSTANT-ASYNC-FUNCTION: detects attribute-free private free async functions with no arguments or generic parameters and a literal/unit-only tail. Public, attributed, opaque-return and trait contracts are excluded.
@@ -6181,7 +6354,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-SEQUENTIAL-HTTP-GET: detects adjacent attribute-free immutable local bindings of reqwest::get(literal).await? for distinct literal URLs and distinct names. Remote effects, independence and actual overlap benefits remain unresolved.
 - P-RUST-REPEATED-FILE-READ: detects qualified std/Tokio read, read_to_string and File::open with a literal path in repeated loop regions. File freshness, cursor and replacement semantics remain unresolved.
 - P-RUST-FILE-SYNC-IN-LOOP: detects qualified std/Tokio File::sync_all and sync_data in repeated loop regions. Does not establish whether synchronization can be batched without weakening durability.
-- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Also reviews the exact metadata-preflight/Vec-capacity/EOF accumulation, qualified metadata-preflight/whole-file read and bounded imported-root shapes described above; also recognizes the typed StorageRuntime whole-object chain described above. Other stored readers, take adapters and limits are not resolved.
+- P-RUST-FULL-STREAM-BUFFER: detects direct read_to_end/read_to_string methods or qualified Read/AsyncReadExt calls on freshly opened standard/Tokio files or connected TCP streams with immediate ? (and await for Tokio). Also reviews the exact metadata-preflight/Vec-capacity/EOF accumulation, qualified metadata-preflight/whole-file read and bounded imported-root shapes described above; also recognizes the typed StorageRuntime whole-object chain described above. The exact Vault/Kubernetes workload credential/trust, AI/installer setup credential, host deployment YAML and server module manifest reads above are also recognized; other stored readers, take adapters and limits are not resolved.
 
 - P-RUST-SLICE-MEMBERSHIP-IN-LOOP: detects local as_slice().contains(...) calls in repeated loop regions, and the exact adjacent fresh Vec ordered-dedup shape described above. No actual input size or production latency is established.
 - P-RUST-LINEAR-MEMBERSHIP-FILTER: detects iter().filter with a single-binding closure directly testing another local as_slice().contains(*binding). Indexed membership and unresolved predicates are excluded.
@@ -6210,7 +6383,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-TRANSACTION-AFTER-FINALIZATION: A direct successful commit/rollback-like call with ? on tx, txn or transaction immediately followed by another finalizer or fallible mutation on that same receiver. No resolved transaction type or API lifecycle.
 - P-RUST-RETRY-UNCLASSIFIED-MUTATION: A named mutation-like call followed by an is_err guard on that result whose sole statement repeats the same fallible call, including matching await shape. No error classification or idempotency proof.
 - P-RUST-SUCCESS-BEFORE-MUTATION: A success-shaped named field of a simple receiver is set to true immediately before a fallible mutation on another receiver or unqualified function. External observability and recovery are not inferred.
-- P-RUST-MATCH-ERROR-FALLBACK: Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Intentional recovery remains valid.
+- P-RUST-MATCH-ERROR-FALLBACK: Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Also detects a direct Ok(Some(...)) success arm paired with Ok(None) on Err(_) or a plain underscore-prefixed error binding, including direct explicit returns. Also detects direct get/find/lookup/load/fetch/read/query-shaped calls (including await, excluding _or_ operations) followed by .ok() and an explicit successful-absence boundary: a direct or immediately adjacent single-binding Some let-else returning Ok(None), or a direct Ok wrapper. A classified missing-entity variant, propagated error, side-effecting recovery, intervening statements, unknown chains or bare Option conversion is not inferred as unconditional successful absence. Intentional recovery or concealment remains valid.
 - P-RUST-VALIDATION-FAIL-OPEN: Direct validation/admission-named call, including await, immediately followed by a literal success fallback: unwrap_or(true), unwrap_or_else with a constant true closure, or map_or(true, identity closure). The actual Result/Option or custom return type and acceptance policy are unresolved.
 - P-RUST-CONSTANT-QUANTIFIER: Direct all/any method with a sole wildcard-input closure returning a boolean literal, including a single-expression block. Deliberate emptiness checks and constant policy remain valid.
 - P-RUST-FILTER-MAP-ALWAYS-NONE: Direct filter_map with a wildcard-input closure returning only None. No iterator type, side effects of consuming it, or owner projection contract are inferred.
@@ -6256,6 +6429,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-FORWARDING-ARGUMENT-ORDER: Equal-arity same-named direct delegation forwards every input exactly once in a different order. Actual callee signature/types are unresolved; adapter reorder may be required.
 - P-RUST-FORWARDING-DUPLICATE-ARGUMENT: Equal-arity same-named direct delegation repeats a simple parameter and omits another. Deliberate shared arguments remain valid.
 - P-RUST-AUTH-ERROR-AS-NOT-FOUND: Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
+- P-RUST-OPERATION-ERROR-AS-NOT-FOUND: Unclassified direct lookup/visibility/environment/path operation error maps to qualified NotFound-shaped error via a constant map_err adapter or sole Err return from an independently sufficient is_err check. No resolved type, interprocedural policy or arbitrary control flow is inferred.
 - P-RUST-GRPC-ERROR-STATUS-MISMATCH: Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.
@@ -7292,3 +7466,128 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   persist the actor-bound receipt with both queue mutations. Treat recorded
   remaining counts as a snapshot, not as proof that in-flight work stopped.
 - **Owner:** [queue-drain service](../../crates/modules/rustok-modules/src/queue_drain.rs).
+
+
+### P-MODULE-BUILD-EXACT-EXECUTION-FENCE — lease expiry does not grant execution
+
+- **Observed defect:** Replacing an expired module-build claim can launch a
+  second remote OCI/signing operation while the original is unresolved.
+- **Remediation:** Only queued-to-running owner CAS grants execution, with
+  exact event identity. Preserve live/expired claim, query only an exact
+  fence-bound terminal receipt, accept late evidence only for the current
+  claim, and protect the transition in storage. Unresolved receipts block
+  acknowledgement. Local receipt caching is not global provider quiescence.
+- **Verification:** `build::tests::lost_response_redelivery_queries_only_receipt_and_never_redispatches`,
+  `build::tests::database_fence_rejects_old_dispatcher_reclaim_and_sqlite_replace`.
+
+
+### P-BUILD-SOURCE-EXACT-STREAM — hashing a path does not verify later reads
+
+- **Observed defect:** Source CAS inspected and hashed an archive, then reopened
+  its path to extract or copy. A different stream could be consumed under the
+  first stream's identity; syntax checks, implicit directories and actual
+  trailing bytes also differed between inspection and extraction.
+- **Remediation:** Parse, hash and mirror/extract one bounded retained stream.
+  Bind unsafe-format denial to the requested digest, count actual bytes and
+  implicit directories, and reject path/file-directory aliases in every ingress.
+  Do not expose the final build source to the network-scoped materializer;
+  freshly extract it from verified CAS afterward and repeat config/cache checks.
+  Archive identity is not a persistent tree snapshot: use the parser's exact
+  payload digest and directory manifest to recheck complete materialized
+  trees before and after local execution, retaining inode/version evidence.
+  Do not classify source failures from a changed tree.
+
+- **Verification:** opened_archive_is_not_replaced_between_hash_and_extraction,
+  exact_stream_bounds_include_every_terminator_byte,
+  dependency_source_and_final_build_source_are_independently_materialized.
+
+The same retained-handle rule applies to local terminal receipts: a synced
+named staging file followed by a path-based hard link can publish a different
+inode; stat followed by path-open can read a different inode. Reserve the
+unnamed worker-owned inode before execution, link the exact synced descriptor
+create-only, and require a stable single-link private file in the retained
+root during recovery. Sync the existing directory name before accepting it.
+Verify with terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement.
+
+
+
+### P-BUILD-COLD-CARGO-CACHE — resolved identities do not verify cached source
+
+- **Observed defect:** A shared/materialized Cargo home could contain modified
+  registry/src files or configuration while Cargo.lock remained fixed. Host
+  cargo metadata with cleared environment also failed to locate rustc. The
+  previous lock check accepted ambiguous dependency names and ignored resolved
+  graph edges.
+- **Remediation:** Import only lock-checksummed compressed registry inputs and
+  bounded sparse-index data through retained handles; validate expansion,
+  manifests, exact package identities and edges; use separate fresh metadata
+  and cold build homes, pin the compiler and cache digest, and fail closed
+  on unsupported or mismatched input. Do not equate a launcher receipt with
+  proven immutable external mounts.
+- **Verification:** registry_import_excludes_preunpacked_sources_and_rechecks_every_staged_byte,
+  immutable_cached_manifest_cannot_redirect_host_cargo_to_a_path_dependency,
+  real_cargo_metadata_uses_only_checked_cold_cache.
+
+
+### P-BUILD-DERIVED-SPARSE-INDEX — archived bytes do not verify index feature metadata
+
+- **Observed defect:** Lock-checksummed archives were copied into a cold Cargo
+  home, but the provider's sparse index could change default or optional
+  features, dependency alias/target/kind, or version selection data without
+  changing archive bytes.
+- **Remediation:** Derive only locked-version records from checked normalized
+  crate manifests and exact checksums, preserve resolver-relevant semantics,
+  reject unsupported/ambiguous forms and never read the provider index. The
+  generated yanked flag prevents new resolution, not proof of registry status.
+- **Verification:** generated_records_match_real_registry_manifest_semantics,
+  real_cargo_resolves_authenticated_renamed_and_weak_features.
+
+
+### P-BUILD-SEED-AND-SUPERVISOR-RECEIPT — separate mutable execution from evidence
+
+- **Observed defect:** The launcher received the verified cold seed as writable
+  CARGO_HOME and the worker dropped the checked tree before launch; metadata
+  HOME/target were reused. A receipt in guest output could be substituted and
+  a request-matching receipt did not bind the emitted result.
+- **Remediation:** Stage distinct seed and writable scratch, account for the
+  extra compressed copy, retain the seed identity, verify exact files and
+  versions before/after execution, and use a supervisor-only receipt directory
+  with an exact result digest. Fail closed on changed inputs or missing evidence;
+  local checks do not prove physical external mount isolation or termination.
+- **Verification:** cache_seed_rejects_replacements_and_restored_bytes,
+  seed_budget_accounts_for_the_distinct_writable_copy,
+  guest_output_cannot_substitute_supervisor_receipt_or_result_bytes,
+  worker_launcher_boundary_rejects_mutated_seed_and_guest_receipt,
+  real_cargo_metadata_uses_only_checked_cold_cache.
+- **Detection:** `rg -n 'RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED|RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR|verify_cache_seed|oci_job_result_digest' crates/workers/rustok-module-build-worker/src`.
+  Category: runtime isolation; dimensions: identity, resource bounds, result settlement.
+
+
+### P-OWNER-RECEIPT-SQL-PROJECTION — execute receipt proof queries
+
+Category: persistence; dimensions: branch completeness, identity and replay.
+An owner-stage receipt query contained literal backslashes and projected only
+the old command fields even though the verifier required the resulting
+revision, current request, exact stage identity/status and receipt count.
+Compilation cannot validate raw SQL or its result column names. Select the
+proof columns and owner joins in the same query, e.g.
+`SELECT o.resulting_request_revision, r.revision AS current_revision,
+s.request_id AS stage_request_id ...`, with bound values; use ordinary
+multiline Rust strings or a single line-continuation backslash. Exercise both
+the real writer/read-back and historical replay against the database, including
+a substituted stage and duplicate revision.
+
+Detection: `rg -n 'validation_stage_report_replay|record_validation_stage_report_receipt' crates/modules/rustok-modules/src/governance`.
+
+### P-SQLITE-HOST-SCHEMA-FIXTURE — include the actual migration prerequisites
+
+Category: persistence testing; dimensions: order of operations and schema
+integrity. A standalone Modules fixture ran the entire owner migration chain
+without the host-owned `platform_state` table. SQLite accepted the trigger
+definition but rejected a later schema alteration because the referenced
+table did not exist. Compose the explicit empty host-schema fixture before
+the owner migrations; never disable trigger enforcement or seed a fake
+active authority. An upgrade regression must stop the migration list at its
+predecessor, not apply newer migrations out of order.
+
+Detection: `rg -n 'ModulesModule.migrations\(\)' crates/modules/rustok-modules`; inspect real host migration order and fixture setup.

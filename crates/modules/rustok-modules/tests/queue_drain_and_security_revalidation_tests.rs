@@ -65,6 +65,9 @@ async fn test_event_claim_revalidates_security_state_and_dead_letters() {
         .up(&SchemaManager::new(&database))
         .await
         .expect("outbox migration");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -195,6 +198,9 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
         .up(&SchemaManager::new(&database))
         .await
         .expect("outbox migration");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&database))

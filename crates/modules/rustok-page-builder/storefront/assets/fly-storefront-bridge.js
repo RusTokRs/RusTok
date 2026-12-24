@@ -5,6 +5,19 @@
   var state = window[STATE_KEY] || { installed: false, count: null };
   window[STATE_KEY] = state;
   var forumPlacements = state.forumPlacements || (state.forumPlacements = new WeakMap());
+  // Only exact host-admitted DOM nodes are registered. Authored attributes
+  // cannot grant a live owner boundary. The canonical Fly runtime shares it.
+  var OWNER_SURFACES = Symbol.for("rustok.fly.owner-surfaces");
+  var ownerSurfaces = document[OWNER_SURFACES] || (document[OWNER_SURFACES] = new WeakMap());
+  function markOwnerSurface(node) {
+    ownerSurfaces.set(node, 1);
+  }
+  function ownerSurfaceBefore(element, root) {
+    for (var node = element; node && node !== root; node = node.parentElement) {
+      if (ownerSurfaces.has(node)) return true;
+    }
+    return false;
+  }
 
   var purchaseActions = new Set(["add_to_cart", "cart:add", "buy_now"]);
   var cartActions = new Set(["cart:open", "open_cart", "cart:close", "close_cart", "cart:toggle", "toggle_cart"]);
@@ -86,9 +99,15 @@
     var categorySource = sourceFor("categories-v1");
     if (categories || newProducts) {
       // Move existing host-rendered nodes only. A dedicated slot always suppresses overview.
-      if (categories && categorySource) categories.appendChild(categorySource);
+      if (categories && categorySource) {
+        markOwnerSurface(categorySource);
+        categories.appendChild(categorySource);
+      }
       var arrivalSource = newProducts && sourceFor(newProducts.getAttribute("data-rustok-shop-catalog"), slotCategory(newProducts));
-      if (arrivalSource) newProducts.appendChild(arrivalSource);
+      if (arrivalSource) {
+        markOwnerSurface(arrivalSource);
+        newProducts.appendChild(arrivalSource);
+      }
       return;
     }
 
@@ -96,6 +115,7 @@
     var productsSource = sourceFor("new-products-v1");
     if (overview && categorySource && productsSource) {
       staging.replaceChildren(categorySource, productsSource);
+      markOwnerSurface(staging);
       overview.appendChild(staging);
       staging.hidden = false;
     }
@@ -120,6 +140,7 @@
         var slot = slots[i];
         if (landingRoot(slot) !== body || slot.closest("[data-rustok-page-builder-storefront]") !== host ||
             slot.namespaceURI !== "http://www.w3.org/1999/xhtml" || slot.children.length || slot.textContent.trim()) continue;
+        markOwnerSurface(sources[0]);
         slot.appendChild(sources[0]);
         break;
       }
@@ -233,6 +254,7 @@
       }
       // Avoid detaching an already-placed control on a reply/feed refresh.
       entries.forEach(function (entry) {
+        markOwnerSurface(entry.node);
         if (entry.node.parentElement !== slot) slot.appendChild(entry.node);
       });
       previous.parts.set(kind, { target: slot, nodes: entries });
@@ -276,6 +298,7 @@
     if (!previous.workspace) {
       var workspace = target("v1");
       if (workspace) {
+        markOwnerSurface(source);
         workspace.appendChild(source);
         previous.workspace = workspace;
       }
@@ -328,6 +351,8 @@
     var counters = document.querySelectorAll("[data-fly-page-body] [data-fly-island='cart_count']");
     if (!cartAvailable(enabledModules())) state.count = null;
     for (var i = 0; i < counters.length; i++) {
+      var root = counters[i].closest?.("[data-fly-page-body]") || null;
+      if (ownerSurfaceBefore(counters[i], root)) continue;
       counters[i].textContent = state.count === null ? "—" : String(state.count);
       counters[i].setAttribute("data-fly-cart-count-status", state.count === null ? "unknown" : "confirmed");
     }
@@ -391,8 +416,9 @@
   window.addEventListener("pageshow", syncCommerceActions);
 
   function landingRoot(element) {
-    return element && typeof element.closest === "function"
+    var root = element && typeof element.closest === "function"
       ? element.closest("[data-fly-page-body]") : null;
+    return root && !ownerSurfaceBefore(element, root) ? root : null;
   }
 
   // Fragment navigation must never fall through to the document's global ID lookup.

@@ -265,7 +265,33 @@ with bounded retries for three seconds. No supervisor poll is required.
 A shared short ownership lock serializes force intent, synchronous final
 reaping and abandonment, so an old numeric PGID cannot be targeted after
 leader settlement. The stock child owner does not expose raw mutable child
-access. Force intent is sticky before signaling and invalidates clean
+access. This exact host process lifecycle is owned by `rustok-runtime`
+and shared with the pinned AWS/Python maintenance transport; Modules and
+the deployment agent retain their own admission and response contracts.
+Local Cargo authoring uses the same process owner with explicitly adapted
+stderr and a non-reaping exit observation joined to both bounded output
+streams under the original stage deadline. This is developer feedback, not
+trusted release or worker-drain evidence. Queued local Cargo/Trunk execution
+shares the same owner and a monotonic per-command deadline. Its cooperating
+workspace lock records a launch marker before spawn and retains it after
+interruption or unconfirmed settlement, even when the OS lock is released.
+Forced termination is not clean evidence; operators reconcile processes and
+shared outputs before clearing the marker under the existing exclusive lock.
+This is not a global DB lease, security sandbox or release authority.
+The trusted static build worker uses the same child owner on Linux for its
+launcher and fixed Cargo, embedded Admin and publisher commands. As specified
+in the [static promotion review boundary](./2026-07-22-static-promotion-review-boundary.md),
+a single-use claim/attempt is not reusable after interrupted execution, and
+receipt replay requires the exact observed launcher settlement digest. Nested
+separate process groups and provider effects remain outside this proof.
+The publication credential broker and Cosign share this Linux process owner.
+Credential pipe EOF is joined with non-reaping exit observation before final
+reap. Interrupting a signer cannot release its TUF directory for reuse by a
+new updater; only timely successful settlement with current credentials
+restores a cache generation. The original publication deadline and original
+credential lifetime remain separate upper bounds. Unix failure signaling keeps the
+original leader pinned; Linux additionally checks cooperative membership.
+Other Unix and Windows do not establish full tree quiescence. Force intent is sticky before signaling and invalidates clean
 evidence even if the original leader returned zero. The watchdog never
 reaps, publishes an exit receipt, or clears a fence; only the exact owner
 can settle. This is an in-agent task, not independent kernel/host failure

@@ -138,6 +138,10 @@ impl MockEventTransport {
 ///
 /// This is a convenience function for creating a TransactionalEventBus
 /// that records events without requiring a real database.
+/// The default `test-transport-fallback` feature allows the mock transport
+/// to accept the compatibility publish-in-transaction path; this does not
+/// prove durable commit. With defaults disabled, unsupported transactional
+/// transport writes are rejected by the canonical event bus.
 ///
 /// # Example
 ///

@@ -14,8 +14,9 @@ use rustok_core::events::{EventHandler, TransactionalEventBus};
 use rustok_events::{AuthRecoveryEmailEvent, ContractEventEnvelope, ContractEventPayload};
 use rustok_migrations::Migrator;
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url, connect_postgres,
+    postgres_fixture::{PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait,
@@ -31,8 +32,10 @@ type TestResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 async fn with_database<F, Fut>(test: F) -> TestResult<()>
 where
-    F: FnOnce(DatabaseConnection, DatabaseConnection, String) -> Fut,
-    Fut: Future<Output = TestResult<()>>,
+    F: FnOnce(DatabaseConnection, DatabaseConnection, String, Option<PostgresDatabase>) -> Fut
+        + Send
+        + 'static,
+    Fut: Future<Output = TestResult<()>> + Send + 'static,
 {
     // A selected Events profile can require externally prepared durable
     // infrastructure. The same tests accept a fresh, explicitly dedicated
@@ -68,7 +71,7 @@ where
             return Err("prepare a fresh Events acceptance database for each invocation".into());
         }
         let reader = connect_postgres(&url).await?;
-        let result = AssertUnwindSafe(test(writer.clone(), reader.clone(), url))
+        let result = AssertUnwindSafe(test(writer.clone(), reader.clone(), url, None))
             .catch_unwind()
             .await;
         writer.close().await?;
@@ -81,32 +84,25 @@ where
     let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")
         .map_err(|_| "set RUSTOK_MIGRATION_SMOKE_ADMIN_URL to an isolated PostgreSQL server")?;
     assert_postgres_url(&admin_url);
-    let admin = connect_postgres(&admin_url).await?;
     let name = unique_postgres_database_name("rustok_recovery_email");
-    let url = postgres_database_url(&admin_url, &name);
-    create_postgres_database(&admin, &name).await?;
-    let run = async {
-        let writer = connect_postgres(&url).await?;
+    with_postgres_database(&admin_url, &name, move |fixture| async move {
+        let writer = fixture.connection();
         Migrator::up(&writer, None).await?;
-        let reader = connect_postgres(&url).await?;
-        let result = AssertUnwindSafe(test(writer.clone(), reader.clone(), url.clone()))
-            .catch_unwind()
-            .await;
-        writer.close().await?;
-        reader.close().await?;
-        match result {
-            Ok(result) => result,
-            Err(panic) => std::panic::resume_unwind(panic),
-        }
-    };
-    let result = AssertUnwindSafe(run).catch_unwind().await;
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    admin.close().await?;
-    cleanup?;
-    match result {
-        Ok(result) => result,
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
+        let reader = fixture.connect().await?;
+        let completion = fixture.require_external_completion();
+        test(
+            writer,
+            reader,
+            fixture.url().to_owned(),
+            Some(fixture.clone()),
+        )
+        .await?;
+        // Every successful acceptance callback completed its owner-runtime shutdown.
+        completion.confirm();
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await?;
+    Ok(())
 }
 
 async fn subject(db: &DatabaseConnection, address: &str) -> TestResult<users::Model> {
@@ -277,7 +273,7 @@ impl RecoveryEmailDelivery for UnknownDelivery {
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL and selected Events fixture"]
 async fn recovery_postgres_acceptance_atomic_restart_and_duplicate() -> TestResult<()> {
-    with_database(|writer, reader, _url| async move {
+    with_database(move |writer, reader, _url, _fixture| async move {
         let user = subject(&writer, "recovery@example.test").await?;
         let ctx =
             ServerRuntimeContext::new(writer.clone(), events_settings(RustokSettings::default())?);
@@ -350,7 +346,7 @@ async fn recovery_postgres_acceptance_atomic_restart_and_duplicate() -> TestResu
 #[ignore = "requires isolated PostgreSQL, selected Events fixture and controlled TLS SMTP sink"]
 async fn recovery_postgres_acceptance_real_smtp() -> TestResult<()> {
     let (settings, recipient) = controlled_smtp_settings()?;
-    with_database(|writer, reader, _url| async move {
+    with_database(move |writer, reader, _url, _fixture| async move {
         let user = subject(&writer, &recipient).await?;
         let ctx = ServerRuntimeContext::new(writer, events_settings(settings)?);
         with_events_acceptance_runtime(&ctx, || async {
@@ -451,7 +447,7 @@ async fn recovery_postgres_acceptance_smtp_faults_through_events() -> TestResult
         _ => return Err("invalid RUSTOK_RECOVERY_TEST_SMTP_FAULT".into()),
     };
     let (settings, recipient) = controlled_smtp_settings()?;
-    with_database(|writer, reader, _url| async move {
+    with_database(move |writer, reader, _url, _fixture| async move {
         let user = subject(&writer, &recipient).await?;
         let ctx = ServerRuntimeContext::new(writer, events_settings(settings)?);
         with_events_acceptance_runtime(&ctx, || async {
@@ -567,18 +563,20 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
         .await;
     }
 
-    with_database(|writer, reader, url| async move {
+    with_database(move |writer, reader, url, fixture| async move {
         let user = subject(&writer, &recipient).await?;
         let producer = ServerRuntimeContext::new(writer, settings.clone());
-        let admitted = std::cell::Cell::new(None);
+        let admitted = Mutex::new(None);
         with_events_acceptance_runtime(&producer, || async {
-            admitted.set(Some(
-                admit(&producer, &user, RecoveryEmailPurpose::PasswordReset).await?,
-            ));
+            let intent = admit(&producer, &user, RecoveryEmailPurpose::PasswordReset).await?;
+            *admitted.lock().expect("admitted intent lock") = Some(intent);
             Ok(())
         })
         .await?;
-        let id = admitted.get().ok_or("missing admitted intent")?;
+        let id = admitted
+            .into_inner()
+            .expect("admitted intent lock")
+            .ok_or("missing admitted intent")?;
         drop(producer);
 
         let module = module_path!()
@@ -586,7 +584,8 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
             .ok_or("invalid test module path")?
             .1;
         let name = format!("{module}::recovery_postgres_acceptance_process_loss_after_smtp");
-        let mut child = tokio::process::Command::new(std::env::current_exe()?)
+        let mut command = tokio::process::Command::new(std::env::current_exe()?);
+        command
             .args(["--ignored", "--exact", &name, "--test-threads=1"])
             .env("RUSTOK_RECOVERY_TEST_CHILD_DATABASE_URL", &url)
             .env("RUSTOK_RECOVERY_TEST_CHILD_INTENT", id.to_string())
@@ -596,14 +595,28 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
             )
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
-        let exit = match tokio::time::timeout(Duration::from_secs(180), child.wait()).await {
-            Ok(exit) => exit?,
-            Err(_) => {
-                child.kill().await?;
-                return Err("SMTP acceptance subprocess exceeded deadline".into());
+            .stderr(std::process::Stdio::null());
+        let exit = match fixture {
+            Some(fixture) => {
+                let child = fixture.spawn_child(&mut command)?;
+                match tokio::time::timeout(Duration::from_secs(180), child.wait()).await {
+                    Ok(exit) => exit?,
+                    Err(_) => {
+                        child.terminate().await?;
+                        return Err("SMTP acceptance subprocess exceeded deadline".into());
+                    }
+                }
+            }
+            None => {
+                // Borrowed Events acceptance databases are never dropped here.
+                let mut child = command.kill_on_drop(true).spawn()?;
+                match tokio::time::timeout(Duration::from_secs(180), child.wait()).await {
+                    Ok(exit) => exit?,
+                    Err(_) => {
+                        child.kill().await?;
+                        return Err("SMTP acceptance subprocess exceeded deadline".into());
+                    }
+                }
             }
         };
         assert_eq!(
@@ -646,7 +659,7 @@ async fn recovery_postgres_acceptance_process_loss_after_smtp() -> TestResult<()
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL and selected Events fixture"]
 async fn recovery_postgres_acceptance_owner_worker_without_event_delivery() -> TestResult<()> {
-    with_database(|writer, reader, _url| async move {
+    with_database(move |writer, reader, _url, _fixture| async move {
         let user = subject(&writer, "recovery@example.test").await?;
         let ctx =
             ServerRuntimeContext::new(writer.clone(), events_settings(RustokSettings::default())?);
@@ -780,7 +793,7 @@ async fn recovery_postgres_acceptance_full_host_composition() -> TestResult<()> 
     let mut settings = events_settings(settings)?;
     settings.email.durable_auth_recovery_enabled = true;
     settings.runtime.host_mode = RuntimeHostMode::Full;
-    with_database(|writer, reader, _url| async move {
+    with_database(move |writer, reader, _url, _fixture| async move {
         let user = subject(&writer, &recipient).await?;
         let ctx = ServerRuntimeContext::new(writer, settings);
         let config = crate::auth::test_auth_config("recovery-composition-acceptance".into());
@@ -807,7 +820,7 @@ async fn recovery_postgres_acceptance_split_api_worker_composition() -> TestResu
     let mut settings = events_settings(settings)?;
     settings.email.durable_auth_recovery_enabled = true;
     settings.runtime.host_mode = RuntimeHostMode::Worker;
-    with_database(|writer, reader, _url| async move {
+    with_database(move |writer, reader, _url, _fixture| async move {
         let user = subject(&writer, &recipient).await?;
         let mut api_settings = settings.clone();
         api_settings.runtime.host_mode = RuntimeHostMode::Api;
@@ -818,18 +831,18 @@ async fn recovery_postgres_acceptance_split_api_worker_composition() -> TestResu
         // (some profiles require journal admission). No module listener or
         // owner recovery worker is started before the API commits its work.
         with_events_acceptance_runtime(&worker, || async {
-            let ids = std::cell::RefCell::new(Vec::new());
+            let ids = Mutex::new(Vec::new());
             with_events_acceptance_runtime(&api, || async {
                 compose_recovery_host(&api, &config)?;
                 let admitted = admit_public_recovery_requests(&api, &config, &user).await?;
                 for id in &admitted {
                     assert_eq!(state(&reader, *id).await?, ("pending".into(), 0));
                 }
-                ids.replace(admitted);
+                *ids.lock().expect("admitted intents lock") = admitted;
                 Ok(())
             })
             .await?;
-            let ids = ids.into_inner();
+            let ids = ids.into_inner().expect("admitted intents lock");
             // API has shut down; independent worker context owns all effects.
             compose_recovery_host(&worker, &config)?;
             start_composed_events_workers(&worker).await?;
@@ -879,7 +892,7 @@ async fn historical_pending(
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL and selected Events fixture"]
 async fn recovery_postgres_acceptance_revision_and_expiry() -> TestResult<()> {
-    with_database(|writer, reader, _url| async move {
+    with_database(move |writer, reader, _url, _fixture| async move {
         let user = subject(&writer, "recovery@example.test").await?;
         let ctx =
             ServerRuntimeContext::new(writer.clone(), events_settings(RustokSettings::default())?);
@@ -992,7 +1005,7 @@ async fn recovery_postgres_acceptance_reconciliation_and_retention() -> TestResu
         RecoveryEmailReconciliation, RecoveryEmailReconciliationDecision as Decision,
         reconcile_recovery_email_attempt,
     };
-    with_database(|writer, reader, _url| async move {
+    with_database(move |writer, reader, _url, _fixture| async move {
         let user = subject(&writer, "recovery@example.test").await?;
         let now = rustok_auth::application_clock::admit_now(&writer)
             .await?
@@ -1161,7 +1174,7 @@ async fn recovery_postgres_acceptance_refuses_unadmitted_events_runtime() -> Tes
     use crate::common::settings::RuntimeHostMode;
     use crate::services::module_event_dispatcher::install_configured_recovery_email_binding;
     use rustok_core::{ModuleRegistry, ModuleRuntimeExtensions};
-    with_database(|writer, _reader, _url| async move {
+    with_database(move |writer, _reader, _url, _fixture| async move {
         let mut settings = RustokSettings::default();
         settings.email.durable_auth_recovery_enabled = true;
         settings.runtime.host_mode = RuntimeHostMode::Api;

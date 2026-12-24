@@ -21,8 +21,12 @@ rustok-cli module inspect <project-or-archive>
 without changing the filesystem. A real initialization requires a previously
 absent target whose parent already exists, writes only renderer-owned relative
 paths with create-new semantics, invokes pinned Cargo to generate `Cargo.lock`,
-then runs the same validation as `module validate`. Any failure removes only
-the newly created target; failure to remove it is reported explicitly.
+then runs the same validation as `module validate`. The materializer alone
+cleans up its partial creation; it never grants cleanup authority when a
+different creator wins the create-new race. Once materialized, a Cargo or
+validation failure retains the incomplete project for explicit inspection
+rather than deleting a path that could have been replaced while the command
+ran. A repeated init cannot overwrite it.
 
 `module validate` is an authoring preflight, not an admission bypass. The
 isolated worker repeats source, dependency, Component, WIT, SBOM, provenance,
@@ -30,8 +34,17 @@ and publication checks under its immutable request and hardened job boundary.
 
 `module test` runs format, locked host tests, Component-target Clippy, and a
 release `wasm32-wasip2` build with offline Cargo, an exact pinned toolchain, a
-sanitized environment, a shared two-MiB output budget, and bounded stage
-timeouts. It then rehashes the regular Component and executes it through the
+sanitized environment, a shared two-MiB output budget, and one monotonic
+deadline per stage covering OS creation, concurrent stdout/stderr and
+non-reaping leader observation, and final reap. A synchronous OS spawn
+cannot itself be preempted, but late completion is rejected. No detached
+output-reader tasks survive a cancelled join. Linux verifies cooperative
+group quiescence; other Unix hosts keep the original leader pinned for
+group failure signaling without Linux membership inspection. Windows
+uses the exact direct process; escaped descendants and blocking-pipe
+shutdown require separate containment. Forced cleanup has a short
+independent safety bound and never changes a failed stage into success.
+It then rehashes the regular Component and executes it through the
 real Wasmtime executor in `LocalSandboxHarness`. The default
 `tests/sandbox-scenario.json` (or a safe project-relative override) supplies the
 input, exact typed grants/limits, deterministic capability responses, and

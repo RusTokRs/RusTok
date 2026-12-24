@@ -55,6 +55,9 @@ async fn effect_fence_denial_rolls_back_structured_write_and_replay() {
         .up(&sea_orm_migration::SchemaManager::new(&database))
         .await
         .unwrap();
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -130,6 +133,9 @@ async fn record_delete_is_revisioned_idempotent_and_removes_indexes() {
         .up(&sea_orm_migration::SchemaManager::new(&database))
         .await
         .expect("outbox migration");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -584,6 +590,9 @@ async fn structured_quota_is_projected_atomically_and_delete_releases_capacity()
     let database = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite database");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))

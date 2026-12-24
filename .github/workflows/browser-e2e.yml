@@ -7,6 +7,7 @@ on:
       - ".github/workflows/browser-e2e.yml"
       - "apps/next-frontend/tests/fly-host/**"
       - "apps/next-frontend/playwright.fly-host.config.ts"
+      - "crates/ui/fly/browser/tests/action_runtime.test.mjs"
       - "crates/utils/rustok-starter/src/embedded/default_starter.json"
   schedule:
     - cron: "17 5 * * *"
@@ -99,6 +100,20 @@ jobs:
         run: npm run typecheck
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
+      - name: Verify the strict document CSP style boundary
+        run: node ../../scripts/verify/verify-csp-next-style-boundary.mjs
+      - name: Verify landing and live owner interaction boundaries
+        run: >-
+          node --experimental-strip-types --test
+          packages/rustok-pages/src/landing-bridge.test.mjs
+          packages/rustok-forum/src/components/storefront-navigation.test.mjs
+          packages/rustok-forum/src/components/composer-preview.test.mjs
+      - name: Verify canonical Forum reply-anchor route contract
+        run: node ../../scripts/verify/verify-forum-reply-anchor-consumer.mjs
+      - name: Verify canonical Fly runtime boundary
+        run: node --test ../../crates/ui/fly/browser/tests/action_runtime.test.mjs
+      - name: Verify canonical Fly action asset parity
+        run: npm run verify:fly-actions-parity
       - name: Verify published home and owner section navigation
         run: npm run test:e2e:fly-host -- --grep "assigned site root|Blog composes|shared demo links|Forum heading fallback"
       - name: Upload demo smoke diagnostics

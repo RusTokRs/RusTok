@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { registerLandingOwnerSurfaces } from "./landing-bridge";
 import { BLOG_EDITORIAL_ATTRIBUTE, isBlogEditorialSlot, type BlogEditorialContent, type BlogEditorialSlot } from "./blog-editorial-slots";
 
 type Targets = Partial<Record<BlogEditorialSlot, HTMLDivElement>>;
@@ -24,10 +25,18 @@ export function PublishedBlogEditorialPortal({ sections }: { sections: BlogEdito
   useEffect(() => {
     const body = anchor.current?.previousElementSibling;
     if (!(body instanceof HTMLDivElement) || !body.matches('.fly-page-body[data-fly-page-body="true"]')) return;
+    let releaseOwnerSurfaces: (() => void) | undefined;
     const frame = window.requestAnimationFrame(() => {
-      if (anchor.current?.previousElementSibling === body && body.isConnected) setTargets(findTargets(body));
+      if (anchor.current?.previousElementSibling === body && body.isConnected) {
+        const admitted = findTargets(body);
+        releaseOwnerSurfaces = registerLandingOwnerSurfaces(Object.values(admitted));
+        setTargets(admitted);
+      }
     });
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      releaseOwnerSurfaces?.();
+    };
   }, []);
   return (
     <>

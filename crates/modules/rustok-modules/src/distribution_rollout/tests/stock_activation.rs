@@ -10,7 +10,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Transac
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 
 use super::super::{load_release_state, load_rollout, load_rollout_state};
 #[path = "stock_agent_exchange.rs"]
@@ -57,7 +57,8 @@ pub(super) const SCHEMA_EVIDENCE: &[u8] = b"fixture schema verification, not dep
 pub(super) const RECOVERY_EVIDENCE: &[u8] = b"fixture recovery evidence, not a restorable backup";
 
 pub(super) struct StockActivation {
-    _controller: Child,
+    database: rustok_test_utils::postgres_fixture::PostgresDatabase,
+    controller: rustok_test_utils::postgres_fixture::PostgresChild,
     cli: PathBuf,
     tls: PathBuf,
     root: PathBuf,
@@ -66,6 +67,80 @@ pub(super) struct StockActivation {
     tools: Value,
     launch: Value,
     target: PathBuf,
+}
+
+// Prevent the numerous CLI calls from bypassing process ownership through
+// Command::output, including chained argument/env configuration.
+struct RegisteredStockCli {
+    command: Command,
+    database: rustok_test_utils::postgres_fixture::PostgresDatabase,
+}
+
+impl RegisteredStockCli {
+    fn env(
+        &mut self,
+        key: impl AsRef<std::ffi::OsStr>,
+        value: impl AsRef<std::ffi::OsStr>,
+    ) -> &mut Self {
+        self.command.env(key, value);
+        self
+    }
+
+    fn args<I, S>(&mut self, args: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<std::ffi::OsStr>,
+    {
+        self.command.args(args);
+        self
+    }
+
+    async fn output(&mut self) -> std::io::Result<Output> {
+        self.command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = self.database.spawn_child(&mut self.command)?;
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            child.wait_with_output_bounded(4 * 1024 * 1024),
+        )
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "stock CLI output timed out")
+        })?
+    }
+}
+
+#[cfg(unix)]
+pub(super) async fn assert_registered_stock_cli_contract(
+    database: &rustok_test_utils::postgres_fixture::PostgresDatabase,
+) {
+    let mut command = Command::new("sh");
+    command.env_clear();
+    let mut cli = RegisteredStockCli {
+        command,
+        database: database.clone(),
+    };
+    let output = cli
+        .args([
+            "-c",
+            r#"printf '%s' "$RUSTOK_FIXTURE_VALUE"; printf stderr >&2"#,
+        ])
+        .env("RUSTOK_FIXTURE_VALUE", "registered")
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"registered");
+    assert_eq!(output.stderr, b"stderr");
+
+    let mut cli = RegisteredStockCli {
+        command: Command::new("sh"),
+        database: database.clone(),
+    };
+    let denied = cli.args(["-c", "exit 7"]).output().await.unwrap();
+    assert_eq!(denied.status.code(), Some(7));
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -212,7 +287,7 @@ impl StockActivation {
                 "invalid-ambient-dsn",
             );
         }
-        let mut child = command
+        command
             .env(
                 "RUSTOK_ARTIFACT_NODE_CONTROLLER_INSTALLER_IDENTITY_JSON",
                 identity.to_string(),
@@ -235,13 +310,12 @@ impl StockActivation {
             )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
+            .kill_on_drop(true);
+        let child = fixture.database.spawn_child(&mut command).unwrap();
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
                 assert!(
-                    child.try_wait().unwrap().is_none(),
+                    child.try_wait().await.unwrap().is_none(),
                     "controller exited before binding"
                 );
                 if TcpStream::connect(address).await.is_ok() {
@@ -260,7 +334,8 @@ impl StockActivation {
         .await
         .unwrap();
         Some(Self {
-            _controller: child,
+            database: fixture.database.clone(),
+            controller: child,
             cli,
             tls,
             root,
@@ -275,7 +350,7 @@ impl StockActivation {
         })
     }
 
-    fn cli_command(&self, action: &str) -> Command {
+    fn cli_command(&self, action: &str) -> RegisteredStockCli {
         let mut command = Command::new(&self.cli);
         command
             .env_clear()
@@ -306,7 +381,10 @@ impl StockActivation {
                 "env:RUSTOK_STOCK_ACTIVATION_TEST_DATABASE",
             ])
             .kill_on_drop(true);
-        command
+        RegisteredStockCli {
+            command,
+            database: self.database.clone(),
+        }
     }
 
     async fn cli(&self, action: &str, config: &Path, key: &str) -> Output {
@@ -318,6 +396,10 @@ impl StockActivation {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    pub(super) async fn stop_controller(&self) {
+        self.controller.terminate().await.unwrap();
     }
 
     pub(super) async fn verify_agent_update(
@@ -373,11 +455,6 @@ impl StockActivation {
         let handoff_path = self.target.join("authorized-launch.json");
         let shutdown = self.target.join("stop-test-agent");
         let config = self.target.join("agent-test.json");
-        let manifest = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../modules.digital-case.toml")
-            });
         let mut agent_config = json!({
             "stopped": stop,
             "shutdown": shutdown,
@@ -390,7 +467,7 @@ impl StockActivation {
                     "DATABASE_URL": self.endpoint.as_str(), "RUSTOK_ENV": "browser-smoke",
                     "RUSTOK_CONFIG_DIR": fixture.config.path(),
                     "RUSTOK_JWT_KEYRING_FILE": fixture.config.path().join("jwt.json"),
-                    "RUSTOK_MODULES_MANIFEST": std::fs::canonicalize(manifest).unwrap(),
+                    "RUSTOK_MODULES_MANIFEST": &fixture.manifest,
                 },
             }
         });
@@ -407,7 +484,8 @@ impl StockActivation {
         }
         std::fs::write(&config, agent_config.to_string()).unwrap();
         let test = std::env::var_os("RUSTOK_NATIVE_STOCK_PAUSED_AGENT_TEST").unwrap();
-        let mut agent = Command::new(std::fs::canonicalize(test).unwrap())
+        let mut agent_command = Command::new(std::fs::canonicalize(test).unwrap());
+        agent_command
             .args([
                 "--ignored",
                 "--exact",
@@ -442,14 +520,16 @@ impl StockActivation {
                 "RUSTOK_ARTIFACT_NODE_AGENT_LAUNCH_PUBLIC_KEY",
                 &proof.public_key,
             )
-            .kill_on_drop(true)
-            .spawn()
+            .kill_on_drop(true);
+        let agent = fixture
+            .database
+            .spawn_child_with_completion_contract(&mut agent_command)
             .unwrap();
 
         let fence = proof.layout.run().join("native-first-install.lock");
         let endpoint = ("127.0.0.1", fixture.port);
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(agent.try_wait().unwrap().is_none());
+        assert!(agent.try_wait().await.unwrap().is_none());
         assert!(!fence.exists(), "agent tried to launch without a handoff");
         assert!(TcpStream::connect(endpoint).await.is_err());
 
@@ -474,7 +554,7 @@ impl StockActivation {
 
         let (pid, dispatch_key) = tokio::time::timeout(Duration::from_secs(22), async {
             loop {
-                assert!(agent.try_wait().unwrap().is_none(), "agent exited before confirmed boot");
+                assert!(agent.try_wait().await.unwrap().is_none(), "agent exited before confirmed boot");
                 let row = db.query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "SELECT booted_pid, dispatch_key FROM module_static_native_launch_authorizations WHERE rollout_id = $1",
@@ -488,7 +568,7 @@ impl StockActivation {
         }).await.unwrap();
         assert!(pid > 0);
         tokio::time::sleep(Duration::from_millis(250)).await;
-        assert!(agent.try_wait().unwrap().is_none());
+        assert!(agent.try_wait().await.unwrap().is_none());
         assert!(fence.is_file());
         assert!(
             TcpStream::connect(endpoint).await.is_err(),
@@ -521,7 +601,7 @@ impl StockActivation {
                 )
                 .await;
             assert!(
-                agent.try_wait().unwrap().is_none(),
+                agent.try_wait().await.unwrap().is_none(),
                 "supervisor exited during serving"
             );
             if let Some(predecessor) = predecessor_binary() {
@@ -642,7 +722,7 @@ impl StockActivation {
                         ));
                     } else {
                         assert!(
-                            agent.try_wait().unwrap().is_none(),
+                            agent.try_wait().await.unwrap().is_none(),
                             "grant stopped the active supervisor"
                         );
                         let ready = reqwest::Client::builder()
@@ -687,6 +767,7 @@ impl StockActivation {
                     .is_err()
             );
         }
+        agent.confirm_descendant_completion().await.unwrap();
         if let Some((probe, predecessor, old_ingress_port)) = rollback_probe {
             probe
                 .verify_after_shutdown(db, fixture, &predecessor, old_ingress_port)
@@ -870,9 +951,6 @@ impl StockActivation {
                 "rollout_id": pending.rollout_id, "predecessor_rollout_id": incumbent.rollout_id,
                 "node_id": node, "idempotency_key": exit_key, "evidence_digest": plan["drain_evidence_digest"]
             }).to_string()).unwrap();
-            let manifest = PathBuf::from(
-                std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST").unwrap(),
-            );
             let config = self.target.join("recovery-boot-config.json");
             let worker_delivery = self.target.join("recovery-worker-delivery.json");
             let readiness = self.target.join("recovery-readiness.json");
@@ -913,7 +991,7 @@ impl StockActivation {
                     "DATABASE_URL": self.endpoint.as_str(), "RUSTOK_ENV": "browser-smoke",
                     "RUSTOK_CONFIG_DIR": recovery_config_dir,
                     "RUSTOK_JWT_KEYRING_FILE": fixture.config.path().join("jwt.json"),
-                    "RUSTOK_MODULES_MANIFEST": std::fs::canonicalize(manifest).unwrap()
+                    "RUSTOK_MODULES_MANIFEST": &fixture.manifest
                 }
             });
             if exercise_workers {
@@ -944,7 +1022,8 @@ impl StockActivation {
                 .as_ref()
                 .map_or(&self.controller_endpoint, |relay| &relay.endpoint);
             std::fs::write(&config, settings.to_string()).unwrap();
-            let mut agent = Command::new(agent)
+            let mut agent_command = Command::new(agent);
+            agent_command
                 .env_clear()
                 .env("RUSTOK_ARTIFACT_NODE_AGENT_MODE", "native_recovery_boot")
                 .env("RUSTOK_ARTIFACT_NODE_AGENT_RECOVERY_BOOT_CONFIG", config)
@@ -974,9 +1053,12 @@ impl StockActivation {
                     "RUSTOK_ARTIFACT_NODE_AGENT_CONTROLLER_SERVER_DOMAIN",
                     "localhost",
                 )
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
+                .kill_on_drop(true);
+            // The deliberate controller-loss case expects a failed agent
+            // exit. Settle the opaque obligation only after the registered
+            // owner and its exact booted child have both stopped.
+            let recovery_completion = fixture.database.require_external_completion();
+            let agent = fixture.database.spawn_child(&mut agent_command).unwrap();
             let boot = tokio::time::timeout(Duration::from_secs(20), async {
                 loop {
                     if boot_file.is_file() {
@@ -985,7 +1067,7 @@ impl StockActivation {
                         ).unwrap();
                     }
                     assert!(
-                        agent.try_wait().unwrap().is_none(),
+                        agent.try_wait().await.unwrap().is_none(),
                         "Recovery boot supervisor exited before acknowledgement"
                     );
                     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1195,7 +1277,7 @@ impl StockActivation {
                             .unwrap();
                         }
                         assert!(
-                            agent.try_wait().unwrap().is_none(),
+                            agent.try_wait().await.unwrap().is_none(),
                             "Recovery agent exited before diagnostic evidence"
                         );
                         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1305,12 +1387,22 @@ impl StockActivation {
                 }
             }
             if !drop_controller {
-                let killed = Command::new("/bin/kill")
-                    .args(["-TERM", &agent.id().unwrap().to_string()])
-                    .status()
-                    .await
-                    .unwrap();
-                assert!(killed.success());
+                assert!(agent.try_wait().await.unwrap().is_none());
+                let agent_pid = agent.id().await.unwrap().to_string();
+                let mut signal = Command::new("/bin/kill");
+                signal
+                    .args(["-TERM", &agent_pid])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                let signal = fixture.database.spawn_child(&mut signal).unwrap();
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(5), signal.wait())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .success()
+                );
             }
             assert_eq!(
                 tokio::time::timeout(Duration::from_secs(18), agent.wait())
@@ -1326,6 +1418,7 @@ impl StockActivation {
                     .await
                     .is_err()
             );
+            recovery_completion.confirm();
             emit_stock_evidence(format_args!(
                 "PASS: agent booted and acknowledged the exact retained Content PID with no listener, workers or cutover before worker delivery"
             ));

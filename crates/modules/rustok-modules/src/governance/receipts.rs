@@ -1177,11 +1177,19 @@ pub(crate) async fn validation_stage_report_replay(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, \\
-                 CAST(correlation_id AS TEXT) AS correlation_id, \\
-                 CAST(actor_principal AS TEXT) AS actor_principal, stage_key, status, reason_code, requeue \\
-                 FROM registry_validation_stage_report_operations \\
-                 WHERE request_id = {} AND idempotency_key = {}",
+                "SELECT o.expected_revision, CAST(o.actor_id AS TEXT) AS actor_id, o.trace_id,
+                        CAST(o.correlation_id AS TEXT) AS correlation_id,
+                        CAST(o.actor_principal AS TEXT) AS actor_principal, o.stage_key, o.status,
+                        o.reason_code, o.requeue, o.stage_id, o.resulting_request_revision,
+                        r.slug, r.version, r.revision AS current_revision,
+                        s.request_id AS stage_request_id, s.stage_key AS current_stage_key,
+                        s.status AS current_stage_status,
+                        (SELECT COUNT(*) FROM registry_validation_stage_report_operations a
+                         WHERE a.request_id=o.request_id AND a.resulting_request_revision=o.resulting_request_revision) AS receipt_count
+                 FROM registry_validation_stage_report_operations o
+                 INNER JOIN registry_publish_requests r ON r.id=o.request_id
+                 LEFT JOIN registry_validation_stages s ON s.id=o.stage_id
+                 WHERE o.request_id = {} AND o.idempotency_key = {}",
                 mark(1),
                 mark(2),
             ),
@@ -1269,10 +1277,10 @@ pub(crate) async fn record_validation_stage_report_receipt(
     tx.execute_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!(
-            "INSERT INTO registry_validation_stage_report_operations \\
-             (operation_id, request_id, idempotency_key, expected_revision, actor_id, trace_id, \\
-              correlation_id, actor_principal, stage_key, status, reason_code, requeue, stage_id, \\
-              resulting_request_revision, committed_at) \\
+            "INSERT INTO registry_validation_stage_report_operations
+             (operation_id, request_id, idempotency_key, expected_revision, actor_id, trace_id,
+              correlation_id, actor_principal, stage_key, status, reason_code, requeue, stage_id,
+              resulting_request_revision, committed_at)
              VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})",
             mark(1),
             mark(2),

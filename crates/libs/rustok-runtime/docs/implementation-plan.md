@@ -8,7 +8,13 @@ host-neutral settings snapshots, and explicit DB access. It re-exports the
 neutral `HostRuntimeContext` contract from `rustok-api` but does not own stable
 API contracts. It also owns the canonical portable instance layout and its
 restart-safe placement/preparation functions; installer re-exports these types
-instead of maintaining a second path model.
+instead of maintaining a second path model. The shared `native_process`
+owner now serves the deployment agent and Modules storage subprocesses,
+rather than duplicating OS child/group ownership and reaping. Local Cargo
+authoring also uses this owner with explicit stderr capture and non-reaping
+exit observation until both streams complete. Each caller retains its own
+admission, deadline and response contracts. Complete OS process-tree
+containment and provider quiescence remain deployment verification work.
 
 This crate does not own domain services, HTTP response mapping, CLI contracts,
 FBA metadata, or UI transport. It exists to prevent repeated framework-specific

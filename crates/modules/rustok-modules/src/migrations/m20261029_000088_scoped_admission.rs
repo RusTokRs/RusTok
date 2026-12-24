@@ -208,7 +208,7 @@ mod tests {
         let migrations = ModulesModule.migrations();
         for migration in migrations
             .iter()
-            .filter(|m| !m.name().ends_with("scoped_admission"))
+            .take_while(|m| !m.name().ends_with("scoped_admission"))
         {
             migration.up(&manager).await.unwrap();
         }

@@ -17,7 +17,11 @@ Cosign default, which may select a bundle-only layout. This does not change
 configured trust roots, offline mode, or transparency-log verification.
 
 The worker reads `RUSTOK_VERIFICATION_POLICY_JSON` and fails startup when its
-allow-lists or trust root are incomplete. It requires all of the following
+allow-lists or trust root are incomplete. Configure `RUSTOK_COSIGN_PROGRAM`
+as an absolute non-symlink executable and `RUSTOK_COSIGN_PROGRAM_DIGEST` as
+the lowercase SHA-256 digest of the pinned binary; the former PATH fallback is
+removed. Startup fails if either is missing or invalid, or on a non-Linux
+host. Each invocation rechecks the exact deployment binary before launch. It requires all of the following
 listener variables; there is no plaintext fallback:
 
 - `RUSTOK_VERIFICATION_LISTEN_ADDR`;
@@ -42,8 +46,92 @@ health port.
 Admission is process-wide across all mTLS connections. Verification waits only
 for the bounded admission timeout before returning `RESOURCE_EXHAUSTED`, while
 readiness remains callable without a permit. SIGTERM or Ctrl+C starts tonic
-graceful shutdown, and cancellation drops a kill-on-drop Cosign child rather
-than leaving verification processes behind.
+graceful shutdown. The listener timeout is also the concrete verifier's
+single monotonic budget for the entire request (not a fresh timeout per root,
+identity or command). Signature stdout is bounded to 1 MiB and each
+attestation stdout to 16 MiB before accumulation; stdin and stderr are
+discarded. The shared `rustok-runtime` child owner retains the original
+Linux group while joining bounded stdout and non-reaping exit observation,
+then final reap. A late exit, malformed/oversized output, signal termination,
+or unconfirmed settlement cannot certify evidence. Timeouts and cancellation
+request forced stop and independent reap; process groups do not establish
+escaped-descendant, host-loss or remote-effect quiescence.
+
+Only ordinary candidate rejection permits another configured signer/root
+under the original deadline. The retiring root's exact exclusive Unix
+expiry is resampled at admission and caps its monotonic deadline; the window
+is checked through command execution, evidence validation, and final decision
+construction. Signer identity overlap does not substitute the active root
+for an expired retiring-root verification. The digest-pinned request is
+validated before subprocess execution; `--` terminates flags before the
+artifact argument. A zero-status Cosign signature must contain a nonempty
+JSON signature array whose signed manifest digests match the exact requested
+OCI manifest. In-toto v1 statements are required. CycloneDX checks include
+nested component licenses and reject malformed component or vulnerability
+collections instead of interpreting them as empty. This validates reported
+evidence, not vulnerability-scanner completeness.
+
+### Cosign child environment and trust material
+
+Cosign no longer inherits the worker environment or working directory.
+Configure `RUSTOK_COSIGN_ENV_NAMES_JSON` as a JSON array of **names**, not
+credential values; omission means an empty imported environment. Values are
+resolved once at startup from deployment-owned environment variables. For
+example, for a read-only Docker configuration and a private registry CA:
+
+```sh
+RUSTOK_COSIGN_ENV_NAMES_JSON='["DOCKER_CONFIG","SSL_CERT_FILE"]'
+DOCKER_CONFIG=/run/verification/docker
+SSL_CERT_FILE=/run/verification/registry-ca.pem
+```
+
+The supported names are the explicit allow-list in
+[`cosign_environment.rs`](../src/cosign_environment.rs): Docker credentials
+and helper PATH; TLS CA paths and HTTP(S) proxies; selected AWS, Google,
+Azure and Vault credential/workload inputs; and the explicit Sigstore
+Fulcio/Rekor/CT trust-file paths. Unknown or repeated names, absent/empty
+values, relative mounted paths and relative/empty search-path components
+fail startup. Do not pass worker listener credentials, arbitrary Cosign
+flag variables, alternate evidence repository selectors, dynamic-loader
+settings, HOME, TUF_ROOT or cache overrides. A private registry must mount
+its scoped read-only Docker configuration and explicitly select
+`DOCKER_CONFIG`; helper binaries, if needed, require an absolute trusted
+`PATH`. A private KMS/provider must explicitly select its needed supported
+inputs and use a read-only verification identity. Default provider metadata
+identity and read-only mounted files are controlled by the deployment, not
+isolated by environment clearing. Protect all imported configuration and
+trust files against module writes; rotate the policy revision when changing
+effective trust. Restart the worker to import changed environment values.
+
+Each command receives the same worker-private cache generation only after
+the prior command has settled successfully inside its original deadline.
+The verifier creates a 0700 directory under its writable /tmp mount, uses
+it for HOME, current directory and TMPDIR, and explicitly sets TUF_ROOT
+under it. The cache lock itself waits under the request/root deadline.
+Cancellation, rejection, timeout, or unconfirmed settlement discards the
+generation before other commands can acquire it; tempfile cleanup is
+best-effort and does not establish escaped-child termination. An abandoned
+directory is never intentionally reused. Cold cache initialization may
+require access to the trusted Sigstore TUF service even when Cosign uses
+offline transparency evidence. Ambient pre-initialized HOME/TUF caches are
+no longer consumed. Air-gapped TUF bootstrap and real registry/provider or
+custom trust configurations need separate deployment verification; do not
+weaken verification to work around missing trust material.
+
+Policy revisions must be positive; allow-list inputs must be non-empty,
+trimmed, unique, and free of control characters. KMS/key trust references
+must be explicit supported KMS URIs (`awskms://`, `azurekms://`,
+`gcpkms://`, `hashivault://`) or absolute mounted public-key files. Relative,
+environment-indirected and arbitrary HTTP key URLs no longer qualify.
+The mounted public-key file and KMS key identity must remain protected;
+use immutable key references rather than silently retargeting aliases.
+No new credential broker or signing authority is introduced.
+
+Transport preserves invalid-request/policy rejection as `FAILED_PRECONDITION`
+(or malformed request framing as `INVALID_ARGUMENT`), and infrastructure
+unavailability as `UNAVAILABLE`. Both sides return category-safe diagnostics;
+do not upgrade the client separately from an older server that collapsed all
+failures into `FAILED_PRECONDITION`.
 
 ## Rollout
 

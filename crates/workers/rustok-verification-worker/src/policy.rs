@@ -1,4 +1,8 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashSet,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +60,9 @@ impl VerificationPolicy {
     /// Reject incomplete policy rather than silently broadening an admission
     /// decision. Every configured allow-list is part of the admission AND.
     pub fn validate(&self) -> Result<(), String> {
+        if self.trust_policy_revision == 0 || self.capability_policy_revision == 0 {
+            return Err("verification policy revisions must be positive".into());
+        }
         let required = [
             ("allowed_builders", &self.allowed_builders),
             (
@@ -131,13 +138,21 @@ fn validate_trust_root(trust_root: &VerificationTrustRoot) -> Result<(), String>
             key_reference,
             signer_identity,
             ..
-        } if key_reference.trim().is_empty() || signer_identity.trim().is_empty() => {
-            return Err(
-                "verification policy requires non-empty KMS key reference and signer identity"
-                    .into(),
-            );
+        } => {
+            if !canonical_value(key_reference)
+                || !canonical_value(signer_identity)
+                || !(Path::new(key_reference).is_absolute()
+                    || ["awskms://", "azurekms://", "gcpkms://", "hashivault://"]
+                        .iter()
+                        .any(|prefix| {
+                            key_reference
+                                .strip_prefix(prefix)
+                                .is_some_and(|suffix| !suffix.trim().is_empty())
+                        }))
+            {
+                return Err("verification policy requires an explicit absolute public key path or supported KMS reference and signer identity".into());
+            }
         }
-        VerificationTrustRoot::KmsKey { .. } => {}
     }
     Ok(())
 }
@@ -158,10 +173,21 @@ fn signer_is_allowed(trust_root: &VerificationTrustRoot, signer_identity: &str) 
 }
 
 fn validate_values(name: &str, values: &[String]) -> Result<(), String> {
-    if values.is_empty() || values.iter().any(|value| value.trim().is_empty()) {
-        return Err(format!("verification policy requires non-empty {name}"));
+    let mut unique = HashSet::new();
+    if values.is_empty()
+        || values
+            .iter()
+            .any(|value| !canonical_value(value) || !unique.insert(value))
+    {
+        return Err(format!(
+            "verification policy requires non-empty canonical unique {name}"
+        ));
     }
     Ok(())
+}
+
+fn canonical_value(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control)
 }
 
 pub(crate) fn vulnerability_severity_rank(severity: &str) -> Option<u8> {
@@ -210,6 +236,39 @@ mod tests {
         assert!(policy.validate().is_ok());
         assert!(policy.signer_is_allowed("first-party-release"));
         assert!(!policy.signer_is_allowed("builder@rustok.dev"));
+    }
+
+    #[test]
+    fn no_ambient_or_relative_key_source_and_no_zero_revisions() {
+        for key in [
+            "env://KEY",
+            "https://example/key",
+            "cosign.pub",
+            "awskms://",
+            " awskms://key",
+            "/etc/key\n",
+        ] {
+            let policy = policy(VerificationTrustRoot::KmsKey {
+                key_reference: key.into(),
+                signer_identity: "release".into(),
+                require_transparency_bundle: true,
+            });
+            assert!(policy.validate().is_err(), "{key:?}");
+        }
+        let mut policy = policy(VerificationTrustRoot::KmsKey {
+            key_reference: "/mounted/release.pub".into(),
+            signer_identity: "release".into(),
+            require_transparency_bundle: true,
+        });
+        assert!(policy.validate().is_ok());
+        policy.capability_policy_revision = 0;
+        assert!(policy.validate().is_err());
+        policy.capability_policy_revision = 1;
+        policy.trust_policy_revision = 0;
+        assert!(policy.validate().is_err());
+        policy.trust_policy_revision = 1;
+        policy.allowed_licenses.push("MIT".into());
+        assert!(policy.validate().is_err());
     }
 
     #[test]

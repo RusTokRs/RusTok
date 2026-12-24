@@ -24,11 +24,31 @@
   exclusive creation grants ownership. The callback receives `PostgresDatabase`,
   whose registered direct child processes are terminated and reaped before
   primary and replica pools close and the owned database is dropped.
+  Use `PostgresDatabase::connect_single_session().await` for a registered
+  one-connection pool with bounded connect/acquire timeouts when a lock
+  witness needs connection-local identity; `connect().await` remains the
+  general independent replica-pool API.
   Use `PostgresDatabase::spawn_child(&mut tokio::process::Command)` rather than
   spawning detached children. The returned `PostgresChild` supports cancellable
-  `wait`, explicit bounded `terminate` (including intentional service restart),
+  `wait`, non-exit-blocking `try_wait` status probes, explicit bounded
+  `terminate` (including intentional service restart),
   and consuming `wait_with_output` with concurrent piped output collection.
-  Only direct children are supported; independent descendants are forbidden.
+  Direct children are the default. For a trusted command that owns descendants,
+  `PostgresDatabase::spawn_child_with_completion_contract` requires explicit
+  `confirm_descendant_completion().await` after successful exit and its own
+  completion proof. Without confirmation, the supervisor reaps the direct
+  child but retains all acquired databases and returns typed
+  `CleanupFailure::UnconfirmedDescendantCompletion`. It never enumerates or
+  kills unknown grandchildren. `require_external_completion()` provides
+  the same fail-safe retention obligation for opaque owner-managed runtime
+  operations; confirm only after verified drain/shutdown.
+  `wait_with_output_bounded(limit)` drains
+  both pipes with a per-stream byte limit; overflow leaves cleanup owned.
+  `take_piped_io().await` transfers configured stdin/stdout handles to an
+  interactive test without transferring registered process ownership.
+  `take_stdin().await` takes only the configured control pipe, leaving stdout
+  and stderr available to bounded output collection; `id().await` observes
+  the registered process ID without granting external signal authority.
   If a child cannot be confirmed reaped, `CleanupFailure::ReapChild` retains
   the owned database for operator recovery rather than racing the process. Work errors, panics, and cleanup errors are retained separately.
   Default Display/Debug identify the fixture, stage and cleanup count without
@@ -48,12 +68,22 @@
   `PostgresFixtureGroupError` reports requested/confirmed names, failing acquisition name,
   typed primary and named cleanup errors with redacted default diagnostics. Do not nest
   independent supervisors for workloads spanning databases.
+- `postgres_fixture::with_postgres_databases_from_template0(admin_url, names, work)`:
+  the same group supervisor with an explicit fixed PostgreSQL `TEMPLATE template0`
+  acquisition policy for migration comparisons. This excludes additions to the
+  default template without accepting a caller-provided SQL template or weakening
+  confirmed ownership, cancellation, process settlement or cleanup rules.
 - `calls::ExpectedCalls`: owner-local port expectations, exact typed input
   and per-call result, shared cloneable recorder and fixture-local teardown.
   Unmatched calls fail before yielding a result; unused required expectations
   and ignored unmatched calls fail at teardown. Repeated identical inputs
   consume expectations in order. Never treats a matched call as a durable
   effect or intercepts clients that were not injected with the recorder.
+- The default feature `test-transport-fallback` preserves existing mock event
+  fixtures. Owners that only need database/process helpers can depend on this
+  same crate with `default-features = false`, keeping canonical transactional
+  capability rejection. Do not activate the fallback in a test whose purpose
+  is real commit/rollback or rejection evidence.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport`.
   - `MockEventBus`: Implements `rustok_core::EventBus`.

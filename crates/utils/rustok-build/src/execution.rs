@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use anyhow::{Context, bail};
-use tokio::process::Command;
+use rustok_runtime::native_process::{NativeSpawnError, OwnedNativeChild};
+use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use crate::{BuildExecutionPlan, FrontendBuildPlan, FrontendBuildTool};
@@ -17,6 +19,7 @@ pub struct BuildCommandSpec {
     program: String,
     args: Vec<String>,
     workdir: PathBuf,
+    workspace_root: PathBuf,
     manifest_path: PathBuf,
 }
 
@@ -53,6 +56,7 @@ impl BuildCommandSpec {
             program,
             args,
             workdir: workspace_root.to_path_buf(),
+            workspace_root: workspace_root.to_path_buf(),
             manifest_path,
         }
     }
@@ -90,6 +94,7 @@ impl BuildCommandSpec {
                     program,
                     args,
                     workdir,
+                    workspace_root: workspace_root.to_path_buf(),
                     manifest_path,
                 })
             }
@@ -111,6 +116,7 @@ impl BuildCommandSpec {
                     program,
                     args,
                     workdir,
+                    workspace_root: workspace_root.to_path_buf(),
                     manifest_path,
                 })
             }
@@ -181,32 +187,181 @@ fn remove_null_values(value: &mut serde_json::Value) {
     }
 }
 
-pub async fn run_build_command(spec: &BuildCommandSpec) -> anyhow::Result<()> {
-    let mut command = Command::new(&spec.program);
-    command
-        .args(&spec.args)
-        .current_dir(&spec.workdir)
-        .env("RUSTOK_MODULES_MANIFEST", &spec.manifest_path)
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
+// Match the maximum command budget accepted by the static build worker.
+// This is a local command deadline, not a database lease or release grant.
+pub(crate) const BUILD_COMMAND_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 
-    let status = command
-        .status()
-        .await
-        .with_context(|| format!("failed to spawn {}", spec.render()))?;
+/// The OS lock serializes cooperating builds; a nonempty lock file records
+/// an unsettled launch across cancellation or process loss. Never unlink the
+/// lock inode or clear that marker from Drop.
+pub(crate) struct WorkspaceBuildLock {
+    file: std::fs::File,
+    path: PathBuf,
+}
 
-    if !status.success() {
-        let exit_code = status
-            .code()
-            .map(|code| code.to_string())
-            .unwrap_or_else(|| "terminated by signal".to_string());
-        bail!(
-            "build command failed with exit status {exit_code}: {}",
-            spec.render()
-        );
+impl WorkspaceBuildLock {
+    pub(crate) fn acquire(workspace_root: &Path) -> anyhow::Result<Self> {
+        let root =
+            std::fs::canonicalize(workspace_root).context("build workspace does not exist")?;
+        let target = root.join("target");
+        std::fs::create_dir_all(&target)
+            .context("failed to prepare build workspace lock directory")?;
+        let path = target.join(".rustok-build-execution.lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .context("failed to open build workspace lock")?;
+        file.try_lock()
+            .context("build workspace lock is unavailable")?;
+        let lock = Self { file, path };
+        lock.require_settled()?;
+        Ok(lock)
     }
 
-    Ok(())
+    fn require_settled(&self) -> anyhow::Result<()> {
+        if self.file.metadata()?.len() != 0 {
+            bail!(
+                "build workspace has an unsettled command; reconcile processes and outputs before clearing {}",
+                self.path.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn begin(&self) -> anyhow::Result<()> {
+        self.require_settled()?;
+        self.file
+            .set_len(1)
+            .context("failed to mark build launch")?;
+        self.file
+            .sync_all()
+            .context("failed to persist build launch")
+    }
+
+    fn settle(&self) -> anyhow::Result<()> {
+        self.file
+            .set_len(0)
+            .context("failed to clear settled build launch")?;
+        self.file
+            .sync_all()
+            .context("failed to persist settled build launch")
+    }
+
+    pub(crate) async fn run(
+        &mut self,
+        spec: &BuildCommandSpec,
+        budget: Duration,
+    ) -> anyhow::Result<()> {
+        let deadline = Instant::now()
+            .checked_add(budget)
+            .context("build command deadline exceeds clock range")?;
+        if Instant::now() >= deadline {
+            bail!(
+                "build command deadline elapsed before launch: {}",
+                spec.render()
+            );
+        }
+
+        let mut command = Command::new(&spec.program);
+        command
+            .args(&spec.args)
+            .current_dir(&spec.workdir)
+            .env("RUSTOK_MODULES_MANIFEST", &spec.manifest_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
+
+        self.begin()?;
+        if Instant::now() >= deadline {
+            self.settle()?;
+            bail!(
+                "build command deadline elapsed before launch: {}",
+                spec.render()
+            );
+        }
+
+        let mut child = match timeout_at(deadline, OwnedNativeChild::spawn(&mut command)).await {
+            Ok(Ok(child)) => child,
+            Ok(Err(error @ NativeSpawnError::Start(_))) => {
+                // The stock owner did not create a running child.
+                self.settle()?;
+                return Err(error).with_context(|| format!("failed to spawn {}", spec.render()));
+            }
+            Ok(Err(error)) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "build command setup failed; workspace requires reconciliation: {}",
+                        spec.render()
+                    )
+                });
+            }
+            Err(_) => bail!(
+                "build command launch timed out; workspace requires reconciliation: {}",
+                spec.render()
+            ),
+        };
+
+        let observed = timeout_at(deadline, child.wait()).await;
+        let failure = match observed {
+            Ok(Ok(status)) => {
+                // A ready future may win a timeout poll after the deadline.
+                // Never convert a late observation to successful build evidence.
+                if Instant::now() >= deadline {
+                    bail!(
+                        "build command deadline elapsed; workspace requires reconciliation: {}",
+                        spec.render()
+                    );
+                }
+                if status.success() {
+                    self.settle()?;
+                    return Ok(());
+                }
+                // Linux wait() verifies the original cooperative group too.
+                // Elsewhere failed leaders may leave executing descendants.
+                let settled = cfg!(target_os = "linux") && status.code().is_some();
+                if settled {
+                    self.settle()?;
+                }
+                let exit_code = status
+                    .code()
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "terminated by signal".to_string());
+                let diagnostic = if settled {
+                    ""
+                } else {
+                    "; workspace requires reconciliation"
+                };
+                bail!(
+                    "build command failed with exit status {exit_code}{diagnostic}: {}",
+                    spec.render()
+                );
+            }
+            Ok(Err(error)) => anyhow::Error::new(error).context("build command settlement failed"),
+            Err(_) => anyhow::anyhow!("build command timed out"),
+        };
+
+        // Forced cleanup has a separate finite grace inside the shared owner.
+        // Even if it succeeds, it is not a clean exit and cannot clear this
+        // launch marker or authorize another command in the same workspace.
+        let cleanup = child.terminate().await;
+        let context = match cleanup {
+            Ok(_) => "forced stop observed; workspace requires reconciliation".to_string(),
+            Err(error) => {
+                format!("forced stop unconfirmed ({error}); workspace requires reconciliation")
+            }
+        };
+        Err(failure.context(format!("{context}: {}", spec.render())))
+    }
+}
+
+/// Execute one trusted local build command under the workspace lock.
+/// Queued builds retain that same lock across the entire ordered pipeline.
+pub async fn run_build_command(spec: &BuildCommandSpec) -> anyhow::Result<()> {
+    let mut lock = WorkspaceBuildLock::acquire(&spec.workspace_root)?;
+    lock.run(spec, BUILD_COMMAND_TIMEOUT).await
 }
 
 #[cfg(test)]
@@ -284,5 +439,144 @@ mod tests {
             ]
         );
         assert!(spec.workdir().ends_with("apps/admin"));
+    }
+
+    #[cfg(target_os = "linux")]
+    fn shell_spec(dir: &Path, script: &str) -> BuildCommandSpec {
+        BuildCommandSpec {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            workdir: dir.to_owned(),
+            workspace_root: dir.to_owned(),
+            manifest_path: dir.join("command-marker"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn command_success_and_observed_nonzero_exit_release_launch_marker() {
+        use super::{WorkspaceBuildLock, run_build_command};
+        let dir = tempfile::tempdir().unwrap();
+        let spec = shell_spec(dir.path(), r#"printf '%s' ok > "$RUSTOK_MODULES_MANIFEST""#);
+        run_build_command(&spec).await.unwrap();
+        assert_eq!(std::fs::read(&spec.manifest_path).unwrap(), b"ok");
+        let spec = shell_spec(dir.path(), "exit 7");
+        let error = run_build_command(&spec).await.unwrap_err();
+        assert!(format!("{error:#}").contains("exit status 7"));
+        assert!(WorkspaceBuildLock::acquire(dir.path()).is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn direct_command_cannot_bypass_workspace_lock() {
+        use super::{WorkspaceBuildLock, run_build_command};
+        let dir = tempfile::tempdir().unwrap();
+        let lock = WorkspaceBuildLock::acquire(dir.path()).unwrap();
+        let mut spec = shell_spec(dir.path(), r#"touch "$RUSTOK_MODULES_MANIFEST""#);
+        // A frontend command has a different cwd, but must lock the
+        // workspace root, not that frontend's own target directory.
+        spec.workdir = dir.path().join("frontend");
+        std::fs::create_dir(&spec.workdir).unwrap();
+        assert!(run_build_command(&spec).await.is_err());
+        assert!(!spec.manifest_path.exists());
+        drop(lock);
+        run_build_command(&spec).await.unwrap();
+        assert!(spec.manifest_path.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn expired_budget_never_starts_or_marks_workspace() {
+        use super::WorkspaceBuildLock;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let mut lock = WorkspaceBuildLock::acquire(dir.path()).unwrap();
+        let spec = shell_spec(dir.path(), r#"touch "$RUSTOK_MODULES_MANIFEST""#);
+        assert!(lock.run(&spec, Duration::ZERO).await.is_err());
+        assert!(!spec.manifest_path.exists());
+        drop(lock);
+        assert!(WorkspaceBuildLock::acquire(dir.path()).is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn missing_executable_does_not_leave_a_false_launch_marker() {
+        use super::{WorkspaceBuildLock, run_build_command};
+        let dir = tempfile::tempdir().unwrap();
+        let mut spec = shell_spec(dir.path(), "exit 0");
+        spec.program = dir.path().join("missing").to_string_lossy().into_owned();
+        assert!(run_build_command(&spec).await.is_err());
+        assert!(WorkspaceBuildLock::acquire(dir.path()).is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn signaled_command_keeps_launch_marker() {
+        use super::{WorkspaceBuildLock, run_build_command};
+        let dir = tempfile::tempdir().unwrap();
+        let spec = shell_spec(dir.path(), "kill -TERM $$");
+        let error = run_build_command(&spec).await.unwrap_err();
+        assert!(format!("{error:#}").contains("terminated by signal"));
+        assert!(WorkspaceBuildLock::acquire(dir.path()).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn timeout_and_residual_children_cannot_authorize_another_command() {
+        use super::WorkspaceBuildLock;
+        use std::time::Duration;
+        for (script, budget, diagnostic) in [
+            ("sleep 10", Duration::from_secs(1), "timed out"),
+            (
+                "sleep 10 & exit 0",
+                Duration::from_secs(5),
+                "executing process-group members",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut lock = WorkspaceBuildLock::acquire(dir.path()).unwrap();
+            let error = lock
+                .run(&shell_spec(dir.path(), script), budget)
+                .await
+                .unwrap_err();
+            let message = format!("{error:#}");
+            assert!(message.contains(diagnostic), "{message}");
+            assert!(message.contains("forced stop observed"), "{message}");
+            let next = shell_spec(dir.path(), r#"touch "$RUSTOK_MODULES_MANIFEST""#);
+            assert!(lock.run(&next, Duration::from_secs(5)).await.is_err());
+            assert!(!next.manifest_path.exists());
+            drop(lock);
+            assert!(WorkspaceBuildLock::acquire(dir.path()).is_err());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn cancelled_future_leaves_launch_marker_and_stops_original_group() {
+        use super::{WorkspaceBuildLock, run_build_command};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let spec = shell_spec(
+            dir.path(),
+            r#"printf ready > "$RUSTOK_MODULES_MANIFEST"; sleep 2; printf late >> "$RUSTOK_MODULES_MANIFEST""#,
+        );
+        let mut run = Box::pin(run_build_command(&spec));
+        tokio::select! {
+            result = &mut run => panic!("fixture did not stay running: {result:?}"),
+            result = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if std::fs::read(&spec.manifest_path).is_ok_and(|bytes| bytes == b"ready") {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }) => result.unwrap(),
+        }
+        drop(run);
+        assert!(WorkspaceBuildLock::acquire(dir.path()).is_err());
+        // A finite delayed write detects a survivor without leaving a long
+        // running fixture if the regression fails.
+        tokio::time::sleep(Duration::from_millis(2200)).await;
+        assert_eq!(std::fs::read(&spec.manifest_path).unwrap(), b"ready");
     }
 }

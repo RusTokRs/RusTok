@@ -1,7 +1,7 @@
 # Module Build Worker Transport
 
 - Date: 2026-07-16
-- Amended: 2026-08-09
+- Amended: 2026-12-24
 - Status: Accepted
 
 ## Context
@@ -17,15 +17,15 @@ authenticated readiness and no accidental in-process fallback.
 Use a dedicated `rustok-module-build-transport` support crate. It maps the
 owner-owned `ModuleBuildWorker` port onto the single current tonic gRPC service
 whose
-bodies are canonical JSON serializations of `ModuleBuildRequest` and
-`ModuleBuildResult`. `rustok-worker-transport` owns the shared mTLS listener
+bodies are canonical JSON serializations of `ModuleBuildRequest`,
+`ModuleBuildExecutionFence` and `ModuleBuildResult`. `rustok-worker-transport` owns the shared mTLS listener
 baseline used by both verification and build workers. Production callers use
 mTLS and the same authenticated listener exposes readiness. The transport
 contains no build policy, source/CAS access, database access, result
 persistence, or Cargo execution.
 
 `rustok-module-build-worker` is the separate process/OCI-job boundary. It
-accepts only the immutable request, invokes a fixed image-owned job runner with
+accepts only the immutable request and exact owner-issued fence, invokes a fixed image-owned job runner with
 a cleared environment, enforces the request deadline/output cap, and returns a
 validated terminal result. Before becoming ready, the worker must load a
 bounded deployment-owned isolation attestation that matches the selected
@@ -40,8 +40,8 @@ The shared worker transport owns one process-wide bounded admission semaphore,
 not merely tonic's per-connection limit. Expensive verification and build RPCs
 must acquire it with a bounded wait; readiness remains permit-free so saturation
 is observable. Worker hosts use the shared SIGTERM/Ctrl+C future with tonic
-graceful shutdown, and every external subprocess uses kill-on-drop semantics so
-cancellation cannot orphan tool execution.
+graceful shutdown, and external subprocesses use bounded owned termination/exit observation.
+Dropping an RPC or expiring its lease is not proof that an external job stopped.
 
 The build worker has no attestation-free construction path. Its bounded
 isolation-attestation schema rejects unknown fields, and the worker reloads the
@@ -60,8 +60,7 @@ descriptors are rejected, so untrusted build output cannot select the payload
 identity that publication admits.
 
 The control plane is the sole writer of the current deployment-mounted source
-CAS. `CasArchivePublisher` strictly scans a deterministic archive, copies and
-rehashes it privately, and uses an atomic no-replace commit before the
+CAS. `CasArchivePublisher` strictly parses, hashes and mirrors the same opened bounded archive stream, and uses an atomic no-replace commit before the
 digest-addressed object becomes visible. Existing objects are rehashed and
 rescanned. The authoring owner then constructs the complete immutable build
 request with owner-selected limits, dependency egress, validation profiles,
@@ -155,3 +154,150 @@ terminal outcome. Its client exposes only the mTLS connection constructor.
 - Build execution and OCI-job isolation remain worker-owned follow-up work;
   readiness attestation is required before deployment evidence can close that
   work.
+
+
+## Execution authority and uncertain outcomes (2026-12-24)
+
+The durable owner CAS grants a claim only from queued to running; a broker
+event also matches the exact tenant, request, project and attempt. Live and
+expired running claims preserve the same UUID/revision, cannot be reset or
+replaced, and authorize only the current `RecoverCompleted` RPC. An exact
+late receipt can settle the original claim and commit the result/event
+atomically. Migration 000352 fences the old reclaim paths. Missing or invalid
+evidence leaves the delivery outstanding; operator recovery requires separate
+proof of provider quiescence and outcome, and is not implemented by expiry.
+
+`ExecuteClaimedBuild` replaces the previous module-build RPC (no compatibility
+fallback). Both methods validate and echo the exact execution fence. Local
+receipt scope v3, OCI job receipt v6 and materializer receipt v3 bind that
+fence; recovery cannot create a workspace or launch an external program.
+Stop/drain old dispatchers, workers and launchers before migration and
+coordinated rollout; reconcile pre-existing unbound claims separately.
+This protects canonical dispatcher redelivery, not arbitrary direct RPC
+replays across replicas or global provider exactly-once execution; the
+deployment must independently prove external effect identity and quiescence.
+
+
+## Source and scoped dependency isolation (2026-12-24)
+
+The source archive owner verifies the exact stream used to inspect, extract
+and publish, with actual byte bounds and shared path/tree rules. The worker
+requires disjoint source CAS, writable workspace and default Cargo-home roots.
+The network-scoped materializer receives a separate dependency source copy;
+its result cannot authorize building from that copy. Only afterward does the
+worker materialize the separate build source from the same verified CAS.
+The duplicate source bytes are charged against the local input/cache budget.
+Metadata uses a private home/target and the worker checks project configuration
+and scoped cache structure again before launch. The materializer must not mount
+the attempt root or final job. External mount/quiescence guarantees,
+cryptographic cache-content verification and whole-job quota proof remain
+deployment obligations.
+
+
+## Verified offline dependency inputs (2026-12-24)
+
+The scoped materializer and prewarmed cache are input providers, not execution
+authority. The worker imports only crates.io sparse-index records and exact
+lock-checksummed compressed archives into a fresh private metadata home. It
+bounds archive expansion and checks each package manifest before invoking host
+Cargo. Metadata identifies exact locked package versions, sources and edges.
+A separate cold build home is reconstructed from the unchanged verified input
+manifest, never from metadata's unpacked registry source or provider git data.
+Git/custom registries need a separate independently verified importer; current
+authoring already chooses crates.io and disables Git.
+
+The pinned Cargo process receives the separately pinned absolute rustc with
+an exact requested version. OCI receipt v7 binds the independently checked
+rustc and initial cold-cache digests; local receipt scope v4 prevents older
+unbound local-result replay. Materializer receipt v3 remains unchanged.
+Drain previous deployments before coordinated worker/launcher cutover.
+Real launcher/cache mount and package feature-metadata trust, remote
+quiescence and complete filesystem quotas remain deployment obligations.
+
+
+## Derive locked sparse index semantics (2026-12-24)
+
+A SHA-256 checked archive does not authenticate the provider index's feature
+graph. The worker now derives the required sparse-cache entries exclusively
+from checksum-verified normalized crate manifests and the lock identities.
+No provider index contents are imported. The local cache uses the current
+Cargo encoding and index schema with normalized dependencies, features,
+target/kind, alias, MSRV and links data. Unsupported or ambiguous declaration
+semantics fail closed. Only the already locked versions are emitted, marked
+yanked for new resolution; this does not attest the live registry state or
+publication time. The existing v7 launcher digest binds the derived initial
+cache tree. Local receipt scope v5 separates older provider-index results;
+coordinate worker replacement and reconcile older unresolved attempts.
+
+
+## Separate immutable launcher inputs and supervisor result evidence (2026-12-24)
+
+The cold cache is an immutable seed, not a writable Cargo home. Metadata has
+its own Cargo home, HOME and target; the final launcher receives a distinct
+seed plus empty build HOME, CARGO_HOME and target paths. Metadata, seed and
+supervisor receipts are siblings outside the final job root. It must verify the
+seed and initialize a separate writable Cargo home inside the job, with no
+shared writable alias. It must verify the initial writable copy against the
+same digest before Cargo executes. Reserve three compressed copies and two
+expanded homes; charge retained metadata scratch before staging. The worker
+retains the seed directory identity and checks the complete exact tree,
+including local inode/version facts, immediately before launch and after
+successful launcher exit, before accepting any terminal result. A persistent
+change, replacement, added file or unconfirmed check is infrastructure
+uncertainty, not a source failure; the attempt remains fenced.
+
+The supervisor receipt is distinct from guest-controlled output. The worker
+creates and retains a private receipt directory; the deployment launcher may
+write there, but must never expose it to the job. OCI receipt v8 also binds
+the SHA-256 of the exact stdout result bytes (ASCII domain
+`rustok.module.build.oci-result.v1` followed by one NUL and the raw bytes) so request-matching evidence cannot
+authorize a different result. Isolation attestation v2 requires explicit
+read-only seed, private writable Cargo home and private supervisor receipt
+controls. These are deployment configuration facts, not remotely verified
+mount or process termination. Local receipt scope v6 rejects older results;
+drain previous workers and reconcile old attempts before coordinated cutover.
+Materializer receipt v3 is unchanged. Actual OCI mount isolation, launcher
+provider-side settlement and whole-job quotas remain deployment evidence.
+
+
+## Recheck authenticated source tree at local execution boundaries (2026-12-25)
+
+Archive SHA-256 authenticates the extracted input bytes, not subsequent
+pathname reads. The shared parser must produce the precise logical tree from
+that same verified archive stream, including implicit and explicit directories,
+empty files, and each file's byte length and SHA-256. The worker retains an
+opened source root and the local inode/version facts of the exact tree. It
+checks the tree after source-dependent validation, after scoped dependency
+preparation, before and after host Cargo metadata, immediately before and
+after successful OCI launcher execution. A changed or unverifiable tree is
+transport uncertainty and cannot produce a source denial or a replayable
+terminal result. The dependency source remains separately materialized.
+The local receipt scope v7 separates prior results without changing OCI v8,
+attestation v2, or materializer v3 wire schemas. Drain existing workers and
+reconcile older attempts before replacement. These checks do not prove
+atomic snapshots or remote read-only mounts; deployment still owns protected
+ancestors, read-only source mounts and physical settlement. Time and entry
+limits apply to every check.
+
+
+## Private terminal receipt persistence (2026-12-25)
+
+The attempt root is retained as a worker-owned 0700 directory handle before
+external execution. Reserve an unnamed 0600 inode on that filesystem before
+starting a job, sync the serialized result in that inode, link that exact
+inode under the fixed final name without replacement, and sync the directory.
+Do not publish a mutable staging pathname. Recovery opens only the exact
+single-link regular inode through the retained private root, validates
+ownership, mode, byte bounds, deadline, stable inode/version and current
+root/name, and syncs the existing file and directory before accepting a
+matching result. Recovery does not create an attempt or run tools. A linked
+receipt survived without a confirmed directory sync may be made durable by
+that read-only recovery; a missing or unverifiable receipt remains unresolved.
+
+The local scope v8 rejects earlier pathname-based receipts; OCI v8,
+attestation v2 and materializer v3 are unchanged. Drain older workers and
+reconcile preexisting unresolved receipts; do not rewrite them as v8.
+Linux procfs plus an attempt filesystem supporting O_TMPFILE, linkat and
+durable file/directory sync are deployment prerequisites. Protected ancestors,
+host identity and provider-side settlement are still required; this local
+record cannot establish distributed job absence.

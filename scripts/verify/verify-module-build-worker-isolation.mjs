@@ -8,6 +8,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const workerRoot = path.join(root, 'crates/workers/rustok-module-build-worker');
 const workerManifest = path.join(workerRoot, 'Cargo.toml');
 const jobLauncherPath = path.join(workerRoot, 'src/runner.rs');
+const processOwnerPath = path.join(workerRoot, 'src/process.rs');
+const outputOwnerPath = path.join(workerRoot, 'src/output.rs');
+const toolOwnerPath = path.join(workerRoot, 'src/tool.rs');
 const readinessProbePath = path.join(workerRoot, 'src/bin/rustok-module-build-worker-probe.rs');
 const artifactPath = path.join(workerRoot, 'src/artifact.rs');
 const artifactContractPath = path.join(root, 'crates/modules/rustok-modules/src/artifact.rs');
@@ -240,11 +243,35 @@ try {
     !jobLauncher.includes('launcher_digest') ||
     !jobLauncher.includes('tenant_database_access') ||
     !jobLauncher.includes('general_platform_secret_access') ||
+    !jobLauncher.includes('materialize_dependency_source(request, workspace, execution_deadline)') ||
+    !jobLauncher.includes('validate_cache_root(cargo_metadata.default_cargo_home())') ||
+    !jobLauncher.includes('stage_metadata_home(') ||
+    !jobLauncher.includes('stage_cache_seed(') ||
+    !jobLauncher.includes('validate_materialized_cache(') ||
+    !jobLauncher.includes('reject_cargo_config(source.source_dir())') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_REQUEST_DIGEST') ||
     !jobLauncher.includes('OciJobRuntime') ||
     !jobLauncher.includes('verify_oci_job_receipt') ||
     !jobLauncher.includes('oci-job-receipt.json') ||
-    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION') ||
+    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 8;') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_RUSTC_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_CACHE_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR') ||
+    !jobLauncher.includes('verify_cache_seed(cache_snapshot, seed, execution_deadline)') ||
+    !jobLauncher.includes('oci_job_result_digest(&output.stdout)') ||
+    !jobLauncher.includes('private_supervisor_receipt') ||
+    !jobLauncher.includes('private_writable_cargo_home') ||
+    !jobLauncher.includes('read_only_cargo_seed') ||
+    !jobLauncher.includes('guest_output_cannot_substitute_supervisor_receipt_or_result_bytes') ||
+    !jobLauncher.includes('worker_launcher_boundary_rejects_mutated_seed_and_guest_receipt') ||
+    !jobLauncher.includes('"cargo_cache_digest"') ||
+    !jobLauncher.includes('"rustc_digest"') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST') ||
+    !jobLauncher.includes('"execution_fence_digest"') ||
+    !jobLauncher.includes('async fn recover_completed(') ||
+    !jobLauncher.includes('"cargo_digest"') ||
     !jobLauncher.includes('struct OciJobReceipt') ||
     !jobLauncher.includes('oci_job_receipt_requires_the_complete_current_schema') ||
     !jobLauncher.includes('oci_job_receipt_rejects_a_different_component_target') ||
@@ -261,6 +288,19 @@ try {
     fail('worker must require fixed hardened OCI job launcher, image, runtime, and immutable receipt evidence');
   }
   if (
+    !jobLauncher.includes('workspace.root.join("metadata")') ||
+    !jobLauncher.includes('workspace.root.join("cargo-cache-seed")') ||
+    !jobLauncher.includes('workspace.root.join("supervisor-receipt")') ||
+    !jobLauncher.includes('.env("RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED", &seed_dir)') ||
+    !jobLauncher.includes('.env("CARGO_HOME", &build_home)') ||
+    !jobLauncher.includes('.env("RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR", &receipt_dir)') ||
+    !/source\s*\.verify_tree\(execution_deadline\)[\s\S]*?let metadata_result = self[\s\S]*?source\s*\.verify_tree\(execution_deadline\)[\s\S]*?match metadata_result/.test(jobLauncher) ||
+    !/source\s*\.verify_tree\(execution_deadline\)[\s\S]*?let output = run_process\([\s\S]*?source\s*\.verify_tree\(execution_deadline\)[\s\S]*?verify_oci_job_receipt/.test(jobLauncher) ||
+    !/verify_cache_seed\(cache_snapshot, seed, execution_deadline\)[\s\S]*?let output = run_process\([\s\S]*?verify_cache_seed\(cache_snapshot, seed, execution_deadline\)[\s\S]*?verify_oci_job_receipt\(\s*&receipt_files,[\s\S]*?serde_json::from_slice\(&output.stdout\)/.test(jobLauncher)
+  ) {
+    fail('OCI launcher must use separate seed/scratch and supervisor receipt paths, with exact seed/result verification before acceptance');
+  }
+  if (
     jobLauncher.includes('Option<OciJobIsolationAttestation>') ||
     /pub\s+fn\s+new\s*\(/.test(jobLauncher) ||
     !jobLauncher.includes('if !self.is_ready()') ||
@@ -268,8 +308,83 @@ try {
   ) {
     fail('worker execution must not expose an attestation-free constructor or bypass readiness revalidation');
   }
-  if (!jobLauncher.includes('.env_clear()') || !jobLauncher.includes('.kill_on_drop(true)')) {
-    fail('untrusted OCI job launcher must clear its environment and be killed on drop');
+  const offlineCache = fs.readFileSync(path.join(workerRoot, 'src/offline_cache.rs'), 'utf8');
+  const dependencyPolicy = fs.readFileSync(path.join(workerRoot, 'src/policy.rs'), 'utf8');
+  const sourceVerifier = fs.readFileSync(path.join(workerRoot, 'src/source.rs'), 'utf8');
+  const inputTree = fs.readFileSync(path.join(workerRoot, 'src/output.rs'), 'utf8');
+  if (!sourceVerifier.includes('materialize_with_tree(')
+      || !sourceVerifier.includes('verify_exact_tree(')
+      || !sourceVerifier.includes('observed != self.versions')
+      || !inputTree.includes('stream_with_version(')
+      || !inputTree.includes('versions.len() != expected.len() + 1')) {
+    fail('source and seed must share the exact retained input tree verification');
+  }
+
+  for (const marker of [
+    'CRATES_IO_LOCK_SOURCE',
+    'file.digest != format!("sha256:{checksum}")',
+    'inspect_crate(',
+    'inspect_cached_manifest',
+    'stage_cache_seed(',
+    'self.verify_home(&seed.directory, deadline)',
+    'real_cargo_metadata_uses_only_checked_cold_cache',
+    'IndexRecord::from_manifest(&manifest, package, checksum)',
+    'SparseCacheBuilder::new()',
+    'real_cargo_resolves_authenticated_renamed_and_weak_features',
+    'rustok.module.build.offline-cache.v1',
+    'cache_seed_rejects_replacements_and_restored_bytes',
+    'seed_budget_accounts_for_the_distinct_writable_copy',
+    'verify_exact_tree(',
+  ]) {
+    if (!offlineCache.includes(marker)) fail('offline cache proof missing ' + marker);
+  }
+  for (const marker of [
+    'read_verified_lock(source_dir, request)',
+    'locked.packages.contains_key(&identity)',
+    '!expected.contains(target)',
+    '.env("RUSTC", self.rustc.path())',
+  ]) {
+    if (!dependencyPolicy.includes(marker)) fail('metadata or lock proof missing ' + marker);
+  }
+  const sparseIndex = fs.readFileSync(path.join(workerRoot, 'src/sparse_index.rs'), 'utf8');
+  for (const marker of [
+    'struct IndexRecord',
+    'features2',
+    'collect_dependencies(',
+    'default_features',
+    'yanked: true',
+    'generated_records_match_real_registry_manifest_semantics',
+  ]) {
+    if (!sparseIndex.includes(marker)) fail('derived sparse index proof missing ' + marker);
+  }
+  if (offlineCache.includes('provider.child("registry")?.child("index")')
+      || !jobLauncher.includes('rustok.module.build.local-receipt-scope.v8')) {
+    fail('provider index cannot authorize dependency resolution or old unverified receipt recovery');
+  }
+  for (const marker of [
+    'workspace.verify_root()',
+    'publish_private_receipt(',
+    'read_private_receipt(',
+    'terminal_receipt_rejects_aliases_permissions_and_attempt_root_replacement',
+  ]) {
+    if (!jobLauncher.includes(marker)) fail('terminal receipt boundary missing ' + marker);
+  }
+  const terminalOutput = fs.readFileSync(path.join(workerRoot, 'src/output.rs'), 'utf8');
+  for (const marker of ['libc::O_TMPFILE', 'libc::linkat(', 'libc::AT_SYMLINK_FOLLOW', 'owned_mode(']) {
+    if (!terminalOutput.includes(marker)) fail('private receipt inode boundary missing ' + marker);
+  }
+  if (jobLauncher.includes('std::fs::hard_link(&temporary, &final_path)')) {
+    fail('terminal receipt must not publish a mutable staging pathname');
+  }
+  const processOwner = fs.readFileSync(processOwnerPath, 'utf8');
+  if (
+    !jobLauncher.includes('.env_clear()') ||
+    !jobLauncher.includes('run_process(') ||
+    !processOwner.includes('OwnedNativeChild::spawn_with_stderr(command)') ||
+    !processOwner.includes('.observe_exit()') ||
+    !processOwner.includes('child.terminate().await')
+  ) {
+    fail('untrusted OCI job launcher must clear its environment and use the exact owned process lifecycle');
   }
   if (
     !readinessProbe.includes('GrpcModuleBuildWorker::connect_with_tls') ||
@@ -279,23 +394,47 @@ try {
   ) {
     fail('module build worker deployment probe must use the authenticated readiness RPC, not a socket check');
   }
+  const outputOwner = fs.readFileSync(outputOwnerPath, 'utf8');
+  const toolOwner = fs.readFileSync(toolOwnerPath, 'utf8');
   if (
     !artifactContract.includes('MODULE_ARTIFACT_SOURCE_MANIFEST_FILE: &str = "module-artifact.json"') ||
     !artifactContract.includes('if !descriptor.artifact_digest.is_empty()') ||
     !artifactContract.includes('ModuleArtifactSourceManifestError::BuildDerivedDigest') ||
     !artifact.includes('ModuleArtifactSourceManifest::parse(&bytes)') ||
     !artifact.includes('.validate_build_request(request)') ||
-    !artifact.includes('.create_new(true)') ||
+    !artifact.includes('.write_new(DESCRIPTOR_OUTPUT_FILE, &bytes)') ||
+    !artifact.includes('FinalizedDescriptor(descriptor)') ||
+    !artifact.includes('descriptor.0') ||
+    !outputOwner.includes('libc::openat(') ||
+    !outputOwner.includes('libc::O_EXCL') ||
+    !outputOwner.includes('libc::O_NOFOLLOW') ||
+    !outputOwner.includes('libc::O_PATH') ||
+    !outputOwner.includes('maximum_bytes.saturating_add(1)') ||
     !artifact.includes('.finalize(component_digest)') ||
-    !jobLauncher.includes('ArtifactDescriptorFinalizer::load(source.source_dir(), &request)') ||
-    !jobLauncher.includes('artifact_descriptor.finalize(&output_dir, &result)') ||
+    !jobLauncher.includes('ArtifactDescriptorFinalizer::load(source.source_dir(), request)') ||
+    !jobLauncher.includes('artifact_descriptor.finalize(&output_files, &result)') ||
     !jobLauncher.includes('ModuleBuildFailureCode::SourceManifestInvalid') ||
     !jobLauncher.includes('ModuleBuildFailureCode::ArtifactDescriptorInvalid')
   ) {
     fail('worker must own source-manifest validation and one-time final descriptor creation');
   }
+  if (
+    !toolOwner.includes('validate_fixed_program(&self.path, &self.digest, self.label)') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_WASM_TOOLS_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_DEPENDENCY_MATERIALIZER_DIGEST') ||
+    !jobLauncher.includes('self.cargo_metadata.is_ready()') ||
+    !jobLauncher.includes('self.wit_contract.is_ready()') ||
+    !jobLauncher.includes('.is_none_or(OciScopedDependencyMaterializer::is_ready)') ||
+    !jobLauncher.includes('OutputDirectory::open(&output_dir)') ||
+    !jobLauncher.includes('.ensure_current_path(&output_dir)') ||
+    !artifact.includes('.args(["component", "wit", "-"])') ||
+    !artifact.includes('run_process(&mut command, Some(component), deadline, output_limit)') ||
+    !artifact.includes('Sha256::digest(&bytes)')
+  ) {
+    fail('worker must pin fixed tools and bind artifact/WIT verification to descriptor-relative verified bytes');
+  }
   const manifestLoad = jobLauncher.indexOf('ArtifactDescriptorFinalizer::load(');
-  const launcherExecution = jobLauncher.indexOf('let mut child = Command::new(&self.job_launcher_path)');
+  const launcherExecution = jobLauncher.indexOf('let mut command = Command::new(&self.job_launcher_path)');
   const witInspection = jobLauncher.indexOf('.wit_contract');
   const descriptorFinalization = jobLauncher.indexOf('artifact_descriptor.finalize(');
   const evidenceInspection = jobLauncher.indexOf('BuildEvidenceInspector::inspect(');
@@ -343,8 +482,8 @@ try {
   ) {
     fail('worker must validate its fixed publication target and credential lease before OCI publication');
   }
-  const spawnStart = jobLauncher.indexOf('let mut child = Command::new(&self.job_launcher_path)');
-  const spawnEnd = jobLauncher.indexOf('.spawn()', spawnStart);
+  const spawnStart = jobLauncher.indexOf('let mut command = Command::new(&self.job_launcher_path)');
+  const spawnEnd = jobLauncher.indexOf('run_process(', spawnStart);
   if (spawnStart < 0 || spawnEnd < 0) {
     fail('fixed OCI job-launcher spawn contract is missing');
   }
@@ -360,14 +499,27 @@ try {
   }
 
   const signing = fs.readFileSync(signingPath, 'utf8');
+  const commandStart = signing.indexOf('fn command(&self, docker_config: &Path, trust_home: &Path)');
+  const commandEnd = signing.indexOf('async fn run_command(', commandStart);
+  const signerEnvironment = commandStart >= 0 && commandEnd > commandStart
+    ? signing.slice(commandStart, commandEnd)
+    : '';
+  const cacheTake = signing.indexOf('let trust_home = match cache.take()');
+  const ownedRun = signing.indexOf('run_cosign(&mut command, deadline).await?', cacheTake);
+  const cacheReturn = signing.indexOf('*cache = Some(trust_home)', ownedRun);
   if (
     !signing.includes('CosignArtifactSigner') ||
-    !signing.includes('.env_clear()') ||
+    !signerEnvironment.includes('.env_clear()') ||
     !signing.includes('write_cosign_docker_config(&artifact.registry, &artifact.repository)') ||
-    !signing.includes('.env("DOCKER_CONFIG", docker_config)') ||
-    !signing.includes('.env(COSIGN_HOME_ENV, self.trust_home.path())')
+    !signerEnvironment.includes('.env("DOCKER_CONFIG", docker_config)') ||
+    !signerEnvironment.includes('.env(COSIGN_HOME_ENV, trust_home)') ||
+    signerEnvironment.split('.env(').length !== 3 ||
+    signerEnvironment.includes('.envs(') ||
+    !signing.includes('self.command(docker_config.path(), trust_home.path())') ||
+    !signing.includes('OwnedNativeChild::spawn(command)') ||
+    cacheTake < 0 || ownedRun <= cacheTake || cacheReturn <= ownedRun
   ) {
-    fail('Cosign signing must clear its environment and use only the private Docker configuration and trust home');
+    fail('Cosign signing must own its process, clear its environment, use only private inputs, and return its cache only after settlement');
   }
 
   console.log('[verify-module-build-worker-isolation] worker isolation boundaries verified');

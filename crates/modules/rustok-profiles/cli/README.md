@@ -12,8 +12,12 @@ Operational command adapters for the Profiles module.
 
 ## Interactions
 
-The crate uses the Auth, Customer, Tenant and Profiles owner contracts. Backfill
-writes use the host Events publisher when supplied, the admitted PostgreSQL
+The crate uses Auth, Tenant and Profiles owner contracts. Customer enrichment
+is an optional host-provided `CustomerReadPort`: a Content command uses the
+Auth name and Tenant default locale without querying a nonexistent Customer
+schema. A selected provider's error fails the command; it is not treated as
+absence. The full CLI registry attaches the canonical Customer provider unless
+the host already supplied one. Backfill writes use the host Events publisher when supplied, the admitted PostgreSQL
 journal on standalone Iggy installations, or local Outbox before journal
 initialization. Dry runs only read from the owners.
 

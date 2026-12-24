@@ -714,7 +714,6 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         ))
         .await
         .expect("events query");
-    assert_eq!(events.len(), 7);
     let event_types = events
         .iter()
         .map(|event| {
@@ -723,11 +722,30 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                 .expect("event type")
         })
         .collect::<Vec<_>>();
-    assert!(
+    // Two validation stages, each with three historical evidence events.
+    // Publication itself must append exactly one event of each of these types.
+    assert_eq!(
         event_types
             .iter()
-            .any(|event_type| event_type == "owner_bound")
+            .filter(|event| *event == "validation_stage_passed")
+            .count(),
+        6
     );
+    for event_type in [
+        "owner_bound",
+        "release_published",
+        "marketplace_approval_recorded",
+    ] {
+        assert_eq!(
+            event_types
+                .iter()
+                .filter(|event| event.as_str() == event_type)
+                .count(),
+            1,
+            "{event_type}"
+        );
+    }
+    assert_eq!(events.len(), 9);
     let publication = events
         .iter()
         .find(|event| {

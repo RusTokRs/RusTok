@@ -115,12 +115,21 @@ requireCount(
   1,
 );
 requireMarkers("crates/workers/rustok-verification-worker/src/main.rs", [
+  "CosignExecutionEnvironment::from_deployment()?",
   "WorkerAdmission::from_listener(&listener)",
   "VerificationGrpcService::new(worker, admission)",
   ".serve_with_shutdown(listener.address, shutdown_signal())",
 ]);
 forbidMarkers("crates/workers/rustok-verification-worker/src/main.rs", [
   ".serve(listener.address)",
+]);
+requireMarkers("crates/workers/rustok-verification-worker/src/cosign_environment.rs", [
+  ".env_clear()",
+  ".envs(&self.values)",
+  '.env("HOME", home)',
+  '.env("TUF_ROOT", home.join(".sigstore/root"))',
+  ".current_dir(home)",
+  'std::env::var("RUSTOK_COSIGN_ENV_NAMES_JSON")',
 ]);
 
 requireMarkers("crates/workers/rustok-module-build-transport/src/server.rs", [
@@ -129,12 +138,14 @@ requireMarkers("crates/workers/rustok-module-build-transport/src/server.rs", [
   "pub fn new(worker: Arc<W>, admission: WorkerAdmission)",
   "let _permit = self.admission.acquire().await?;",
   "self.worker.is_ready()",
-  ".execute_build(request)",
+  ".execute_build(request, fence.clone())",
+  ".recover_completed(request, fence.clone())",
+  "fence.validate_against(&build)",
 ]);
 requireCount(
   "crates/workers/rustok-module-build-transport/src/server.rs",
   "self.admission.acquire().await?",
-  1,
+  2,
 );
 requireMarkers("crates/workers/rustok-module-build-worker/src/main.rs", [
   "WorkerAdmission::from_listener(&listener)",
@@ -146,15 +157,13 @@ forbidMarkers("crates/workers/rustok-module-build-worker/src/main.rs", [
 ]);
 forbidMarkers("crates/workers/rustok-module-build-worker/src/lib.rs", ["mod admission;"]);
 
-requireMatchedCount(
-  "crates/workers/rustok-verification-worker/src/cosign.rs",
-  "Command::new(",
-  "kill_on_drop(true)",
-);
 requireMarkers("crates/workers/rustok-module-build-worker/src/runner.rs", [
-  "let mut child = Command::new(&self.job_launcher_path)",
-  ".kill_on_drop(true)",
-  "timeout(job_timeout, child.wait())",
+  "let mut command = Command::new(&self.job_launcher_path)",
+  "timeout_at(",
+  "run_process(",
+  "persist_terminal_receipt(",
+  "load_terminal_receipt(",
+  "workspace.external_started = true",
 ]);
 
 for (const subprocessFile of [
@@ -162,10 +171,79 @@ for (const subprocessFile of [
   "crates/workers/rustok-module-build-worker/src/materializer.rs",
   "crates/workers/rustok-module-build-worker/src/policy.rs",
   "crates/workers/rustok-module-build-worker/src/runner.rs",
-  "crates/utils/rustok-build-publication/src/credentials.rs",
-  "crates/utils/rustok-build-publication/src/signing.rs",
 ]) {
-  requireMatchedCount(subprocessFile, "Command::new(", "kill_on_drop(true)");
+  requireMatchedCount(subprocessFile, "Command::new(", "run_process(");
+  forbidMarkers(subprocessFile, [".kill_on_drop(", ".spawn()", "tokio::spawn("]);
+}
+requireMarkers("crates/workers/rustok-module-build-worker/src/process.rs", [
+  "timeout_at(deadline, OwnedNativeChild::spawn_with_stderr(command))",
+  ".observe_exit()",
+  "timeout_at(deadline, child.wait())",
+  "child.terminate().await",
+  "tokio::try_join!(",
+  "previous",
+  ".checked_add(count as u64)",
+]);
+requireMarkers("crates/workers/rustok-module-build-worker/src/source.rs", [
+  "create_private_directory(&root)",
+  "ErrorKind::AlreadyExists",
+  "self.external_started",
+  "cleanup_unstarted",
+]);
+forbidMarkers("crates/workers/rustok-module-build-worker/src/source.rs", [
+  "impl Drop for MaterializedSource",
+  "remove_owned_job_directory",
+]);
+
+// Publication and verification helpers have migrated from the direct Tokio kill-on-drop
+// pattern to the runtime's exact OS child owner. Keep the check specific
+// to production code so subprocess fixtures do not count as launches.
+for (const [file, markers] of [
+  ["crates/utils/rustok-build-publication/src/credentials.rs", [
+    "timeout_at(deadline, OwnedNativeChild::spawn(command))",
+    ".observe_exit()",
+    "timeout_at(deadline, child.wait())",
+    "collect_broker_response(",
+    "ensure_exchange_time(deadline)?",
+  ]],
+  ["crates/utils/rustok-build-publication/src/signing.rs", [
+    "timeout_at(deadline, OwnedNativeChild::spawn(command))",
+    "timeout_at(deadline, child.wait())",
+    "cache.take()",
+    "run_cosign(&mut command, deadline).await?",
+    "*cache = Some(trust_home)",
+    "ensure_signing_authority(credentials, deadline)?",
+  ]],
+  ["crates/workers/rustok-verification-worker/src/cosign.rs", [
+    "timeout_at(window.deadline, OwnedNativeChild::spawn(command))",
+    "timeout_at(window.deadline, child.wait())",
+    "child.observe_exit().await",
+    "window.ensure_live()?",
+    "MAX_SIGNATURE_OUTPUT_BYTES",
+    "MAX_ATTESTATION_OUTPUT_BYTES",
+    "validate_signature(&signature, &request.reference.digest)",
+    "tokio::time::timeout_at(window.deadline, self.trust_home.lock())",
+    "cache.take()",
+    "self.environment.configure(&mut command, trust_home.path())",
+    "*cache = Some(trust_home)",
+    "VerificationAttemptError::Unavailable",
+  ]],
+]) {
+  const production = read(file).split("#[cfg(test)]")[0];
+  const constructors = countMarker(production, "Command::new(");
+  const ownedLaunches = countMarker(production, "OwnedNativeChild::spawn(command)");
+  if (constructors !== 1 || ownedLaunches !== constructors) {
+    failures.push(`${file}: each production command must use the shared exact child owner`);
+  }
+  for (const marker of [
+    "child.terminate().await",
+    ...markers,
+  ]) {
+    if (!production.includes(marker)) failures.push(`${file}: missing owner settlement marker ${marker}`);
+  }
+  for (const marker of [".kill_on_drop(", ".spawn()", "command.status()", "command.output()"]) {
+    if (production.includes(marker)) failures.push(`${file}: raw subprocess path ${marker}`);
+  }
 }
 
 if (!runtimeOnly) {
@@ -194,5 +272,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  "✔ worker admission is bounded, readiness remains available, hosts stop gracefully, and every module-build subprocess is killed on cancellation",
+  "✔ worker admission, readiness, graceful shutdown, and subprocess cancellation paths verified",
 );

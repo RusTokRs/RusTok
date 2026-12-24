@@ -15,13 +15,13 @@ use rustok_content_orchestration::in_process_blog_taxonomy_port;
 use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::{TaxonomyService, TaxonomyTermKind};
-use rustok_test_utils::db::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
+use rustok_test_utils::{
+    postgres_fixture::{PostgresDatabase, with_postgres_database as supervised_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
-    Statement, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    TransactionTrait,
     sea_query::{Alias, Expr, Query},
 };
 use uuid::Uuid;
@@ -259,38 +259,61 @@ async fn postgres_embedded_blog_taxonomy_lifecycle() {
 
 async fn with_postgres_database<F, Fut>(prefix: &str, scenario: F)
 where
-    F: FnOnce(DatabaseConnection, String) -> Fut + Send + 'static,
+    F: FnOnce(DatabaseConnection, PostgresDatabase) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
     let url = postgres_support::postgres_database_url().unwrap();
-    let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name(prefix);
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&url, &name);
-    let result = tokio::spawn(async move {
-        scenario(connect_postgres(&url).await.unwrap(), url).await;
+    supervised_postgres_database(&url, &name, |fixture| async move {
+        scenario(fixture.connection(), fixture).await;
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
+    .await
+    .unwrap();
+}
+
+// This is a test-owned attachment witness, not a substitute for the
+// production host/Flex adapter. It exercises transaction propagation without
+// importing a foreign owner schema into the isolated Blog profile.
+struct FixtureAttachedCleanup {
+    fail_after_delete: bool,
+}
+
+#[async_trait]
+impl BlogCategoryDeleteCleanupPort for FixtureAttachedCleanup {
+    async fn cleanup_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> Result<(), BlogError> {
+        let removed = txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM blog_fixture_attached_cleanup WHERE tenant_id = $1 AND category_id = $2",
+            [tenant_id.into(), category_id.into()],
+        )).await?;
+        if removed.rows_affected() != 1 {
+            return Err(BlogError::conflict(
+                "fixture attachment was not removed exactly once",
+            ));
+        }
+        if self.fail_after_delete {
+            return Err(BlogError::conflict("fixture rejected attached cleanup"));
+        }
+        Ok(())
     }
 }
 
-struct RejectAttachedCleanup;
-
-#[async_trait]
-impl BlogCategoryDeleteCleanupPort for RejectAttachedCleanup {
-    async fn cleanup_in_tx(
-        &self,
-        _txn: &DatabaseTransaction,
-        _tenant_id: Uuid,
-        _category_id: Uuid,
-    ) -> Result<(), BlogError> {
-        Err(BlogError::conflict("fixture rejected attached cleanup"))
-    }
+async fn fixture_attachment_exists(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    category_id: Uuid,
+) -> bool {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT EXISTS (SELECT 1 FROM blog_fixture_attached_cleanup WHERE tenant_id = $1 AND category_id = $2) AS present",
+        [tenant_id.into(), category_id.into()],
+    )).await.unwrap().unwrap().try_get("", "present").unwrap()
 }
 
 async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
@@ -302,10 +325,12 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let categories = CategoryService::new(db.clone(), bus.clone())
         .with_taxonomy_port(port.clone())
-        .with_category_delete_cleanup(Arc::new(RejectAttachedCleanup));
+        .with_category_delete_cleanup(Arc::new(FixtureAttachedCleanup {
+            fail_after_delete: true,
+        }));
     let posts = PostService::new(db.clone(), bus.clone()).with_taxonomy_port(port.clone());
     let tags = TagService::new(db.clone(), bus).with_taxonomy_port(port);
-    let taxonomy = TaxonomyService::new(db);
+    let taxonomy = TaxonomyService::new(db.clone());
 
     let category_id = categories
         .create(
@@ -323,6 +348,16 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
         )
         .await
         .unwrap();
+    db.execute_unprepared("CREATE TABLE blog_fixture_attached_cleanup (tenant_id uuid NOT NULL, category_id uuid NOT NULL, PRIMARY KEY (tenant_id, category_id))").await.unwrap();
+    for owner in [tenant, foreign_tenant] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO blog_fixture_attached_cleanup VALUES ($1, $2)",
+            [owner.into(), category_id.into()],
+        ))
+        .await
+        .unwrap();
+    }
     let mut draft = draft_post("An expedition");
     draft.tags = vec!["Expedition".into()];
     draft.category_id = Some(category_id);
@@ -401,12 +436,32 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     assert_eq!(rolled_back.category_id, Some(category_id));
     assert_eq!(rolled_back.version, before.version);
 
+    assert!(fixture_attachment_exists(&db, tenant, category_id).await);
+    assert!(fixture_attachment_exists(&db, foreign_tenant, category_id).await);
+    // The production Noop is a fail-closed sentinel, not a successful adapter.
     let categories =
         categories.with_category_delete_cleanup(Arc::new(NoopBlogCategoryDeleteCleanupPort));
+    assert!(matches!(
+        categories.delete(tenant, category_id, admin.clone()).await,
+        Err(BlogError::CategoryCleanupUnavailable)
+    ));
+    assert!(fixture_attachment_exists(&db, tenant, category_id).await);
+    let still_attached = posts
+        .get_post(tenant, admin.clone(), post_id, "en")
+        .await
+        .unwrap();
+    assert_eq!(still_attached.category_id, Some(category_id));
+    assert_eq!(still_attached.version, before.version);
+
+    let categories = categories.with_category_delete_cleanup(Arc::new(FixtureAttachedCleanup {
+        fail_after_delete: false,
+    }));
     categories
         .delete(tenant, category_id, admin.clone())
         .await
         .unwrap();
+    assert!(!fixture_attachment_exists(&db, tenant, category_id).await);
+    assert!(fixture_attachment_exists(&db, foreign_tenant, category_id).await);
     tags.delete_tag(tenant, tag_id, admin.clone())
         .await
         .unwrap();
@@ -442,7 +497,7 @@ async fn postgres_concurrent_tag_removals_keep_the_usage_projection_current() {
     with_postgres_database("blog_tag_usage", concurrent_tag_removals).await;
 }
 
-async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
+async fn concurrent_tag_removals(db: DatabaseConnection, fixture: PostgresDatabase) {
     support::apply_blog_schema(&db).await.unwrap();
     let tenant = insert_tenant(&db).await;
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -486,17 +541,12 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
     .unwrap()
     .expect("attached tag has a usage projection row");
 
-    let mut writers = Vec::new();
+    let mut writers = tokio::task::JoinSet::new();
     for (post, name) in post_ids
         .into_iter()
         .zip(["blog_tag_writer_a", "blog_tag_writer_b"])
     {
-        let mut options = ConnectOptions::new(url.clone());
-        options
-            .max_connections(1)
-            .min_connections(1)
-            .sqlx_logging(false);
-        let worker = Database::connect(options).await.unwrap();
+        let worker = fixture.connect_single_session().await.unwrap();
         worker
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -507,7 +557,7 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
             .unwrap();
         let service = tag_aware_posts(worker);
         let actor = admin.clone();
-        writers.push(tokio::spawn(async move {
+        writers.spawn(async move {
             service
                 .update_post(
                     tenant,
@@ -532,7 +582,7 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
                     },
                 )
                 .await
-        }));
+        });
     }
     let wait = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -548,8 +598,8 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
         }
     }).await;
     hold.commit().await.unwrap();
-    for writer in writers {
-        writer.await.unwrap().unwrap();
+    while let Some(writer) = writers.join_next().await {
+        writer.unwrap().unwrap();
     }
     wait.expect("both writers should reach contention while the usage row is held");
     let tag = tags.get_tag(tenant, admin, tag_id, "en").await.unwrap();

@@ -23,8 +23,9 @@ use rustok_product_ports::{
     },
 };
 use rustok_test_utils::{
-    MockEventTransport, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    MockEventTransport,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_databases},
+    unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, TransactionTrait};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -47,8 +48,8 @@ fn context(tenant_id: Uuid) -> PortContext {
 async fn verify_projection(
     source: DatabaseConnection,
     target: DatabaseConnection,
-    standalone_urls: Option<(&str, &str)>,
-) -> Result<(), Box<dyn std::error::Error>> {
+    standalone_fixtures: Option<(&PostgresDatabase, &PostgresDatabase)>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let tenant = Uuid::new_v4();
     let other_tenant = Uuid::new_v4();
     use sea_orm::{ActiveModelTrait, Schema, Set};
@@ -109,7 +110,8 @@ async fn verify_projection(
     let token = "flex-fixture-token";
     let service = FlexAttachedSchemaGrpcService::new(owner.clone(), token, [tenant, other_tenant])?
         .into_server();
-    let task = tokio::spawn(
+    let mut task = tokio::task::JoinSet::new();
+    task.spawn(
         tonic::transport::Server::builder()
             .add_service(service)
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
@@ -204,13 +206,13 @@ async fn verify_projection(
     assert_eq!(store.apply(other_tenant, untouched).await?, Advanced);
 
     if cfg!(feature = "service")
-        && let Some((source_url, target_url)) = standalone_urls
+        && let Some((source_fixture, target_fixture)) = standalone_fixtures
     {
         let binary = option_env!("CARGO_BIN_EXE_rustok-product-catalog-service")
             .ok_or("Product service binary unavailable for the refresh test")?;
         verify_standalone_refresh(
             binary,
-            (source_url, target_url),
+            (source_fixture, target_fixture),
             &source,
             &target,
             &endpoint,
@@ -220,8 +222,8 @@ async fn verify_projection(
         .await?;
     }
 
-    task.abort();
-    assert!(task.await.unwrap_err().is_cancelled());
+    task.abort_all();
+    assert!(task.join_next().await.unwrap().unwrap_err().is_cancelled());
     Migration.down(&target_manager).await?;
     Migration.down(&source_manager).await?;
     assert!(
@@ -269,13 +271,14 @@ impl rustok_product::services::catalog::ProductAttachedValuesWriteAdmission
 
 async fn verify_standalone_refresh(
     binary: &str,
-    (source_url, target_url): (&str, &str),
+    (source_fixture, target_fixture): (&PostgresDatabase, &PostgresDatabase),
     source: &DatabaseConnection,
     target: &DatabaseConnection,
     endpoint: &str,
     token: &str,
     tenant: Uuid,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let target_url = target_fixture.url();
     use rustok_product::{
         entities::{Product, ProductVariant, product, product_image, product_translation},
         migrations::m20261116_000041_move_product_attached_localized_values::Migration as ValuesMigration,
@@ -376,7 +379,7 @@ async fn verify_standalone_refresh(
     drop(listener);
     let actor = Uuid::new_v4();
     let attached_token = "catalog-attached-fixture";
-    let mut child = command
+    command
         .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", target_url)
         .env("RUSTOK_PRODUCT_CATALOG_SERVICE_BIND", bind.to_string())
         .env(
@@ -409,17 +412,16 @@ async fn verify_standalone_refresh(
         .env(
             "RUSTOK_PRODUCT_ATTACHED_VALUES_WRITE_GRPC_BEARER_TOKEN",
             attached_token,
-        )
-        .kill_on_drop(true)
-        .spawn()?;
-    wait_for_revision(&mut child, target, tenant, 2).await?;
+        );
+    let mut child = target_fixture.spawn_child(&mut command)?;
+    wait_for_revision(&child, target, tenant, 2).await?;
     source.execute_raw(sea_orm::Statement::from_sql_and_values(
         source.get_database_backend(),
         "INSERT INTO product_field_definitions (id, tenant_id, field_key, field_type, label, is_localized, is_required, position, is_active, created_at, updated_at)
          VALUES ($1, $2, 'badge', 'text', '{\"en\":\"Badge\"}', false, false, 0, true, now(), now())",
         [Uuid::new_v4().into(), tenant.into()],
     )).await?;
-    wait_for_revision(&mut child, target, tenant, 3).await?;
+    wait_for_revision(&child, target, tenant, 3).await?;
 
     let mut write_context = context(tenant).with_idempotency_key("remote-write");
     write_context.actor = PortActor::service(actor.to_string());
@@ -444,7 +446,7 @@ async fn verify_standalone_refresh(
         patch
     );
 
-    let taxonomy = start_taxonomy_service(source, source_url, tenant).await?;
+    let taxonomy = start_taxonomy_service(source, source_fixture, tenant).await?;
     let commerce_host = std::env::var_os("RUSTOK_PRODUCT_TEST_COMMERCE_HOST_BIN");
     if commerce_host.is_some() && taxonomy.is_none() {
         return Err("The Commerce host test requires RUSTOK_TAXONOMY_TEST_SERVICE_BIN".into());
@@ -486,7 +488,7 @@ async fn verify_standalone_refresh(
             .await?,
         patch
     );
-    child.kill().await?;
+    child.terminate().await?;
     if let Some(taxonomy) = &taxonomy {
         command
             .env("RUSTOK_PRODUCT_TAXONOMY_GRPC_ENDPOINT", &taxonomy.endpoint)
@@ -503,10 +505,10 @@ async fn verify_standalone_refresh(
                 TAXONOMY_PARENTS_TEST_TOKEN,
             );
     }
-    child = command
+    command
         .env("RUSTOK_PRODUCT_INDEX_REFRESH_TENANTS", tenant.to_string())
-        .env("RUSTOK_PRODUCT_INDEX_REFRESH_POLL_MS", "100")
-        .spawn()?;
+        .env("RUSTOK_PRODUCT_INDEX_REFRESH_POLL_MS", "100");
+    child = target_fixture.spawn_child(&mut command)?;
     let reopened = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Ok(provider) =
@@ -527,7 +529,7 @@ async fn verify_standalone_refresh(
             .kind,
         PortErrorKind::Unavailable
     );
-    if let Some(mut taxonomy) = taxonomy {
+    if let Some(taxonomy) = taxonomy {
         let provider = GrpcProductCatalogReadProvider::connect(catalog_endpoint)
             .await?
             .with_bearer_token("catalog-fixture")?;
@@ -539,6 +541,7 @@ async fn verify_standalone_refresh(
         if let Some(host) = commerce_host.as_deref() {
             tagged_lists
                 .check_mounted(
+                    target_fixture,
                     host,
                     &format!("http://{bind}"),
                     tenant,
@@ -547,7 +550,7 @@ async fn verify_standalone_refresh(
                 )
                 .await?;
         }
-        taxonomy.child.kill().await?;
+        taxonomy.child.terminate().await?;
         tagged_lists.check(&provider, tenant, false).await?;
         let scope = context(tenant).with_channel("web");
         let error = provider
@@ -566,6 +569,7 @@ async fn verify_standalone_refresh(
         if let Some(host) = commerce_host.as_deref() {
             tagged_lists
                 .check_mounted(
+                    target_fixture,
                     host,
                     &format!("http://{bind}"),
                     tenant,
@@ -592,7 +596,7 @@ async fn verify_standalone_refresh(
         }
     })
     .await??;
-    child.kill().await?;
+    child.terminate().await?;
     assert_written_once_and_dispatched(target, tenant, [embedded_product, remote_product]).await?;
     Ok(())
 }
@@ -601,7 +605,7 @@ const TAXONOMY_TEST_TOKEN: &str = "standalone-taxonomy-fixture";
 const TAXONOMY_PARENTS_TEST_TOKEN: &str = "standalone-taxonomy-parents-fixture";
 
 struct TaxonomyProcess {
-    child: tokio::process::Child,
+    child: PostgresChild,
     endpoint: String,
     term_id: Uuid,
     categories: [Uuid; 2],
@@ -620,9 +624,9 @@ fn service_command(binary: impl AsRef<std::ffi::OsStr>) -> tokio::process::Comma
 
 async fn start_taxonomy_service(
     db: &DatabaseConnection,
-    database_url: &str,
+    fixture: &PostgresDatabase,
     tenant: Uuid,
-) -> Result<Option<TaxonomyProcess>, Box<dyn std::error::Error>> {
+) -> Result<Option<TaxonomyProcess>, Box<dyn std::error::Error + Send + Sync>> {
     use rustok_core::MigrationSource;
     use rustok_taxonomy::{
         ModuleTermCreateInput, TaxonomyModule, TaxonomyService, TaxonomyTermKind,
@@ -685,8 +689,9 @@ async fn start_taxonomy_service(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let bind = listener.local_addr()?;
     drop(listener);
-    let mut child = service_command(binary)
-        .env("RUSTOK_TAXONOMY_DATABASE_URL", database_url)
+    let mut command = service_command(binary);
+    command
+        .env("RUSTOK_TAXONOMY_DATABASE_URL", fixture.url())
         .env("RUSTOK_TAXONOMY_SERVICE_BIND", bind.to_string())
         .env("RUSTOK_TAXONOMY_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
         .env(
@@ -700,11 +705,11 @@ async fn start_taxonomy_service(
         .env(
             "RUSTOK_TAXONOMY_PRODUCT_CATEGORY_PARENTS_GRPC_BEARER_TOKEN",
             TAXONOMY_PARENTS_TEST_TOKEN,
-        )
-        .spawn()?;
+        );
+    let child = fixture.spawn_child(&mut command)?;
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if let Some(status) = child.try_wait()? {
+            if let Some(status) = child.try_wait().await? {
                 return Err(std::io::Error::other(format!(
                     "Taxonomy service exited before binding: {status}"
                 )));
@@ -729,7 +734,7 @@ async fn seed_standalone_facet(
     tenant: Uuid,
     product: Uuid,
     [root, child]: [Uuid; 2],
-) -> Result<StorefrontCatalogFacetsRequest, Box<dyn std::error::Error>> {
+) -> Result<StorefrontCatalogFacetsRequest, Box<dyn std::error::Error + Send + Sync>> {
     // The subprocess fixture deliberately uses a minimal Product schema.
     // Only Taxonomy has ancestry; Product supplies the category identities.
     let attribute = Uuid::new_v4();
@@ -779,7 +784,7 @@ async fn verify_standalone_facet_sql_deadline(
     provider: &dyn ProductCatalogReadPort,
     tenant: Uuid,
     request: &StorefrontCatalogFacetsRequest,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let context = context(tenant).with_channel("web");
     let baseline = provider
         .load_storefront_catalog_facets(context.clone(), request.clone())
@@ -914,14 +919,13 @@ impl TaggedStorefrontLists {
 
     async fn check_mounted(
         &self,
+        fixture: &PostgresDatabase,
         host: &std::ffi::OsStr,
         endpoint: &str,
         tenant: Uuid,
         category: Uuid,
         taxonomy_available: bool,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        use tokio::io::AsyncReadExt;
-
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let mut command = service_command(host);
         let browser_probe = std::env::var_os("RUSTOK_PRODUCT_TEST_STOREFRONT_PROBE");
         if let Some(probe) = &browser_probe {
@@ -940,7 +944,7 @@ impl TaggedStorefrontLists {
         } else {
             100
         };
-        let mut child = command
+        command
             .args([
                 "--ignored",
                 "--exact",
@@ -972,36 +976,36 @@ impl TaggedStorefrontLists {
                 taxonomy_available.to_string(),
             )
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()?;
-        let (mut stdout, mut stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let (status, out_result, err_result) = tokio::join!(
-            async {
-                match tokio::time::timeout(Duration::from_secs(timeout), child.wait()).await {
-                    Ok(status) => status,
-                    Err(_) => {
-                        child.kill().await?;
-                        Err(std::io::Error::other(format!(
-                            "mounted storefront fixture exceeded {timeout} seconds"
-                        )))
-                    }
-                }
-            },
-            stdout.read_to_end(&mut out),
-            stderr.read_to_end(&mut err),
-        );
-        out_result?;
-        err_result?;
-        let stdout = String::from_utf8_lossy(&out);
-        if !status.as_ref().is_ok_and(|exit| exit.success())
+            .stderr(std::process::Stdio::piped());
+        // A host using a browser/probe can own descendants. Only its verified
+        // successful completion establishes that they settled; retain the
+        // group on timeout, panic, failure or missing evidence.
+        let requires_completion = browser_probe.is_some() && taxonomy_available;
+        let child = if requires_completion {
+            fixture.spawn_child_with_completion_contract(&mut command)?
+        } else {
+            fixture.spawn_child(&mut command)?
+        };
+        let output = tokio::time::timeout(
+            Duration::from_secs(timeout),
+            child.wait_with_output_bounded(16 * 1024 * 1024),
+        )
+        .await
+        .map_err(|_| {
+            std::io::Error::other(format!(
+                "mounted storefront fixture exceeded {timeout} seconds"
+            ))
+        })??;
+        let status = output.status;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !status.success()
             || !stdout.contains("PRODUCT_REMOTE_STOREFRONT_HTTP_OK")
             || !stdout.contains("PRODUCT_MOUNTED_STOREFRONT_LIST_FILTERS_OK")
             || !stdout.contains("PRODUCT_MOUNTED_STOREFRONT_FACETS_OK")
         {
             return Err(format!(
                 "Mounted Commerce storefront fixture failed ({status:?})\n{stdout}\n{}",
-                String::from_utf8_lossy(&err)
+                String::from_utf8_lossy(&output.stderr)
             )
             .into());
         }
@@ -1053,6 +1057,9 @@ impl TaggedStorefrontLists {
                 println!("Mounted storefront browser probe passed");
             }
         }
+        if requires_completion {
+            child.confirm_descendant_completion().await?;
+        }
         Ok(())
     }
 }
@@ -1061,7 +1068,7 @@ async fn verify_storefront_list_sql_cancels_under_lock(
     db: &DatabaseConnection,
     provider: &dyn ProductCatalogReadPort,
     context: PortContext,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let list = FilteredPublishedProductsRequest {
         brand_id: None,
         locale: Some("en".into()),
@@ -1129,7 +1136,7 @@ async fn verify_standalone_storefront_lists(
     endpoint: tonic::transport::Endpoint,
     tenant: Uuid,
     term_id: Uuid,
-) -> Result<TaggedStorefrontLists, Box<dyn std::error::Error>> {
+) -> Result<TaggedStorefrontLists, Box<dyn std::error::Error + Send + Sync>> {
     use rustok_product::entities::{product, product_brand, product_tag, product_translation};
     use sea_orm::{ActiveModelTrait, Schema, Set};
 
@@ -1485,7 +1492,7 @@ async fn verify_standalone_storefront_lists(
 
 async fn verify_index_ledger_commit_order(
     target: &DatabaseConnection,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use rustok_product::services::ProductIndexLocaleRefreshSource;
     use sea_orm::{DbErr, RuntimeErr, Statement};
 
@@ -1552,7 +1559,7 @@ async fn assert_written_once_and_dispatched(
     target: &DatabaseConnection,
     tenant: Uuid,
     products: [Uuid; 2],
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use rustok_outbox_storage::entity::SysEventStatus;
     use rustok_product::entities::Product;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -1609,14 +1616,14 @@ async fn assert_written_once_and_dispatched(
 }
 
 async fn wait_for_revision(
-    child: &mut tokio::process::Child,
+    child: &PostgresChild,
     target: &DatabaseConnection,
     tenant: Uuid,
     expected: i64,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {
-            if let Some(status) = child.try_wait()? {
+            if let Some(status) = child.try_wait().await? {
                 return Err(format!(
                     "Product service exited before storing Flex revision {expected}: {status}"
                 )
@@ -1649,7 +1656,7 @@ fn write_storefront_evidence(record: &str) -> std::io::Result<()> {
 
 #[tokio::test]
 async fn sqlite_imports_versioned_flex_schemas_across_databases()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     verify_projection(
         Database::connect("sqlite::memory:").await?,
         Database::connect("sqlite::memory:").await?,
@@ -1661,26 +1668,23 @@ async fn sqlite_imports_versioned_flex_schemas_across_databases()
 #[tokio::test]
 #[ignore = "requires RUSTOK_MIGRATION_SMOKE_ADMIN_URL for disposable PostgreSQL database creation"]
 async fn postgres_imports_versioned_flex_schemas_across_databases()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
     rustok_test_utils::assert_postgres_url(&admin_url);
-    let admin = connect_postgres(&admin_url).await?;
     let source_name = unique_postgres_database_name("flex_snapshot_source");
     let target_name = unique_postgres_database_name("product_snapshot_target");
-    create_postgres_database(&admin, &source_name).await?;
-    let result = async {
-        create_postgres_database(&admin, &target_name).await?;
-        let source_url = postgres_database_url(&admin_url, &source_name);
-        let source = connect_postgres(&source_url).await?;
-        let target_url = postgres_database_url(&admin_url, &target_name);
-        let target = connect_postgres(&target_url).await?;
-        verify_projection(source, target, Some((&source_url, &target_url))).await
-    }
-    .await;
-    let source_cleanup = drop_postgres_database_if_exists(&admin, &source_name).await;
-    let target_cleanup = drop_postgres_database_if_exists(&admin, &target_name).await;
-    result?;
-    source_cleanup?;
-    target_cleanup?;
+    with_postgres_databases(
+        &admin_url,
+        [&source_name, &target_name],
+        |[source, target]| async move {
+            verify_projection(
+                source.connection(),
+                target.connection(),
+                Some((&source, &target)),
+            )
+            .await
+        },
+    )
+    .await?;
     Ok(())
 }

@@ -54,6 +54,22 @@ revision; an admin must not attach a newer registry revision to older settings.
 
 The owner-only, read-only `module_preset_catalog` defines functional root sets and independent optional defaults; `ModulePresetCatalog::validate_against` checks complete trusted catalog membership, not active runtime state. Media is selected by all functional sets without becoming Core; Marketplace extends the Online Store roots. This does not assert universal asset integration. The owner now resolves explicit checkbox intent into deduplicated roots with typed reasons, rejects mandatory exclusions and contradictory selections, and checks the resolved graph for exclusions and explicit advanced opt-in. Additive selection preserves installed membership without implicit removal or re-opt-in for retained infrastructure. Exact version pins are checked against resolved versions without changing selected roots or package identity. The native host preview consumes these operations and the existing dependency traversal; this is not installer, HTTP, GraphQL or UI integration or runtime availability evidence. Source regressions and outstanding work are tracked in the [module presets plan](../../../../docs/modules/module-presets-plan.md).
 
+## Owner regression schema
+
+Full-chain isolated SQLite fixtures must provide the host composition table
+before applying Modules migrations. The platform migrator normally installs
+`platform_state` before the native-candidate intake migrations; SQLite checks
+all trigger references when later tables are altered. Use the test-only
+`migrations::install_sqlite_platform_state_fixture` for isolated owner
+fixtures. It installs an empty table, not an active serving base or an
+authorization bypass. Upgrade fixtures instead apply only the migrations
+preceding the upgrade under test before seeding predecessor state.
+
+Historical manual-stage report replay reads the exact stored receipt together
+with its request and stage identity, revision count, and current status under
+the owner transaction. It rejects missing, foreign, ambiguous, or inconsistent
+outcomes. It never issues fresh manual approval for owner-evidence stages.
+
 ## Responsibility Zone
 
 Maintenance object migration requires host-supplied storage and an explicit
@@ -773,6 +789,31 @@ passed (34 passed, one PostgreSQL test ignored); its serving-closure fixture
 now supplies the descriptor payload digest rather than the OCI manifest digest.
 PostgreSQL runtime verification remains separate.
 
+The database-only native drain scenarios acquire a separate exclusively owned
+PostgreSQL database per scenario through the shared test fixture supervisor.
+Schema-local cases retain a registered one-session search_path, while the
+active-worker case retains the public journal. The dev dependency explicitly
+disables the test transport fallback; no owner transaction evidence relies
+on a mock transport. Scoped CI selects the maintenance-window and active-worker
+cases with a disposable database, not stock CLI/native binaries. Stock
+successor boot and rollback rehearsal now acquire an exclusive group of one,
+two or three independent stores. Direct keyring, baseline, successor,
+wrong-database negative, archive/restore, controller and rehearsal/restart
+processes are registered; EOF and direct PID/exit evidence remain explicit.
+Every stock CLI call uses bounded output on the registered direct process.
+The predecessor and successor agent subprocesses require successful exit
+and explicit owner drain evidence; the recovery fault case separately
+checks the expected failed exit, exact booted PID absence and closed listener.
+An opaque obligation retains the entire group on uncertain native-agent
+settlement. Compatible rehearsal defaults to the Content composition;
+the incompatible Channel journal case defaults to Digital Case. Native
+stock binaries and mTLS/runtime acceptance remain separate owner evidence,
+not implied by the database-only test results.
+The native drain tests use a fixture-local current-thread runtime with a
+16 MiB stack and a boxed gate future, including the SQLite and database-only
+variants. The test thread is joined and panics are propagated; no production
+stack settings or CI-wide environment override are involved.
+
 The stock native-rollout test fixtures use a single narrowly justified stdout
 sink for their 17 existing `PASS:` evidence markers. Fixture bridge shutdown
 asserts cancellation rather than discarding the join result; expected
@@ -1075,7 +1116,10 @@ incomplete subscription projection is an error before any enqueue or downstream
 publish, rather than silently acknowledging potential lost deliveries. This
 can block unrelated events for the tenant (and an invalid platform winner can
 affect multiple tenants); relay attempts are finite and failed outbox rows need
-operator recovery after repair. A delivery insert conflict is replayable only
+operator recovery after repair. The relay regression publishes its fixture
+through the Outbox transport, preserving database-owned storage time and
+permanent event identity instead of inserting a host-timestamped queue row.
+A delivery insert conflict is replayable only
 when the existing row belongs to the requesting tenant and has the same source
 digest; a global source-ID collision in another tenant fails closed even without
 RLS. The unique identity remains global, so such a collision requires repair
@@ -3578,9 +3622,16 @@ fixed CLI path, bounded stdin/stdout and no automatic provider retry. It
 retains the local journal as an additional gate, not a substitute for the
 owner database. The host must independently authenticate the reviewed fence,
 credential/role/executor and immutable installation, reconcile prior offline
-attempts, and guarantee exclusive access to the cleanup role. Timeouts or
-process cancellation may leave subprocesses or provider effects alive;
-no outcome is settled automatically. The returned exact observation bytes
+attempts, and guarantee exclusive access to the cleanup role. The shared
+runtime native child owner retains the OS handle before async setup and
+requires expected exit plus cooperative Linux group quiescence before
+returning output. Live residual members force cleanup and reject the
+response, even on an expected leader exit. Concurrent leader observation
+rejects the failure even if a remaining group member holds stdout open. Timeouts and cancellation
+request exact group stop and transfer unreaped handles to the prestarted
+reaper. The direct tool has Linux parent-death SIGKILL; descendants do not
+inherit it. Unconfirmed cleanup, escaped subprocesses and provider effects
+remain uncertain; no outcome is settled automatically. The returned exact observation bytes
 are local evidence only; independent settlement remains mandatory.
 No serving composition or production deployment is claimed. Tests unrun.
 

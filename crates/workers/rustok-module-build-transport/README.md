@@ -14,3 +14,11 @@ records a false terminal build result.
 
 See [local documentation](./docs/README.md) and the
 [control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).
+
+
+Module builds use only `ExecuteClaimedBuild` and `RecoverCompleted`.
+Both require the exact owner execution fence in request and response. The
+recovery path cannot invoke execution. The old `ExecuteBuild` method is not
+available for module builds; stop existing dispatchers/workers and update
+together. Reconciliation maps to ABORTED and invalid framing to INVALID_ARGUMENT;
+worker internals are not returned to clients. Static distribution is unchanged.

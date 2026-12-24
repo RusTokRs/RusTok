@@ -15,16 +15,13 @@ use rustok_product_ports::{
     grpc::GrpcProductCatalogReadProvider,
 };
 use rustok_test_utils::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseConnection, Schema, Set, TransactionTrait,
 };
-use tokio::{
-    net::TcpListener,
-    process::{Child, Command},
-};
+use tokio::{net::TcpListener, process::Command};
 use tonic::transport::Endpoint;
 use uuid::Uuid;
 
@@ -38,13 +35,12 @@ async fn standalone_product_reads_owned_prices_over_grpc_and_fails_closed() -> R
         .context("set a disposable PostgreSQL URL")?;
     let product_binary = std::env::var("RUSTOK_PRICING_EVIDENCE_PRODUCT_BIN")
         .context("set the built rustok-product-catalog-service binary")?;
-    let root = connect_postgres(&source).await?;
     let name = unique_postgres_database_name("pricing_cards");
-    create_postgres_database(&root, &name).await?;
-    let url = postgres_database_url(&source, &name);
-    let result = exercise_processes(&url, &product_binary).await;
-    drop_postgres_database_if_exists(&root, &name).await?;
-    result
+    with_postgres_database(&source, &name, move |fixture| async move {
+        exercise_processes(&fixture, &product_binary).await
+    })
+    .await?;
+    Ok(())
 }
 
 /// Exercises the real Pricing process with only its schema and the narrow
@@ -55,18 +51,18 @@ async fn standalone_product_reads_owned_prices_over_grpc_and_fails_closed() -> R
 async fn standalone_pricing_admits_only_active_tenant_channel_before_product_rpc() -> Result<()> {
     let source = std::env::var("RUSTOK_PRICING_EVIDENCE_DATABASE_URL")
         .context("set a disposable PostgreSQL URL")?;
-    let root = connect_postgres(&source).await?;
     let name = unique_postgres_database_name("pricing_channel");
-    create_postgres_database(&root, &name).await?;
-    let url = postgres_database_url(&source, &name);
-    let result = exercise_standalone_channel(&url).await;
-    drop_postgres_database_if_exists(&root, &name).await?;
-    result
+    with_postgres_database(&source, &name, |fixture| async move {
+        exercise_standalone_channel(&fixture).await
+    })
+    .await?;
+    Ok(())
 }
 
-async fn exercise_standalone_channel(url: &str) -> Result<()> {
+async fn exercise_standalone_channel(fixture: &PostgresDatabase) -> Result<()> {
     use sea_orm::Statement;
-    let db = connect_postgres(url).await?;
+    let db = fixture.connection();
+    let url = fixture.url();
     let backend = db.get_database_backend();
     db.execute_raw(backend.build(
         &Schema::new(backend).create_table_from_entity(rustok_pricing::entities::price::Entity),
@@ -99,7 +95,6 @@ async fn exercise_standalone_channel(url: &str) -> Result<()> {
     let pricing_address = reserve_address().await?;
     let mut pricing = Command::new(env!("CARGO_BIN_EXE_rustok-pricing-service"));
     pricing
-        .kill_on_drop(true)
         .env("RUSTOK_PRICING_DATABASE_URL", url)
         .env("RUSTOK_PRICING_SERVICE_BIND", &pricing_address)
         .env("RUSTOK_PRICING_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
@@ -114,8 +109,8 @@ async fn exercise_standalone_channel(url: &str) -> Result<()> {
             "true",
         )
         .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", PRODUCT_TOKEN);
-    let mut pricing = pricing.spawn()?;
-    await_listener(&mut pricing, &pricing_address).await?;
+    let pricing = fixture.spawn_child(&mut pricing)?;
+    await_listener(&pricing, &pricing_address).await?;
     let reader = GrpcStorefrontCardPriceProvider::new(
         &format!("http://{pricing_address}"),
         PRICING_TOKEN,
@@ -147,7 +142,8 @@ async fn exercise_standalone_channel(url: &str) -> Result<()> {
     );
     // An active tenant Channel reaches Product. The selected Product endpoint
     // is deliberately not serving gRPC, so a price must not be fabricated locally.
-    let accepted = tokio::spawn(async move {
+    let mut accepted = tokio::task::JoinSet::new();
+    accepted.spawn(async move {
         let (socket, _) =
             tokio::time::timeout(Duration::from_secs(3), product_listener.accept()).await??;
         // Keep the accepted socket open but never answer HTTP/2. The caller
@@ -158,7 +154,12 @@ async fn exercise_standalone_channel(url: &str) -> Result<()> {
         .read_storefront_card_prices(context(tenant, 750), request.clone())
         .await
         .unwrap_err();
-    drop(accepted.await??);
+    drop(
+        accepted
+            .join_next()
+            .await
+            .context("registered Product accept task")???,
+    );
     assert_eq!(error.kind, PortErrorKind::Timeout, "{error:?}");
     assert!(error.retryable);
     db.execute_unprepared("UPDATE channels SET is_active = FALSE WHERE slug = 'web'")
@@ -168,13 +169,13 @@ async fn exercise_standalone_channel(url: &str) -> Result<()> {
         .await
         .unwrap_err();
     assert_eq!(revoked.kind, PortErrorKind::Validation);
-    pricing.kill().await?;
-    db.close().await?;
+    pricing.terminate().await?;
     Ok(())
 }
 
-async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
-    let database = connect_postgres(url).await?;
+async fn exercise_processes(fixture: &PostgresDatabase, product_binary: &str) -> Result<()> {
+    let database = fixture.connection();
+    let url = fixture.url();
     let (tenant_id, card, unpriced) = seed(&database).await?;
     let product_address = reserve_address().await?;
     let pricing_address = reserve_address().await?;
@@ -184,7 +185,6 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
 
     let mut product = Command::new(product_binary);
     product
-        .kill_on_drop(true)
         .stdout(Stdio::null())
         .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", url)
         .env("RUSTOK_PRODUCT_CATALOG_DATABASE_MAX_CONNECTIONS", "1")
@@ -201,10 +201,9 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
             "true",
         )
         .env("RUSTOK_PRICING_STOREFRONT_GRPC_BEARER_TOKEN", PRICING_TOKEN);
-    let mut product = product.spawn()?;
+    let product = fixture.spawn_child(&mut product)?;
     let mut pricing = Command::new(env!("CARGO_BIN_EXE_rustok-pricing-service"));
     pricing
-        .kill_on_drop(true)
         .env("RUSTOK_PRICING_DATABASE_URL", url)
         .env("RUSTOK_PRICING_SERVICE_BIND", &pricing_address)
         .env("RUSTOK_PRICING_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
@@ -219,9 +218,9 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
             "true",
         )
         .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", PRODUCT_TOKEN);
-    let mut pricing = pricing.spawn()?;
-    await_listener(&mut product, &product_address).await?;
-    await_listener(&mut pricing, &pricing_address).await?;
+    let pricing = fixture.spawn_child(&mut pricing)?;
+    await_listener(&product, &product_address).await?;
+    await_listener(&pricing, &pricing_address).await?;
     let provider = Arc::new(
         GrpcProductCatalogReadProvider::connect(Endpoint::from_shared(product_url)?)
             .await?
@@ -348,7 +347,8 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
         .await?;
     let waiter = provider.clone();
     let pending_request = request.clone();
-    let blocked = tokio::spawn(async move {
+    let mut blocked = tokio::task::JoinSet::new();
+    blocked.spawn(async move {
         waiter
             .load_storefront_product_card_details(context(tenant_id, 750), pending_request)
             .await
@@ -369,7 +369,11 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
     })
     .await
     .context("Pricing query never waited for the held lock")??;
-    let timeout = blocked.await?.unwrap_err();
+    let timeout = blocked
+        .join_next()
+        .await
+        .context("registered Pricing lock contender")??
+        .unwrap_err();
     assert_eq!(timeout.kind, PortErrorKind::Timeout);
     assert_eq!(
         count_waiting().await?,
@@ -382,7 +386,7 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
         .await?;
     assert_eq!(recovered[1].price_from.as_ref(), Some(sale));
 
-    pricing.kill().await?;
+    pricing.terminate().await?;
     let outage = provider
         .load_storefront_product_card_details(context(tenant_id, 2000), request)
         .await
@@ -392,8 +396,7 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
         PortErrorKind::Unavailable,
         "no local Pricing fallback"
     );
-    product.kill().await?;
-    database.close().await?;
+    product.terminate().await?;
     Ok(())
 }
 
@@ -404,10 +407,10 @@ async fn reserve_address() -> Result<String> {
         .to_string())
 }
 
-async fn await_listener(child: &mut Child, address: &str) -> Result<()> {
+async fn await_listener(child: &PostgresChild, address: &str) -> Result<()> {
     for _ in 0..100 {
         ensure!(
-            child.try_wait()?.is_none(),
+            child.try_wait().await?.is_none(),
             "owner process exited during startup"
         );
         if tokio::net::TcpStream::connect(address).await.is_ok() {

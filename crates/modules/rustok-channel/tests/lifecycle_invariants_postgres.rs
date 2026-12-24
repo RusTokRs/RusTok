@@ -34,31 +34,62 @@ use rustok_channel::{
     UpdateChannelTargetInput,
 };
 use rustok_channel_ports::{ChannelSelection, ChannelWriteReferenceError};
-use rustok_test_utils::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
-};
+use rustok_test_utils::{postgres_fixture::with_postgres_database, unique_postgres_database_name};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, sea_query::Value,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
-type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 const LIFECYCLE_MIGRATION: &str = "m20261126_000013_channel_lifecycle_invariants";
+
+// Unlike a bare JoinHandle, a dropped JoinSet aborts outstanding test work.
+// This keeps cancellation and assertion failures from leaving lock contenders
+// running while the database supervisor closes the owned pool.
+fn spawn_fixture_task<F>(future: F) -> tokio::task::JoinSet<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let mut task = tokio::task::JoinSet::new();
+    task.spawn(future);
+    task
+}
+
+async fn join_fixture_task<T: 'static>(
+    mut task: tokio::task::JoinSet<T>,
+) -> Result<T, tokio::task::JoinError> {
+    task.join_next().await.expect("one registered fixture task")
+}
+
+#[tokio::test]
+async fn fixture_tasks_abort_when_owner_is_dropped() {
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
+    let task = spawn_fixture_task(async move {
+        started_tx.send(()).unwrap();
+        std::future::pending::<()>().await;
+        held_tx.send(()).unwrap();
+    });
+    started_rx.await.unwrap();
+    drop(task);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), held_rx)
+            .await
+            .expect("dropped fixture must abort its pending task")
+            .is_err()
+    );
+}
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database (RUSTOK_MIGRATION_SMOKE_ADMIN_URL)"]
 async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
     let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
-    let admin = connect_postgres(&admin_url).await?;
     let name = unique_postgres_database_name("channel_lifecycle_invariants");
-    create_postgres_database(&admin, &name).await?;
-
-    let result = async {
-        let url = postgres_database_url(&admin_url, &name);
-        let db = connect_postgres(&url).await?;
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
         install_owner_schema(&db).await?;
         verify_initial_channel_provisioning(&db).await?;
         verify_concurrent_reactivation(&db).await?;
@@ -87,12 +118,8 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_default_activity_migration_round_trip(&db).await?;
         verify_target_identity_migration(&db).await?;
         verify_rule_tenant_scope_migration_round_trip(&db).await
-    }
-    .await;
-
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    result?;
-    cleanup?;
+    })
+    .await?;
     Ok(())
 }
 
@@ -100,19 +127,13 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
 #[ignore = "requires a disposable PostgreSQL database (RUSTOK_MIGRATION_SMOKE_ADMIN_URL)"]
 async fn historical_channel_lifecycle_migration_rolls_back_on_its_own_schema() -> TestResult {
     let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
-    let admin = connect_postgres(&admin_url).await?;
     let name = unique_postgres_database_name("channel_lifecycle_rollback");
-    create_postgres_database(&admin, &name).await?;
-
-    let result = async {
-        let db = connect_postgres(&postgres_database_url(&admin_url, &name)).await?;
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
         install_owner_schema_through(&db, Some(LIFECYCLE_MIGRATION)).await?;
         verify_down_restores_the_retired_column(&db).await
-    }
-    .await;
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    result?;
-    cleanup?;
+    })
+    .await?;
     Ok(())
 }
 
@@ -257,7 +278,7 @@ async fn verify_creation_waiting_on_default_deactivation(db: &DatabaseConnection
     let commit_when_insert_waits = async move {
         wait_for_blocked_backend(db, pid, None).await?;
         deactivation.commit().await?;
-        Ok::<(), Box<dyn Error>>(())
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
     };
 
     let (created, committed) = tokio::join!(
@@ -316,14 +337,14 @@ async fn verify_manual_default_order(db: &DatabaseConnection, delete: bool) -> T
         [tenant.into(), target_id.into()],
     )).await?.ok_or("missing target row")?.try_get("", "pid")?;
     let setter = service.clone();
-    let promote = tokio::spawn(async move {
+    let promote = spawn_fixture_task(async move {
         setter
             .set_default_channel_for_tenant(tenant, target_id)
             .await
     });
     let setter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
     let mutator = service.clone();
-    let retire = tokio::spawn(async move {
+    let retire = spawn_fixture_task(async move {
         if delete {
             mutator.delete_channel(tenant, previous_id).await
         } else {
@@ -332,8 +353,8 @@ async fn verify_manual_default_order(db: &DatabaseConnection, delete: bool) -> T
     });
     wait_for_blocked_backend(db, setter_pid, Some("advisory")).await?;
     gate.commit().await?;
-    promote.await??;
-    retire.await??;
+    join_fixture_task(promote).await??;
+    join_fixture_task(retire).await??;
     let default = service
         .get_default_channel(tenant)
         .await?
@@ -374,7 +395,7 @@ async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResul
         .ok_or("missing target row")?
         .try_get("", "pid")?;
     let promoter = service.clone();
-    let promote = tokio::spawn(async move {
+    let promote = spawn_fixture_task(async move {
         promoter
             .update_target(
                 channel_id,
@@ -390,7 +411,7 @@ async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResul
     });
     let promoter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
     let editor = service.clone();
-    let edit = tokio::spawn(async move {
+    let edit = spawn_fixture_task(async move {
         editor
             .update_target(
                 channel_id,
@@ -406,8 +427,8 @@ async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResul
     });
     wait_for_blocked_backend(db, promoter_pid, Some("advisory")).await?;
     gate.commit().await?;
-    assert!(promote.await??.is_primary);
-    assert!(!edit.await??.is_primary);
+    assert!(join_fixture_task(promote).await??.is_primary);
+    assert!(!join_fixture_task(edit).await??.is_primary);
     let detail = service.get_channel_detail(channel_id).await?;
     assert_eq!(detail.targets.len(), 2);
     assert!(
@@ -534,9 +555,10 @@ async fn verify_child_write_after_parent_delete(
         .ok_or("missing channel row")?
         .try_get("", "pid")?;
     let deleter = service.clone();
-    let delete = tokio::spawn(async move { deleter.delete_channel(tenant, channel_id).await });
+    let delete =
+        spawn_fixture_task(async move { deleter.delete_channel(tenant, channel_id).await });
     let deleter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
-    let add = tokio::spawn(async move {
+    let add = spawn_fixture_task(async move {
         if bind_oauth {
             service
                 .bind_oauth_app(
@@ -557,8 +579,10 @@ async fn verify_child_write_after_parent_delete(
     });
     wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
     gate.commit().await?;
-    delete.await??;
-    assert!(matches!(add.await?, Err(ChannelError::NotFound(id)) if id == channel_id));
+    join_fixture_task(delete).await??;
+    assert!(
+        matches!(join_fixture_task(add).await?, Err(ChannelError::NotFound(id)) if id == channel_id)
+    );
     Ok(())
 }
 
@@ -588,7 +612,7 @@ async fn verify_tenant_parent_precedes_channel_locks(db: &DatabaseConnection) ->
             .ok_or("missing tenant row")?
             .try_get("", "pid")?;
         let writer = service.clone();
-        let pending = tokio::spawn(async move {
+        let pending = spawn_fixture_task(async move {
             if lifecycle {
                 writer.set_channel_active(tenant, channel_id, false).await
             } else {
@@ -622,7 +646,7 @@ async fn verify_tenant_parent_precedes_channel_locks(db: &DatabaseConnection) ->
         .try_get("", "acquired")?;
         assert!(advisory, "waiting writer must not own the lifecycle lock");
         gate.commit().await?;
-        pending.await??;
+        join_fixture_task(pending).await??;
     }
     Ok(())
 }
@@ -1077,20 +1101,13 @@ async fn verify_oauth_binding_tenant_scope(db: &DatabaseConnection) -> TestResul
 #[ignore = "requires a disposable PostgreSQL database (RUSTOK_MIGRATION_SMOKE_ADMIN_URL)"]
 async fn channel_write_reference_port_pins_identity_until_consumer_commit() -> TestResult {
     let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
-    let admin = connect_postgres(&admin_url).await?;
     let name = unique_postgres_database_name("channel_write_reference");
-    create_postgres_database(&admin, &name).await?;
-
-    let result = async {
-        let url = postgres_database_url(&admin_url, &name);
-        let db = connect_postgres(&url).await?;
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
         install_owner_schema(&db).await?;
         verify_consumer_identity_write_fence(&db).await
-    }
-    .await;
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    result?;
-    cleanup?;
+    })
+    .await?;
     Ok(())
 }
 
@@ -1370,7 +1387,7 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
         [kept_rule.into()],
     )).await?.ok_or("missing policy rule")?.try_get("", "pid")?;
     let host_editor = service.clone();
-    let host_patch = tokio::spawn(async move {
+    let host_patch = spawn_fixture_task(async move {
         host_editor
             .update_resolution_rule(
                 set_id,
@@ -1381,16 +1398,19 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
     });
     let host_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
     let locale_editor = service.clone();
-    let locale_patch = tokio::spawn(async move {
+    let locale_patch = spawn_fixture_task(async move {
         locale_editor
             .update_resolution_rule(set_id, kept_rule, patch_rule(None, Some("fr")))
             .await
     });
     wait_for_blocked_backend(db, host_pid, Some("advisory")).await?;
     gate.commit().await?;
-    host_patch.await??;
+    join_fixture_task(host_patch).await??;
     assert_eq!(
-        locale_patch.await??.definition.predicates,
+        join_fixture_task(locale_patch)
+            .await??
+            .definition
+            .predicates,
         vec![
             ResolutionPredicate::HostEquals("renamed.example.test".into()),
             ResolutionPredicate::LocaleEquals("fr".into()),
@@ -1421,10 +1441,11 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
         .ok_or("missing retiring channel")?
         .try_get("", "pid")?;
     let deleter = service.clone();
-    let delete = tokio::spawn(async move { deleter.delete_channel(tenant_id, retired).await });
+    let delete =
+        spawn_fixture_task(async move { deleter.delete_channel(tenant_id, retired).await });
     let deleter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
     let reorderer = service.clone();
-    let reorder = tokio::spawn(async move {
+    let reorder = spawn_fixture_task(async move {
         reorderer
             .reorder_resolution_rules(
                 set_id,
@@ -1437,8 +1458,13 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
     });
     wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
     gate.commit().await?;
-    delete.await??;
-    assert!(reorder.await?.unwrap_err().is_stale_rule_order());
+    join_fixture_task(delete).await??;
+    assert!(
+        join_fixture_task(reorder)
+            .await?
+            .unwrap_err()
+            .is_stale_rule_order()
+    );
     let rules = service.list_active_resolution_rules(tenant_id).await?;
     assert_eq!(rules.len(), 1);
     assert_eq!((rules[0].id, rules[0].priority), (kept_rule, 70));
@@ -1493,7 +1519,7 @@ async fn verify_policy_activation_locks_before_generation(
         [blocked_id.into()],
     )).await?.ok_or("missing policy set")?.try_get("", "pid")?;
     let activator = service.clone();
-    let activation = tokio::spawn(async move {
+    let activation = spawn_fixture_task(async move {
         if create {
             activator
                 .create_resolution_policy_set(policy_set(tenant_id, "new", true))
@@ -1510,7 +1536,7 @@ async fn verify_policy_activation_locks_before_generation(
     assert!(generation.is_some());
     gate.commit().await?;
 
-    let activated = activation.await??;
+    let activated = join_fixture_task(activation).await??;
     assert!(activated.is_active);
     assert_eq!(activated.slug, if create { "new" } else { "target" });
     assert!(
@@ -1539,7 +1565,7 @@ async fn verify_policy_rename_takes_generation_before_translation_clock(
         DbBackend::Postgres,
         "SELECT pg_backend_pid() AS pid FROM channel_resolution_invalidation_state WHERE scope = 'resolution' FOR UPDATE",
     )).await?.ok_or("missing resolution generation")?.try_get("", "pid")?;
-    let rename = tokio::spawn(async move {
+    let rename = spawn_fixture_task(async move {
         service
             .rename_resolution_policy_set(tenant_id, set.id, "Renamed")
             .await
@@ -1554,7 +1580,7 @@ async fn verify_policy_rename_takes_generation_before_translation_clock(
         .await?;
     assert!(clock.is_some());
     gate.commit().await?;
-    assert_eq!(rename.await??.name, "Renamed");
+    assert_eq!(join_fixture_task(rename).await??.name, "Renamed");
     Ok(())
 }
 
@@ -1606,7 +1632,7 @@ async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection)
     };
     let reader = resolver.clone();
     let pending_facts = facts.clone();
-    let read = tokio::spawn(async move { reader.resolve(&pending_facts).await });
+    let read = spawn_fixture_task(async move { reader.resolve(&pending_facts).await });
     wait_for_blocked_backend(db, gate_pid, None).await?;
 
     gate.execute_raw(Statement::from_sql_and_values(
@@ -1623,7 +1649,7 @@ async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection)
     .await?;
     gate.commit().await?;
 
-    let old = read.await??;
+    let old = join_fixture_task(read).await??;
     assert_eq!(old.source, Some(ChannelResolutionOrigin::Default));
     let detail = old.detail.ok_or("in-flight decision lost its snapshot")?;
     assert_eq!(detail.channel.id, default);
@@ -1670,7 +1696,7 @@ async fn verify_catalog_reads_one_committed_snapshot(
         .try_get("", "pid")?;
 
     let reader = service.clone();
-    let read = tokio::spawn(async move {
+    let read = spawn_fixture_task(async move {
         if admin_catalog {
             let catalog = reader
                 .read_admin_catalog(tenant, rustok_channel::ChannelBootstrapRequest::default())
@@ -1696,7 +1722,7 @@ async fn verify_catalog_reads_one_committed_snapshot(
     .await?;
     gate.commit().await?;
 
-    let (old, total) = read.await??;
+    let (old, total) = join_fixture_task(read).await??;
     assert_eq!(total, 1);
     assert_eq!(old.len(), 1);
     assert_eq!(old[0].channel.id, channel_id);
@@ -1793,7 +1819,8 @@ async fn verify_translation_listing_reads_one_committed_snapshot(
     let reader = provider.clone();
     let read_context = context();
     let read_request = request.clone();
-    let read = tokio::spawn(async move { reader.list_resources(read_context, read_request).await });
+    let read =
+        spawn_fixture_task(async move { reader.list_resources(read_context, read_request).await });
     wait_for_blocked_backend(db, gate_pid, None).await?;
     tokio::time::timeout(
         Duration::from_secs(10),
@@ -1809,7 +1836,7 @@ async fn verify_translation_listing_reads_one_committed_snapshot(
     .await??;
     gate.commit().await?;
 
-    let old = read.await??;
+    let old = join_fixture_task(read).await??;
     assert_eq!(old.resources.len(), 2);
     assert_eq!(old.resources[0].display_label, "Old name");
     assert!(old.next_cursor.is_none());
@@ -1836,7 +1863,7 @@ async fn verify_translation_listing_reads_one_committed_snapshot(
     let reader = provider.clone();
     let read_context = context();
     let read_request = request.clone();
-    let read = tokio::spawn(async move {
+    let read = spawn_fixture_task(async move {
         reader
             .list_inventory_resources(read_context, read_request)
             .await
@@ -1850,7 +1877,7 @@ async fn verify_translation_listing_reads_one_committed_snapshot(
     .await?;
     gate.commit().await?;
 
-    let old = read.await??;
+    let old = join_fixture_task(read).await??;
     assert_eq!(old.changes.len(), 2);
     assert!(old.next_cursor.is_none());
     let fresh = provider
@@ -2393,23 +2420,17 @@ mod translation;
 #[ignore = "requires a disposable PostgreSQL database (RUSTOK_MIGRATION_SMOKE_ADMIN_URL)"]
 async fn channel_translation_provider_round_trip_on_postgres() -> TestResult {
     let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
-    let admin = connect_postgres(&admin_url).await?;
     let name = unique_postgres_database_name("channel_translation_provider");
-    create_postgres_database(&admin, &name).await?;
-    let result = async {
-        let url = postgres_database_url(&admin_url, &name);
-        let db = connect_postgres(&url).await?;
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
         install_owner_schema(&db).await?;
         let tenant = Uuid::new_v4();
         let other = Uuid::new_v4();
         seed_tenant(&db, tenant, "translation-owner").await?;
         seed_tenant(&db, other, "translation-other").await?;
         translation::round_trip(&db, tenant, other).await
-    }
-    .await;
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    result?;
-    cleanup?;
+    })
+    .await?;
     Ok(())
 }
 

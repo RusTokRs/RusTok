@@ -184,6 +184,7 @@ impl PagesCacheReadPort for ServerPagesCachePort {
 
 #[cfg(test)]
 mod tests {
+    use rustok_cache::CacheDeploymentMode;
     use rustok_pages::{
         PageCacheInvalidationCause, PageCacheInvalidationPort, PageCacheInvalidationRequest,
         PageCacheScope, PagesCacheReadPort,
@@ -204,7 +205,28 @@ mod tests {
     }
 
     fn local_only_cache() -> CacheService {
-        CacheService::from_url(Some("unsupported-cache-scheme://local-only"))
+        CacheService::from_mode(CacheDeploymentMode::Memory, None)
+    }
+
+    #[tokio::test]
+    async fn unavailable_required_redis_never_acknowledges_pages_invalidation() {
+        let cache = CacheService::from_mode(CacheDeploymentMode::Redis, Some("://invalid-target"));
+        let port = ServerPagesCachePort::new(&cache);
+        let event = request(PageCacheInvalidationCause::Published);
+
+        for _ in 0..2 {
+            assert!(matches!(
+                port.invalidate(event.clone()).await,
+                Err(PageCacheError::Provider(_))
+            ));
+            assert!(!port.successful_invalidations.is_duplicate(event.event_id));
+        }
+        assert!(matches!(
+            port.generation_snapshot(event.tenant_id).await,
+            Err(PageCacheError::Provider(_))
+        ));
+        assert_eq!(cache.namespace_generations().local_snapshot_count(), 0);
+        assert_eq!(cache.shared_backend_construction_count(), 0);
     }
 
     #[tokio::test]

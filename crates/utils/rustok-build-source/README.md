@@ -13,18 +13,23 @@ release-safety cutover below removes that second layout authority.
 
 - Resolve only exact `cas://sha256:<hex>` references from a fixed deployment
   root.
-- Re-hash every archive before extraction.
+- Parse, hash and extract the same opened bounded archive byte stream;
+  never validate one pathname open and extract from a second.
 - Enforce bounded strict USTAR entries, bytes, paths, types, checksums, duplicate
-  rejection, and a complete zero-block terminator.
+  rejection, file/directory collision rejection, implicit-directory limits,
+  portable canonical paths and a complete zero-block terminator.
 - Materialize only into a caller-provided new absolute directory.
 - Remove a partially created destination after any extraction failure.
 - Write file-only deterministic USTAR archives with sorted paths, fixed metadata,
   zero padding, bounded bytes/entries, and create-new destination semantics.
 - In the current implementation, publish a verified archive into the deployment
-  source CAS through a private copy, second streaming digest check, and atomic
+  source CAS through a create-only candidate mirroring the exact parsed and
+  hashed bytes, followed by an atomic
   no-replace commit.
 - Inspect a standalone source archive through the same parser used by workers,
-  including hashing it without materializing files.
+  including hashing it without materializing files. On Linux regular files
+  are opened through a retained O_PATH inode and procfs, not a substituted
+  pathname. Writer receipts hash exactly the emitted bytes.
 
 ## Non-responsibilities
 
@@ -40,6 +45,8 @@ release-safety cutover below removes that second layout authority.
   it is a named cutover gap, not the target source-CAS owner.
 - `ArchiveLimits` supplies the caller-owned archive, extraction, and entry caps.
 - `CasArchiveStore::materialize` returns only a digest and bounded-count receipt.
+- `CasArchiveStore::materialize_with_tree` additionally returns the exact
+  entry paths, types, lengths and digests from the same authenticated stream.
 - `SourceArchiveBuilder::write` produces the canonical local source archive and
   its immutable digest receipt.
 - `SourceArchiveInspector::inspect` validates and hashes a standalone archive
@@ -59,3 +66,11 @@ moves to the generic owner; no dual writer or compatibility lookup remains.
 Reviewed Rhai releases use canonical bounded-workspace objects through the
 generic owner and never pass through this archive or acquire a fake `.tar`
 identity.
+
+
+## Known Limitations / Pending Implementation
+
+Consumers must supply protected source CAS and private destination ancestors.
+Exact byte-stream verification does not establish a filesystem snapshot
+against a privileged actor able to change those directories. Linux requires
+procfs. The media-neutral source-owner cutover above is not completed here.

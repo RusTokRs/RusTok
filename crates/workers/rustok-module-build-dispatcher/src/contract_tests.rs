@@ -52,6 +52,8 @@ fn module_build_delivery_equality_and_debug_invariants() {
         delivery_id,
         request_id,
         tenant_id,
+        project_id: "module-build-test".into(),
+        attempt: 1,
     };
     let d2 = d1.clone();
     assert_eq!(d1, d2);

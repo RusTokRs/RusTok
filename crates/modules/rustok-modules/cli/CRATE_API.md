@@ -24,6 +24,11 @@
 ### Domain Invariants
 - Deterministic archive creation enforces canonical file ordering, fixed timestamps, and length-framed limits.
 - Offline and sandbox isolation for local compilation and verification runs.
+- A local Cargo stage owns its original process before pipe registration,
+  joins bounded stdout/stderr with non-reaping exit observation under one
+  deadline, and only accepts timely, clean local completion. Forced or
+  unknown cleanup never authorizes success. Post-materialization init
+  failures retain the incomplete target rather than deleting by path.
 - Does not bypass governance admission gates.
 
 ### Events / Outbox Side Effects

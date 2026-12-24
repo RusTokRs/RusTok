@@ -174,6 +174,13 @@ executor installation before private admission, then calls the existing AWS
 version operator algorithm once after commit. It retains the local durable
 journal as an additional gate and returns observation bytes without settling
 the effect. Explicit temporary credentials and cleared ambient configuration
-do not establish IAM isolation or process/provider quiescence. Legacy
-journals must be reconciled before exclusive cutover; independently
-authenticated settlement and completion remain required.
+do not establish IAM isolation or provider quiescence. The Linux
+maintenance transport uses the canonical runtime native child owner:
+authorize the pinned command at the Modules boundary, retain its exact OS
+handle before async pipe registration, and reject an expected leader exit
+if any executing group member remains. Forced settlement, cancellation,
+timeout or partial registration never authorizes a response or a replay.
+Parent-death SIGKILL stops the direct trusted tool only; independent
+containment and provider verification remain required. Legacy journals
+must be reconciled before exclusive cutover; independently authenticated
+settlement and completion remain required.

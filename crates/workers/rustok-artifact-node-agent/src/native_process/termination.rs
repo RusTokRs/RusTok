@@ -3,32 +3,7 @@
 
 use super::OwnedNativeChild;
 use std::{io, process::ExitStatus, time::Duration};
-use tokio::{process::Child, time::timeout};
-
-/// Explicitly stop a borrowed, still-owned child. Linux also confirms
-/// the original process group before reaping the leader.
-pub(crate) async fn terminate_raw_child(child: &mut Child) -> io::Result<ExitStatus> {
-    drop(child.stdin.take());
-    #[cfg(target_os = "linux")]
-    {
-        // A raw previously reaped leader cannot establish original group
-        // quiescence or safely address its old PGID.
-        super::group::terminate(child).await
-    }
-    #[cfg(windows)]
-    {
-        const FORCE_STOP_LIMIT: Duration = Duration::from_secs(3);
-        if let Some(status) = child.try_wait()? {
-            return Ok(status);
-        }
-        if let Err(error) = child.start_kill() {
-            return child.try_wait()?.ok_or(error);
-        }
-        timeout(FORCE_STOP_LIMIT, child.wait())
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "owned child reap timed out"))?
-    }
-}
+use tokio::time::timeout;
 
 pub(crate) async fn terminate_owned_child(child: &mut OwnedNativeChild) -> io::Result<ExitStatus> {
     child.terminate().await
@@ -41,9 +16,37 @@ pub(crate) async fn terminate_after_failure(
     child: &mut OwnedNativeChild,
     reason: String,
 ) -> String {
+    terminate_after_failure_inner(child, reason, false).await
+}
+
+/// Only the first-install Core process uses the classified startup exit codes.
+/// The marker is diagnostic; forced or nonzero exit never grants admission.
+pub(crate) async fn terminate_after_managed_core_failure(
+    child: &mut OwnedNativeChild,
+    reason: String,
+) -> String {
+    terminate_after_failure_inner(child, reason, true).await
+}
+
+async fn terminate_after_failure_inner(
+    child: &mut OwnedNativeChild,
+    reason: String,
+    managed_core: bool,
+) -> String {
     match terminate_owned_child(child).await {
-        Ok(_) => {
-            format!("{reason}; owned process exit confirmed after failure; local fence retained")
+        Ok(status) => {
+            let stage = if managed_core {
+                status
+                    .code()
+                    .and_then(rustok_runtime::ManagedCoreStartupStage::from_exit_code)
+                    .map(|stage| format!("; managed Core last startup stage: {stage}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            format!(
+                "{reason}; owned process exit confirmed after failure ({status}){stage}; local fence retained"
+            )
         }
         Err(error) => {
             tracing::warn!(kind = ?error.kind(), "owned native process termination unconfirmed");
@@ -108,7 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn clean_nonzero_and_previously_reaped_children_remain_distinct() {
-        for code in [0, 7] {
+        for code in [0, 7, 29] {
             let mut child = OwnedNativeChild::spawn(
                 Command::new("/bin/sh")
                     .process_group(0)
@@ -118,10 +121,19 @@ mod tests {
             .unwrap();
             let result = confirm_clean_exit(&mut child, Duration::from_secs(2), "fixture").await;
             assert_eq!(result.is_ok(), code == 0);
+            let status = terminate_owned_child(&mut child).await.unwrap();
+            assert_eq!(status.code(), Some(code));
+            let failure = terminate_after_failure(&mut child, "fixture".into()).await;
+            assert!(failure.contains(&format!("({status})")), "{failure}");
+            assert!(failure.ends_with("local fence retained"), "{failure}");
+            assert!(!failure.contains("startup stage"), "{failure}");
+            let managed = terminate_after_managed_core_failure(&mut child, "fixture".into()).await;
             assert_eq!(
-                terminate_owned_child(&mut child).await.unwrap().code(),
-                Some(code)
+                managed.contains("managed Core last startup stage: runtime_context"),
+                code == 29,
+                "{managed}"
             );
+            assert!(managed.ends_with("local fence retained"), "{managed}");
         }
     }
 
@@ -317,7 +329,7 @@ mod tests {
             .spawn()
             .unwrap();
         assert!(super::super::validate_drain_child(&child).is_err());
-        assert!(super::super::group::signal_owned_group(&child).is_err());
+        assert!(super::super::terminate_raw_child(&mut child).await.is_err());
         assert!(child.try_wait().unwrap().is_none());
         // Fixture-only cleanup via the exact direct child handle.
         child.kill().await.unwrap();
@@ -334,6 +346,6 @@ mod tests {
         // The raw child cannot establish a group signal capability after reap.
         assert!(raw.wait().await.unwrap().success());
         assert!(super::super::validate_drain_child(&raw).is_err());
-        assert!(super::super::group::signal_owned_group(&raw).is_err());
+        assert!(super::super::terminate_raw_child(&mut raw).await.is_err());
     }
 }

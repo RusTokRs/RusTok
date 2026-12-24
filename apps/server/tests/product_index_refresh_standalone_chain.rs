@@ -20,15 +20,16 @@ use rustok_product_ports::{
 };
 use rustok_server::modules::{ManifestManager, build_registry};
 use rustok_test_utils::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    jwt::JwtKeyringFixture, postgres_database_url, unique_postgres_database_name,
+    jwt::JwtKeyringFixture,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_databases},
+    unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
 use serde_json::{Value as Json, json};
 use tokio::{
     net::{TcpListener, TcpStream},
-    process::{Child, Command},
+    process::Command,
     time::{sleep, timeout},
 };
 use uuid::Uuid;
@@ -49,38 +50,25 @@ const TITLE: &str = "Title written by the standalone Product owner";
 #[ignore = "requires disposable PostgreSQL, external Iggy, and the standalone owner and relay binaries"]
 async fn standalone_product_command_reaches_the_http_hosts_index() -> TestResult<()> {
     let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
-    let admin = connect_postgres(&admin_url).await?;
-    let mut names = Vec::new();
-    let result = async {
-        for scope in ["owner", "channel", "host"] {
-            let name = unique_postgres_database_name(&format!("product_chain_{scope}"));
-            create_postgres_database(&admin, &name).await?;
-            names.push(name);
-        }
-        let urls: Vec<_> = names
-            .iter()
-            .map(|name| postgres_database_url(&admin_url, name))
-            .collect();
-        verify(&urls[0], &urls[1], &urls[2]).await
-    }
-    .await;
-    let mut cleanup_errors = Vec::new();
-    for name in names {
-        if let Err(error) = drop_postgres_database_if_exists(&admin, &name).await {
-            cleanup_errors.push(format!("{name}: {error}"));
-        }
-    }
-    if !cleanup_errors.is_empty() {
-        return Err(format!(
-            "verification: {result:?}; cleanup: {}",
-            cleanup_errors.join("; ")
-        )
-        .into());
-    }
-    result
+    let names = ["owner", "channel", "host"]
+        .map(|scope| unique_postgres_database_name(&format!("product_chain_{scope}")));
+    with_postgres_databases(
+        &admin_url,
+        names.each_ref().map(String::as_str),
+        |[owner, channel, host]| verify(owner, channel, host),
+    )
+    .await?;
+    Ok(())
 }
 
-async fn verify(owner_url: &str, channel_url: &str, host_url: &str) -> TestResult<()> {
+async fn verify(
+    owner_fixture: PostgresDatabase,
+    channel_fixture: PostgresDatabase,
+    host_fixture: PostgresDatabase,
+) -> TestResult<()> {
+    let owner_url = owner_fixture.url();
+    let channel_url = channel_fixture.url();
+    let host_url = host_fixture.url();
     let fixture = tempfile::tempdir()?;
     let mut keyring = tempfile::NamedTempFile::new_in(fixture.path())?;
     let jwt = JwtKeyringFixture::generate().map_err(|_| "could not generate fixture JWT keys")?;
@@ -109,99 +97,55 @@ async fn verify(owner_url: &str, channel_url: &str, host_url: &str) -> TestResul
     )?;
 
     let manifest = host_manifest()?;
-    let owner_db = connect_postgres(owner_url).await?;
-    let channel_db = connect_postgres(channel_url).await?;
+    let owner_db = owner_fixture.connection();
+    let channel_db = channel_fixture.connection();
     setup_owners(&owner_db, &channel_db).await?;
-    let host_db = connect_postgres(host_url).await?;
+    let host_db = host_fixture.connection();
     let schema = setup_index(&host_db).await?;
     let channel_address = unused_address().await?;
-    let mut channel = command(
-        env::var_os("RUSTOK_PRODUCT_INDEX_CHAIN_CHANNEL_BINARY").ok_or("missing Channel binary")?,
-    )
-    .env("RUSTOK_CHANNEL_DATABASE_URL", channel_url)
-    .env("RUSTOK_CHANNEL_SERVICE_BIND", channel_address.to_string())
-    .env("RUSTOK_CHANNEL_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
-    .env("RUSTOK_CHANNEL_INDEX_IDENTITY_TENANTS", TENANT.to_string())
-    .env(
-        "RUSTOK_CHANNEL_INDEX_IDENTITY_GRPC_BEARER_TOKEN",
-        CHANNEL_TOKEN,
-    )
-    .spawn()?;
-    listening("Channel", &mut channel, channel_address).await?;
+    let channel = channel_fixture.spawn_child(
+        command(
+            env::var_os("RUSTOK_PRODUCT_INDEX_CHAIN_CHANNEL_BINARY")
+                .ok_or("missing Channel binary")?,
+        )
+        .env("RUSTOK_CHANNEL_DATABASE_URL", channel_url)
+        .env("RUSTOK_CHANNEL_SERVICE_BIND", channel_address.to_string())
+        .env("RUSTOK_CHANNEL_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
+        .env("RUSTOK_CHANNEL_INDEX_IDENTITY_TENANTS", TENANT.to_string())
+        .env(
+            "RUSTOK_CHANNEL_INDEX_IDENTITY_GRPC_BEARER_TOKEN",
+            CHANNEL_TOKEN,
+        ),
+    )?;
+    listening("Channel", &channel, channel_address).await?;
 
     let product_address = unused_address().await?;
     let endpoint = format!("http://{product_address}");
-    let mut owner = command(
-        env::var_os("RUSTOK_PRODUCT_INDEX_CHAIN_PRODUCT_BINARY").ok_or("missing Product binary")?,
-    )
-    .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", owner_url)
-    .env(
-        "RUSTOK_PRODUCT_CATALOG_SERVICE_BIND",
-        product_address.to_string(),
-    )
-    .env(
-        "RUSTOK_PRODUCT_CATALOG_SERVICE_ALLOW_INSECURE_LOOPBACK",
-        "true",
-    )
-    .env(
-        "RUSTOK_PRODUCT_CATALOG_TRUSTED_SERVICE_ACTOR",
-        "fixture.catalog",
-    )
-    .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", CATALOG_TOKEN)
-    .env(
-        "RUSTOK_PRODUCT_CATALOG_COMMAND_GRPC_BEARER_TOKEN",
-        COMMAND_TOKEN,
-    )
-    .env("RUSTOK_PRODUCT_CATALOG_COMMAND_ACTOR_ID", ACTOR.to_string())
-    .env("RUSTOK_PRODUCT_USE_FLEX_SCHEMA_PROJECTION", "true")
-    .env(
-        "RUSTOK_PRODUCT_LOCALE_REPLAY_GRPC_BEARER_TOKEN",
-        LOCALE_TOKEN,
-    )
-    .env(
-        "RUSTOK_PRODUCT_VARIANT_REPLAY_GRPC_BEARER_TOKEN",
-        VARIANT_TOKEN,
-    )
-    .env("RUSTOK_PRODUCT_INDEX_REFRESH_TENANTS", TENANT.to_string())
-    .env("RUSTOK_PRODUCT_INDEX_REFRESH_POLL_MS", "100")
-    .env(
-        "RUSTOK_PRODUCT_CHANNEL_INDEX_GRPC_ENDPOINT",
-        format!("http://{channel_address}"),
-    )
-    .env("RUSTOK_PRODUCT_CHANNEL_INDEX_TENANTS", TENANT.to_string())
-    .env("RUSTOK_PRODUCT_CHANNEL_INDEX_POLL_MS", "100")
-    .env(
-        "RUSTOK_PRODUCT_CHANNEL_INDEX_ALLOW_INSECURE_LOOPBACK",
-        "true",
-    )
-    .env(
-        "RUSTOK_CHANNEL_INDEX_IDENTITY_GRPC_BEARER_TOKEN",
-        CHANNEL_TOKEN,
-    )
-    .spawn()?;
-    listening("Product", &mut owner, product_address).await?;
-
-    let host_address = unused_address().await?;
-    let mut host = command(env!("CARGO_BIN_EXE_rustok-server"))
-        .current_dir(fixture.path())
-        .env("DATABASE_URL", host_url)
-        .env("RUSTOK_CONFIG_DIR", fixture.path())
-        .env("RUSTOK_JWT_KEYRING_FILE", keyring.path())
-        .env("RUSTOK_MODULES_MANIFEST", manifest.path())
-        .env("RUSTOK_ENV", "development")
-        .env("RUSTOK_BINDING", "127.0.0.1")
-        .env("RUSTOK_PORT", host_address.port().to_string())
-        .env("RUSTOK_PRODUCT_DEPLOYMENT", "grpc")
-        .env("RUSTOK_PRODUCT_CATALOG_GRPC_ENDPOINT", &endpoint)
+    let owner = owner_fixture.spawn_child(
+        command(
+            env::var_os("RUSTOK_PRODUCT_INDEX_CHAIN_PRODUCT_BINARY")
+                .ok_or("missing Product binary")?,
+        )
+        .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", owner_url)
         .env(
-            "RUSTOK_PRODUCT_CATALOG_GRPC_ALLOW_INSECURE_LOOPBACK",
+            "RUSTOK_PRODUCT_CATALOG_SERVICE_BIND",
+            product_address.to_string(),
+        )
+        .env(
+            "RUSTOK_PRODUCT_CATALOG_SERVICE_ALLOW_INSECURE_LOOPBACK",
             "true",
+        )
+        .env(
+            "RUSTOK_PRODUCT_CATALOG_TRUSTED_SERVICE_ACTOR",
+            "fixture.catalog",
         )
         .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", CATALOG_TOKEN)
         .env(
             "RUSTOK_PRODUCT_CATALOG_COMMAND_GRPC_BEARER_TOKEN",
             COMMAND_TOKEN,
         )
+        .env("RUSTOK_PRODUCT_CATALOG_COMMAND_ACTOR_ID", ACTOR.to_string())
+        .env("RUSTOK_PRODUCT_USE_FLEX_SCHEMA_PROJECTION", "true")
         .env(
             "RUSTOK_PRODUCT_LOCALE_REPLAY_GRPC_BEARER_TOKEN",
             LOCALE_TOKEN,
@@ -210,10 +154,59 @@ async fn verify(owner_url: &str, channel_url: &str, host_url: &str) -> TestResul
             "RUSTOK_PRODUCT_VARIANT_REPLAY_GRPC_BEARER_TOKEN",
             VARIANT_TOKEN,
         )
-        .env("RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED", "true")
-        .env("RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_IDLE_POLL_MS", "100")
-        .spawn()?;
-    listening("HTTP host", &mut host, host_address).await?;
+        .env("RUSTOK_PRODUCT_INDEX_REFRESH_TENANTS", TENANT.to_string())
+        .env("RUSTOK_PRODUCT_INDEX_REFRESH_POLL_MS", "100")
+        .env(
+            "RUSTOK_PRODUCT_CHANNEL_INDEX_GRPC_ENDPOINT",
+            format!("http://{channel_address}"),
+        )
+        .env("RUSTOK_PRODUCT_CHANNEL_INDEX_TENANTS", TENANT.to_string())
+        .env("RUSTOK_PRODUCT_CHANNEL_INDEX_POLL_MS", "100")
+        .env(
+            "RUSTOK_PRODUCT_CHANNEL_INDEX_ALLOW_INSECURE_LOOPBACK",
+            "true",
+        )
+        .env(
+            "RUSTOK_CHANNEL_INDEX_IDENTITY_GRPC_BEARER_TOKEN",
+            CHANNEL_TOKEN,
+        ),
+    )?;
+    listening("Product", &owner, product_address).await?;
+
+    let host_address = unused_address().await?;
+    let host = host_fixture.spawn_child(
+        command(env!("CARGO_BIN_EXE_rustok-server"))
+            .current_dir(fixture.path())
+            .env("DATABASE_URL", host_url)
+            .env("RUSTOK_CONFIG_DIR", fixture.path())
+            .env("RUSTOK_JWT_KEYRING_FILE", keyring.path())
+            .env("RUSTOK_MODULES_MANIFEST", manifest.path())
+            .env("RUSTOK_ENV", "development")
+            .env("RUSTOK_BINDING", "127.0.0.1")
+            .env("RUSTOK_PORT", host_address.port().to_string())
+            .env("RUSTOK_PRODUCT_DEPLOYMENT", "grpc")
+            .env("RUSTOK_PRODUCT_CATALOG_GRPC_ENDPOINT", &endpoint)
+            .env(
+                "RUSTOK_PRODUCT_CATALOG_GRPC_ALLOW_INSECURE_LOOPBACK",
+                "true",
+            )
+            .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", CATALOG_TOKEN)
+            .env(
+                "RUSTOK_PRODUCT_CATALOG_COMMAND_GRPC_BEARER_TOKEN",
+                COMMAND_TOKEN,
+            )
+            .env(
+                "RUSTOK_PRODUCT_LOCALE_REPLAY_GRPC_BEARER_TOKEN",
+                LOCALE_TOKEN,
+            )
+            .env(
+                "RUSTOK_PRODUCT_VARIANT_REPLAY_GRPC_BEARER_TOKEN",
+                VARIANT_TOKEN,
+            )
+            .env("RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED", "true")
+            .env("RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_IDLE_POLL_MS", "100"),
+    )?;
+    listening("HTTP host", &host, host_address).await?;
 
     let connection =
         GrpcProductCatalogReadConnectionConfig::new(endpoint).allow_insecure_loopback(true);
@@ -343,18 +336,20 @@ async fn verify(owner_url: &str, channel_url: &str, host_url: &str) -> TestResul
         index_row().await?.is_none(),
         "Index applied an event before the owner relay started"
     );
-    let mut relay = command(
-        env::var_os("RUSTOK_PRODUCT_INDEX_CHAIN_OUTBOX_BINARY").ok_or("missing Outbox binary")?,
-    )
-    .env("RUSTOK_OUTBOX_DATABASE_URL", owner_url)
-    .env("RUSTOK_OUTBOX_IGGY_CONFIG_PATH", &relay_config)
-    .spawn()?;
+    let relay = owner_fixture.spawn_child(
+        command(
+            env::var_os("RUSTOK_PRODUCT_INDEX_CHAIN_OUTBOX_BINARY")
+                .ok_or("missing Outbox binary")?,
+        )
+        .env("RUSTOK_OUTBOX_DATABASE_URL", owner_url)
+        .env("RUSTOK_OUTBOX_IGGY_CONFIG_PATH", &relay_config),
+    )?;
     let row = wait_for(
         "the HTTP host to apply the exact Product refresh to Index",
         || async { Ok(index_row().await?) },
     )
     .await?;
-    still_running("Outbox", &mut relay)?;
+    still_running("Outbox", &relay).await?;
     let payload: Json = row.try_get("", "payload")?;
     assert_eq!(
         serde_json::from_value::<IndexValue>(payload["title"].clone())?,
@@ -509,10 +504,10 @@ async fn unused_address() -> TestResult<SocketAddr> {
     Ok(TcpListener::bind("127.0.0.1:0").await?.local_addr()?)
 }
 
-async fn listening(name: &str, process: &mut Child, address: SocketAddr) -> TestResult<()> {
+async fn listening(name: &str, process: &PostgresChild, address: SocketAddr) -> TestResult<()> {
     timeout(Duration::from_secs(60), async {
         loop {
-            still_running(name, process)?;
+            still_running(name, process).await?;
             if TcpStream::connect(address).await.is_ok() {
                 return Ok(());
             }
@@ -523,8 +518,8 @@ async fn listening(name: &str, process: &mut Child, address: SocketAddr) -> Test
     .map_err(|_| format!("{name} did not start listening"))?
 }
 
-fn still_running(name: &str, process: &mut Child) -> TestResult<()> {
-    if let Some(status) = process.try_wait()? {
+async fn still_running(name: &str, process: &PostgresChild) -> TestResult<()> {
+    if let Some(status) = process.try_wait().await? {
         return Err(format!("{name} exited early: {status}").into());
     }
     Ok(())

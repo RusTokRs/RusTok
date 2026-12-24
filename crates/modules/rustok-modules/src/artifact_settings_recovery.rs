@@ -3860,6 +3860,9 @@ mod tests {
             .up(&SchemaManager::new(&database))
             .await
             .expect("outbox migration");
+        crate::migrations::install_sqlite_platform_state_fixture(&database)
+            .await
+            .expect("platform composition fixture");
         for migration in ModulesModule.migrations() {
             migration
                 .up(&SchemaManager::new(&database))
@@ -4292,6 +4295,9 @@ mod tests {
             .up(&SchemaManager::new(&database))
             .await
             .expect("outbox migration");
+        crate::migrations::install_sqlite_platform_state_fixture(&database)
+            .await
+            .expect("platform composition fixture");
         for migration in ModulesModule.migrations() {
             migration
                 .up(&SchemaManager::new(&database))

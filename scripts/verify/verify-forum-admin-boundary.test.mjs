@@ -287,7 +287,7 @@ test("forum admin boundary verifier rejects raw busy-key strings from UI", () =>
 test("forum admin boundary verifier rejects generic category position bypass", () => {
   withTempFixture({ rawPlacementBypass: true }, (result) => {
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /must not bypass placement owner commands/);
+    assert.match(result.stderr, /forum category metadata update must not replay a stale placement/);
   });
 });
 

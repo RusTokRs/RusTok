@@ -619,6 +619,21 @@ requireText(
   "for migration in rustok_channel::migrations::migrations()",
   "postgres suite must apply the real migrations",
 );
+if ((postgresTest.match(/with_postgres_database\(&admin_url, &name,/g) ?? []).length !== 4) {
+  throw new Error("all four Channel PostgreSQL scopes must use exclusive fixture ownership");
+}
+for (const forbidden of ["create_postgres_database(", "drop_postgres_database_if_exists(", "tokio::spawn("]) {
+  if (postgresTest.includes(forbidden)) throw new Error(`Channel PostgreSQL fixture bypass: ${forbidden}`);
+}
+requireText(postgresTest, "tokio::task::JoinSet::new()", "lock contenders are aborted when their fixture worker is cancelled");
+requireText(postgresTest, "fixture_tasks_abort_when_owner_is_dropped", "fixture task cancellation must be exercised");
+const identityPostgres = read("crates/modules/rustok-channel/tests/index_identity_postgres.rs");
+for (const required of ["with_postgres_database(&admin_url, &name,", "fixture.connection()", "fixture.spawn_child(&mut command)", "child.try_wait().await?"]) {
+  requireText(identityPostgres, required, "standalone Channel database and direct child ownership");
+}
+for (const forbidden of ["create_postgres_database(", "drop_postgres_database_if_exists(", ".spawn()?", "child.kill()"]) {
+  if (identityPostgres.includes(forbidden)) throw new Error(`standalone Channel fixture bypass: ${forbidden}`);
+}
 requireText(postgresTest, "verify_up_invariants(", "postgres suite must assert the up() invariants");
 requireText(postgresTest, "verify_policy_activation_locks_before_generation(&db, false)", "postgres suite covers lock ordering during policy activation");
 requireText(postgresTest, "verify_policy_activation_locks_before_generation(&db, true)", "postgres suite covers lock ordering during active policy creation");

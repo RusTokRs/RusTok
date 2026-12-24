@@ -58,5 +58,54 @@ class StagedBinaryTests(unittest.TestCase):
             self.assertTrue(marker.exists())
 
 
+class ContentBoundaryTests(unittest.TestCase):
+    plan = {
+        "installer_cli_features": ["content"],
+        "server_features": ["mod-moderation", "mod-profiles", "mod-blog", "mod-forum"],
+        "target": "x86_64-unknown-linux-gnu",
+        "modules": sorted(prepare.content_owner_boundary()[0]),
+    }
+
+    def graph(self, package, *extra):
+        crates = [package, *sorted(prepare.content_owner_boundary()[1]),
+                  "rustok-customer-ports", *extra]
+        return "\n".join(f"{crate} v0.1.0" for crate in crates)
+
+    def test_checks_exact_server_and_cli_features_without_owner_ports_false_positive(self):
+        with patch.object(prepare, "run", side_effect=[
+            self.graph("rustok-server"), self.graph("rustok-cli")
+        ]) as run:
+            prepare.verify_content_boundary(self.plan, {})
+        self.assertEqual(run.call_count, 2)
+        for call, package, features in zip(
+            run.call_args_list, ["rustok-server", "rustok-cli"],
+            [self.plan["server_features"], self.plan["installer_cli_features"]]
+        ):
+            args = call.args
+            self.assertEqual(args[:5], ("cargo", "tree", "--locked", "-p", package))
+            self.assertIn("--no-default-features", args)
+            self.assertEqual(args[args.index("--features") + 1], ",".join(features))
+            self.assertEqual(args[args.index("--edges") + 1], "normal,build")
+            self.assertNotIn("build", args[:2])
+
+    def test_rejects_transitive_owner_in_either_binary(self):
+        for package in ["rustok-server", "rustok-cli"]:
+            with self.subTest(package=package):
+                graphs = [
+                    self.graph(name, *(["rustok-customer", "rustok-commerce", "rustok-digital-key"] if name == package else []))
+                    for name in ["rustok-server", "rustok-cli"]
+                ]
+                with patch.object(prepare, "run", side_effect=graphs):
+                    with self.assertRaisesRegex(SystemExit, f"{package}: unexpected Content owners"):
+                        prepare.verify_content_boundary(self.plan, {})
+
+    def test_empty_or_incorrect_profile_cannot_pass(self):
+        with patch.object(prepare, "run", return_value=""):
+            with self.assertRaisesRegex(SystemExit, "lacks expected owners"):
+                prepare.verify_content_boundary(self.plan, {})
+        with self.assertRaisesRegex(SystemExit, "exact Content profile"):
+            prepare.verify_content_boundary(dict(self.plan, installer_cli_features=["digital-case"]), {})
+
+
 if __name__ == "__main__":
     unittest.main()

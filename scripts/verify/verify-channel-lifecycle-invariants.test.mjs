@@ -36,6 +36,7 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-channel/Cargo.toml",
   "crates/modules/rustok-events-module/Cargo.toml",
   "crates/modules/rustok-channel/admin/src/ui/leptos/channel_card.rs",
+  "crates/modules/rustok-channel/tests/index_identity_postgres.rs",
 ];
 
 function buildFixture(mutate = () => {}) {
@@ -427,7 +428,6 @@ test("fails when Channel admin reintroduces per-channel module management", () =
   }, "Channel admin must not manage module availability");
 });
 
-
 test("rejects absent selected Auth participant and substituted admission proof", () => {
   expectFailure(({ original, write }) => {
     write(SERVICE, original(SERVICE).replace("active.matches(tenant_id, oauth_app_id)", "active.app_id == oauth_app_id"));
@@ -436,7 +436,6 @@ test("rejects absent selected Auth participant and substituted admission proof",
     write(SERVICE, original(SERVICE).replace("verify_pinned_oauth_applications(tenant_id, &app_ids, &pinned)", "pinned.len() == app_ids.len()"));
   }, "OAuth parent pin verifies the exact ordered proof");
 });
-
 
 test("fails when a host accepts OAuth directory without the exact tenant proof", () => {
   for (const [file, label] of [
@@ -447,4 +446,25 @@ test("fails when a host accepts OAuth directory without the exact tenant proof",
       write(file, original(file).replace(".verify_scope(tenant.id)", ".verify_scope(Uuid::nil())"));
     }, label);
   }
+});
+
+const POSTGRES_FIXTURE = "crates/modules/rustok-channel/tests/lifecycle_invariants_postgres.rs";
+const STANDALONE_FIXTURE = "crates/modules/rustok-channel/tests/index_identity_postgres.rs";
+
+test("fails if a lifecycle scope bypasses database ownership", () => {
+  expectFailure(({ write, original }) => {
+    write(POSTGRES_FIXTURE, original(POSTGRES_FIXTURE).replace("with_postgres_database(&admin_url, &name,", "unowned_scope(&admin_url, &name,"));
+  }, "all four Channel PostgreSQL scopes must use exclusive fixture ownership");
+});
+
+test("fails if a lock contender can detach", () => {
+  expectFailure(({ write, original }) => {
+    write(POSTGRES_FIXTURE, original(POSTGRES_FIXTURE).replace("spawn_fixture_task(async move", "tokio::spawn(async move"));
+  }, "Channel PostgreSQL fixture bypass: tokio::spawn(");
+});
+
+test("fails if standalone Channel child is not registered", () => {
+  expectFailure(({ write, original }) => {
+    write(STANDALONE_FIXTURE, original(STANDALONE_FIXTURE).replace("fixture.spawn_child(&mut command)", "command.spawn()"));
+  }, "standalone Channel fixture bypass: .spawn()?");
 });

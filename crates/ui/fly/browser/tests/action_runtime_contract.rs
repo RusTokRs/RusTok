@@ -97,7 +97,17 @@ fn runtime_finds_targets_in_published_and_instrumented_renders() {
     assert_contains("data-fly-style-id");
     assert_contains("data-fly-target-id");
     assert_contains("candidate.getAttribute(attribute) === id");
-    assert_contains("candidate.closest(PAGE_ROOT)");
+    assert_contains("pageRoot(candidate) === root");
+    assert_contains("pageRoot(scope) === root");
+}
+
+#[test]
+fn action_runtime_preserves_host_registered_owner_boundaries() {
+    assert_contains("Symbol.for(\"rustok.fly.owner-surfaces\")");
+    assert_contains("if (owners.has(node)) return null");
+    assert_contains("pageRoot(scope) === root");
+    assert_contains("pageRoot(candidate) === root");
+    assert_contains("!pageRoot(element)) return false");
 }
 
 #[test]

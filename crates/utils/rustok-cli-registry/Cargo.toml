@@ -26,6 +26,8 @@ content = [
 ]
 digital-case = ["dep:rustok-media-cli", "rustok-installer-cli/digital-case"]
 full-distribution = [
+    "dep:rustok-customer",
+    "dep:rustok-customer-ports",
     "rustok-cli-platform/full-distribution",
     "rustok-installer-cli/full-distribution",
     "dep:rustok-blog-cli",
@@ -94,6 +96,8 @@ iggy-schema = ["rustok-installer-cli/iggy-schema"]
 async-trait.workspace = true
 rustok-cli-core.workspace = true
 rustok-cli-platform.workspace = true
+rustok-customer = { workspace = true, optional = true }
+rustok-customer-ports = { workspace = true, optional = true }
 rustok-auth-cli.workspace = true
 rustok-blog-cli = { workspace = true, optional = true }
 rustok-media-cli = { workspace = true, optional = true }

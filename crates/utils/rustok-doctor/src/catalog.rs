@@ -166,6 +166,12 @@ pub(crate) mod rule {
         CREDENTIAL_BROKER_EXCHANGE_DEADLINE = "P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE" => Source, ContractReview; ResourceSafety, PotentialVulnerability,
             "The recognized credential broker bounds only child exit or joins the canonical pipe and exit futures without a whole-exchange deadline.",
             "Apply one timeout to both pipe I/O futures and child completion without detached readers; preserve typed failure and cancellation.",
+        RUST_CREDENTIAL_FORM_REDIRECT = "P-RUST-CREDENTIAL-FORM-REDIRECT" => Source, ContractReview; InformationExposure, PotentialVulnerability,
+            "A fixed provider endpoint receives a configured credential in a form, while the visible client configuration permits redirect replay.",
+            "Reject redirects for credential-bearing forms or verify an explicit destination-bound policy; preserve bounded failure handling and never replay the secret outside the approved authority.",
+        RUST_MANAGED_CHILD_AMBIENT_ENVIRONMENT = "P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT" => Source, ContractReview; InformationExposure, ReviewCandidate,
+            "A visibly configured child process receives an explicit environment map and owner credential but starts without clearing inherited environment variables.",
+            "Review the child process's least-authority environment contract; explicitly select necessary deployment inputs and keep unrelated host credentials out of the child.",
         DEBUG_CONFIG_SECRET_REDACTION = "P-DEBUG-CONFIG-SECRET-REDACTION" => Source, ContractReview; InformationExposure, PotentialVulnerability,
             "A documented secret-bearing configuration, Auth transport or connector acknowledgement type derives Debug or directly exposes a recognized raw field in its formatter.",
             "Use a Debug field allowlist with configured-state facts or omission for secret-bearing fields; test compact and pretty formatting with synthetic sentinels.",
@@ -255,10 +261,15 @@ pub(crate) mod rule {
         RUST_TRANSACTION_AFTER_FINALIZATION = "P-RUST-TRANSACTION-AFTER-FINALIZATION" => Source, CodeQuality,
         RUST_RETRY_UNCLASSIFIED_MUTATION = "P-RUST-RETRY-UNCLASSIFIED-MUTATION" => Source, ContractReview,
         RUST_SUCCESS_BEFORE_MUTATION = "P-RUST-SUCCESS-BEFORE-MUTATION" => Source, ContractReview,
-        RUST_MATCH_ERROR_FALLBACK = "P-RUST-MATCH-ERROR-FALLBACK" => Source, ContractReview,
+        RUST_MATCH_ERROR_FALLBACK = "P-RUST-MATCH-ERROR-FALLBACK" => Source, ContractReview; ErrorSecurity, ReviewCandidate,
+            "An unclassified Result error is replaced with a successful absence, literal/default value, or successful result.",
+            "Distinguish actual absence and intentional recovery from operational failure; preserve typed failures or document and observe the allowed fallback.",
         RUST_RATE_LIMITER_ABSENCE_BYPASS = "P-RUST-RATE-LIMITER-ABSENCE-BYPASS" => Source, ContractReview; ErrorSecurity, PotentialVulnerability,
             "A recognized GraphQL execution extension delegates when its rate limiter is absent, bypassing its later rate-limit enforcement.",
             "Classify the operation and distinguish intentionally disabled policy from unavailable required enforcement; fail closed where the limiter is required.",
+        RUST_CREDENTIAL_ERROR_AS_DENIAL = "P-RUST-CREDENTIAL-ERROR-AS-DENIAL" => Source, ContractReview; ErrorSecurity, ReviewCandidate,
+            "A recognized fallible credential verifier replaces an operational failure with a negative credential decision or fixed credential-denial error.",
+            "Preserve typed verification failures internally and classify retryable unavailability separately from a completed negative decision; keep public errors non-disclosing.",
         RUST_VALIDATION_FAIL_OPEN = "P-RUST-VALIDATION-FAIL-OPEN" => Source, ContractReview; ErrorSecurity, PotentialVulnerability,
             "A validation-shaped call defaults to acceptance when its decision is unavailable.",
             "Confirm its return type and admission policy; propagate errors or deny absent authority.",
@@ -312,6 +323,15 @@ pub(crate) mod rule {
         RUST_AUTH_ERROR_AS_NOT_FOUND = "P-RUST-AUTH-ERROR-AS-NOT-FOUND" => Source, ContractReview; ErrorSecurity, ReviewCandidate,
             "An authentication or access-denial variant is translated into a missing-entity variant.",
             "Verify intentional public concealment and preserve internal denial observability.",
+        RUST_OPERATION_ERROR_AS_NOT_FOUND = "P-RUST-OPERATION-ERROR-AS-NOT-FOUND" => Source, ContractReview; ErrorSecurity, ReviewCandidate,
+            "An unclassified lookup, visibility or recognized I/O failure is translated into a missing-entity error.",
+            "Classify actual absence, deliberate public concealment and operational failure separately; preserve internal observability without disclosing sensitive failure details.",
+        RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE" => Source, ContractReview; InformationExposure, PotentialVulnerability,
+            "A recognized GraphQL public message constructor or explicit database error-code adapter forwards a raw internal failure or its string representation without a visible redaction boundary.",
+            "Classify the owner failure and use a bounded non-disclosing public message; preserve safe internal diagnostics separately. Review the actual message policy and source.",
+        RUST_HTTP_INTERNAL_ERROR_DISCLOSURE = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE" => Source, ContractReview; InformationExposure, PotentialVulnerability,
+            "An identified HTTP 500 constructor, transparent wrapper, file-local carrier with a visible message projection or server-function error mapper forwards the raw failure or its directly formatted diagnostic into the public message.",
+            "Preserve bounded public status, code and message; keep appropriate diagnostic details internal and review whether the owner error may expose sensitive information.",
         RUST_GRPC_ERROR_STATUS_MISMATCH = "P-RUST-GRPC-ERROR-STATUS-MISMATCH" => Source, ContractReview,
         RUST_COUNT_FOR_EXISTENCE = "P-RUST-COUNT-FOR-EXISTENCE" => Source, CodeQuality,
         RUST_REDUNDANT_WHITESPACE_ADAPTER = "P-RUST-REDUNDANT-WHITESPACE-ADAPTER" => Source, CodeQuality,
@@ -627,6 +647,15 @@ struct SecurityRuleEntry {
     contract_review: bool,
 }
 
+#[derive(Default, Serialize)]
+struct SecurityFamilyCounts {
+    source_rules: usize,
+    compiler_rules: usize,
+    contract_review_rules: usize,
+    potential_vulnerability_rules: usize,
+    review_candidate_rules: usize,
+}
+
 #[derive(Serialize)]
 struct SecurityCatalogReport {
     catalog: &'static str,
@@ -635,6 +664,9 @@ struct SecurityCatalogReport {
     compiler_rules: usize,
     contract_review_rules: usize,
     unclassified_owner_review_patterns: usize,
+    unclassified_source_rules: usize,
+    unclassified_compiler_rules: usize,
+    families: BTreeMap<&'static str, SecurityFamilyCounts>,
     patterns: BTreeMap<&'static str, SecurityRuleEntry>,
 }
 
@@ -654,21 +686,38 @@ pub(crate) fn run_security(
         compiler_rules: 0,
         contract_review_rules: 0,
         unclassified_owner_review_patterns: all.owner_review,
+        unclassified_source_rules: 0,
+        unclassified_compiler_rules: 0,
+        families: BTreeMap::new(),
         patterns: BTreeMap::new(),
     };
     for rule in rule::ACTIVE {
         let Some(profile) = rule.security else {
             continue;
         };
+        let family = report.families.entry(profile.family.label()).or_default();
         match rule.coverage {
-            Coverage::Source => report.source_rules += 1,
-            Coverage::Compiler => report.compiler_rules += 1,
+            Coverage::Source => {
+                report.source_rules += 1;
+                family.source_rules += 1;
+            }
+            Coverage::Compiler => {
+                report.compiler_rules += 1;
+                family.compiler_rules += 1;
+            }
             Coverage::OwnerReview => {
                 return Err("Non-executable security rule in the active registry".to_owned());
             }
         }
         let contract_review = rule.scope == RuleScope::ContractReview;
         report.contract_review_rules += usize::from(contract_review);
+        family.contract_review_rules += usize::from(contract_review);
+        match profile.evidence_level {
+            SecurityEvidenceLevel::PotentialVulnerability => {
+                family.potential_vulnerability_rules += 1
+            }
+            SecurityEvidenceLevel::ReviewCandidate => family.review_candidate_rules += 1,
+        }
         report.patterns.insert(
             rule.id,
             SecurityRuleEntry {
@@ -678,6 +727,8 @@ pub(crate) fn run_security(
             },
         );
     }
+    report.unclassified_source_rules = all.source_rules - report.source_rules;
+    report.unclassified_compiler_rules = all.compiler_rules - report.compiler_rules;
     if json {
         serde_json::to_writer_pretty(&mut *stdout, &report).map_err(crate::report::output_error)?;
         writeln!(stdout).map_err(crate::report::output_error)?;
@@ -690,10 +741,24 @@ pub(crate) fn run_security(
         .map_err(crate::report::output_error)?;
         writeln!(
             stdout,
-            "{} owner-review catalog patterns remain unclassified by this executable projection.",
+            "Outside this security projection: {} source rules, {} compiler rules, {} owner-review catalog patterns (not assessed for security by this selection).",
+            report.unclassified_source_rules,
+            report.unclassified_compiler_rules,
             report.unclassified_owner_review_patterns
         )
         .map_err(crate::report::output_error)?;
+        for (name, counts) in report.families {
+            writeln!(
+                stdout,
+                "{name}: {} source, {} compiler, {} contract review; {} potential vulnerability, {} review candidate (rule counts)",
+                counts.source_rules,
+                counts.compiler_rules,
+                counts.contract_review_rules,
+                counts.potential_vulnerability_rules,
+                counts.review_candidate_rules
+            )
+            .map_err(crate::report::output_error)?;
+        }
         for (id, entry) in report.patterns {
             let label = if entry.coverage == Coverage::Compiler {
                 "compiler"

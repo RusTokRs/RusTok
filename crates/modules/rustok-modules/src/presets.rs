@@ -490,9 +490,30 @@ mod tests {
             .unwrap_or(false)
     }
 
+    fn shipped_catalog_modules() -> toml::Table {
+        let mut catalog = toml::Table::new();
+        for content in [
+            include_str!("../../../../modules.toml"),
+            include_str!("../../../../modules.marketplace.toml"),
+            include_str!("../../../../modules.digital-case.toml"),
+        ] {
+            for (slug, spec) in manifest_modules(content) {
+                if let Some(existing) = catalog.get(&slug) {
+                    assert_eq!(required(existing), required(&spec), "{slug} required drift");
+                    for key in ["path", "crate", "source"] {
+                        assert_eq!(existing.get(key), spec.get(key), "{slug} {key} drift");
+                    }
+                } else {
+                    catalog.insert(slug, spec);
+                }
+            }
+        }
+        catalog
+    }
+
     #[test]
     fn catalog_matches_workspace_manifest_and_package_slugs() {
-        let modules = manifest_modules(include_str!("../../../../modules.toml"));
+        let modules = shipped_catalog_modules();
         let catalog = module_preset_catalog();
         catalog
             .validate_against(
@@ -648,7 +669,7 @@ mod tests {
 
     #[test]
     fn explicit_selection_preserves_all_root_reasons_and_core() {
-        let modules = manifest_modules(include_str!("../../../../modules.toml"));
+        let modules = shipped_catalog_modules();
         let facts = || {
             modules
                 .iter()
@@ -694,7 +715,7 @@ mod tests {
 
     #[test]
     fn selection_policy_rejects_exclusions_and_implicit_advanced_infrastructure() {
-        let modules = manifest_modules(include_str!("../../../../modules.toml"));
+        let modules = shipped_catalog_modules();
         let facts = || {
             modules
                 .iter()
@@ -741,7 +762,7 @@ mod tests {
 
     #[test]
     fn iggy_connector_cannot_be_excluded_from_core() {
-        let modules = manifest_modules(include_str!("../../../../modules.toml"));
+        let modules = shipped_catalog_modules();
         let catalog = module_preset_catalog();
         let mut selection = catalog.initial_selection();
         selection.exclude.insert("iggy_connector".into());

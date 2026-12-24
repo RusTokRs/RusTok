@@ -282,12 +282,67 @@ repository ruleset and migration-approval evaluators are unchanged.
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 
-The opt-in [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
-is a separate opt-in native acceptance run for the signed test plans with demo
-data off/on. Dispatch it manually, or run the exact main source automatically
-only when the pilot workflow itself changes. It links the exact Content server/CLI, provisions disposable
-controller/agent TLS identities and PostgreSQL targets, and retains only bounded
-fixture evidence. It does not declare production release admission.
+For iterative backend changes, dispatch [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
+with `core`, `content`, or `digital-case` (Content is the default).
+It resolves the existing reviewed build manifests using the native installer
+planner, checks only the selected server and installer CLI graphs independently,
+and runs the focused demo-intent contract with that CLI profile. For Content,
+the same planner verifies the actual normal/build dependency boundary before
+compilation, rejecting unselected owners (including Checkout and Digital Case)
+rather than relying on feature names alone. It keeps a
+separate Cargo cache per composition and never requests the full workspace or
+all features. Core reuses the Core browser-smoke membership for Linux compile
+feedback; this is not a Windows release build. The workflow is reusable and
+also checks Content when its own definition changes on main. Full CI and
+owner-specific evidence remain separate. Repeated main pushes supersede
+older in-flight quick composition checks. The Content mounted storefront and
+Pages cache-consumer workflows react to relevant owner changes rather than
+unrelated workspace lockfile changes, and newer pushes supersede older push
+runs. Use manual dispatch for exact evidence at a chosen revision; a cancelled
+run is never a completed receipt.
+
+The [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
+is manual only. Its default dispatch runs the scoped settings and process
+preflights; explicitly select `signed_install` for the long release build and
+signed test plans with demo data off/on. That acceptance stage links the exact
+Content server/CLI, provisions disposable controller/agent TLS identities and
+PostgreSQL targets, and retains only bounded fixture evidence. It does not
+declare production release admission.
+
+### On-demand module control-plane evidence
+
+[Module Control Plane Evidence](../../.github/workflows/module-control-plane-evidence.yml)
+is an explicit scoped workflow, not the full CI aggregate or a new branch
+protection requirement. Run it on main from Actions and choose `all`,
+`owner`, `dynamic-build`, or `static-distribution`. Commits changing the
+workflow itself trigger the owner suite by default. A workflow-changing commit
+can explicitly select only worker evidence using `[evidence:dynamic-build]`
+or `[evidence:static-distribution]` in its commit message. Other main pushes
+never trigger or cancel it. Worker jobs can also be run manually.
+Each job checks out the exact run SHA and uses Rust 1.100.1.
+
+- Dynamic build worker regressions, the real pinned Cargo sparse-cache
+  corpus and local launcher fixture, source/publication/dispatcher/transport
+  library tests, strict worker Clippy and eight architecture guards. Exact
+  authenticated-source tree and local drift regressions must execute. The separate
+  preparation/final source partition and private terminal receipt recovery regressions must also execute. Shared
+  library evidence and strict worker Clippy still run after a worker
+  regression failure when architecture setup passed, without hiding the failure.
+- Owner library tests including normally ignored PostgreSQL tests, serially
+  against a disposable PostgreSQL 17 service with schema/role/database
+  fixture privileges. The workflow requires specific fence, governance and
+  node-lease and incomplete-projection dead-letter tests to actually execute.
+  Strict owner Clippy includes integration-test targets and also runs after a
+  failed test step, so runtime and lint blockers can be diagnosed in one run.
+- Static distribution worker library regressions and compilation of its
+  worker, fixed launcher and publisher binaries.
+
+Real Cargo runs against a job-private Cargo home; the parity test requires
+all four named real-Cargo/launcher/corpus tests rather than accepting a
+zero-test selection. No external registry publication credentials, production
+database or deployment secrets are used. These jobs do **not** substitute
+for hardened gVisor/Kata job-mount, provider-side quiescence, signed release
+rollout, or live operator Recovery evidence.
 
 ### Owner evidence scheduling
 
@@ -397,9 +452,33 @@ references remain checked even for subdirectory actions. The structural
 actionlint gate does not yet imply complete shell/Python script lint
 coverage. The scheduled [dependency workflow](../../.github/workflows/dependencies.yml)
 runs RustSec, dependency-policy checks, the exception-expiry verifier and
-outdated dependency reporting independently. Do not suppress advisory
-reports without documented evidence in the existing
+outdated dependency reporting independently. Its scheduled/manual RustSec
+matrix discovers every tracked `Cargo.lock` with a tracked colocated
+`Cargo.toml` (including standalone workspaces). Each matrix job runs
+cargo-audit 0.22.2 from that lockfile root without compiling or installing
+the project, with fresh advisory/index data. Discovery failures fail the
+workflow; one vulnerable root does not cancel other audits. The audit
+logs source SHA, lockfile checksum, tool/version, database revision and
+exit status. Unavailable yanked-crate checks fail rather than being
+reported as complete. The existing root exception policy remains in
+force, but a new standalone audit configuration requires extending the
+exception verifier before admission. Cargo-deny, outdated and the full
+CI aggregate's audit remain scoped to the central workspace; standalone
+license/source policy is distinct from lockfile advisory coverage.
+Do not suppress advisory reports without documented evidence in the existing
 [exception register](../security/advisory-exceptions.md).
+
+To run the same independent audit from a repository root or standalone
+lockfile directory with the pinned tool installed:
+
+```bash
+repo=$(git rev-parse --show-toplevel)
+bash "$repo/scripts/ci/audit-cargo-lockfile.sh"
+```
+
+The dependency workflow remains weekly and manually dispatchable, with no
+new push or pull-request trigger. No automatic updates or builds are
+performed for separately tracked dormant/optional targets.
 
 The [npm Dependency Audit workflow](../../.github/workflows/npm-dependencies.yml)
 discovers tracked package-lock.json roots, then audits each without

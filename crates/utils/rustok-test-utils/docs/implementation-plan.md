@@ -477,6 +477,456 @@ acquisition with a surviving foreign sentinel, ordered group success, and group
 cancellation with real registered children. Product/Channel owner adoption and runtime evidence remain
 pending.
 
+## Integrated verification and remaining owner gates (2026-12-24)
+
+All fourteen original PRs have been resolved: eleven superseded tips remain
+ancestors of the three integrated PRs. No pre-migration baseline or broad
+workspace pass is claimed.
+
+| Integration | Exact verified head | Executed scoped evidence |
+| --- | --- | --- |
+| [#4941](https://github.com/RusTokRs/RusTok/pull/4941), merge `fa22995bc11a` | `7ceecc7d31e0cf4e3eef9811cda773687677bd54` | [Run 51571257443](https://github.com/RusTokRs/RusTok/actions/runs/51571257443): 51 default, 19 serial repeat, 26 doc, 26 JWT, seven Axum, nine Blog (two PostgreSQL-only skips), one Digital Keys, seven Outbox plus one exact rejection, six real disposable PostgreSQL tests. |
+| [#4942](https://github.com/RusTokRs/RusTok/pull/4942), merge `330014c7e843` | `fa9ffbc2de515f78d969c7c3d46d6e12c57da21e` | [Test utilities 51578048581](https://github.com/RusTokRs/RusTok/actions/runs/51578048581): all six jobs, including two real Blog owner PostgreSQL tests; [Product PG 51578048562](https://github.com/RusTokRs/RusTok/actions/runs/51578048562): 15 actual cases (one observation, seven facet, seven migration; million-row scale excluded), standalone Channel convergence type-check; [Product attached 51578048588](https://github.com/RusTokRs/RusTok/actions/runs/51578048588): five SQLite, two real PostgreSQL tests. RBAC source contract passed, heavy runtime intentionally skipped. |
+| [#4939](https://github.com/RusTokRs/RusTok/pull/4939), maintainer merge `a6f7e2c7946e` | `871df28cf0bf1613dfef13ee9efb38730ac5285b` | [CAT-34 51583771077](https://github.com/RusTokRs/RusTok/actions/runs/51583771077): one actual PostgreSQL test, no skips, including foreign sentinel SQLSTATE 42P04, migration up/down/up, retained SQL cycle rejection and rollback, Product formatting and compilation. CAT-32's stale source guard and unrelated workspace formatting remained separate failures. |
+
+The original 25 remaining direct pre-drop server sites were migrated in
+#4942; #4939 additionally protected the CAT-34 named lifecycle. The six
+shared PostgreSQL regressions include collision/partial acquisition, panic
+and cancellation, group success and registered subprocess cleanup. Remaining
+heavy owner suites (server, Redis, Iggy, million-row scale and external
+adapters) stay with the maintainer, including any unexecuted owner-specific
+equivalence gates. Historical baseline execution was expressly deferred;
+source comparison and negative controls are not a substitute for execution.
+
+A fresh inventory on main `0b657bdfffbc0dbf39856fc7090169451639b1b5` found a
+direct pre-drop in the CLI RBAC live-repair harness beyond the original
+server scope. The follow-up replaces its implicit localhost fallback and
+pre-drop with explicit disposable admission and the shared supervisor,
+including direct observer/CLI process registration. The source guard now
+requires these ownership paths. The live RBAC runtime command remains
+maintainer evidence. Other manual lifecycle paths remain candidates for
+owner-coordinated review; notably Outbox's external Iggy relay fixture
+has unconditional cleanup even if exclusive creation fails. It must not
+depend on test-utils directly: test-utils already depends on Outbox with
+the test transport fallback, and adding the inverse would contaminate the
+independent no-fallback proof. Treat that as a separate owner boundary
+rather than claiming a global ownership audit. The Outbox follow-up now owns
+exclusive database acquisition in its independent relay harness, with private
+credential-file ownership, cancellation/panic-aware work and cleanup, and
+typed primary/cleanup outcomes. Five synthetic regressions run in the
+no-fallback transactional target, and scoped CI type-checks the service
+fixture without invoking the external broker. Real relay runtime remains open.
+
+
+A further owner adoption migrates the standalone Product/Channel/HTTP-host
+Index chain to the tested three-database supervisor. All four direct service
+processes (Channel, Product, HTTP host, Outbox relay) are registered before
+readiness polling. A shared `PostgresChild::try_wait` probe and focused
+synthetic child regression preserve liveness checks and cached exit status
+without transferring ownership. No external broker or full host execution
+is claimed; the existing manual command remains the gate.
+
+On exact PR #4943 head `0c595c917c5a90f869fbb0ce1046bc2b41f8828b`,
+[Test utilities 51595245496](https://github.com/RusTokRs/RusTok/actions/runs/51595245496)
+passed all six jobs, including 52 default tests, 27 JWT tests, six real
+disposable PostgreSQL ownership cases, 12 independent Outbox tests (five new
+ownership regressions) and the exact no-fallback rejection; the standalone
+Outbox service fixture type-check and both feature graph guards passed.
+[Product PostgreSQL 51595245494](https://github.com/RusTokRs/RusTok/actions/runs/51595245494)
+passed 15 actual owner cases and standalone type-check. Full external relay,
+host, RBAC and scale runtime remain maintainer evidence.
+
+The same PR also adopts the shared supervisor for Taxonomy's isolated
+late-commit journal regression and updates its source-verifier assertions
+from the retired UUID cursor and runtime migration adapter to the current
+tenant-position journal and schema-only owner source. The canonical server
+CAS/cursor tests are kept separate; historical runtime evidence fingerprints
+are not rewritten. A focused job-local PostgreSQL invocation is added for
+the isolated late-commit case. Exact-head [run 51598283650](https://github.com/RusTokRs/RusTok/actions/runs/51598283650)
+on `269f261b4bfbf901453f61072943859e7385fc5d` passed all six scoped jobs,
+including the actual Taxonomy late-commit case (one passed, no ignored, two
+filtered) and all six shared disposable PostgreSQL ownership tests.
+Both Taxonomy PostgreSQL source contracts passed; their historical full owner
+runtime fingerprints remain stale until a fresh manual/scheduled run.
+
+The CAT-4 host attached-Flex fixture now uses exclusive supervised ownership
+and the selected canonical server migrator rather than partial table probes
+or handwritten prerequisite storage. Its existing localization, wrong-kind,
+cross-tenant denial and Category hard-delete cleanup assertions are retained.
+The CAT-4 source guard now requires the transaction-bound owner cleanup
+ordering, current governed host admission, and canonical fixture migrations;
+the historical manual/scheduled host runtime remains maintainer evidence.
+
+
+Exact [CAT-4 source run 51601291935](https://github.com/RusTokRs/RusTok/actions/runs/51601291935)
+and [Rust Formatting 51601291864](https://github.com/RusTokRs/RusTok/actions/runs/51601291864)
+passed on `e816959fcc98738e02d1d89a872d55fa746917c4`, as did all six
+[Test utilities jobs](https://github.com/RusTokRs/RusTok/actions/runs/51601291934)
+and both Product owner workflows. Nineteen of twenty workflows passed;
+Migration Compatibility passed preflight, append-only, fresh incremental,
+apply-all and preserved N-1 upgrade. Its latest rollback failed on unchanged
+registry migration 000351's intentional refusal to discard command receipt
+evidence. Resolving that mismatch requires an approved migration-harness
+contract change, not deleting receipts or changing published owner migrations.
+
+Channel adopts exclusive supervisor ownership for four lifecycle databases
+and its standalone Index identity database. Every spawned lock contender uses
+an abort-on-drop JoinSet; the service process is registered before readiness
+polling and reaped before database cleanup. Scope, historical migration
+boundary and business assertions are retained. The existing scoped CI now
+executes a synthetic task cancellation regression and three exact real
+PostgreSQL cases (historical rollback, consumer write fence, translation),
+plus the SQLite translation case and standalone compile-only check. Full
+combined lifecycle and live service evidence remain manual. Fresh CI pending.
+
+Blog's remaining seven manual database-cleanup calls across six files are replaced by
+supervised ownership (thirteen actual owner scenarios across integration and
+library tests). Registered `connect_single_session` supports connection-local
+application-name/PID lock witnesses with one physical session and bounded
+timeouts, without an arbitrary database URL. Its real fixture tests check
+session identity and retained pool closure after cancellation. Blog lock
+contenders use abort-on-drop JoinSets; competing edits retain each writer's
+identity regardless of join order. The existing CI runs the eleven ignored
+integration cases and two exact library cases, with strict count assertions.
+New revision CI pending.
+
+Exact [Channel run 51608902208](https://github.com/RusTokRs/RusTok/actions/runs/51608902208)
+on `93a2b9be0e57fc921b494f95233f8ea4278bcbe7` passed all six utility jobs:
+one cancellation regression, three real Channel PostgreSQL cases, one
+SQLite translation case, and standalone compile passed. On `3f5a4b6e`,
+the next CI passed five scoped jobs including the same Channel/Taxonomy
+and shared single-session PostgreSQL witnesses; Blog's extended job
+exposed a stale test using the production fail-closed Noop Category cleanup
+as success. Four of five database profiles and explicit admission passed.
+The test now requires Noop rejection, writes/deletes a test-only attached
+witness inside the actual callback transaction, checks rollback and foreign
+tenant isolation, and preserves the original Blog membership assertions.
+Full extended Blog CI rerun pending.
+
+Region's remaining manual database cleanup and Pricing's two standalone
+storefront scopes use the shared supervisor. Pricing registers all three
+direct child launches and socket/SQL lock tasks; explicit outage termination
+is preserved. Scoped CI executes one real Region PostgreSQL scenario and
+type-checks the Pricing service harness; full Product/Pricing process
+runtime remains maintainer work.
+
+On exact `f67291d1b310af185f94fa42cdfa8b0c4c1393fe`,
+[Blog owner PostgreSQL CI 51612555691](https://github.com/RusTokRs/RusTok/actions/runs/51612555691)
+passed all eleven integration cases, prior two owner cases, explicit admission
+and localized filter library case. The scheduler filter matched zero tests
+because its module is runtime-gated; the workflow now selects the `runtime`
+feature and retains strict one-test count verification. No unexecuted scheduler
+case is claimed passed. Workspace formatting drift from main is corrected
+with the pinned toolchain, without changing behavior.
+
+Distribution's independent display-tag federation and Variant replay now use
+grouped exclusive Product and Index database ownership. Federation retains
+independent one-session pools and an abort-on-drop in-process gRPC task;
+replay registers the standalone Product child before readiness. The scoped
+CI runs one exact real PostgreSQL federation case and compiles the external
+replay harness without launching its binary. Fresh CI pending.
+
+Inventory's combined baseline-to-Index channel projection fixture now
+acquires the source and destination databases under one exclusive group,
+retains the source's generated schema and registered single-session pools
+for lock contenders, and does not manually delete either database.
+The isolated migration writer retry test also adopts exclusive ownership
+without changing StepRunner's independent advisory-lock session or
+published migration/rollback policy. Scoped CI adds its exact PostgreSQL
+case without full composition and compiles the Inventory lifecycle library
+harness without running the heavy scenario. The existing Inventory source
+guard currently reports identical preexisting host-authority and historical
+fingerprint drift before/after this change; no historical evidence is rewritten.
+The i18n source guard now follows the canonical Tenant portable ports package
+and requires an exact read-only locale method plus native reexport. Both
+i18n/Fly source verifiers and three negative controls passed.
+
+Exact [Blog run 51615844772](https://github.com/RusTokRs/RusTok/actions/runs/51615844772)
+on `9c2b3be913f9dc14d2bbf9aaafe52f256bce3262` passed all thirteen new actual
+PostgreSQL owner cases, including one scheduled cursor CAS with runtime
+feature (zero ignored, 256 filtered), prior two owner cases and explicit
+admission. The previous zero-match issue is resolved.
+
+The remaining manual two-store Commerce/Index comparison now uses one
+exclusive group; registered one-session pools preserve generated Index
+schema and application-name witnesses, and Marketplace lock contenders
+use registered owner pools. The schema-only tests can still operate against
+their explicitly supplied external database without granting ownership.
+Distribution's small federation test and compile-only targets now sit in
+a separate job of the same scoped workflow to prevent a slow compilation
+from blocking shared ownership, Taxonomy, Channel, Region and migration
+writer verification. The full Commerce/Index comparison remains manual. The linked-target
+source guard currently rejects an existing bare task spawn in an unrelated
+scenario; identical diagnostics were verified before and after this change.
+Remaining raw PostgreSQL cleanup calls are in server SMTP acceptance,
+server browser pilot, installer native/controller tests, and Product Flex
+projection with optional mounted browser descendants. These need explicit
+child/runtime lifetime contracts; they are not evidence of completed adoption.
+
+Product/Flex projection's independent stores now use grouped exclusive
+ownership; register the two consecutive Product launches, optional Taxonomy
+and mounted HTTP host before readiness probing, and abort the embedded Flex
+gRPC task on unwind. The optional browser/probe subprocess path has a trusted
+completion contract: the supervisor reaps its direct child, but retains both
+databases unless a successful exit and mounted transport/trace evidence
+explicitly confirm descendant settlement. This is fail-safe retention, not
+a claim to kill unknown grandchildren. Captured stdout/stderr are bounded
+per stream. New regressions exercise overflow, missing/confirmed completion
+and retention of both actually acquired PostgreSQL databases, followed by
+explicit synthetic-fixture-only cleanup. Existing scoped CI now verifies
+seven real PostgreSQL ownership cases; existing Product Flex workflow runs
+its owner service case. Heavy mounted browser runtime remains manual. The preexisting storefront
+parity source verifier currently rejects an unchanged catalog query marker;
+the Product refresh source verifier passes. No source evidence is falsified.
+
+Exact [Test utilities 51615844772](https://github.com/RusTokRs/RusTok/actions/runs/51615844772)
+on `9c2b3be913f9dc14d2bbf9aaafe52f256bce3262` passed all six jobs including
+the actual separate Product/Index federation case (one passed, zero ignored,
+106 filtered). The previously recorded Blog scheduler, Region, Pricing,
+Channel, Taxonomy and shared ownership checks all passed on that head.
+
+Installer signed-base and prepared-Core fixtures now use exclusive single or
+group database ownership. Archive, restore, direct controller and stock CLI
+processes are registered, with bounded capture and existing deadline/denial
+assertions. Native readiness/managed agent work has an explicit opaque
+completion obligation: if graceful owner drain or successful fixture
+settlement cannot be confirmed after failure, timeout or cancellation,
+the databases are retained rather than deleted. The controller's local
+gRPC task is abort-on-drop. The externally supplied managed Core pilot
+remains borrowed, never dropped by this fixture. Synthetic external
+completion and real group retention regressions extend the supervisor
+contract; the existing scoped workflow has a separate compile-only
+Installer target, not live native/TLS/backup/restore evidence.
+
+Exact [Product Flex owner workflow 51620816507](https://github.com/RusTokRs/RusTok/actions/runs/51620816507)
+on `9dc3f3a23bc0d6696055d87eced3e03d6c98c36b` passed 334 unit tests
+(two explicit ignores), one SQLite and one actual standalone PostgreSQL
+service case (zero ignored, one filtered). The [disposable PostgreSQL job
+51620816301](https://github.com/RusTokRs/RusTok/actions/runs/51620816301)
+passed all seven real ownership tests including retained group evidence,
+actual migration writer retry, Taxonomy, Channel and Region cases plus
+Pricing type-check. Optional mounted host/browser remains manual.
+
+The remaining server-owned direct database scopes now use exclusive
+supervision: Product Search pilot host and recovery-email acceptance.
+The host registers its interactive Next browser child before exposing
+its stdin/stdout, checks successful browser and HTTP-listener completion,
+and requires runtime drain confirmation. Recovery email preserves the
+externally prepared database branch as borrowed (no migration/drop);
+the owned branch registers primary/reader pools, direct SMTP loss child
+and opaque runtime completion. A cancellation or failed drain cannot
+authorize deleting the owned DB. These sources are not claimed server
+compile/runtime evidence; heavy server and SMTP/Next verification remain
+maintainer-owned (server can compile the host integration target with
+`cargo check --locked -p rustok-server --features mod-commerce,embed-storefront --test product_search_pilot_host_postgres`; the SMTP cases are server library acceptance tests). A new interactive child regression covers pipe ownership.
+All remaining raw `drop_postgres_database_if_exists` calls in Rust are
+the shared helper/supervisor and deliberate exact-confirmed synthetic
+retention cleanup. The i18n key inventory flagged two stale legacy
+Channel admin interpolation entries already removed by the owner; only
+those obsolete baseline entries are removed.
+
+
+Exact [Test utilities 51620816301](https://github.com/RusTokRs/RusTok/actions/runs/51620816301)
+on `9dc3f3a23bc0d6696055d87eced3e03d6c98c36b` subsequently completed all seven
+jobs. The independent Distribution job ran the actual separate Product/Index
+federation case (one passed, zero ignored, 106 filtered), compiled the
+Inventory/Index lifecycle and type-checked the feature-complete Commerce/Index
+comparison. Blog passed the prior two owner cases, explicit admission and
+all thirteen extended cases (including the runtime-gated scheduler).
+No heavy external runtime is implied by the compile-only checks.
+
+On exact `6631d2363685efb088e88f5f8832b842aedf1cfb`,
+[disposable PostgreSQL job 159566737856](https://github.com/RusTokRs/RusTok/actions/runs/51623879796/job/159566737856)
+passed all seven ownership cases again, Taxonomy, Channel (three PostgreSQL,
+one cancellation and one SQLite), Region, Pricing type-check and the real
+migration writer retry. The Installer compile-only job reached the intended
+integration target and reported E0505 for the prepared Core restore name
+captured while the group acquisition borrows it. Build the evidence string
+before registering the callback; no change to the actual restore, ownership
+or authorization assertions. Rerun the same compile-only job to confirm.
+The UI inventory passed (4151 references; zero uncataloged), but a later
+data-table negative control mutated an obsolete exact sequence in the Workflow
+manifest. It now removes each of the three adapter forwards independently
+and requires an actual mutation and exact diagnostic. All fifteen local
+source tests and the unmodified source rule pass, as does pinned rustfmt for
+the independent Content demo test formatting drift.
+
+The remaining direct SQL inventory is distinct from the completed migration
+of raw helper call sites. Native Modules rollout and rollback rehearsal
+fixtures create their own UUID databases before dropping them; those still
+need an owner-aware process/drain and cleanup review. Migration observation
+fixtures use explicit `TEMPLATE template0`; the two-store observation probe
+currently attempts cleanup for both requested names even on partial creation
+failure. Its exclusive acquisition evidence needs repair without changing
+migration comparison semantics or the protected migration harness. Specialized
+migration roles/templates and deliberately retained owner databases remain
+separate verification boundaries. Do not claim that every test-owned
+PostgreSQL database has adopted the supervisor merely from a helper call scan.
+
+The two-store migration observation regression now acquires both pristine
+`template0` databases through the same group supervisor via the fixed
+`with_postgres_databases_from_template0` entrypoint. The original observer,
+comparison, change/restore cases and published migrations remain unchanged.
+Each bounded owner observation registers an opaque completion obligation:
+successful observation proves settlement; an unresolved pg_dump or reader
+failure retains the acquired group for recovery. A new actual PostgreSQL
+regression requires partial acquisition to remove only its first database
+while retaining a foreign sentinel, then proves both template0 acquisitions
+are independent and are cleaned after success. Scoped CI requires eight
+actual ownership cases and the existing real PostgreSQL 16/pg_dump
+observation regression. Both historical owner source guards now require the
+same exclusive acquisition call with the explicit template policy.
+The protected migration infrastructure files are unchanged. Modules native
+rollout/rehearsal remain a separate owner-process lifetime review.
+
+The branch synchronized main `354536d3f7af4642101e76ae3ab4e23762dc9f72`
+after broad CI (Doctor, dependency advisory, Product Flex, Starter and server)
+on `274fea8a` failed before testing because Cargo refused the stale workspace
+lock with `--locked`. Pinned Cargo resolution reproduced the lock error
+after the merge and refreshed only missing dependency edges for the current
+Accounting ports and Marketplace Balance manifests; no package versions
+changed. Cargo metadata enumerates 281 packages, including 28 direct
+test-utils uses, all dev-only. Pinned formatting, both owner source guards,
+the data-table source suite (15 of 15) and strict i18n inventory passed locally.
+New scoped CI must prove the template0 cases and all compilation again.
+
+Exact `7cd96a517dbd633dc638387d0eb6019d35d1b190`
+passed Doctor, Dependency Advisory Reachability, Rust Formatting, Product
+PostgreSQL/Flex/owner contracts, and server runtime regression workflows.
+UI i18n inventory and fifteen data-table tests passed, but the later
+[design-system adoption ratchet](https://github.com/RusTokRs/RusTok/actions/runs/51627379530/job/159577940244)
+reported one extra native Admin raw control, three extra Forum raw controls
+and missing Automation admin registration. The Installer refresh and six
+Forum reply moderation actions now use the shared Button without altering
+their handlers, status gating or identifiers. The affected ratchet entries
+only preserve or lower raw controls (Admin 117, Forum 79 to 76);
+Automation has zero raw controls, zero SVG and one design-system import.
+No baseline exemption was added. The Forum boundary negative control
+now expects the current exact stale-placement diagnosis, rather than the
+obsolete wording. Local source gates pass; owner runtime and full CI await
+the new revision.
+
+Exact `7cd96a517dbd633dc638387d0eb6019d35d1b190`
+[disposable PostgreSQL job 159581642706](https://github.com/RusTokRs/RusTok/actions/runs/51627379652/job/159581642706)
+ran all eight actual ownership tests (zero ignored/failed), including the
+template0 foreign sentinel; Taxonomy, Channel, Region, Pricing type-check
+and the real migration writer retry also passed. The final observation
+step failed before running its test because the GitHub runner did not
+have `/usr/lib/postgresql/16/bin/pg_dump`. The targeted job now uses the
+matching PostgreSQL 16 client from its already running, disposable service
+container. The generated owner-only wrapper forwards the exact libpq
+environment names, not their values in process arguments, preserves the
+snapshot arguments, and verifies the client major version. A synthetic
+wrapper test with cleared environment and space-bearing test credentials
+passed locally; actual PostgreSQL observation evidence still requires CI.
+
+Exact `78e72f947e3005def97b8a31457751d782e6ea5f`
+[UI job 159586546238](https://github.com/RusTokRs/RusTok/actions/runs/51629948838/job/159586546238)
+passed the design-system ratchet and then failed an obsolete physical-left
+class marker in the Forum storefront CSP guard. The owner already uses
+logical `start-0` for RTL/LTR parity. Require the three current logical
+class paths and forbid the previous physical-left marker; do not add any
+inline-style exception or change the policy. The actual CSP source scan is
+green (zero sites/zero registered files); two synthetic negatives rejected
+both physical-left placement and inline style. Downstream Tailwind source
+coverage and all five source tests also passed locally. Full consumer
+integration and converted package compilation remain CI evidence.
+
+Modules database-only native drain scenarios now acquire one exclusively owned
+database per case. Preserve the original schema and its registered single-session
+search_path, and retain the public migration journal in the active-worker case.
+The same shared supervisor closes pools and cleans confirmed databases on
+success, panic or cancellation. Modules uses the existing test-utils path
+with defaults disabled: the existing mock compatibility fallback is now an
+explicit default feature, preserving current consumers while permitting this
+owner to reject unsupported transactional transports. CI checks the Modules
+feature graph and executes one exact test covering the maintenance-window and
+active-worker database-only scenarios, without native binaries; a shared
+synthetic event test separately proves strict and opt-in feature behavior.
+Pinned Cargo metadata confirms this new dependency is dev-only with defaults
+disabled. The locked inverse feature graphs for Modules, Outbox and the
+strict test-utils profile omit the core fallback; the explicit opt-in profile
+resolves the core fallback through Outbox. Formatting and diff review passed.
+Stock successor boot and rollback rehearsal remain distinct external process
+ownership work, not covered by this database-only step.
+
+On exact `cabe1b5751d1813b58e39832ce145c6bbf41f3b0`, the UI workflow
+passed the CSP and Tailwind checks, then the Notifications storefront
+source test rejected the line-wrapped auth/nonce predicate. The actual
+open and pagination callbacks also validate the exact expanded group.
+The source test now normalizes whitespace and verifies each complete
+auth, nonce and group fence before its own post-await state publication.
+The separate navigation fence remains unchanged. No owner UI/runtime
+semantics were modified; rerun the existing Consumer integration test.
+
+
+### Native stock boot / rehearsal ownership group
+
+PR #4943 was integrated into main. Its exact 09bdf9c scoped run
+[51639268995](https://github.com/RusTokRs/RusTok/actions/runs/51639268995)
+completed all eight jobs, including the actual migration observation using
+PostgreSQL 16.16, the two native drain database-only cases and strict/opt-in
+event fallback profiles. Forum WASM and UI I18n also passed; the published
+migration rollback refusal is a distinct protected owner contract.
+
+The opt-in stock successor fixture now acquires the primary database plus
+only the required update rehearsal, and a distinct recovery rehearsal when
+Recovery CLI is enabled, as a single exclusive ownership group. All acquired
+stores precede native launch; the owner continues to exercise its actual
+maintenance, incompatible journal denial, recovery and account assertions.
+The backup and restore client processes and controller are registered with
+the group; explicit controller termination preserves the previous lifetime.
+Native managed processes retain their owner-specific drain and wait evidence,
+with an opaque completion obligation before the first native launch; failure
+or cancellation before that settlement retains the group rather than deleting
+a database underneath a potentially live native process. No raw database
+CREATE/DROP remains in these two stock paths. The rehearsal stores remain
+separate and are deleted together only after the owner completes.
+
+The targeted Modules job builds one strict no-default-features library test
+artifact, then executes exactly the existing DB-only owner contract and the
+new 1/2/3-store isolation and cleanup contract directly from that artifact.
+For native compatible update/rehearsal use the Content build, not all three
+server distributions. The fixture resolves one canonical manifest path at
+construction; all managed children use that same input. Digital Case remains
+the default only for the specialized incompatible Channel migration case,
+and an explicit manifest selects a different matching prebuilt pair. The
+same Modules test binary also checks those profile defaults without
+starting or compiling a server. The actual canonical installer plan
+resolver was run with `modules.content.toml` and `--plan-only`: it resolved
+30 selected owners, one `content` CLI feature, 19 server features, Linux
+release and no embedded browser packages. No Content server was linked or
+executed by this planning check.
+Direct native fixture processes now register before any wait: keyring,
+baseline, wrong database denial, managed successor with its exact PID and
+worker/traffic pipes, migration rehearsal, and restart of the retained
+artifact. EOF-only processes take stdin without taking the output handles;
+only one take is permitted and bounded output capture remains intact.
+Synthetic regressions cover the single-pipe contract, redirected stdout,
+cancellation of a wait and actual reap. All stock CLI calls now use one owner-local registered bounded-output
+adapter; no chained argument configuration can bypass the process registry.
+The existing exact Modules group test exercises chained environment/argument
+configuration, both output streams and a nonzero exit through that adapter.
+Real predecessor and paused/cutover successor agent subprocesses are
+registered with successful-exit completion contracts. Recovery boot uses
+an explicit opaque witness because the controller-loss negative case
+expects an unsuccessful agent exit; it confirms only after the expected
+status, exact booted PID absence and closed listener. Stock agent/bridge
+owner settlement remains an explicit opaque obligation; direct
+registration does not imply unknown descendants have exited.
+The first scoped run of this PR compiled Modules but the database-only
+native drain test overflowed its default test thread stack. The owner now
+boxes the large gate future and runs all three drain entrypoints on a
+fixture-local current-thread Tokio runtime with a 16 MiB stack. The thread
+is joined, failures propagate, and the original exact checks stay enabled.
+The scoped job runs the independent group contract before the heavier drain
+contract from the same binary; actual rerun evidence is still pending.
+
+The real stock binaries, TLS/controller, predecessor version mismatch and
+Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not
+treat the synthetic group cases or compilation alone as proof of those flows.
+
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

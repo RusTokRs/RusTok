@@ -11,8 +11,9 @@ use rustok_secrets::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::process::Command;
 use std::{path::PathBuf, time::Duration};
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::io::AsyncReadExt;
 
 mod restore_version;
 pub use restore_version::AwsStsRestoreVersionIssuer;

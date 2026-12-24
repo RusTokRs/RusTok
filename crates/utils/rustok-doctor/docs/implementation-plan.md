@@ -121,7 +121,7 @@ scheduled workflow uses this exact pack or that its models cover RusToK.
 | D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
 | D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
 | D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
-| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND` (last two contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK`, `P-RUST-OPERATION-ERROR-AS-NOT-FOUND`, `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`, `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` (last seven contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
 | D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
 
 Source inspection of the pinned Rust model pack found explicit Axum remote
@@ -1617,6 +1617,2452 @@ Full package, xtask and Blog owner integration remain unrun. Continue
 D07.8 with generic error classification and false-success boundaries;
 distinguish backend unavailability from invalid credentials or missing
 authority, and confirm a unique diagnostic class before adding a rule.
+
+### D07.8: unavailable credential verification versus denial — 2026-12-24
+
+- Added `P-RUST-CREDENTIAL-ERROR-AS-DENIAL` (ContractReview, ErrorSecurity,
+  ReviewCandidate). The Auth owner contract returns `Result<bool>` from
+  bounded synchronous and asynchronous password verification; the host
+  OAuth secret verifier delegates to the same owner. A successful negative
+  decision is distinct from credential-work admission or execution errors.
+  Detect direct qualified or explicitly imported verifier calls with a
+  constant denial mapping, false/default fallback, or false plus an identity
+  map. This is one reusable class across those APIs, not an owner-file
+  allowlist or a generic error-flow engine. Input decoding, classified
+  errors, side-effecting recovery, unrelated methods, mismatched await
+  shapes, conditional compilation, nested modules and ambiguous local
+  bindings/imports are not inferred.
+- Evidence: the parent of `07fd9f805550060332728873f5e41486bb2be747`
+  in the host OAuth token service converted every verifier failure into
+  `invalid_client` (line 437). The new rule detects it; the fixed and
+  current versions preserve operational failure classification and do not
+  trigger. Current Auth returns `Ok(false)` for negative verification
+  and a typed error when bounded work is unavailable. Existing
+  `P-RUST-AUTH-ERROR-AS-NOT-FOUND` concerns a different translation
+  (explicit access denial into missing entity); it and the owner UI
+  credential receipt rules remain unchanged.
+- A standalone Rust 1.100.1 Result truth-table microtest distinguishes
+  unavailable/executor failures from completed positive/negative decisions.
+  The equivalent wildcard mapping and false/default fallbacks compile
+  cleanly under pinned Clippy with warnings denied; this is outcome
+  classification rather than a competing Clippy lint. No standalone
+  CodeQL owner scan or claim about its alerts.
+- Verification: one native fixture (eight positive adapter shapes plus
+  negative/shadowing/test controls), twelve scoped security CLI tests,
+  Clippy and fmt. Before/after inclusive scans of server, Auth, Blog,
+  Forum and Modules: 2,104 files, all 631 existing finding records
+  unchanged, zero new current findings and zero AST parse failures.
+  Security coverage now selects 50 IDs (49 source and one compiler).
+  The new AST walk is skipped when neither verifier identifier occurs in
+  the source. The default gate is unchanged. Full workspace and owner
+  integration tests remain unrun. Initial main lockfile was stale for
+  unrelated Accounting/Marketplace dependencies; locally regenerated
+  only for scoped verification, with no lockfile changes in this commit.
+
+Continue D07.8 on reusable false-success and operational-error translation
+boundaries only with independent owner evidence. Preserve intentional public
+concealment and typed internal observability; no rule per historical defect.
+
+### D07.8: successful absence is not an operational failure — 2026-12-24
+
+- Extended the existing `P-RUST-MATCH-ERROR-FALLBACK` ID and classified
+  it as ErrorSecurity / ReviewCandidate (still ContractReview). Two-arm
+  Result matches with a direct `Ok(Some(...))` success and unconditional
+  `Ok(None)` from `Err(_)` or an underscore-prefixed binding are recognized,
+  including single-expression blocks and explicit returns. This is
+  distinct from a bare Result-to-Option conversion. Existing literal/default
+  findings retain their original identity, confidence and wording.
+  Explicit NotFound variants with typed propagation, guarded matches,
+  side-effecting recovery, and unknown return shapes remain outside the
+  new selector. Neither resolved types nor the actual concealment policy
+  are inferred; no new native rule or gate was introduced.
+- **Live evidence:** Alloy `src/graphql/query.rs:106` and `:134` (script by
+  ID and name) currently return successful absence for every storage
+  error. The SeaORM storage implementations separately return
+  `ScriptError::Storage` on query failure and `ScriptError::NotFound`
+  on absence. The neighboring `deleted_evidence_retention` resolver
+  already classifies the missing-entity case explicitly and is not
+  flagged. Isolated copies of both current adapters matched; copies with
+  an explicit missing-entity arm and other errors propagated matched zero.
+  The owner has not been changed here; these are source review candidates,
+  not a reproduced live outage or an authorization bypass.
+- The Rust 1.100.1 Result truth-table microtest proves that a completed
+  lookup and true NotFound are preserved by classification while the
+  wildcard adapter loses storage unavailability. Pinned standard Clippy
+  accepts both versions with warnings denied; this is an owner-contract
+  distinction, not a competing style/type lint. No CodeQL absence claim.
+- Verification: all 32 scoped logic tests, 13 security CLI tests,
+  Clippy and fmt. Inclusive before/after: 2,563 files across server,
+  Alloy, Auth, Blog, Forum, Modules, Outbox and Product, all 856 existing
+  finding records unchanged, exactly two new Alloy candidates, no AST
+  parse failures. Timeout-to-idle in Outbox remains outside the new
+  shape. Security inventory selects 51 IDs (50 source, one compiler),
+  default guard unchanged. As in the preceding checkpoint, temporary
+  local Cargo.lock regeneration was needed for unrelated
+  Accounting/Marketplace dependencies; not included in the change.
+  Concurrent main commit `8ae7ac5d` synchronized those lock edges;
+  scoped `cargo check --locked -p rustok-doctor` then passed on the refreshed
+  parent without a local lock delta. Full workspace/owner integration
+  and CodeQL remain unrun.
+
+Next D07.8: consider an equally narrow error-to-absence adapter using
+`.ok()` followed by an explicit successful absence return, with the
+Product SEO correction `c64d7834702cf3de89265d7714c5019c66e6ef96` as
+independent evidence. Compare actual tool coverage and require the visible
+absence boundary; do not flag every intentional Result-to-Option conversion.
+
+### D07.8: lookup error erased before successful absence — 2026-12-24
+
+- Extended `P-RUST-MATCH-ERROR-FALLBACK` without another rule ID or
+  changing its security profile. Detect direct conventional lookup-shaped
+  calls (get/load/lookup/find/fetch/read/query and underscore suffixes,
+  including await but excluding get-or-create-like operations) whose
+  `.ok()` conversion is consumed by a single-binding Some let-else with
+  an unconditional `return Ok(None)`, either directly or through one
+  immediately adjacent named local. Also detect the equivalent direct
+  `Ok(lookup(...).ok())` wrapper. The alias selector requires the exact
+  visible binding and no intervening statements; no arbitrary dataflow,
+  resolved return types or external policy inference. Bare Option results,
+  input parsing, environment defaults, optional presentation, classified
+  errors, recovery with an effect, nested patterns, unknown transformations
+  and intervening writes are not flagged by the new shape. All established
+  rule identities and default gate remain unchanged.
+- **Concrete regression evidence:** Product SEO correction
+  `c64d7834702cf3de89265d7714c5019c66e6ef96` replaced unclassified .ok()
+  followed by successful absence with a typed missing-product helper.
+  The old source in `src/seo_targets.rs` matched twice at lines 57 and
+  214, the corrected source matched zero. The pinned Rust 1.100.1
+  Result truth-table fixture preserves completed records and true absence
+  but distinguishes StorageUnavailable from NotFound after classification.
+  Pinned Clippy with warnings denied accepts both adapters, so the
+  advisory is an outcome-contract check rather than a competing lint.
+  No claim about CodeQL alerts.
+- Verification: 33 logic tests, 14 security CLI regressions, scoped Clippy
+  and fmt. Inclusive scans of server, Alloy, Auth, Blog, Forum, Modules,
+  Outbox, Product and Commerce: 2,907 files, all 1,055 prior findings
+  unchanged (including the two Alloy absence advisories), zero new current
+  findings and no AST parse failures. Current Commerce's explicitly
+  optional primary-brand presentation is outside the selector. Security
+  inventory stays at 51 IDs (50 source, one compiler); no new gate or
+  owner file changes. Full workspace/owner integration and CodeQL unrun.
+
+Next D07.8: distinguish explicit typed access concealment from a whole
+operational error being translated into NotFound. Evaluate the Blog
+visibility correction `d61f39e0d1107fe07b102b5e0b6f7e7de39129fc` and
+current negative controls before broadening any existing ID. Do not
+treat deliberate privacy concealment or every is_err guard as a defect.
+
+### D07.8: operational failure is not NotFound — 2026-12-24
+
+- Added `P-RUST-OPERATION-ERROR-AS-NOT-FOUND` (ContractReview,
+  ErrorSecurity, ReviewCandidate). Unlike the existing
+  `P-RUST-AUTH-ERROR-AS-NOT-FOUND` explicit classified access-denial
+  advisory, this reusable class concerns blanket translation of an
+  unclassified operational failure. A direct lookup/visibility/admission
+  call or recognized environment/path canonicalization operation maps
+  every error to a qualified NotFound-shaped variant or constructor
+  through a wildcard map_err closure. A single function-path Result::map
+  transform preserves the original error. Also recognize a direct is_err
+  check leading to a sole Err(NotFound-shaped) return, including an
+  independently sufficient OR alternative in a bounded walk. Named error
+  bindings, classified error mapping, ordinary input validation, unrelated
+  methods, AND guards, observed recovery and intentional concealment are
+  not inferred as unconditional loss. No general type/error-flow engine
+  and no default gate change.
+- **Current evidence:** `crates/utils/rustok-secrets/src/lib.rs:249`
+  converts any `std::env::var` error into `SecretError::NotFound` after
+  success-value conversion; line 296 translates every mounted-path
+  canonicalization error into the same variant. The owner defines a
+  distinct resolver-failure error. These are source review candidates,
+  not reproduced failures against deployed secrets. No secret values,
+  real mounted paths or resolver configuration were read or modified.
+- **Independent history:** the parent of Blog correction
+  `d61f39e0d1107fe07b102b5e0b6f7e7de39129fc` matched both the public
+  visibility is_err guard (line 362) and the unclassified channel lookup
+  map_err (line 762). The immediate correction removes the first signal
+  and leaves the separate channel mapping (line 767); current main
+  propagates typed channel availability failures and matches neither.
+  The original access-concealment advisory and deliberate Media
+  path-admission rejection and Modules release validation remain distinct.
+- **Comparison:** synthetic Rust 1.100.1 process fixtures exercise missing
+  versus non-Unicode environment values and missing path versus an
+  intermediate regular file (non-NotFound OS error). The wildcard
+  adapters classify both as NotFound; typed adapters preserve failures.
+  A visibility truth-table separately confirms that deliberate disabled
+  policy can remain NotFound without collapsing operational failure.
+  Pinned Clippy accepts both implementations with warnings denied.
+  This is not a competing lint or a claim about CodeQL alerts.
+- Verification: 35 scoped logic tests, 15 security CLI regressions,
+  Clippy and fmt. Inclusive before/after over server, Alloy, Auth, Blog,
+  Forum, Modules, Outbox, Product, Commerce, Media and Secrets: 2,983
+  files, all 1,072 earlier records unchanged, precisely two new Secrets
+  findings, no AST parse failures. Security inventory selects 52 IDs
+  (51 source, one compiler). No owner files or default gates changed;
+  full workspace/owner integration and CodeQL remain unrun.
+
+Next D07.8: evaluate public transport error messages versus internal
+diagnostics, comparing actual owner error contracts and the existing
+CodeQL/sensitive-information tooling. Do not flag every error-to-string
+conversion or duplicate established checks. Then reassess the remaining
+security families by evidence; dependency auditing remains independent.
+
+### D07.8: GraphQL internal classification is not redaction — 2026-12-24
+
+- Added `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` (ContractReview,
+  InformationExposure, PotentialVulnerability). The RusToK
+  `GraphQLError::internal_error` implementation places its supplied
+  message in `FieldError` plus a stable INTERNAL_ERROR extension.
+  Detect direct raw error binding / to_string forwarding to an identified
+  internal-error constructor in an error match or map_err. Standard
+  async-graphql Error/FieldError constructors are selected only with
+  visible conventional internal-error variant or SeaORM Entity read
+  provenance. Syntactic fully-qualified paths or file-level imports,
+  exact binding identity, bounded direct query chain, no unknown aliases
+  or general dataflow. Explicitly public validation variants, generic
+  unclassified owner-to-GraphQL adaptation without internal evidence,
+  static messages, safe mapping helpers, local imports/shadowing and test
+  scopes remain outside the selector. Default gate unchanged.
+- **Evidence:** the parent of `702985eed0f6e0386bda2909ae16c451e1261239`
+  (tenant name loader, direct SeaORM read) matched once, and the parent
+  of `d92cfb761b3899d5d4a373d3e301f40d8f041f67` (GraphQL mutations)
+  matched nine times; both corrected files matched zero. Current main
+  yields eight review candidates in Content and Content Orchestration
+  (Database/Core/Rich variants in both mappers) and SEO (Configuration
+  and Database). Content's Database and SEO's Database variants wrap
+  DbErr; RichError Display includes its diagnostic fields. The owner
+  files are unchanged here; the rule does not prove the presence of
+  sensitive values or reachable deployed error responses.
+- **Runtime/control comparison:** a small standalone crate using
+  async-graphql **7.2.1** and the unchanged RusToK GraphQLError helper
+  executes real GraphQL schema queries. A synthetic internal diagnostic
+  marker appears in the raw serialized error message with INTERNAL_ERROR;
+  a fixed public message preserves that code without the marker.
+  Both owner helper unit tests and the schema test passed (three tests),
+  and pinned Clippy accepted the fixture with warnings denied.
+  [Official CodeQL Rust query help](https://codeql.github.com/codeql-query-help/rust/)
+  documents separate sensitive logging/transmission checks; neither the
+  error code nor a generic type-erasure lint establishes the owner's
+  public message policy. This rule is a narrow owner-boundary check,
+  not generic sensitive-data taint analysis. No standalone CodeQL
+  owner scan or claim about absence of alerts.
+- Verification: targeted native source fixture covering both qualified
+  and imported symbols, binding mismatch, custom/shadowed constructors,
+  typed validation and generic owner sources; 16 security CLI
+  regressions, Clippy and fmt. Inclusive before/after over 16 scopes
+  (server, Alloy, Auth, Blog, Forum, Modules, Outbox, Product, Commerce,
+  Media, Secrets, Content, Content Orchestration, SEO, AI, Profiles):
+  3,277 files, all 1,175 earlier records unchanged, exactly eight new
+  GraphQL candidates, zero AST parse failures. Security inventory selects
+  53 IDs (52 source, one compiler). No owner file, default CI gate or
+  full workspace test changed. Full owner integration and CodeQL remain
+  unrun.
+
+Next D07.8: evaluate the analogous HTTP internal-response message
+boundary (e.g. historic installer correction
+`3e5ceb5d870bee17e28b7b4340995db7298caf59` and current explicit
+SEO HTTP error mapper). Require actual transport-specific error
+classification; do not turn every format!/error.to_string/log into
+an information-exposure rule.
+
+### D07.8: the canonical HTTP 500 message boundary — 2026-12-24
+
+- Added `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` (ContractReview,
+  InformationExposure, PotentialVulnerability). Recognize the canonical
+  `rustok_web::HttpError::internal` or `HttpError::new` with an identified
+  explicit HTTP 500 status and raw error binding, direct to_string, or
+  direct format! interpolation. A file-local one-argument helper is
+  recognized only when its visible body forwards that argument to the
+  canonical constructor, including the host's explicitly imported
+  `crate::error::http_error` conversion (IntoResponse delegates the
+  Http variant). Also recognize an immediately adjacent error.to_string
+  alias followed by a match on the same named failure, used directly in
+  a canonical 500 response. No arbitrary dataflow, type resolution,
+  inferred custom status variable, generic logging, non-500 validation
+  or conflict string rule. Replaced/shadowed aliases and intervening
+  operations are outside the selector. Format arguments and literal capture
+  inspection are bounded, and wrapper names are indexed rather than
+  repeatedly searched. GraphQL and HTTP share the
+  existing conventional typed-error pattern selector unchanged.
+- **Evidence:** parent of installer correction
+  `3e5ceb5d870bee17e28b7b4340995db7298caf59` matched all five raw HTTP
+  error forwarding sites (lines 109, 137, 317, 356, 510), corrected
+  file matched none. Current main yields eight review candidates:
+  two in Navigation `src/controllers.rs:314,325`; six in Pages
+  (`src/controllers/mod.rs:215,236,657`, `src/http.rs:220,230,254`).
+  Navigation Database wraps DbErr; the Pages mappers forward whole
+  error Display and two raw response-construction errors. The owner
+  sources are not changed; actual sensitive contents and reachable
+  failures require owner review. Code 500 alone is not evidence of a
+  leak: Index's controlled static AdminError wire tuple, Pages' static
+  preview error, and ordinary 400/409 responses are not selected.
+- **Runtime/complementary-tool control:** standalone fixture uses the
+  unchanged canonical HttpError and ErrorBody implementations from
+  rustok-web and pinned Axum **0.8.9**, Tokio **1.54.1**. A synthetic raw
+  diagnostic marker appears in the actual serialized JSON response at
+  HTTP 500 with the internal_error code; fixed public message preserves
+  status and code without the marker. The targeted response test passes
+  and pinned Clippy accepts both adapters with warnings denied. This is
+  a narrow transport contract, not a general sensitive-data taint or
+  logging checker. Existing ecosystem checks remain separate; no
+  standalone CodeQL owner-scan claim.
+- Verification: two native source fixtures (GraphQL regression and HTTP
+  source/control cases), 17 security CLI tests, scoped Clippy and fmt.
+  Inclusive scans over 19 scopes (server, Alloy, Auth, Blog, Forum,
+  Modules, Outbox, Product, Commerce, Media, Secrets, Content, Content
+  Orchestration, SEO, AI, Profiles, Pages, Navigation, Index): 3,737 files,
+  all 1,334 prior findings unchanged, exactly eight new candidates, no
+  AST parse failures. Security inventory now selects 54 IDs (53 source,
+  one compiler). No default gate, owner source or heavy CI changed;
+  full workspace/owner integration remains unrun.
+
+Next D07.8: review locally defined HTTP response carriers (the SEO
+`SeoHttpError` 500 constructor and IntoResponse envelope are concrete
+evidence) only when the visible forwarding/serialization contract is
+established. Do not classify an arbitrary function named internal_error
+or every 500-tuple formatting of a controlled public error.
+
+### D07.8: file-local HTTP response carriers — 2026-12-24
+
+- Extended the existing `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` ID,
+  keeping ContractReview / InformationExposure and default gates unchanged.
+  A local named-field error carrier must have a visible StatusCode status
+  and String message, a direct storing constructor (or one transparent
+  fixed-500 wrapper), and an identified Axum IntoResponse tuple converting
+  that status and raw message to the response. Support a direct message
+  body or Json of an explicitly derived Serde payload, including one
+  visible nonmutating envelope method. Only direct message projection
+  through local Serialize struct fields and bounded standard vec
+  expressions is modeled. Serialized-field custom attributes, unknown
+  serializer/macro imports, other constructors/transformations, static
+  sanitized bodies, ambiguous types and shadowing generics are not inferred.
+  Arbitrary IntoResponse wrappers, status variables and format strings
+  remain outside this limited proof. Local methods are indexed only
+  for candidate carriers; files without identified IntoResponse impls
+  skip local discovery.
+- **Live evidence:** SEO's local `SeoHttpError` retains a String message
+  in its direct constructor, fixes INTERNAL_SERVER_ERROR in its
+  internal_error method, and serializes the message via the local
+  envelope and Json into an Axum response. Three source candidates are
+  the artifact response builder error mapping (line 479), configuration
+  error mapping (607) and database error mapping (613) in
+  `crates/modules/rustok-seo/src/controllers/mod.rs`. The frontend or server-function presentation is not inferred. Non-500 status
+  constructors and deliberately static/filtered public messages remain
+  distinct. These are owner-review candidates, not proof of secrets in
+  a live response. No owner source was changed.
+- **Verification:** copied unchanged SEO carrier and the ErrorCode
+  definition into the isolated Axum 0.8.9 / Tokio 1.54.1 fixture.
+  A real serialized response contains the synthetic raw diagnostic with
+  the INTERNAL_ERROR extension; the bounded response retains the same
+  status/code without the marker. Three fixture tests (canonical and
+  local boundary behavior) and pinned Clippy pass. Three targeted source
+  tests (HTTP canonical/local and GraphQL preservation), eighteen
+  security CLI tests, Doctor Clippy and fmt. Inclusive comparison across
+  the same 19 scopes: 3,737 files, all 1,342 former finding records
+  preserved, three new SEO candidates and no AST parse failures.
+  Security coverage remains 54 IDs (53 source, one compiler).
+  Full package/owner integration and CodeQL remain unrun.
+
+Next: reconcile remaining D07.8 coverage and independent sensitive-data
+analysis with the now verified transport boundaries. D07.9 supply-chain
+checks remain independent; inspect actual configured tool evidence
+before proposing any additional native security class. D08 remains
+conditional on the prior CodeQL comparison; do not reopen a generic
+taint analyzer merely because owner-specific source checks exist.
+
+### D07.9–D07.10: executable coverage and independent evidence — 2026-12-24
+
+Input main `4d7cf465364141b1f8e0b3cda2c239494f4940ee`. Reconciled
+`doctor coverage --security --json` against the full canonical coverage
+report. Security coverage now derives family totals and counts the
+unclassified executable source/compiler rules alongside the already
+reported owner-review remainder. No new pattern IDs or scanner behavior;
+the individual profiles, ordinary catalog report, finding records and
+gates are unchanged. Counts represent rule registrations, not defects,
+checked source lines, risk or proof. The former initial ownership map
+above is historical: notably `P-ANTI-SWALLOW` remains ordinary, broad
+hygiene, not an explicitly security-classified rule; `P-TOKEN-CEILING`
+remains owner review.
+
+| Primary family (plan) | Source | Compiler | Contract review subset | Independent tool and unresolved/owner boundary |
+| --- | ---: | ---: | ---: | --- |
+| memory_safety (D07.1) | 10 | 1 | 0 | rustc/Clippy, CodeQL pointer/lifetime queries; allocator, lifetime, pinning and aliasing proof remain owner/selective Miri/Kani work. |
+| ffi (D07.2) | 1 | 0 | 0 | Compiler ABI/type checks; foreign allocator pairing, pointer/length contracts and callback lifetimes not established by unwind review. |
+| injection (D07.3) | 1 | 0 | 0 | CodeQL SQLx/Axum controls and the earlier SeaORM model gap; command, path, template and contextual escaping still require modeled sources/sinks or owner review. |
+| authorization (D07.4) | 8 | 0 | 8 | Local authority contracts; no general cross-function tenant/RBAC dominance, runtime policy, session or revocation proof. |
+| cryptography (D07.5) | 2 | 0 | 2 | CodeQL algorithm and cleartext queries; secret scanning, key management, entropy and protocol assurance independent/owner scope. |
+| network_filesystem (D07.6) | 5 | 0 | 4 | CodeQL path/SSRF/certificate queries; DNS/redirect, symlink, permissions and actual trust configuration require owner verification. |
+| resource_safety (D07.7) | 15 | 0 | 8 | Compiler/Clippy and allocation query; runtime cancellation, resource limits, races, deadlocks and backpressure are not comprehensively analyzed. |
+| error_security (D07.8) | 6 | 0 | 6 | Clippy/compiler error-result checks; owner distinction between denial, absence, outage and intentional recovery. |
+| information_exposure (D07.5/D07.8) | 4 | 0 | 4 | Debug/owner facts and visible HTTP/GraphQL message projections; CodeQL cleartext logging/transmission/storage and secret scanning independently own general sensitive-data flow. No arbitrary serialization, payload or cross-call taint proof. |
+| deployment_security (cross-cutting) | 1 | 0 | 1 | Release-aware host settings; workflow policy and runtime configuration checks independently owned. |
+| **Total classified** | **53** | **1** | **33** | All 54 explicit profiles present in the catalog. |
+
+The ordinary catalog has 241 source, 12 compiler and 600 owner-review
+records. Thus 188 executable source rules, 11 executable compiler rules
+and 600 owner-review records are outside this security projection, not
+certified safe. The executable report is authoritative for individual IDs
+and the current rollup; this table is a dated comparison, not another
+registry. D07.10 inventory reconciliation is distinct from D07 family
+implementation or complete security coverage.
+
+**Managed scan evidence.** The configured advanced workflow (ID 307423674)
+has no December 24 run in the repository Actions listing as of 17:59 UTC;
+its latest visible runs predate the current workflow. The prior managed
+[setup run](https://github.com/RusTokRs/RusTok/actions/runs/51542374432)
+on `38c086ce` failed the Rust job (159294158270): extraction reported
+macro-expansion/OUT_DIR limitations and the final error was a runner
+shutdown signal. Rust did not reach SARIF upload; the aggregate upload was
+skipped. Do not infer OOM, successful extraction, actual query coverage
+or a defect-free scan. The subsequent managed scanning run 51542522086
+succeeded for Actions only. Separately, [Code Quality run
+51638194595](https://github.com/RusTokRs/RusTok/actions/runs/51638194595)
+on the input main ran JavaScript/TypeScript and Python on push; that
+managed product is not the Rust security scan. The scheduled advanced
+workflow and sensitive-data comparison remain unverified. D08 stays
+conditional; no generic taint engine or duplicate scanner is approved.
+
+**Independent dependency evidence.** The scheduled Dependencies workflow
+checks the root Cargo.lock/Cargo.toml, including the existing advisory
+exception policy and all-feature cargo-deny. It does not cover the two
+separately tracked Cargo.lock roots: dormant Dioxus concept and standalone
+Athanor. At the input SHA explicitly replayed pinned cargo-audit 0.22.2
+(binary archive SHA-256
+`ab28a1bdb54db4d5d8ad5981cf1f959410370b3d28250dbd35f6a44248620e39`)
+against RustSec advisory database revision
+`bc59f0e1a3b483937cc168f612e1fee83e0216ec`, without building packages
+(`cargo audit --db <pinned-db> --no-fetch --file <lockfile> --json`;
+root/Dioxus exit 0, Athanor exit 1):
+
+| Lockfile | Dependencies | Vulnerability advisories | Warnings (unmaintained / unsound / yanked) |
+| --- | ---: | ---: | --- |
+| Cargo.lock | 1695 | 0 | 7 / 10 / 3 |
+| apps/dioxus-admin/Cargo.lock | 47 | 0 | 0 / 0 / 4 |
+| crates/modules/rustok-ai-athanor/Cargo.lock | 745 | 7 | 7 / 30 / incomplete |
+
+Athanor has ammonia 4.2.5 (RUSTSEC-2026-0716), serde_json 1.0.154
+(RUSTSEC-2026-0649/0650/0659), surrealdb 2.7.0 (RUSTSEC-2026-0453),
+surrealdb-core 2.7.0 (RUSTSEC-2026-0454) and surrealkv 0.9.3
+(RUSTSEC-2026-0452). These were reproduced in an explicitly advisory-only
+run with `--no-yanked`; exit 1. The full Athanor run reported missing
+crates in the local index during yanked checks, so its yanked count is
+not complete. Neither result establishes activated features or runtime
+reachability. Root cargo-deny's earlier failure on directly used
+unmaintained chrono/chrono-tz remains separate, not waived or re-run
+here. Independent npm audit [run 51624456136](https://github.com/RusTokRs/RusTok/actions/runs/51624456136)
+on `26770e81` successfully discovered all six lockfiles, with four jobs
+passing and two failed findings: Next Admin 11 (9 moderate, 2 high);
+Next Frontend 9 (8 moderate, 1 high). Counts are from that run, not the
+current main or a unique-advisory cross-root total.
+
+**D07.9 evidence contract:** keep native Doctor independent of advisory
+databases, network and builds. Retain independently generated reports
+with source revision and lockfile/manifest identity, tool and advisory
+database version/revision, exact invocation/profile and exit status,
+and distinguish an incomplete run from a completed run with findings.
+Record a CI run/job reference when available; keep sensitive evidence
+under its owning tool's access rules. No mandatory import/aggregation or
+new native rule needed for advisory coverage. Cargo-geiger can inventory
+unsafe use (not soundness); Miri/Kani are selective executed-path/proof
+harnesses, not dependency audits or universal proof. They remain optional
+owner verification, not installed or executed here. Follow up separately
+with the dependency-workflow owner on scheduled coverage for standalone
+lockfiles and with Athanor/Next owners on advisory disposition; do not
+apply automatic upgrades, change exceptions, enable dormant targets, or
+duplicate the scanner inside Doctor. D07.9 remains open for this
+independent coverage gap; no CI or owner source changes in this slice.
+D07.8 remains open only for demonstrated residual security classes after
+external comparison, including sensitive-data flows outside the explicit
+transport proof. Do not add native rules to fill the matrix.
+
+**Verification:** all 19 security CLI tests and the ordinary catalog CLI
+test passed on pinned Rust. The ordinary coverage JSON is byte-identical;
+all previous security coverage fields and 54 complete rule entries remain
+equal, with three additive fields only. New coverage reconciliation test
+derives the per-family and outside-projection counts independently from
+the two public reports, and checks text output parity. Doctor fmt,
+all-target Clippy, documentation links, staged remediation gate and
+strict new-hygiene delta (two Rust files, zero findings) passed. Full
+package/workspace/runtime tests and new CodeQL CI runs were not launched.
+
+### D07.9: independent lockfile audit coverage — 2026-12-24
+
+Input main `fd205bd78a417581884c348cb4a0e310b80bf839`. Addressed the
+scheduled dependency coverage gap from the previous checkpoint without
+adding a scanner, parser, import, compiler or build dependency to Doctor.
+The existing Dependencies workflow retains Monday 04:00 UTC and manual
+dispatch only. A small read-only discovery script enumerates Git-tracked
+Cargo.lock roots, rejects missing/non-regular/symlink lockfiles and
+manifests, and refuses new standalone audit configurations until their
+exception scope is governed. The cargo-audit 0.22.2 matrix runs each
+root independently with fail-fast disabled, immutable actions and a
+15-minute job limit. The root's registered exception remains scoped
+to its own audit; the standalone roots use the unmodified tool policy
+rather than inheriting a root-only waiver. No dependency auto-fix,
+compile, feature activation or new PR/push trigger. The root
+cargo-deny/outdated and aggregate CI gates are unchanged.
+
+Replay the actual shared wrapper in each discovered root using pinned
+cargo-audit 0.22.2, online registry-index refresh and RustSec database
+`bc59f0e1a3b483937cc168f612e1fee83e0216ec`. The wrapper logs source
+revision, lockfile checksum, tool version, database revision and exit
+status; an otherwise successful audit with a missing database revision
+or explicit incomplete yanked-crate check does not pass. No separate
+advisory processing is performed by Doctor.
+
+| Root | Locked dependencies | Vulnerability advisories | Allowed warnings | Tool exit |
+| --- | ---: | ---: | ---: | ---: |
+| root | 1695 | 0 | 20 | 0 |
+| apps/dioxus-admin | 47 | 0 | 4 | 0 |
+| crates/modules/rustok-ai-athanor | 745 | 7 | 40 | 1 |
+
+All three index refresh/scan operations completed with no incomplete
+yanked-crate diagnostics; Athanor's three yanked warnings are now
+observed in the completed check, distinct from seven advisories and 37
+other informational warnings. The seven vulnerability advisories are
+the same as the previous checkpoint; no dependency or exception was
+changed, and runtime reachability remains an owner decision. Dioxus
+remains dormant. Root Cargo Deny's existing policy result is distinct;
+standalone source/license policy is not inferred from this RustSec
+lockfile coverage (Athanor has its own pinned Git dependencies).
+
+**Verification:** twelve focused discovery/orchestration tests cover
+tracked/nested/ineligible roots, root vs standalone exception scope,
+missing or symlink inputs, vulnerable exit status, operational failure,
+database identity and incomplete index warnings. All three actual
+lockfile audit wrapper invocations behaved as recorded above.
+Actionlint 1.7.12 syntax/expressions, the three immutable-action verifier
+tests, workflow pin check, advisory-exception verifier, shell syntax
+and docs governance passed. The integrated scheduled GitHub matrix and
+full workspace tests were not launched. See the
+[verification owner contract](../../../../docs/verification/README.md).
+D07.9 classification, independent evidence contract and tracked lockfile
+coverage configuration are complete. The first scheduled/manual CI run
+and owner disposition of dependency advisories remain operational
+follow-ups, not grounds for duplicate native rules. D08 remains
+conditional on actual CodeQL Rust evidence.
+
+### D07.8: Leptos server-function error message boundary — 2026-12-24
+
+Input main `8b5475d6`. The existing canonical HTTP/GraphQL checks do
+not model Leptos' separate server-function transport. The concrete
+remaining SEO witness is a typed `rustok_seo::SeoError::Configuration(msg)`
+arm in `crates/modules/rustok-seo/admin/src/transport/native_server_adapter.rs`
+(line 40): it passes the raw diagnostic to
+`ServerFnError::new(format!("Configuration error: {msg}"))`.
+The same mapper is returned directly through `.map_err(map_seo_error)`
+by the explicit `/api/fn` sitemap-status and generate-sitemaps SSR
+endpoints (with permission checks). The owner creates configuration
+diagnostics from URL parsing / public-origin validation reasons in
+`src/services/sitemaps.rs`, among other sites. These are operational
+configuration failures rather than input validation by the owner's
+`SeoError::failure_class`. The adjacent Database arm logs the error
+internally and returns a bounded static message; Validation intentionally
+returns its public message. Those controls remain excluded. This is a
+review candidate, not a claim of actual secret content or unauthenticated
+reachability. The two gRPC module-build serde serialization mappings were
+not selected for this slice: they are mTLS worker contracts with separate
+diagnostic policy; the presence of a raw .to_string() alone does not
+establish a public error leak.
+
+Extend the existing `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` ID instead
+of adding a transport-count rule. For this additional producer require
+canonical file-level `leptos::prelude::*`, a unique unshadowed local
+error adapter with exactly one explicit qualified RusToK owner error type
+and a matching direct internal variant of that same type, and a direct
+`ServerFnError::new` or `ServerError` message carrying the raw binding
+or its formatted text. Reuse the existing conventional backend-variant
+and HTTP direct-format selectors. The mapper must be returned from an
+identified default HTTP server endpoint's direct `.map_err(mapper)`
+tail, including the exact `cfg(feature = "ssr")` and complementary
+non-SSR tail blocks. An endpoint must have the default `Result<...,
+ServerFnError>` contract; custom protocol/encoder settings, other
+globs, ambiguous or shadowed names, guard patterns, unrelated types,
+unreturned/intermediately redacted mappings, arbitrary server functions
+and intentionally public validation variants remain unassessed. No
+interprocedural graph, arbitrary type inference or default gate change.
+
+**Comparison/evidence:** locked workspace `server_fn=0.8.13` defines
+`new` as a ServerError message conversion and its standard
+`FromServerFnError::ser` plus Axum `Res::error_response` preserves
+that text in HTTP 500. Verified the crate archive against the workspace
+checksum `be8559dd05af1b5b7e363a150616589d5a88af5187273f7f331ba0dae8922812`.
+An isolated fixture using that exact server_fn release, Axum 0.8.9
+and Tokio 1.54.1 uses the same Configuration arm and a fixed public
+message. Both real response-construction tests passed: the raw
+synthetic marker occurs in the encoded 500 body and the bounded
+variant has the same status without the marker. Pinned Clippy accepts
+both; it does not establish the owner message policy. This is testing
+the actual encoder/response implementation, not a deployed endpoint
+or full application composition. CodeQL's
+[cleartext transmission](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-transmission/)
+and [sensitive logging](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-logging/)
+queries address sensitive-data flows, not the specific classification of
+an owner Configuration error as an internal public-message contract.
+No assertion is made about actual CodeQL alerts: the configured
+Advanced workflow still has no December run observed, and the previous
+managed Rust run failed. The generic sensitive-data and D08 comparison
+remain independent and conditional; no new CodeQL configuration or
+heavy job was launched.
+
+**Verification:** four targeted HTTP/GraphQL source tests, twenty
+security CLI tests and two isolated encoder/response tests passed,
+including pinned Clippy on the fixture and Doctor; fmt, documentation
+and staged remediation gate. Compare the original 19 scopes plus
+apps/admin and apps/storefront: 3,864 parsed files, all 1,405 previous
+full finding records retained, exactly one new SEO Leptos message
+candidate and no AST parse failures. Security coverage remains 54 IDs
+(53 source, one compiler). No owner source, CI or default gate changed.
+Full workspace/package and actual owner SSR integration tests remain
+with the maintainer. Further native work requires another distinct
+live contract; do not clone generic data-flow checks merely because
+other transports use an error constructor.
+
+### D07.8: GraphQL classification without message redaction — 2026-12-24
+
+Input main `d70e0ae6aa9e76a875eaad59c9e14dc9024527b9`.
+Two Navigation GraphQL adapters (`src/graphql/mutation.rs:166` and
+`src/graphql/query.rs:171`) explicitly classify the
+`NavigationError::Database(_)` arm as INTERNAL_SERVER_ERROR and then
+return `async_graphql::Error::new(error.to_string()).extend_with(...)`.
+The owner error definition at `rustok-navigation/src/error.rs` wraps
+SeaORM DbErr with `Database error: {0}`; the returned code does not
+remove the nested diagnostic. The Navigation HTTP sibling is already
+recognized by the independent HTTP selector. The actual message policy
+and reachability are owner review, not proof that a production payload
+contains a secret.
+
+Extend the existing `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` ID,
+without adding a generic error-string rule. Require a non-generic
+free-function adapter with one typed error parameter and the recognized
+GraphQL error return type. Its two adjacent statements must (1) bind an
+immutable code with a direct match on a borrow of that exact parameter,
+with an unguarded same-type `Database(_)` arm selecting a literal
+INTERNAL_ERROR/INTERNAL_SERVER_ERROR and (2) return a recognized
+GraphQL message constructor fed by that original parameter's direct
+`to_string()`, plus an explicitly imported standard ErrorExtensions
+`extend_with` closure setting exactly the same bound code. No wildcard
+classification, mutable/local reassignment, guard, intermediate effect,
+extra extension behavior, arbitrary Display type, local namespace
+shadow or code-only names inferred. That contract deliberately does not
+promote other internal variants by whole-error formatting. Alloy's
+similar `AlloyCronReviewError::Storage(DbErr)` Display is a fixed
+"storage unavailable" message and only retains the inner error as a
+source: it is a real negative control, not another vulnerability
+candidate. The Pages preview MissingEnvelope has only a fixed unit
+variant and the known MCP authority Internal constructor uses a static
+message, so those superficially similar raw message projections were
+not expanded in this slice. Generic Storage or other wrappers may be
+public-safe; native detection of the underlying raw binding remains
+separate.
+
+**Comparison/evidence:** a standalone fixture using the pinned
+async-graphql 7.2.1, SeaORM 2.0.2, thiserror 2.0.21 and Tokio 1.54.1
+replayed the exact owner Display and code-extension shapes with a
+synthetic `DbErr::Custom` marker. A real schema query returns the
+marker in the Navigation database error message with
+INTERNAL_SERVER_ERROR. A bounded message preserves the code without
+the marker. Public validation and the Alloy static Display control
+also behave as intended. Both tests and pinned Clippy pass. This
+compares the actual library behavior and owner mapping contract, not
+a deployed route or a reconstructed secret. CodeQL's independent
+[cleartext transmission](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-transmission/)
+and [sensitive logging](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-logging/)
+queries remain distinct general sensitive-data analysis; no assertion is
+made about actual CodeQL alerts or lack of capability. No standalone
+CodeQL owner scan or new heavy workflow was launched.
+
+**Verification:** five focused transport source tests, 21 security CLI
+tests, two real schema fixture tests and pinned Clippy pass; fmt,
+documentation and staged remediation gate. The 21-scope inclusive
+comparison scans 3,864 files, preserves every one of 1,406 former
+finding records, adds exactly two Navigation database message review
+candidates and has zero AST parse failures. After preserving concurrent
+PR #4943 (`1fa2ee52`), repeat that comparison on 3,865 files: the
+same 1,406 prior records, two added candidates and no parse failures;
+locked Doctor check, docs and strict new-hygiene delta pass again.
+Security coverage remains
+54 IDs, including one compiler diagnostic. No owner file, CI,
+dependencies or default gate changed. Full package/workspace and
+owner integration tests remain unrun. Reassess remaining security
+families only where another concrete live witness and distinct owner
+contract justify work; do not add broad message matching or general
+taint machinery to fill D07/D08.
+
+### D07.5/D07.6: explicit child environment is not an inheritance boundary — 2026-12-24
+
+Input main `0a2cd699`. A new reusable, nonblocking security-review
+class has a concrete live owner witness, distinct from the existing
+Debug redaction and generic command-injection checks:
+`P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT` (InformationExposure /
+ReviewCandidate). In
+`crates/modules/rustok-iggy-connector/src/lib.rs`,
+`BundledConnector::start_process` constructs the configured executable,
+supplies its explicit sibling environment map, removes the one obsolete
+Iggy path variable, sets the broker's own root credential and other
+configuration, then directly spawns (line 2532). The documented
+`BundledConnectorConfig::environment` is explicit child configuration
+but the current builder does not clear unrelated process environment.
+The host may contain authority outside the broker contract. This is a
+least-authority review candidate; actual host environment, whether
+the process is deployed, whether it consumes other credentials and
+whether some inherited inputs are intentionally required remain owner
+questions. Do not automatically clear the environment or change
+supported PATH-resolved executable behavior.
+
+The selector uses an identified std/Tokio `Command::new` on an
+explicit config parameter's executable field, an adjacent bounded
+builder sequence with the sibling environment map and a corresponding
+literal credential key and direct credential field of the same config,
+then a directly visible `spawn` (including transparent map_err/try
+wrappers). Simple conditional branches may only perform recognized
+builder operations. It stops on unknown/escaping calls, aliases,
+unrecognized macros/arguments, local item or binding shadow,
+unresolved/competing command imports or clear operations. The
+conditional Iggy import and function are matched by exactly identical
+production cfg tokens, without evaluating target configuration or
+inferring arbitrary equivalent predicates. Builder scanning has
+eight-statement and 16-call bounds, bounded field/macro recognition,
+one file-level import summary and at most one binding collection per
+candidate body. No general effect analysis, global environment
+enumeration or subprocess execution in the scanner.
+
+**Distinct controls:** managed native role startup uses the canonical
+`rustok-runtime::native_process::command` (cleared-environment helper);
+module build/materializer/launcher, static distribution and Cosign
+have visible environment clearing or a dedicated helper. Migrations'
+pg_dump verifier also starts with a clear before constructing its
+explicit libpq environment. These are not flagged. Operator backup
+tools deliberately rely on ambient libpq connection inputs and local
+developer build commands can need environment-provided toolchain
+configuration; neither is an explicit configured credential child of
+this shape. No historical-only pattern was added for recently fixed
+Cosign or worker boundaries.
+
+**Comparison/evidence:** the [standard Command documentation](https://doc.rust-lang.org/std/process/struct.Command.html)
+distinguishes explicit additions from inherited variables.
+`envs` and single-key `env_remove` leave other parent variables
+inherited. Isolated two-process tests use pinned Tokio 1.54.1 and Rust
+1.100.1, start the synthetic parent with an empty environment plus one
+synthetic host-only marker, then launch a dedicated child with an
+explicit map, a synthetic credential and unrelated env_remove. The
+marker reaches the child without env_clear and does not with the clear;
+the explicitly supplied child credential remains in both. Both tests
+and pinned Clippy pass. No real host secret, actual broker, external
+network service or user credential is exercised. CodeQL's
+[uncontrolled command line](https://codeql.github.com/codeql-query-help/rust/rust-command-line-injection/)
+targets untrusted command construction, not a requirement to constrain
+ambient inputs on a separately configured managed process. General
+sensitive-data flows remain independent. No standalone owner CodeQL
+analysis or actual alert absence is claimed.
+
+**Verification:** one focused source test with positive and negative
+controls, 22 security CLI tests and two isolated process tests (25
+total), pinned Clippy, fmt and documentation checks. Security coverage
+now has 55 IDs (54 source, one compiler, 34 contract review), including
+five InformationExposure rules (four potential-vulnerability and one
+review-candidate profile); all former IDs and gate policies retained.
+Expanded inclusive comparison across the previous 21 scopes plus Iggy,
+its connector, workers, runtime, build/publication, backup and migrations:
+4,220 files, all 1,570 previous full finding records unchanged, precisely
+one new Iggy candidate, no AST parse failures. Staged remediation gate
+and strict new-hygiene delta also pass.
+Full package, owner runtime and workspace integration tests remain
+with the maintainer. No owner or CI change. D08 is still conditional
+on the actual managed Rust CodeQL comparison.
+
+### D07.5/D07.6: credential form redirect replay — 2026-12-24
+
+Input main `912a671f083e45da841c493ca94aa81dc6ed886e`. Reviewed
+credential passage in managed process arguments first; the current
+production search did not establish a distinct argv disclosure
+witness (token-file path is not the token, PostgreSQL test fixtures
+are not production, Redis command arguments are not OS process args).
+Do not add a name-only argv diagnostic for those shapes.
+
+A separate live confidentiality class exists in the Security HTTP
+provider adapters. TurnstileVerifier and RecaptchaVerifier in
+`crates/modules/rustok-security/src/adapters/captcha.rs` (client
+construction lines 111 and 169) both store a configured secret key,
+build a reqwest client with the standard redirect policy and a default
+fallback, and POST a form carrying that secret to a fixed HTTPS
+verification endpoint. The default `captcha-http` feature enables
+these adapters. Fixed initial authority and HTTPS do not establish
+the authority of a subsequent Location URL: a 307 or 308 can replay
+the form body. This is a potential disclosure if a destination returns
+such a redirect; no assertion of actual provider behavior, exploitability
+or a deployed secret is made. The adapters themselves were not invoked.
+
+Added `P-RUST-CREDENTIAL-FORM-REDIRECT`, ContractReview /
+InformationExposure / PotentialVulnerability. The source selector
+requires a file-local owner with a named qualified reqwest Client
+field and configured String credential field, a visible direct
+constructor returning Self, and a matching async method with a
+literal form list containing the same owner's raw credential
+(`secret` / `secret_key`, or the supported corresponding key/field
+pairs). It follows only the directly awaited fixed HTTPS
+POST/form/send operation, including the specific optional remote-IP
+insertion into the same form. No generic URL taint, provider identity
+inference, arbitrary transforms, unknown helper clients, custom
+redirect policies or general interprocedural analysis. Reuses the
+existing recognized reqwest redirect policy selector and honors last
+explicit policy; an explicit non-redirecting client with no
+permissive fallback remains distinct. The default-client fallback
+is a separate possible path even after a configured no-redirect
+builder. Existing generic error-fallback and artifact broker checks
+are not duplicated or replaced. Nested inline production modules
+are traversed with bounded depth and conventional test-only/cfg_attr
+exclusions; competing local namespaces are not resolved.
+
+**Comparison/evidence:** workspace reqwest 0.13.5 documents its
+[default redirect policy](https://docs.rs/reqwest/0.13.5/reqwest/redirect/index.html).
+A standalone fixture with that version, Axum 0.8.9 and Tokio 1.54.1,
+two loopback HTTP listeners on different ephemeral ports and synthetic
+form values demonstrates 307 and 308 replay to the second authority
+when redirects are allowed. With Policy::none() the first response
+is returned and the second listener receives zero requests. Both
+fixture tests and pinned Clippy passed. No provider website, real
+CAPTCHA, real token, credentials or external endpoint were accessed.
+This demonstrates the library's redirect semantics, not a live
+production attack. CodeQL's
+[SSRF](https://codeql.github.com/codeql-query-help/rust/rust-request-forgery/)
+and [cleartext transmission](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-transmission/)
+queries remain separate general data-flow and encryption analysis.
+The specific owner form/destination-authority contract is not a
+generic SSRF classifier. No absence of actual CodeQL alerts is
+claimed; D08 remains conditional on managed Rust scan evidence.
+
+**Verification:** one focused source test with distinct positive and
+negative controls, 23 security CLI tests and two loopback fixture
+tests (26 total). Pinned Clippy, fmt and documentation checks.
+Security coverage now selects 56 IDs (55 source, one compiler, 35
+contract review); no former diagnostic ID removed and gates unchanged.
+Expanded inclusive comparison (previous 29 scopes plus Security,
+Payment and Digiseller): 4,363 parsed files, all 1,607 former full
+finding records preserved, exactly two new Security adapter candidates,
+no AST parse failures. Remediation gate and strict new-hygiene delta
+pass. No owner files, CI triggers, real provider integration or dependency
+versions changed; full workspace/package/runtime tests remain with
+the maintainer.
+
+### D07.5: CAPTCHA policy Debug confidentiality — 2026-12-24
+
+Input main `43973614da94be487028fd1fa92c031dde1d010e`. Reviewed
+Security's CAPTCHA admission/configuration boundaries after the HTTP
+form redirect review. `NoopCaptchaVerifier` is deliberately available,
+but the source search did not establish a production configured-provider
+path substituting that verifier. The persisted provider string fallback
+and actual verifier policy wiring require a separate owner review;
+no generic CAPTCHA bypass rule is justified by the name alone.
+
+Three live raw credential formatting candidates are visible in the
+Security policy domain, update input and persistence model:
+`src/domain/mod.rs:109`, `src/dto/mod.rs:47` and
+`src/entities/policy.rs:15` (all within rustok-security). Each derives
+Debug and contains the same raw optional CAPTCHA secret key. The service
+reads and writes that field through the owner layers. The site key is
+intentionally public and is not selected. Both compact and pretty
+derived Debug expose a synthetic optional string in an isolated Rust
+fixture, whereas a configured-state formatter does not. Rustc and
+Clippy accept both forms. No actual key, log record, runtime endpoint or
+wire leak was accessed or established.
+
+Extended the existing `P-DEBUG-CONFIG-SECRET-REDACTION` selector, not
+the rule inventory: exact three owner paths, exact corresponding
+struct names (including the single policy ORM Model), and the raw
+`captcha_secret_key` field. Existing direct formatter recognition and
+exclusions remain unchanged. Unknown wrappers, conditional fields,
+unrelated Model types, public site keys, configured-state booleans
+and other indirect flows do not form this candidate. The rule does not
+classify Serde serialization or infer any actual reachable log sink.
+The existing CodeQL cleartext-logging comparison still applies: general
+source-to-log-sink analysis is an independent ecosystem responsibility.
+No managed Rust CodeQL coverage is claimed.
+
+**Verification:** three focused source tests, 25 distinct targeted CLI
+tests (including security projection, ordinary strict gate and sentinel
+redaction), one synthetic rustc fixture (29 distinct tests); scoped
+Clippy and fmt passed. The before/after security coverage JSON is
+byte-identical (56 executable security IDs unchanged). Across the same
+32 selected scopes at this input snapshot, 4,365 Rust files parsed,
+all 1,603 existing complete finding records preserved, exactly three new
+advisory candidates and zero parse failures. No owner files, CI triggers,
+dependency versions, strict gate thresholds or generic analyzers changed.
+Full workspace/package/runtime tests remain with the maintainer.
+
+### D07.4: distinguish transport admission from post-hoc row checks — 2026-12-24
+
+Input main `4011af93a434a66da60583b3e50daba20b2de6dd`. Reviewed
+explicit authority-success fallbacks. Forum's GraphQL
+`forum_channel_enabled` permits absent HTTP context, but its
+`validate_forum_read_context` explicitly supports this for GraphQL;
+the host HTTP/WS adapter installs its trusted RequestContext and a
+present foreign/partial channel context is independently rejected.
+Do not label the documented contextless mode a bypass based on the
+absence branch. The scoped Channel provider contract is separate from
+the anonymous-read setting and tenant/module admission. Likewise,
+the outbox receipt sentinel conversion and worker failure envelope
+do not by themselves establish successful access with a nil tenant.
+No new historical-defect-only rule added.
+
+Three actual false-positive `Post-Hoc In-Memory Tenant Isolation`
+observations from existing `P-TENANT-FALLBACK-LEAK` are visible in
+Media admin `src/transport/native_server_adapter.rs:47`, Inventory admin
+`src/transport/native_server_adapter.rs:339`, and Navigation
+`src/services/menu_binding.rs:49`. Each guard rejects mismatched
+tenant identity on a typed immutable incoming AuthContext or
+RequestContext reference, before any data access/delegation. Navigation
+also explicitly scopes the subsequent menu query to the tenant. The
+previous lexical selector treats these as potential post-load row
+checks even though the receiver is the transport input, not a row.
+
+The existing advisory now distinguishes that narrow input-validation
+shape using the already parsed AST. Recognize canonical API reference
+and UUID parameter types through qualified or explicitly matching
+imports, an inherent or free function's leading direct
+error-return guards, and exactly the simple same-line inequality
+against the tenant parameter. No local bindings or other statements may
+precede the recognized guard. Unknown/competing imports, aliases,
+mutable or generic inputs, unresolved glob imports (the observed
+Leptos prelude is admitted), alternate attributes/condition shapes,
+multiple lexical matches on a line and parse failure retain the
+conservative legacy review. Type/import evidence is summarized once
+per file; there is no repeated full-file walk per guard. This only
+changes the post-hoc interpretation, not missing/default identity
+observations, strict code-quality gating, caller validation, actual
+row checks, or the owner source. It is not a Rust type-resolution
+or authorization proof.
+
+**Verification:** 5 focused source and 25 security CLI tests (30 total),
+scoped Clippy and formatter passed. The 35-scope comparison at this
+input includes the preceding 32 scopes plus Inventory, API and
+Outbox Storage: 4,503 parsed files; precisely the three above
+observations removed from 1,648 old complete finding records, all
+other 1,645 records unchanged, zero new findings or parse failures.
+The security coverage report is byte-identical; 56 executable IDs,
+including the original tenant rule, remain. The ordinary strict
+gate, complete tenant fallback and unscoped row candidate controls
+remain intact. No owner runtime behavior, dependency, CI trigger or
+general analyzer changed. Full suites remain with the maintainer.
+
+### D07.7: bound CAPTCHA verification response materialization — 2026-12-24
+
+Input main `ee0c2de43f2c48294da6c734c09a3fe43ee9c626`. The
+Security HTTP adapters reviewed for credential redirect policy also
+have a separate resource bound: Turnstile and reCAPTCHA both POST a
+form using their typed reqwest client and decode the entire stored
+response using `response.json().await` at
+`crates/modules/rustok-security/src/adapters/captcha.rs:140,198`.
+The default captcha-http feature enables these adapters. The configured
+five-second timeout does not impose a response-byte limit, and the
+owner response DTO itself is not a bound on raw body bytes. The previous
+Doctor reported neither materialization. No actual provider response,
+host memory usage, deployed key or exploit was assessed.
+
+Extended the existing `P-RUST-HTTP-FULL-BODY-BUFFER` native producer and
+preserved its CodeQuality / ResourceSafety / PotentialVulnerability
+profile (no duplicate rule or new gate). The new branch requires the
+exact Security owner file, canonical inline http_adapters module
+(ordinary or captcha-http cfg), both recognized named verifier types
+with an explicit file-local reqwest Client field, the
+CaptchaVerifierPort::verify async method, fixed HTTPS self.client
+POST/form/send, and the directly awaited whole-body consumption of the
+same stored response. The established bounded response-use visitor
+is reused; length/status/header observations do not constitute a
+running byte cap. Unknown/competing module or client declarations,
+unrecognized form/request shapes, response transfer/shadow, bounded
+decoder and chunked read controls do not match. This is not a generic
+network taint or protocol model. The existing Stripe, artifact HTTP,
+Automation and typed header-preflight selectors remain unchanged.
+
+**Independent evidence:** pinned reqwest 0.13.5 source implements
+`Response::json` by awaiting full bytes before Serde deserialization.
+Two isolated loopback HTTP fixture tests with Tokio 1.54.1 and
+synthetic chunked bodies lacking Content-Length passed: whole JSON read
+accepted a 16 KiB body despite the comparison's synthetic 8 KiB cap;
+streaming rejects before appending excess bytes and accepts an exactly
+8 KiB body. The cap describes retained application bytes, not the
+library's chunk buffers or process RSS. Strict Clippy also passed.
+No external destination or real provider credentials were accessed.
+The 8 KiB cap is fixture-only, not a new owner production policy.
+
+**Verification:** 2 focused source tests, 26 security CLI tests, 2
+independent loopback tests (30 distinct tests). Pinned Clippy and fmt
+passed. Inclusive before/after comparison of 36 scopes (preceding 35
+plus Automation): 4,531 Rust files, all 1,648 complete existing
+finding records retained, precisely two new Security candidates,
+zero AST failures. Security coverage JSON byte-identical, 56 executable
+security IDs unchanged. No owner source, dependency pins, external
+scanner settings or workflow triggers modified; full package and
+runtime tests remain with the maintainer. D08 remains conditional
+on managed Rust CodeQL evidence.
+
+### D07.7: reconcile independent Storage probe task and spawn-cost review — 2026-12-24
+
+Input main `0c639469731b97894df569802dd57fed303566de`. The existing
+Storage owner contract requires an independently spawned task to retain
+its per-runtime staging-key guard through write, read-back, cleanup
+and ordered health recording. The caller may be cancelled while the
+task must continue. On the actual current
+`apps/server/src/services/storage_health_probe.rs:173`, Doctor's
+generic `P-RUST-UNNECESSARY-TASK-SPAWN` observation was contradictory
+to the already recorded cancellation contract: replacing the immediate
+join with inline await is not behaviorally equivalent at this boundary.
+
+Reused the existing `storage_probe` owner selector and the shared
+admitted-lock/task/result shapes to recognize **positive** evidence:
+the single canonical async worker declaration, exact propagated timed
+lock admission and stop gate, immutable incoming owner parameters,
+one named binding moving the admitted guard into the async move task,
+the operation await, ordered health recording and returned result.
+The ordinary AST producer abstains only at the positively recognized
+qualified spawn call's original line/column anchor (not by filename,
+absence of another finding, or comment). Multiple/unresolved workers,
+missing or non-propagated admission, missing/wildcard/early-released
+guard, unknown transfer, changed publication and unrelated tasks still
+receive the generic review. The existing independent
+`P-STORAGE-PROBE-WAITER-CANCELLATION` and
+`P-STORAGE-PROBE-CLEANUP-VERIFICATION` producers remain unchanged.
+The shared generic occurrence observer follows the same anchor
+decision; other calls on the same line are preserved. No general
+task ownership analysis, real backend or process-death proof.
+
+**Independent control:** Tokio 1.54.1 and object_store 0.14.2 using
+InMemory, synthetic staging key and explicit cleanup gate. Aborting
+the inline waiter releases the mutex while the object is still present;
+aborting the waiter of the owned task keeps the mutex held until
+cleanup removes the object. Both tests and strict Clippy passed.
+A separate deliberately inconsistent synthetic GetResult stream
+(range/metadata five bytes, actual stream ten bytes) confirmed that
+the library's stream collection uses the range as a size hint, not a
+hard collection limit. The native file branch separately reads a range;
+no production backend length mismatch is established. The current
+probe's metadata-check/whole-read shape merits independent backend
+contract review before deciding on an additional source candidate;
+no new size rule is asserted here.
+
+**Verification:** four focused source tests, 27 security CLI tests,
+one library occurrence-budget test and three independent storage
+fixture tests (35 distinct tests). Scoped Clippy and fmt passed.
+Across the same 36 selected scopes, 4,531 Rust files, exactly one
+ordinary false-positive observation removed, all other 1,649 of the
+1,650 original complete finding records preserved, zero new records
+or parse failures. Security coverage remains byte-identical (56
+selected IDs); no rule removed or gate threshold changed. No owner
+source, dependency pins or CI triggers modified. Full workspace and
+owner tests remain with the maintainer.
+
+### D07.7: stored upload chunks must be bounded before materialization — 2026-12-24
+
+Input main `f1ec8ccc0b1a0a8d4b2b219dffcdefd900e68d71`. Followed up
+the Storage probe range question with pinned object_store 0.14.2.
+Its local GetResult captures a file descriptor and selected range from
+that descriptor's metadata, and bytes() reads that range even if the
+file subsequently grows. The HTTP GET adapter requires Content-Length,
+builds the initial full-object range from metadata, and verifies
+Content-Range on ranged requests/retries. Its Stream collection uses
+the range as an allocation hint, not a running limit on emitted body
+bytes. A synthetic inconsistent stream alone does not establish that
+the deployed S3 adapter returns such a mismatch. The Storage health
+probe already checks the expected size on the same GET; no new
+finding for that preflight was introduced based on conjecture.
+
+A distinct current source witness does not require an inconsistent
+provider. `SeaOrmArtifactDataObjectUploadService::complete` in
+`crates/modules/rustok-modules/src/data/upload.rs:578` reads each
+stored upload chunk using unrestricted GetResult::bytes() before
+checking its recorded byte count/digest and the remaining total.
+The owner already defines a 44 KiB incoming sandbox chunk ceiling
+and a 32 MiB completed object ceiling. A valid larger stored object
+can nevertheless be fully materialized before the integrity rejection;
+the actual object may disagree with its original upload receipt.
+No claim of user ability to replace a staging object or production
+exploitability is made. The previous Doctor missed this exact loop.
+Its two existing migration whole-object findings remain unchanged.
+Governance's same-GET streaming checks and Translation's metadata,
+range and running byte budget remain negative controls.
+
+Extended the existing `P-RUST-FULL-STREAM-BUFFER` producer, no new ID.
+File-root typed StorageRuntime methods can now review direct whole-
+object local initializers in an immediate for-loop body. The exact
+Modules upload source/owner/complete method additionally admits the
+parent's documented, direct StorageRuntime and ObjectStoreExt
+reexports (data/mod.rs), with explicit super::* and no competing
+short names, unrelated wildcard or over-budget import tree. The
+same qualified get/await/bytes chain and propagated error adapters
+are reused; ranged requests, bounded decoder/streaming calls, local
+items, nested/deferred bodies and unknown receivers remain outside
+this selector. This is owner-specific source evidence, not generic
+cross-module import/type resolution or a proof of runtime flow.
+
+**Independent evidence:** three isolated object_store 0.14.2 / Tokio
+1.54.1 tests, pinned Clippy. An honest InMemory GET for a synthetic
+16 KiB stored chunk materializes all bytes before a late 8 KiB check;
+same-GET metadata can reject this before accumulation. The native
+local descriptor range stays at 8 KiB after the file grows, while
+a fresh GET observes the growth. Deliberately inconsistent synthetic
+stream metadata/range is additionally rejected by the running
+stream budget before appending excess data. The 8 KiB comparison is
+a fixture limit, not an owner policy; no real provider, credential
+or external storage was accessed.
+
+**Verification:** two focused source tests, 28 security CLI tests,
+one focused library occurrence-budget test and three independent
+storage tests (34 distinct tests); scoped Clippy and fmt pass.
+The 38-scope comparison (preceding 36 plus Storage and Translation)
+on this exact input has 4,622 Rust files, all 1,678 old full finding
+records preserved and exactly one new Modules upload candidate,
+no AST parse failures. Security coverage JSON is byte-identical
+(56 selected IDs); no rule, threshold, owner source, workflow
+trigger or dependency pin changed. Full package/runtime tests are
+left to the maintainer.
+
+### D07.6/D07.7: bound workload token and trust-file reads — 2026-12-24
+
+Input main `d4bdcb5d9d083720fe08c6a9ead1b99f2d120ad3`. Followed
+the mounted-file containment work to the remote resolver credential
+boundary. AI deployment configuration constructs Vault's Kubernetes
+auth using the configured service-account token path and invokes the
+Kubernetes in-cluster constructor. These are process-selected paths,
+not tenant-supplied file selectors. Do not apply a generic path
+injection or no-symlink rule to projected Kubernetes volumes.
+
+Four actual whole-file reads in
+`crates/utils/rustok-secrets/src/remote.rs` have no enforced byte
+limit at their visible read: bound Vault service-account token (97),
+asynchronous CA file (196), synchronous CA file (215), Kubernetes
+resolver service-account token (277). The previous Doctor emitted
+neither file-size candidate. The mounted-file resolver's existing
+4 MiB descriptor admission and path containment are independent;
+the resolver's existing HTTP response observation at line 417 is
+preserved. The token/CA inputs are small by intended use; a configured
+path alone is not an application byte cap. No assertion about a
+deployed oversized token, special file, compromised mount, or
+caller ability to choose a path is made.
+
+Extended `P-RUST-FULL-STREAM-BUFFER` (existing CodeQuality /
+ResourceSafety / PotentialVulnerability), not the mounted-path
+containment rule. The new source branch targets the exact remote
+owner file and named Vault/Kubernetes inherent or resolver methods:
+the Kubernetes auth variant's bound token path, direct
+`tokio::fs::read_to_string` of the receiver's token_path, the fixed
+CA path's async whole read, and the exact synchronous CA block
+with standard Read import, File::open, fresh Vec, direct
+read_to_end and returned buffer. Require the original mapped and
+propagated error/await shape; unknown methods, alternate paths,
+conditional/generic declarations, bounded helper or take-based
+reads and other transforms are outside this selector. The new
+diagnostic advises owner-approved descriptor/byte admission while
+preserving projected-volume rotation and error/encoding semantics.
+No generic dataflow, path traversal or provider protocol proof.
+
+**Independent evidence:** pinned Tokio 1.54.1 and real standard
+filesystem helpers on synthetic temporary files. Both Tokio full
+file helpers and direct std File::read_to_end read 8 KiB against
+a fixture-only comparison cap of 4 KiB; bounded maximum-plus-one
+read rejects and accepts exactly-at-limit control. In a temporary
+projected-link simulation, reopening a trusted symlink after changing
+its target reads the new value and rejects a cap-plus-one target
+rather than truncating. This tests regular-file byte behavior and
+rotation, not secure opening of special files or containment against
+an adversarial mount. Strict Clippy and both fixtures passed.
+No real credential path, provider or secret accessed.
+
+**Verification:** two focused source tests, 29 security CLI tests,
+two independent filesystem tests (33 distinct tests), scoped Clippy
+and formatter passed. Across the same 38 selected scopes at this
+input, 4,623 parsed Rust files, all 1,680 previous complete findings
+preserved and exactly four new remote credential/trust file
+candidates; zero AST failures. Security coverage JSON is identical
+(56 executable IDs). No owner files, dependency pins, CI triggers,
+or strict gate settings changed. Full package/runtime tests remain
+with the maintainer.
+
+### D07.1: precise unsafe rationale label — 2026-12-24
+
+Input main `b3727366bd1501c5fc3034fa0ae44d31b03161cc`.
+The sandbox owner documents its bounded, process-private Wasmtime
+serialized Component cache, keyed by engine version, host target,
+runtime ABI and admitted digest. At
+`crates/workers/rustok-sandbox/src/wasm.rs:378`, a real adjacent
+`// Safety:` comment describes the provenance of the serialized
+bytes. The previous Doctor rejected the label solely because of
+letter case, despite that rationale. Conversely, arbitrary prose
+containing `SAFETY:`, including `UNSAFETY:` and
+`TODO: add SAFETY:`, could count as a rationale.
+
+Corrected the existing `P-RUST-UNSAFE-BLOCK-INVARIANT` source-only
+heuristic: recognize a leading ASCII case-insensitive label in the
+lexically identified comment view, after a line/block comment
+delimiter or conventional block-comment continuation. Preserve the
+existing small vicinity and statement boundaries. Strings and
+arbitrary prose do not satisfy the label. The rule is a candidate
+for review of documentation, not proof of provenance, validity,
+alignment, aliasing or soundness. No new rule or unsafe abstraction
+is introduced; the owner code is unchanged.
+
+**Independent comparison:** pinned Clippy's
+`undocumented_unsafe_blocks` reports the omitted-comment control
+and accepts the title-case rationale. On the same compile-only
+fixture it also accepts the two misleading substrings. Doctor's
+existing source-only check now reports those review candidates and
+keeps the absent-comment finding, instead of rejecting title case.
+The fixture uses pointer reads only for compilation, without running
+them or claiming a sound API. Clippy remains the independent
+compiler-backed lint; this change does not duplicate its analysis
+or replace owner safety review.
+
+**Verification:** four scoped unsafe-memory source tests and 29 security
+CLI tests passed, as did strict scoped Clippy and formatter. At this
+input, 38 selected scopes contain 4,624 Rust files without parse
+failures; all 1,683 other complete diagnostics are identical and
+only the identified Sandbox false positive is removed. Security
+coverage JSON remains identical (56 executable IDs). Documentation
+governance passed. Full package/runtime/CI suites remain with the
+maintainer. D07.1 remains open for evidence-backed residual safety
+contracts; D08 remains conditional on managed Rust CodeQL evidence.
+
+### D07.6/D07.7: bound deployment and installer credential files — 2026-12-24
+
+Input main `aebc0e82331ba374375de229e8e26256994507ba`.
+The prior workload credential detector covers Rustok Secrets remote
+resolver token/CA reads, not the AI deployment's configured static
+Vault token or installer-local files. The AI owner contract makes
+`RUSTOK_AI_SECRET_RESOLVERS_JSON` process-owned; tenant profiles
+cannot choose its Vault token file. The installer owner contract
+resolves operator-managed file/mounted-file/dotenv secret references
+during apply, before validating the database URL and administrator
+password. Three direct whole-file reads lack a visible enforced
+byte budget: AI `runtime_extensions.rs:283`, installer
+`secrets.rs:91` and `:115`. Trimming a token or parsing a selected
+dotenv key after reading the complete file is not a byte limit.
+No tenant-controlled path, actual oversized deployed input or
+credential disclosure is asserted.
+
+Reuse `P-RUST-FULL-STREAM-BUFFER` without changing its security
+classification or catalog ID. Recognize the exact owner paths and
+root functions, direct qualified std whole-file read with mapped
+error propagation, AI token/file match and SecretString conversion,
+installer direct path parameter or dotenv reference split before
+reading. Unknown owners, conditional/generic functions, alternate
+paths, bounded helpers and ambiguous std imports are outside the
+selector. Reuse the existing bounded import-shadow guard, now
+including grouped `self` imports of a name std. Keep the separate
+mounted-path and remote projected-volume contracts unchanged.
+The detector is not type resolution, generic file taint
+analysis, or a numerical limit for all credential formats.
+
+**Independent evidence:** real standard whole-file and bounded
+File::take helpers on a synthetic dotenv file. Whole-file reading
+materializes beyond a fixture-only 4 KiB comparison cap even when
+the desired key appears first. Maximum-plus-one reading rejects
+oversize and invalid UTF-8, accepts exactly the cap and rejects
+cap-plus-one. Path selection, special-file admission and rotation
+remain separately owned; no real secrets or external services used.
+
+**Verification:** five focused hygiene tests (including independent
+filesystem fixture and existing remote/stdlib-import regressions),
+30 security CLI tests, strict scoped Clippy and rustfmt passed.
+Across 39 selected scopes at input main, 4,637 Rust files, all
+1,684 previous complete findings preserved, exactly three new
+setup-file candidates, zero AST parse failures. Security coverage
+JSON is identical (56 executable IDs). Documentation verified.
+No owner code, dependency pins, or CI/gate changes; full package
+and runtime suites remain with the maintainer. D07 families remain
+open for residual evidence; D08 remains conditional on Rust CodeQL.
+
+### D07.8: AI service errors forwarded to GraphQL — 2026-12-24
+
+Input main `a699e6aa3deaf4adb1b9d2fc00ed6943bff766df`.
+The AI owner publishes its GraphQL query, mutation and subscription
+roots. Its AiResult is Result<T, AiError>; AiError::Runtime,
+Provider, Serialization and Transport retain internal diagnostic
+details. In particular, service/helpers.rs::db_err maps the actual
+backend Display string into AiError::Runtime, whose Display embeds
+that string. On input main, 29 direct calls to reviewed
+AiManagementService methods return AiResult and immediately map the
+whole error's to_string into the standard GraphQL message (19
+mutation, nine query and one subscription sites). The previous
+Doctor did not select those sites. This is evidence of a public
+message projection, not proof that every error is sensitive or
+that a real response contains a secret.
+
+Extend the existing `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`
+contract-review ID, without classifying arbitrary service names or
+introducing local/interprocedural taint. Require the exact owner
+file, inherent AiQuery/AiMutation/AiSubscription implementation
+with explicit async-graphql Object/Subscription import and
+attribute, async method, direct awaited crate-qualified
+AiManagementService call to an explicitly reviewed AiResult method
+with the current argument count, and immediate raw bound error
+mapping through the existing identified GraphQL sink. Unknown
+methods/owners, unreturned deferred closures, local result aliases,
+structured policy PortError.code projections, ordinary typed
+input validation, static/redacted messages and explicit namespace
+shadowing are excluded. The query's assigned match result for
+model assignments remains outside this direct-source selector;
+no generic assignment provenance is claimed. Existing GraphQL
+database and explicit internal-message checks remain independent.
+
+**Independent evidence:** pinned thiserror 2.0.21 fixture replicates
+the actual AiError Runtime Display and db_err mapping using a
+synthetic backend marker. A raw Display preserves that marker;
+explicit Runtime redaction removes it while ordinary Validation
+retains its message. Fixture and strict Clippy pass. This confirms
+the owner projection; the prior pinned async-graphql 7.2.1 schema
+fixture (GraphQL classification checkpoint above) already verified
+that the same Error::new message reaches a schema response. No
+deployed request, actual backend error, or provider credential was
+accessed. General sensitive-data queries remain independent CodeQL
+coverage; no new actual CodeQL result is claimed.
+
+**Verification:** three focused GraphQL hygiene tests, 31 security
+CLI tests (including strict nonblocking/redacted projection), one
+isolated owner Display test, scoped Clippy and formatter passed.
+Across 39 selected scopes at input main, 4,637 Rust files, all
+1,687 prior complete findings preserved, exactly 29 new AI
+GraphQL review candidates, zero AST parse failures. Security
+coverage JSON is identical (56 IDs). Documentation passed.
+No owner source, dependency pins, workflows or gate rules changed.
+Full workspace/package and actual runtime integration tests remain
+with the maintainer. D07.8 remains open for residual evidence;
+D08 remains conditional on managed Rust CodeQL.
+
+### D07.8: Messenger service errors forwarded to GraphQL — 2026-12-24
+
+Input main `f4feb3797afcbf671d4e71f11d9046805590b03a`.
+Messenger's typed MessengerResult carries MessengerError, whose
+Database(SeaORM DbErr) and Internal(String) Display variants keep
+the backend diagnostic. The same owner's existing From<MessengerError>
+for rustok_web::HttpError deliberately logs these variants and returns
+fixed, non-disclosing messages; validation and intentional public
+refusals are distinct. Ten direct awaited MessengerService calls in
+the canonical GraphQL roots instead map the entire error's to_string
+into FieldError::new: mutation lines 64, 190, 238, 282, 320 and query
+lines 37, 61, 126, 204, 219. The previous Doctor did not select them.
+No real deployed backend payload, user message or credential was
+queried. These are review candidates for the demonstrated transport
+contract discrepancy, not ten proven sensitive disclosures.
+
+Reuse `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`. At exact Messenger
+query/mutation owner Object implementations, share the existing
+GraphQL sink and raw binding proof. Recognize only an immutable
+visible MessengerService::new local with the canonical import or
+qualification, or the typed MessengerGraphqlRuntimeData obtained
+from the admitted GraphQL Context; its service field is declared as
+MessengerService. Inspect the immediate next statement, permitting
+the exact owner same-type device-key builder shadow (both branches
+return MessengerService) and the direct pagination branch calls
+inside that next statement. Match the ten reviewed MessengerResult
+methods and arities; a rebind, macro reference to the receiver,
+unknown owner, intervening statement, different builder, deferred
+closure/async body, explicit public message and other receiver
+are outside the selector. The two real E2EE DeviceKeyRegistry
+projections are not selected: the inspected registration and prekey
+claim paths return intentional validation/not-found outcomes,
+not database diagnostics. Do not infer arbitrary errors solely from
+the shared MessengerError alias or build a generic receiver engine.
+Calculate file imports once; deduplicate against existing sink lines.
+
+**Independent evidence:** pinned thiserror 2.0.21 fixture replicates
+the declared Database and Internal Display formats with a synthetic
+storage marker. Both raw strings preserve it; the owner's bounded
+HTTP messages remove it, and validation stays meaningful. Fixture
+and strict Clippy passed. The prior pinned async-graphql schema
+fixture already verified the standard error constructor's public
+message behavior; no real Messenger API or storage service was
+called. General sensitive-data flow and external CodeQL evaluation
+remain distinct.
+
+**Verification:** five focused GraphQL hygiene tests including AI
+and existing boundaries, 32 security CLI tests, one isolated Display
+test (38 distinct tests), scoped strict Clippy and formatter passed.
+Across 40 selected scopes at this input, 4,701 Rust files, every
+one of 1,742 previous complete findings preserved and exactly ten
+new Messenger review candidates, zero AST parse failures. Security
+coverage JSON is identical (56 executable IDs). Documentation
+governance and strict new-hygiene delta passed. No owner source,
+dependency pin, workflows or default gate changed. Full package
+and runtime tests remain with the maintainer. D07.8 remains open
+for residual evidence; D08 remains conditional on managed Rust CodeQL.
+
+### D07.8: generic Pages operation-failed code is not redaction — 2026-12-24
+
+Input main `35dacb3a855dfa1ffb0557c3b037b33bf2537523`.
+The Pages owner publishes page and starter GraphQL adapters. Both
+`graphql/mutation.rs::map_pages_error` (465) and
+`graphql/starters.rs::starter_error` (28) borrow PagesError to
+select a stable code, ending in an unguarded wildcard
+PAGES_OPERATION_FAILED. They then format the entire original
+error into the GraphQL message. PagesError::Database(DbErr) has
+a Display that includes the nested diagnostic; PageStarterService
+list/list_summaries and PageService paths propagate their actual
+database errors into this variant. The owner RichError conversion
+already distinguishes a bounded public database message and
+retains the source separately. The artifact audit and repair
+GraphQL mappers use distinct fixed public messages and are
+negative controls. Existing Pages HTTP findings stay independent.
+This is evidence of two whole-error message projections, not
+proof of actual deployed sensitive payloads.
+
+Reuse the existing `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`
+classifier and two-statement raw-message/extension proof. In only
+the exact named Pages mutation/starter functions and owner files,
+admit the explicit imported or crate-qualified PagesError input
+with the final unguarded literal wildcard PAGES_OPERATION_FAILED.
+Require the same immutable code binding, borrowed error identity,
+whole error to_string and recognized ErrorExtensions closure
+setting the same code. Different types/owners, guarded wildcard,
+unrelated codes, safe messages and different extension values
+are excluded. The previous generic explicit Database-to-internal
+classification and other owner scopes retain their original
+semantics. In particular, the superficially similar Alloy cron
+Storage error and FormsError::Database have static Display
+messages and are not evidence for generic wildcard classification.
+
+**Independent evidence:** pinned thiserror 2.0.21 fixture combines
+the PagesError::Database Display format with the actual
+PAGES_OPERATION_FAILED classification and a synthetic backend
+marker. The stable code leaves the raw marker in the message;
+an explicitly bounded database message removes it while ordinary
+validation retains useful context. Fixture and strict Clippy
+passed. The earlier pinned async-graphql schema fixture already
+verified standard Error::new and code extension semantics;
+no actual Pages GraphQL request, credential or backend payload
+was accessed. General sensitive dataflow remains an independent
+CodeQL responsibility.
+
+**Verification:** six focused GraphQL hygiene tests, 33 security
+CLI tests, one independent Display fixture (40 distinct tests),
+scoped strict Clippy and formatter passed. At input main across
+40 selected scopes, 4,701 Rust files, all 1,752 prior complete
+finding records preserved, exactly two new Pages candidates and
+zero AST parse failures. Security coverage JSON unchanged (56 IDs).
+Documentation and strict new-hygiene delta passed. No owner source,
+CI triggers, dependencies or default gates changed; full package
+and runtime tests remain with the maintainer. D07.8 remains open
+for residual evidence; D08 remains conditional on Rust CodeQL.
+
+### D07.8: Alloy scoped storage errors forwarded to GraphQL — 2026-12-25
+
+Input main `d882c03d69e2d8daf1467b073bcabe05c7f1fdf2`.
+Alloy owns authoring, storage and execution history. Its canonical
+`runtime_from_graphql_ctx` returns ScopedAlloyRuntime with typed
+SeaOrmStorage and SeaOrmExecutionLog fields; reviewed methods
+return ScriptResult. ScriptError::Storage(String) retains the
+backing diagnostic (including concrete SeaORM error mappings),
+whereas AlloyAuthoringError::Failed has a fixed public Display
+and its conversion explicitly discards the underlying Storage
+details. AlloyCronReviewError::Storage likewise has a fixed
+message. Do not mistake those safe owner projections for the
+raw storage result. At this input, 26 direct storage/execution
+history error-to-GraphQL-message sites (17 mutation and nine query)
+were not selected by the previous Doctor. The two existing
+Alloy successful-absence fallback findings remain distinct.
+
+Reuse `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` without changing
+its catalog ID or gate. Require the canonical AlloyQuery/Mutation
+Object owner file, explicit GraphQL Context and owner runtime
+helper, and a single root immutable runtime local constructed
+through the identified fallible context helper. In the suffix
+of that resolver, the exact storage or execution_log field and
+reviewed ScriptResult method/arity are required. Accept a direct
+awaited call, one direct success-only Result::map, or the two
+fully recognized direct match alternatives of execution history;
+also select a direct raw Err binding in a match of that result.
+Unknown methods/fields, aliases, other roots, local bindings
+shadowing the runtime/context, nested items, opaque macros
+referencing them, deferred bodies, explicit known absence and
+safe/static public messages remain outside the selector. Reuse
+the same typed Context proof for Messenger and Alloy; preserve
+the existing source rules. No generic local/interprocedural
+provenance engine or tenant authorization inference.
+
+**Independent evidence:** pinned thiserror 2.0.21 fixture replicates
+ScriptError::Storage's actual Display and the AlloyAuthoringError
+conversion. A synthetic backend marker survives the raw Display;
+the authoring failure message omits it. Fixture and strict
+Clippy passed. The earlier pinned async-graphql schema fixture
+establishes the Error::new message projection. No actual database,
+script, execution, credential or deployed response accessed;
+the observations are candidates, not 26 confirmed leaks.
+General sensitive-data flow remains independent CodeQL coverage.
+
+**Verification:** seven focused GraphQL hygiene tests, 34 security
+CLI tests, one independent Display test (42 distinct tests),
+strict scoped Clippy and formatter passed. Across 40 selected
+scopes at the input main, 4,701 Rust files, all 1,753 previous
+complete findings preserved, exactly 26 new Alloy candidates
+and zero AST parse failures. Security coverage JSON identical
+(56 executable IDs). Documentation and strict new-hygiene delta
+passed. No owner source, dependency pins, CI triggers or default
+gates changed; full package and runtime tests remain with the
+maintainer. D07.8 remains open for residual evidence; D08 remains
+conditional on managed Rust CodeQL.
+
+### D07.5: installer plaintext credentials in nested Debug — 2026-12-25
+
+Input main `1e55afa07b15cb16da8c565e9e237a592833d9cc`.
+Installer's canonical SecretValue enum in secrets.rs:48 derives
+Debug and its Plaintext value is a raw String. InstallPlan derives
+Debug and contains both DatabaseConfig.url and AdminBootstrap.password
+as SecretValue, so ordinary compact or pretty formatting traverses
+the unredacted nested value. Its explicit redact_secret and
+redact_install_plan projections already omit the raw plaintext
+value (while purposefully retaining the operator-owned reference
+locator). The previous Doctor did not select that actual root
+secret type. This is evidence of a diagnostic exposure surface,
+not proof that a real log contains a password or database URL.
+Owner serialization/intake obligations are separate.
+
+Reuse the existing `P-DEBUG-CONFIG-SECRET-REDACTION` ID; share
+the exact named-variant Debug check already used for
+ConnectorAckToken::IggySdk. At the canonical installer secrets
+file, select SecretValue::Plaintext.value only when visibly a raw
+String and unconditional. Review the Debug derive or the
+direct single-expression match-self formatter forwarding that
+named binding into debug_struct.field.finish. Other variants,
+reference locators, explicit omission/redaction, secret wrappers,
+conditional declarations and unrelated owner names remain excluded.
+Do not emit duplicate findings at outer InstallPlan wrappers.
+Also register the two concrete seed request credential fields
+(SeedUserRequest.password and SeedExecutionRequest.demo_customer_password)
+under their existing owner rule: their current manually redacted
+formatters and owner sentinel test are clean regression controls.
+The registry credential lease and installer database target
+retain their existing independent non-raw Debug policy.
+
+**Independent evidence:** Rust 1.100.1 fixture with the actual
+Plaintext/Reference and nested plan credential shapes, synthetic
+unique database and admin markers. The derived compact and pretty
+Debug both expose both markers, while the explicit variant
+allowlist omits both and retains a non-secret reference locator.
+The fixture and pinned Clippy with warnings denied passed: ordinary
+Clippy does not diagnose the observed raw derived output, which
+is why this platform owner rule adds separate evidence. No actual
+credentials, installer execution or logging sink were accessed.
+
+**Verification:** four targeted secret Debug hygiene tests including
+the existing acknowledgement/policy controls, 35 security CLI tests,
+one independent compact/pretty fixture (40 distinct tests), scoped
+strict Clippy and formatter passed. Across 40 selected scopes at
+this input, 4,701 Rust files, all 1,779 prior complete findings
+preserved, exactly one new installer enum review candidate and
+zero AST parse failures. Security coverage JSON identical
+(56 executable IDs). Documentation and strict new-hygiene delta
+passed. No owner source, dependency pins, CI triggers or gate
+change; full package/runtime tests remain with the maintainer.
+D07.5 remains open for additional demonstrated owner contracts;
+D08 remains conditional on managed Rust CodeQL.
+
+### D07.5: Auth client request and cookie response Debug — 2026-12-25
+
+Input main `524d43b73b8add619e6683da6e66edcc9e479e1f`.
+The canonical Auth admin Leptos-free form owner prepares LoginRequest,
+RegisterRequest, PasswordResetRequest and ChangePasswordRequest
+for real login, register, reset and security UI/transport paths.
+Its documented credential helpers trim identifiers/tokens but pass
+passwords through unchanged. All four request types derive Debug
+while carrying raw credential or identity fields, at core.rs lines
+188, 195, 203 and 226. The Auth UI cookie adapter's
+CookieSessionResponse (cookie_adapter.rs:21) derives Debug with
+the access_token field used to construct the short-lived browser
+session. The refresh token remains HttpOnly by owner contract.
+The previous Doctor did not recognize these five source sites.
+This is diagnostic exposure potential, not evidence of a reachable
+client or server log containing real credentials.
+
+Reuse `P-DEBUG-CONFIG-SECRET-REDACTION` at those explicit owner
+files. Cover the same login/register/reset identity boundaries as
+existing Auth GraphQL checks and exact token/password fields.
+PasswordConfirmationInput and EmailChangeRequest currently do
+not derive Debug; they are clean same-owner controls. Separately
+check the existing redacted CreateUserInput.password,
+IssuedUserInvite.token, ApiRequestContext.token, and the shared
+AuthSession.token, preserving their intentionally visible
+non-secret metadata. All use the existing source shape rules:
+unconditional top-level type, raw field, derive or direct raw
+custom Debug builder. Unrelated types, safe explicit redaction,
+wrappers, and other paths remain excluded. No browser storage,
+serialization, cookie policy or real transport change.
+
+**Independent evidence:** Rust 1.100.1 compile-only and compact/
+pretty Debug fixture with representative actual request and cookie
+response shapes, unique synthetic password, old/new password and
+access token markers. Derived output includes them; a direct
+redacted formatter keeps the token absent. Fixture and Clippy
+with warnings denied pass. Clippy does not independently identify
+that derived diagnostic exposure; this owner check is complementary,
+not a replacement for sensitive-data analysis. No real session,
+login, account or logging sink was accessed.
+
+**Verification:** five focused secret Debug hygiene tests, 36
+security CLI tests and one independent fixture (42 distinct tests),
+scoped strict Clippy and formatter passed. Across 41 selected
+scopes at input main, 4,703 Rust files, all 1,780 previous
+complete findings preserved and exactly five new Auth client
+candidates, zero AST parse failures. Security coverage JSON
+identical (56 executable IDs). Documentation and strict new-hygiene
+delta passed. Owner source, dependencies, CI/gate policy unchanged.
+Full package/runtime tests remain with the maintainer. D07.5 is
+open for additional demonstrated owner contracts; D08 remains
+conditional on managed Rust CodeQL.
+
+### D07.5: core SIEM webhook Debug confidentiality — 2026-12-25
+
+Input main `ca26fb6871542827d91376999857c94e6d017fab`.
+Core's SIEM webhook configuration derives Debug at
+`crates/libs/rustok-core/src/security/audit.rs:44`. Its destination
+URL, optional Authorization value and additional static HTTP headers
+(e.g. DD-API-KEY) are actual fields used by the webhook exporter to
+construct its request. The outer SiemConfig and SecurityConfig also
+derive Debug. The default disables SIEM; this review did not establish
+active host wiring or a reachable log sink for the derived Debug
+output. No real credential or endpoint was accessed.
+
+Reuse `P-DEBUG-CONFIG-SECRET-REDACTION` at the exact SiemWebhookConfig
+owner and its url, auth_header and extra_headers fields. Extend the
+recognized raw collection shape to HashMap<String, String> only
+for extra_headers (short and std-qualified paths), rather than all
+HashMap fields. Derived Debug and direct raw custom formatter fields
+are reported, but the enclosing types are not duplicate findings.
+Existing configured-state/length controls, unrelated types and paths,
+wrapped secrets, conditional declarations and other map types remain
+excluded. No inference about arbitrary header propagation, wire
+serialization, network redirects or generalized secret taint.
+
+**Independent evidence:** Rust 1.100.1 synthetic representative
+configuration reproduces the three independent URL/auth/header markers
+in compact and pretty nested and direct Debug output; explicit
+configured-state and header-count formatting excludes every marker.
+The isolated fixture passes rustc and Clippy with warnings denied;
+Clippy alone emits no diagnostic for this derived exposure. No
+requests were sent.
+
+**Verification:** six targeted secret Debug hygiene tests, 37 security
+CLI tests and the independent fixture (44 distinct tests) pass.
+Scoped strict Clippy and formatting pass. Across 42 selected owner
+scopes, 4,772 Rust files, all 1,793 previous complete findings are
+preserved; exactly one new SIEM candidate, zero AST parse failures.
+Security coverage JSON is unchanged (56 executable IDs). Strict
+new-hygiene delta and documentation verification pass. No owner
+runtime code, dependency or gate changes. Full package/runtime tests
+remain with the maintainer; D07.5 remains open for demonstrated
+remaining gaps, and D08 is conditional on managed Rust CodeQL evidence.
+
+### D07.7: host deployment YAML byte admission — 2026-12-25
+
+Input main `317b3e1da941a28a213764c0b91acaeac62ac389`.
+The canonical configuration reference defines deployment YAML as
+`{RUSTOK_CONFIG_DIR}/{environment}.yaml`. The executable host and offline
+relay configuration entry points call load_config. In
+`apps/server/src/host.rs:1650`, the selected YAML file is consumed using
+Tokio read_to_string before parse_host_config. The schema denies unknown
+fields and the parser deliberately suppresses secret-bearing diagnostics,
+but this is after the file is materialized. Unlike this read, the same
+owner's read_jwt_keyring_file uses a maximum-plus-one byte reader and
+rejects oversized contents; it remains a clean comparison control.
+The configuration directory is operator-selected; no tenant-controlled
+path, deployed oversized file or YAML exploit is inferred.
+
+Reuse `P-RUST-FULL-STREAM-BUFFER` for the exact async load_config
+owner's adjacent immutable path, direct awaited read with mapped error
+propagation, and raw/path parser arguments. Do not infer arbitrary
+Tokio reads, unresolved helpers or alternate paths. Conditional/generic
+functions, competing Tokio imports (including grouped self/aliases),
+local item shadows and bounded helpers remain excluded. Generalize
+the existing bounded import-shadow detection to the selected root;
+preserve previous std behavior. No owner runtime change, new rule ID,
+global size threshold or general flow engine. Review an owner-approved
+actual byte limit before parsing; retain UTF-8 and existing fail-closed,
+secret-redacted parsing behavior.
+
+**Independent evidence:** separate fixture with Tokio 1.54.1 (the
+workspace version) and Rust 1.100.1 shows the real whole-file helper
+retains oversized synthetic YAML, while a maximum-plus-one reader
+accepts exactly the cap, rejects cap+1, missing file and invalid
+UTF-8 before interpretation. The fixture and strict Clippy pass;
+Clippy alone emits no resource-bound diagnostic. No real host
+configuration, credentials or network endpoints were accessed.
+The fixture tests byte admission, not the host's complete parser.
+
+**Verification:** 54 distinct targeted tests (host and credential
+hygiene, blocking helper regression, security CLI and independent
+Tokio fixture); strict Clippy/formatting pass. Across 42 owner
+scopes, 4,772 Rust files, all 1,794 previous complete findings
+preserved plus exactly one new host YAML candidate, no AST parse
+failures. Security coverage JSON unchanged (56 executable IDs).
+Documentation and strict new-hygiene delta pass. Full package/runtime
+tests remain with maintainer. D07.7 remains open for demonstrated
+owner gaps and D08 remains conditional on managed Rust CodeQL.
+
+### D07.7: server composition and package manifest byte admission — 2026-12-25
+
+Input main `7a4f43f741d76810b9cc7538a3fce56e3b99c0d2`.
+The canonical modules manifest contract distinguishes the composition
+root `modules.toml` and package-owned `rustok-module.toml`.
+The server's ManifestManager loads these files for actual startup,
+installer/registry operations, static settings and package version
+assertions. Local per-package loaders also compute co-requisites,
+UI surface flags and merge the authoritative package metadata; they
+are not independent sources of module identity. Six direct whole-file
+reads lack visible enforced byte admission: manifest/mod.rs:45,66,81
+(sync package/composition and async composition), corequisites.rs:100,
+validation.rs:859,933 (UI and required/optional package metadata).
+The final reader's Result match handles missing files distinctly
+from other errors; that does not cap bytes already materialized.
+The CLI packaging path has explicit metadata preflights but that
+is a distinct owner and does not prove enforced read bounds.
+
+Reuse `P-RUST-FULL-STREAM-BUFFER` for these exact server manifest
+owners, not general TOML parsing. Require the recognized path
+binding, qualified std/Tokio direct read with mapped propagation
+or direct Result match forwarding its own Ok(raw) value, and adjacent
+same-raw parser. Admit only the canonical manager contract reexports
+(plans, types, validation) and validation's sibling types import,
+after confirming those modules do not export competing std, tokio,
+toml or rustok_manifest roots. Other wildcard imports, root/local
+shadows, conditional/generic declarations, unrelated owners,
+different paths/values and bounded readers remain excluded.
+Reuse existing syntax and bounded import checks; one explicit
+read-shape enum avoids ambiguous boolean mode combinations.
+Do not infer tenant-selected paths, current oversized files or
+a TOML parser vulnerability. Owner remediation should preserve
+package authority, required/optional NotFound distinctions,
+UTF-8 and an owner-approved actual byte limit before interpretation.
+
+**Independent evidence:** isolated Rust 1.100.1 fixture with Tokio
+1.54.1 and TOML 1.2.3 (workspace versions) verifies that both standard
+and Tokio whole-file helpers read a valid synthetic manifest exceeding
+a 4 KiB illustrative cap (comment padding still parses). Maximum-plus-one
+reads accept exactly the cap, reject cap+1 and invalid UTF-8, and
+preserve NotFound. Fixture and strict Clippy pass; Clippy alone
+does not identify the missing admission contract. No real manifest,
+runtime package, network request or secret was used by the fixture.
+
+**Verification:** 52 distinct targeted tests (manifest, earlier
+credential/host hygiene, security CLI and independent fixture);
+strict Clippy/formatting pass. Across 42 owner scopes, 4,772 Rust
+files, all 1,795 previous complete findings preserved with exactly
+six new manifest candidates and zero AST parse failures. Security
+coverage JSON unchanged (56 executable IDs). Documentation and
+strict new-hygiene delta pass. Owner runtime sources, dependencies
+and gate policy are unchanged. Full package/runtime tests remain
+with maintainer. D07.7 remains open for demonstrated owner gaps;
+D08 remains conditional on managed Rust CodeQL evidence.
+
+### D07.7: FileType preflight before Pages retained packet reads — 2026-12-25
+
+Input main `fa63e7d2c944e18d45f1666f86461209733e1541`.
+The Pages provider-health authority loads a retained owner-acceptance
+packet from an operator-selected path when its current snapshot is
+requested. In `crates/modules/rustok-pages/src/provider_health_binding.rs:251`
+the existing two-MiB metadata preflight checks
+`!metadata.file_type().is_file()`, symlink, nonempty and maximum
+length, then uses fs::read. Its actual-length guard follows materialization.
+This is a review candidate for file growth or replacement between
+preflight and read, not evidence of a tenant-controlled file or a
+deployed oversized packet. File type and file length are independent
+facts. The earlier rule already reports Modules CLI reads at
+lib.rs:1351/1368 and worker TLS reads at worker-transport lib.rs:485;
+do not duplicate them. The Installer base-distribution receipt reader
+uses a maximum-plus-one take adapter and remains a clean control.
+
+Extend only the existing P-RUST-FULL-STREAM-BUFFER metadata predicate:
+the same visible metadata binding's negated, argument-free
+file_type().is_file() is admitted as a type guard (not an upper
+size bound). Preserve the adjacent returning upper-limit requirement,
+known standard/Tokio filesystem paths/imports, bounded predicate
+walk and other existing exclusions. A different metadata binding,
+unknown method/guard, alternate input path, no size guard or bounded
+take/helper is not a match. No new rule ID, arbitrary data flow,
+path attack assertion or owner runtime modification.
+
+**Independent evidence:** Rust 1.100.1 synthetic regular-file fixture
+checks a 4 KiB illustrative metadata limit, then deterministically
+appends bytes before the whole-file helper. The returned Vec holds
+12 KiB before the late length test; take(cap+1) reads only 4,097 bytes
+for oversized-input rejection. Clippy with warnings denied and the
+fixture test pass; Clippy emits no diagnostic for this contract.
+No real packet, credentials, server or endpoint was accessed.
+
+**Verification:** 46 distinct targeted tests (five metadata/HTTP
+preflight hygiene, 40 security CLI, one independent fixture).
+Strict Clippy and formatting pass. At input main across 42 owner
+scopes, 4,772 Rust files, all 1,801 previous complete findings
+preserved, exactly one new Pages candidate at line 251 and no
+AST parse failures. Security coverage JSON unchanged (56 executable
+IDs). Documentation and strict new-hygiene delta passed. Full
+package/runtime tests remain with maintainer. D07.7 remains open
+for demonstrated gaps; D08 is conditional on managed Rust CodeQL.
+
+### D07.8: adjacent AI assignment Result join — 2026-12-25
+
+Input main `913d4140a2e34dae5ab6d681da71dd975ba21911`.
+The authorized AI assignment query (graphql/query.rs:66–95) selects
+one of two database-backed AiManagementService calls based on the
+optional principal: list_agent_model_assignments for a specified
+principal or list_tenant_agent_model_assignments for the tenant catalog.
+Both return AiResult<Vec<AiAgentModelAssignmentRecord>> and map
+database failures via db_err to AiError::Runtime(raw Display).
+The joined immutable assignments Result is immediately consumed
+by the returned GraphQL collection; at line 90 the mapper forwards
+error.to_string() to async_graphql::Error::new. Authorization does
+not itself redact an internal diagnostic. The previous selector
+recognized the direct service calls, but not this result join.
+Other agent catalog calls construct static owner descriptors and
+return validation errors; no database-backed error flow was shown
+there, so they remain outside this extension.
+
+Reuse P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE, restricted to the
+canonical AiQuery resolver and existing recognized GraphQL context.
+Admit the two direct value-producing Some/None assignment-list
+branches, with the principal binding and reviewed service arities;
+the immutable joined value must be used in the immediately next
+returned Ok success-collection chain and its raw error mapper.
+Do not follow arbitrary local aliases, other match arms or deferred
+bodies, unknown services, interposed work, rebinding, transformed
+errors, static public messages or typed policy error codes.
+Reuse the existing service and sink evidence; no general
+interprocedural or control-flow engine or authorization assertion.
+
+**Independent evidence:** thiserror 2.0.21 (workspace version),
+Rust 1.100.1 fixture reproduces the raw Runtime display with separate
+synthetic database markers in the specific/tenant branches and
+shows a bounded static message omits both. The fixture and strict
+Clippy pass, without a lint for this error-message contract.
+The prior documented async-graphql 7.2.1 sink replay establishes
+that its error constructor preserves the supplied message. No real
+database, GraphQL endpoint, account or secret was accessed.
+
+**Verification:** eight GraphQL-focused hygiene tests, 41 security
+CLI tests and the independent fixture (50 distinct tests) passed.
+Scoped strict Clippy and formatter pass. Across 42 selected
+owner scopes, 4,772 Rust files, all 1,802 previous complete
+findings preserved, exactly one new AI assignment candidate and
+zero AST parse failures. Security coverage JSON unchanged (56
+executable IDs). Documentation and strict new-hygiene delta pass.
+No runtime owner changes, dependency changes or new gate.
+Full package/runtime testing remains with the maintainer.
+D07.8 remains open for evidenced remaining gaps; D08 is conditional
+on managed Rust CodeQL evidence.
+
+### D07.8: Newsletter GraphQL owner-local error-message boundary — 2026-12-25
+
+Input main `b55fcf3e365d7b1b3aca2cd8066e5c664dc1472b`.
+Newsletter's owner contract explicitly requires owner-safe GraphQL
+error mapping. The public subscribe/confirm/unsubscribe operations
+derive tenant identity from the host; the administrative queries and
+mutations require tenant-scoped permissions. Neither admission
+mechanism redacts errors. Both SubscriberService and CampaignService
+operate on the typed runtime's database and return NewsletterResult;
+NewsletterError::Database retains its wrapped SeaORM DbErr Display.
+Thirteen current whole-error projections at graphql/query.rs:36,69,100,131
+and graphql/mutation.rs:30,77,104,130,153,180,211,237,263 pass the raw
+message to Error::new. This includes the public subscribe/unsubscribe
+paths. The confirmation resolver instead retains only the static
+InvalidConfirmation message and uses a fixed fallback for other
+failures, and the campaign command port maps database failure to
+a bounded unavailable message. They are deliberate negative controls.
+The general port error adapter and unrelated owner flows are not
+classified here; no exposed live database diagnostic is claimed.
+
+Reuse P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE at the exact
+NewsletterQuery/NewsletterMutation GraphQL owner roots. Require the
+typed Context and NewsletterGraphqlRuntimeData Arc, its database
+clone in an immutable local service constructor, and immediately
+adjacent awaited reviewed NewsletterResult method/arity and direct
+raw mapper. The canonical async-graphql prelude and local DTO glob
+are admitted after checking the actual DTO owner exports no
+competing selected roots. Unknown globs/imports, local/runtime
+shadowing, intervening statements, unknown services, transformed
+or static public messages and deferred calls are excluded. Reuse
+the common GraphQL finding/evidence and deduplicate by line with a
+bounded ordered set. No generic type resolution or data-flow engine.
+
+**Independent evidence:** Rust 1.100.1 with thiserror 2.0.21
+(workspace version) synthetic backing-error Display fixture reproduces
+the raw database marker; the confirmation mapping excludes it while
+retaining the intended static invalid-confirmation message. Both
+fixture and strict Clippy pass; no real SeaORM connection, database
+diagnostic or GraphQL endpoint was accessed. Prior async-graphql
+7.2.1 sink evidence establishes that its message constructor does
+not redact the supplied string. The synthetic backing type does not
+claim to exercise a real database driver.
+
+**Verification:** nine GraphQL-focused hygiene tests, 42 security
+CLI tests and the independent fixture (52 distinct tests) passed.
+Scoped strict Clippy and formatting pass. Across 43 owner scopes
+(adding Newsletter's 29 files), 4,801 Rust files, all 1,809 previous
+complete findings preserved and exactly 13 new Newsletter candidates
+(4 query, 9 mutation), zero AST parse failures. Security coverage
+JSON unchanged (56 executable IDs). Documentation and strict
+new-hygiene delta pass. Owner code, dependencies and gate policy
+unchanged. Full package/runtime tests remain with maintainer.
+D07.8 remains open for evidenced gaps; D08 is conditional on
+managed Rust CodeQL evidence.
+
+### D07.8: Pages authoring service error-message boundaries — 2026-12-25
+
+Input main `a561fe2e801610e933a0d3c6665b45d9aeddd02c`.
+The Pages authoring resolvers authorize tenant-scoped read/update
+or manage operations, but the following direct projections bypass
+a bounded public error message: scenario-baseline query/mutation
+lines 192,215,236,243,284,308; site-symbol query lines 90,106;
+layout-template query lines 141,179,195,323. Each reviewed method
+returns PagesResult and performs actual database operations,
+including baseline revision reads/writes, exact-locale symbol
+and template reads and preview snapshot admission. PagesError::Database
+retains DbErr in Display (with the separately handled publish
+manifest DB error prefix). A success-value Result::map does not
+redact the error. Navigation's two classified adapters are already
+reported, and Pages' existing map_pages_error/starter_error adapters
+already have their own source finding; do not duplicate those.
+Unrelated JSON serialization or client validation messages and
+other raw-looking owner projections are not classified merely by
+name. No live backend error or exposure has been exercised.
+
+Reuse P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE at the exact three
+Pages GraphQL files and the verified four authoring root names.
+Require explicit service/context/database imports and a known
+constructor from the typed GraphQL DatabaseConnection. For the
+scenario owner require the immutable db binding and, for local
+service calls, an immutable constructor binding before the
+consumption. Admit the reviewed PagesResult methods and arities;
+one direct success-only Result::map is permitted. Reject competing
+imports, local shadows, deferred bodies, unknown constructors,
+alternate db origins and transformed/static error messages.
+Existing generic and owner-specific findings share the same source
+rule and deduplicate by line. No general service/type resolution
+or arbitrary receiver inference.
+
+**Independent evidence:** representative thiserror 2.0.21 PagesError
+fixture under Rust 1.100.1 demonstrates that Result::map followed by
+raw Display preserves a synthetic backing database marker, while
+variant-specific bounded public mapping removes it and preserves
+success and validation behavior. Fixture and strict Clippy pass;
+the fixture does not use a live SeaORM database. Prior actual
+async-graphql 7.2.1 message-sink evidence remains applicable.
+No real page contents, database diagnostic, credentials or
+GraphQL endpoint were accessed.
+
+**Verification:** ten GraphQL-focused hygiene tests, 43 security
+CLI tests and one independent fixture (54 distinct tests) pass.
+Strict Clippy/formatter pass. Across 43 selected owner scopes,
+4,801 Rust files, all 1,822 previous complete findings preserved
+and exactly 12 new Pages authoring candidates, no AST parse
+failures. Security coverage JSON unchanged (56 executable IDs).
+Documentation and strict new-hygiene delta pass. No owner runtime
+changes, dependency or gate changes. Full tests remain with the
+maintainer. D07.8 remains open for demonstrated remaining owner
+gaps; D08 remains conditional on managed Rust CodeQL evidence.
+
+### D07.8: Pages domain and public read error-message boundary — 2026-12-25
+
+Input main `56095117ff977b90a3924a2b6f68345c457e5824`.
+The same PagesError database-display contract now has eight
+demonstrated unchecked projections in graphql/query.rs:179,321,403,
+450,475,535,571,723. PageService methods get_with_locale_fallback,
+get_by_slug_with_locale_fallback/get_public_by_slug_with_locale_fallback,
+list, body_revision_history, site_symbol_usage, page_publish_schedule
+and list_public_visible_with_locale_fallback all return PagesResult
+and perform actual database reads. PageBuilderArtifactService's
+load_public_bound_artifact_with_fallback begins and commits a
+database transaction; its with_cache builder returns Self. The
+page-by-ID match deliberately returns None for PageNotFound and
+public Forbidden. Those concealment branches must remain intact;
+only the unqualified Err binding carrying a raw message is
+selected. The slug reader joins two direct PagesResult reads
+before mapping the raw error; a public-channel selection is not
+a message-redaction mechanism. No tenant bypass or actual live
+backend exposure was exercised.
+
+Extend the existing Pages service selector and reuse
+P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE. Admit only the exact
+PagesQuery root, the typed DatabaseConnection/TransactionalEventBus
+context origins, the same typed public-list helper parameters,
+the recognized immutable local service or direct constructor,
+and the canonical published_landing helper's typed artifact cache
+builder. Review the known service methods/arities, one success
+Result::map, direct case-specific slug conditional with the
+public_channel_slug(ctx) binding, and raw Err catch-all. No
+general cross-function flow, type-resolution or branch engine.
+The canonical sibling DTO glob is admitted only for this read
+owner; it exports no competing selected roots. Reject alternate
+db/bus, imports, receiver, branch, service aliases, shadowed
+bindings, transformed or bounded errors and deferred closure
+bodies. Preserve the existing authoring and typed error-adapter
+findings, and avoid duplicating calls to map_pages_error.
+
+**Independent evidence:** representative thiserror 2.0.21 fixture
+on Rust 1.100.1 demonstrates that the two raw slug branches and
+unqualified PagesError database catch-all preserve distinct
+synthetic diagnostic markers. Variant-specific bounded message
+mapping removes the marker while preserving None for deliberate
+PageNotFound/public Forbidden and a distinct non-public Forbidden
+error. Fixture and strict Clippy pass. Prior actual async-graphql
+7.2.1 message-sink replay establishes the unchanged constructor
+behavior. No real page, database driver, tenant or network endpoint
+was accessed by the fixture.
+
+**Verification:** 11 GraphQL-focused hygiene tests, 44 security
+CLI tests and the independent fixture (56 distinct tests) pass.
+Strict Clippy/fmt pass. Across 43 owner scopes, 4,801 Rust files,
+all 1,834 previous complete findings preserved and exactly eight
+new Pages query candidates at the verified locations; zero AST
+parse failures. Security coverage JSON unchanged (56 executable
+IDs). Documentation and strict new-hygiene delta pass. Owner
+implementation, dependencies and gate policy unchanged. Full
+package/runtime tests remain with the maintainer. D07.8 remains
+open for demonstrated residual gaps; D08 is conditional on
+managed Rust CodeQL evidence.
+
+### D07.8: Search admin native SSR whole core error — 2026-12-25
+
+Input main `cc1854b10bb479b109a07f527915ca9eec53a6a8`.
+Search's GraphQL map_search_module_error separately classifies
+validation, not-found, forbidden and authentication failures and
+uses the fixed SEARCH_INTERNAL_ERROR_MESSAGE for Database,
+Serialization, Cache, Scripting, Internal and External.
+The selected native SSR admin adapter instead defines
+map_core_error(rustok_core::Error) at
+`crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs:1530`
+as ServerFnError::new(error.to_string()). Core Error::Database
+retains DbErr Display. Actual default HTTP server endpoints for
+bootstrap, preview, lagging documents and analytics propagate
+typed rustok_core::Result database-backed diagnostics/dictionary/
+analytics reads through this mapper with ? at lines 348,415,547,627.
+The response is not merely an intermediate local or discarded
+diagnostic; a failed read exits the SSR branch. One mapper finding
+is sufficient regardless of the number of its callers. The
+unconnected split support.rs copy is not treated as a deployed
+endpoint. The GraphQL sibling's fixed internal message is a
+clean control. No actual leaked data or unauthenticated
+reachability is claimed.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Restrict whole-error
+mapping to this exact Search admin owner, its unique typed
+map_core_error and default server endpoint contract. Require the
+visible SSR branch and immediate ? propagation through the
+reviewed qualified Search owner read methods and arities.
+The file's explicit SSR mapping module path and DTO conversion
+glob are admitted only at that owner; its exports were checked
+for competing error/macro/owner names. Noncompeting explicit
+local context imports are allowed. Unknown service, owner
+roots, unreturned results, deferred bodies, shadowed bindings,
+custom codecs and bounded public messages remain excluded.
+Existing typed variant mapper and returned-tail checks remain
+unchanged; the whole-error evidence is separately tagged within
+the same rule, not a new transport or general flow analyzer.
+
+**Independent evidence:** thiserror 2.0.21 and Rust 1.100.1
+synthetic CoreError with a backing DB diagnostic demonstrates
+that immediate map_err(mapper)? returns the diagnostic string
+before the success projection. Variant-specific mapping removes
+the synthetic marker while preserving validation and success.
+Fixture and strict Clippy pass. The earlier locked server_fn
+0.8.13/Axum response fixture demonstrated the default encoder
+preserves such a supplied ServerFnError message in the HTTP 500
+body. The new fixture uses synthetic backing errors and no
+real driver, server, account or endpoint.
+
+**Verification:** two targeted source hygiene tests, 45 security
+CLI tests and the independent fixture (48 distinct tests) pass.
+Scoped strict Clippy and formatting pass. Across 44 selected owner
+scopes (including Search's 113 files), 4,914 Rust files, all 1,880
+previous complete findings preserved with exactly one Search
+admin mapper candidate and no AST parse failures. Security coverage
+JSON unchanged (56 executable IDs). Documentation and strict
+new-hygiene delta pass. Owner runtime code, dependencies and
+default gate unchanged. Full package/runtime tests remain with
+maintainer. D07.8 remains open for evidenced gaps, and D08
+conditional on managed Rust CodeQL evidence.
+
+### D07.8: Search settings and storefront SSR raw errors — 2026-12-25
+
+Input main `f1f78aacd42ed2e7839a215b2e30dcb4ea200e26`.
+The Search admin default server endpoints directly propagate
+`rustok_search::SearchSettingsService::load_effective(...).await
+.map_err(ServerFnError::new)?` at native_server_adapter.rs:340,419,495.
+The reviewed service returns `Result<SearchSettingsRecord, DbErr>`
+and forwards failures from SeaORM's tenant and global row reads
+with ?. The locked server_fn 0.8.13 crate (checksum matched
+Cargo.lock) implements new(msg: impl ToString) as
+ServerError(msg.to_string()). The locked SeaORM 2.0.4 source
+(checksum matched Cargo.lock) formats DbErr::Query, Exec and Conn
+with their retained backing diagnostic. Thus a DB failure can
+escape as a raw server-function error without a file-local mapper.
+
+The storefront native adapter's server_error(impl std::fmt::Display)
+at line 753 returns ServerFnError::new(error.to_string()).
+The default storefront-search endpoint at line 219 propagates
+the qualified execute_audience_eligible_search result via this
+mapper. That owner returns CoreResult<SearchResult> and forwards
+the actual scoped search execution errors (including database
+errors) with ?. The earlier locked server_fn/Axum response fixture
+established that the default encoder retains the supplied message
+in the HTTP 500 body. No deployed leaked response or authorization
+bypass is claimed. The generic mapper also handles validation:
+only its evidenced owner-result path is admitted, not every caller.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE and the existing
+explicit SSR block/immediate propagation scanner. Select only
+the reviewed admin settings call/arity and canonical constructor,
+or the exact storefront Display mapper with the qualified
+five-argument audience search proof. Report direct calls as
+individual sites and the shared mapper once. No inference about
+unqualified imports, arbitrary Display errors, extractor errors,
+validation, deferred or discarded results, shadowed bindings,
+unknown globs, other owners, or custom encoders. Existing rule
+IDs, severity, security projection and default gate are unchanged.
+
+**Verification:** four focused source hygiene tests and 46
+security CLI tests pass (50 targeted tests). Strict scoped Clippy
+and formatting pass. On 44 owner scopes, 4,914 Rust files, all
+1,881 previous findings retained, exactly four new Search
+candidates, no AST parse failures. Security coverage JSON is
+unchanged (56 IDs). Documentation and strict new-hygiene delta
+pass. No owner runtime code/dependencies changed. Full workspace
+and runtime tests remain with maintainer. D07.8 remains evidence-led;
+D08 remains conditional on managed Rust CodeQL evidence.
+
+### D07.8: AI admin native SSR whole management errors — 2026-12-25
+
+Input main `4a12ba672e87479e410da30431b4e17bcd811422` (including concurrent build-worker changes).
+At `crates/modules/rustok-ai/admin/src/transport/native_server_adapter.rs:1787`,
+the unique server_error(error: impl std::fmt::Display) forwards
+ServerFnError::new(error.to_string()). The session endpoint has a
+direct qualified `AiManagementService::chat_session_detail` result
+and immediate .await.map_err(server_error)? at line 665.
+The owner returns AiResult<Option<AiChatSessionDetail>>; its first
+tenant-scoped SeaORM lookup explicitly forwards db_err, which
+constructs AiError::Runtime(error.to_string()). Provider creation,
+update/deactivation and agent-assignment endpoints also propagate
+reviewed AiResult calls. One shared mapper finding is appropriate,
+not a finding per caller. Permission and tenant checks are present;
+this is a potential disclosure to a receiving client, not a claim
+of unauthorized access or observed deployed leakage.
+
+The AI endpoints specify the canonical
+`rustok_auth_ui::ui::leptos::AuthorizedBrowserClient`.
+Its owner is BrowserAuthClient<true>, adds session and tenant request
+metadata and delegates to BrowserClient with the standard response
+wire type. The locked server_fn_macro 0.8.12 archive checksum
+matched Cargo.lock; its generated ServerFn impl selects Client
+separately from Server, Protocol and Error, and its default HTTP
+protocol uses PostUrl/Json absent explicit overrides. The previously
+verified locked server_fn 0.8.13 constructor and HTTP encoder retain
+the supplied diagnostic. Thus the exact client option is not a
+server response redaction boundary. Do not infer this for arbitrary
+clients, input/output codec or protocol overrides.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Admit only the exact AI
+native owner, unique raw Display mapper, visible default HTTP
+endpoint (optionally with the exact reviewed client type) and
+immediate qualified AiManagementService propagation through the
+reviewed AiResult method/arity table. Move the existing AI method
+arity table into the shared transport-error helper to keep GraphQL
+and SSR synchronized without repeating owner signatures. Exclude
+unknown owners, custom codecs/clients, competing imports and local
+items, deferred/unpropagated results, fixed messages and arbitrary
+generic mapper callers (including static catalog validation). The
+previous Search and GraphQL selectors remain intact.
+
+**Verification:** seven focused AI/Search source tests and 47
+security CLI tests passed (54 targeted tests). Strict scoped Clippy,
+formatting, documentation, remediation gate and strict new-hygiene
+delta pass. Baseline refreshed for concurrent worker changes; on
+44 owner scopes, 4,914 Rust files, all 1,885 previous findings
+preserved with exactly one new AI mapper candidate; no AST parse
+failures. Security coverage JSON unchanged (56 executable IDs).
+No owner runtime changes, new dependencies or gate changes.
+Full workspace/runtime tests remain with maintainer; D07.8 remains
+evidence-led, D08 conditional on managed Rust CodeQL evidence.
+
+### D07.8: Region native SSR database error propagation — 2026-12-25
+
+Input main `a11dbfe02c0e0222bba1eb1f4635653f2aceeaa4`.
+The Region admin native adapter directly propagates results from
+RegionService::list_regions, create_region and update_region
+via .await.map_err(ServerFnError::new)? (lines 310,420,492).
+Each endpoint constructs its imported owner RegionService with
+the host database. The list endpoint then projects successful
+rows through into_iter/map(map_region_list_item)/collect. The
+file-local load_region_detail helper at line 232 takes an explicit
+&rustok_region::RegionService and propagates get_region via the
+same constructor; the detail/create/update endpoints directly
+return its awaited result. All four owner methods return
+RegionResult and perform database reads or writes with ?.
+RegionError::Database is transparent over DbErr, and the locked
+server_fn constructor preserves the supplied Display text. The
+Region read-port sibling explicitly classifies Database into a
+fixed unavailable message; it is a clean control.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. At this exact native
+owner only, require the canonical owner import, immutable unique
+local service constructor, visible SSR block, reviewed method and
+arity plus immediate propagation to the standard ServerFnError
+constructor. Recognize the exact successful list projection.
+Review the shared detail helper only if its typed service parameter
+is unshadowed and an admitted endpoint directly returns the helper
+with that service. Deduplicate the helper, exclude unrelated
+services, arbitrary chains, custom encoders, deferred or discarded
+results and safe public messages. No general type resolution or
+call graph is inferred. Forum's Database and Internal Display
+variants intentionally emit static bounded public text, so
+similarly named Forum storefront mappers are not added. MCP
+persistence's conventional InternalServerError read path is also
+bounded; generic MCP mapper names alone are not evidence.
+
+**Verification:** one focused source hygiene test (positive,
+shadowing, wrong owner/arity, uncalled helper, bounded mapping and
+custom codec controls) and 48 security CLI tests passed (49 targeted
+tests). Strict scoped Clippy, formatting, documentation, remediation
+gate and strict new-hygiene delta pass. Expanded corpus with Region
+(69 files, 13 prior findings) covers 45 owner scopes, 4,983 Rust
+files; all 1,899 previous findings preserved plus four Region
+candidates, zero AST parse failures. Security coverage JSON
+unchanged (56 IDs). Owner code, dependencies and default gates
+unchanged. Full workspace/runtime tests remain with maintainer.
+D07.8 remains evidence-led; D08 conditional on Rust CodeQL evidence.
+
+### D07.8: Brand native SSR raw error closures — 2026-12-25
+
+Input main `947c9260ac5fae03c9a3f9572bc1a2fcc26b762b`.
+The Brand admin native adapter at lines 89,146,257,301,326
+propagates list_brands, get_brand, create_brand, update_brand and
+delete_brand using .await.map_err(|e| ServerFnError::new(e.to_string()))?.
+The read endpoints construct the imported BrandService; command
+arms use the documented with_logo_provider and with_event_bus chain.
+The explicit canonical BrandPort trait is implemented for BrandService
+with BrandResult signatures, delegating to the owner methods. Those
+methods forward database read/write failures with ?. BrandError::Database
+formats the backing DbErr; the previously verified locked server_fn
+constructor and default HTTP encoder retain the supplied message.
+The public Brand port classifies Database and Outbox failures into
+fixed unavailable messages, unlike this native adapter.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Factor the Region
+local-service selector's immutable constructor/import and direct
+propagation checks into a shared local_service module rather than
+duplicate the proof. Brand admits only its exact owner file, canonical
+BrandService plus BrandPort imports, known explicit context/DTO imports,
+unique immutable local service and the reviewed basic constructor or
+type-preserving logo/event-bus builder chain. Require the exact
+BrandResult call/arity and a direct raw closure bound to the mapped
+error. Review command calls only in the visible returned unguarded
+Create/Update/Delete match arms, with corresponding method/arity.
+Unknown traits/owners/builders, other branches or deferred bodies,
+unpropagated results, custom codecs and safe message mappings are
+excluded. No general call graph or arbitrary type inference.
+
+**Verification:** two focused source hygiene tests (including Region
+regression) and 49 security CLI tests passed (51 targeted tests).
+Strict scoped Clippy, formatting, documentation, remediation gate
+and strict new-hygiene delta pass. Expanded corpus with Brand
+(39 files, 8 prior findings): 46 owner scopes, 5,022 Rust files,
+all 1,911 previous findings preserved plus five Brand candidates,
+zero AST parse failures. Security coverage JSON unchanged (56 IDs).
+No owner runtime code, dependencies, or gate changes. Full
+workspace/runtime tests remain with maintainer. D07.8 evidence-led;
+D08 conditional on managed Rust CodeQL evidence.
+
+### D07.8: Public Pages native route-decision raw errors — 2026-12-25
+
+Input main `2a19031f52e38b9f1a3b0dedc4b9efcd0797ee43`.
+The default public route-decision server function in
+`crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs`
+has four distinct raw internal-error paths:
+
+- Line 97: the selected fallback branch calls the owner
+  TenantService::get_tenant_by_slug returning TenantResult. Its
+  tenant metadata lookup forwards DbErr via ?, and TenantError::Database
+  formats that backing diagnostic. The SSR branch propagates through
+  ServerFnError::new.
+- Line 171: PageRouteService::resolve returns PagesResult after a
+  database snapshot and route lookup; its remaining unguarded Err(error)
+  explicitly returns Err(ServerFnError::new(error.to_string())).
+- Line 201: PageService::get_with_locale_fallback returns PagesResult
+  after the same class of database snapshot/read; its remaining
+  unguarded Err(error) similarly returns raw Display.
+- Line 225: PageBuilderArtifactService::has_public_bound_artifact_with_fallback
+  returns PagesResult after transaction/binding reads and propagates
+  through a raw map_err closure with ?. PagesError::Database retains
+  DbErr and Core retains the wrapped internal diagnostic.
+
+Earlier fixed not-found/conflict route handling, PageNotFound and
+Forbidden concealment, and the bounded module/channel messages
+remain intentionally excluded. No bypass or observed deployed
+secret disclosure is claimed; the verified default ServerFnError
+HTTP encoder retains the supplied text.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Exact public Pages host
+route owner only: require the canonical explicit imported services,
+unambiguous roots and noncompeting bindings, unique immutable route
+service constructor, reviewed inline constructor/method arities,
+and the actual fallback/locale-loop statement shape. Admit the raw
+unguarded Err(binding) arm only when it visibly returns the
+canonical Err(ServerFnError::new(raw)) at the endpoint boundary.
+Other calls require immediate ? propagation. Exclude guarded arms,
+other owner roots, custom codec, shadowed or deferred bodies,
+unmodeled loops and bounded messages. Share the existing raw closure
+and awaited method helpers with Region/Brand. A match-only route
+fixture exposed the previous map_err-only source prefilter; admit
+this exact owner/function even without map_err, without widening
+source traversal to arbitrary files.
+
+**Verification:** three focused source tests (Pages, Region and
+Brand) and 50 security CLI tests passed (53 targeted tests). Strict
+scoped Clippy, formatting, documentation, remediation gate and strict
+new-hygiene delta pass. Across 46 owner scopes, 5,022 Rust files,
+all 1,916 previous findings retained plus four public Pages route
+candidates; no AST parse failures. Security coverage JSON unchanged
+(56 IDs). No owner runtime code, dependencies or gate changes.
+Full workspace/runtime tests remain with maintainer. D07.8 remains
+evidence-led; D08 conditional on managed Rust CodeQL evidence.
+
+### D07.8: Public Profiles native presentation errors — 2026-12-25
+
+Input main `e08adec4606de3e0bf73dd14ed0bf0a726b4a2bf`.
+The public `profiles/storefront/profile` default SSR endpoint at
+`crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs:451`
+explicitly returns the remaining raw Err(error) via
+ServerFnError::new(error.to_string()). The owner call is the
+imported ProfilePresentationService::for_audience(db, audience)
+followed by its type-preserving with_social_graph_runtime and
+with_taxonomy_runtime methods, then the four-argument
+get_profile_by_handle. Its ProfileResult<ProfileRecord> includes
+the actual tenant/handle SeaORM lookup's DbErr forwarded by ?.
+ProfileError::Database is transparent. The previously verified
+default server-function constructor/HTTP encoder preserves Display.
+The same endpoint deliberately returns no profile for
+ProfileByHandleNotFound, including privacy denial concealed in
+the owner. This is a clean control, not an authorization finding.
+The authenticated wrapper delegates to the same endpoint; report
+the shared source once. No deployed disclosure is claimed.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE and extract the prior
+Pages returned-error match proof into the shared local-service
+helper. Require the exact Profiles storefront file/function,
+canonical owner import, unambiguous bindings, reviewed constructor,
+builder chain and method arity; only visible direct SSR match
+statements with unguarded explicit endpoint return are admitted.
+Preserve absent/hidden-profile behavior and fixed public messages.
+Reject other owners/builders, uncertain roots, guarded fallback,
+deferred or local unreturned errors, custom codec. The match-only
+source prefilter recognizes this exact owner too. The separately
+observed GraphQL query/mutation map_profile_error adapters have a
+different grouped classification/aliased Display shape; their
+owner-specific review remains a follow-up, not claimed complete.
+
+**Verification:** two focused source tests (Profiles and Pages
+regression), 51 security CLI tests (53 targeted tests) pass.
+Strict scoped Clippy, formatting, docs, remediation gate and strict
+new-hygiene delta pass. Baseline freshly rebuilt from current main.
+Across 46 owner scopes, 5,022 Rust files, all 1,920 previous
+findings preserved plus one Profiles candidate, no AST parse
+failures. Security coverage JSON unchanged (56 IDs).
+Owner runtime code, dependencies and gates unchanged.
+Full workspace/runtime tests remain with maintainer. D07.8 remains
+evidence-led; D08 conditional on managed Rust CodeQL evidence.
+
+### D07.8: Profiles classified GraphQL database error alias — 2026-12-25
+
+Input main `1e22d110e8a45c6761c584ddc9a11382cdcb0ef7`.
+The canonical Profiles query and mutation `map_profile_error`
+adapters at `src/graphql/query.rs:211` and `src/graphql/mutation.rs:346`
+both accept ProfileError, first materialize `let message = error.to_string()`,
+then match the same error. The unguarded grouped internal arm explicitly
+includes ProfileError::Database(_) and passes &message to
+`<FieldError as GraphQLError>::internal_error`. ProfileError::Database
+is transparent over DbErr. The actual rustok_api GraphQLError implementation
+constructs FieldError::new(message) and sets INTERNAL_ERROR, without
+redacting that message.
+
+The query's profile_by_handle, me_profile and summary owner reads
+return ProfileResult through this adapter; explicit absence/privacy
+concealment remains separate. The mutation's observe_profile_write
+has a real Future<Output = ProfileResult<ProfileRecord>> bound and
+returns result.map_err(map_profile_error); the actual owner mutation
+service calls (including upsert_profile_with_event) return that result.
+Thus both adapters are live owner boundaries, not disconnected
+arbitrary Display helpers. The native SSR path is already covered.
+No unauthorized data access or deployed disclosure is claimed.
+
+Reuse P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE. At only these exact
+Profiles query/mutation files, require canonical ProfileError,
+FieldError and GraphQLError imports, the verified DTO glob when
+present and no competing roots. Select the unique typed
+map_profile_error with an immediately adjacent immutable whole-error
+Display alias, same error in the direct match, explicit unguarded
+Database(_) alternative (standalone or grouped) and canonical internal
+sink consuming that alias. Preserve ordinary validation/absence arms,
+fixed messages, transformed aliases, other owners, shadowing roots
+and guarded patterns; no arbitrary error flow is inferred.
+
+**Verification:** one focused source test (both exact owner paths,
+standalone/grouped database alternatives and negative controls) and
+52 security CLI tests pass (53 targeted tests). Strict scoped Clippy,
+formatting, documentation, remediation gate and strict new-hygiene
+delta pass. Across 46 owner scopes, 5,022 Rust files, all 1,921
+previous findings preserved plus two Profiles GraphQL candidates;
+no AST parse failures. Security coverage JSON unchanged (56 IDs).
+No owner runtime code, dependencies or gate changes. Full package/
+workspace/runtime tests remain with maintainer. D07.8 remains
+evidence-led; D08 conditional on managed Rust CodeQL evidence.
+
+### D07.8: Pages data and Navigation active-menu SSR — 2026-12-25
+
+Input main `d85ddfe21d7bc620d09f66677b1187fac9656542`.
+Two public storefront endpoints expose additional database-backed
+owner diagnostic paths. The Pages data adapter
+`crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs`
+propagates the TenantService fallback lookup (370), the PageService
+public locale-fallback slug read (438), the cached public artifact
+lookup inside the selected-page Some branch (459), and the public
+visible list read (492) through .await.map_err(ServerFnError::new)?.
+The three Pages methods return PagesResult and perform snapshot/DB
+reads with ?, including the artifact binding transaction. The owner
+Database wrapper retains DbErr. The artifact success-only map to
+published_landing occurs after error propagation.
+
+Navigation's `storefront/src/transport/native_server_adapter.rs`
+propagates the same TenantService fallback at 64. At line 108 its
+default endpoint tail matches the reviewed MenuBindingService::get_active
+NavigationResult, returning Err(ServerFnError::new(error)) from the
+remaining unguarded Err binding. The owner begins a DB snapshot,
+reads the binding and menu, and propagates failures with ?; NavigationError
+Database retains DbErr. TenantService::get_tenant_by_slug forwards DB
+errors as previously verified. The pinned ServerFnError constructor
+and HTTP encoder retain the supplied text, including without explicit
+to_string. Explicit MenuNotFound and locale-not-found concealment,
+bounded channel-admission messages, and request-only homepage
+fallback behavior stay outside this review. No deployed leakage or
+authorization bypass is claimed.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Factor the existing
+Pages route canonical owner/import/local-binding and fallback lookup
+proof into a shared bounded helper. At the exact two storefront
+owners, require immediate propagation, reviewed method/arity and
+type-preserving constructors/known cache chain. Admit the artifact
+success projection solely inside the selected-page Some branch.
+Navigation's direct returned tail match is distinguished from
+an arbitrary match assigned to or discarded in a local. Preserve
+the existing explicit-return match proof for Pages route/Profiles.
+Reject unknown roots/builders, shadows, guarded or deferred code,
+unmodeled branches, custom codecs and safe messages. Reviewed
+Commerce query shims and the fixed Workflow/Translation/MCP
+conventional internal projections are not treated as raw leakage.
+
+**Verification:** three focused source tests (new two-owner fixture,
+Pages route and Profiles regressions) and 53 security CLI tests passed
+(56 targeted tests). Strict scoped Clippy, formatting, docs,
+remediation gate and strict new-hygiene delta pass. Fresh baseline
+on 46 owner scopes, 5,022 Rust files, all 1,923 previous findings
+preserved with exactly six new candidates and no AST parse failures.
+Security coverage JSON unchanged (56 IDs). No owner runtime code,
+dependencies or default gates changed. Full workspace/runtime
+tests remain with maintainer. D07.8 evidence-led; D08 conditional
+on managed Rust CodeQL evidence.
 
 ### Verified state
 
@@ -9576,15 +12022,18 @@ from names, or add a rule solely to fill a matrix cell.
   and timeout behavior; actual runtime limits and schedules need owner evidence.
 - [ ] D07.8 — Error security: fail-open fallback, error swallowing, information
   leakage; deliberate redaction, concealment and fail-closed policies stay valid.
-- [ ] D07.9 — Supply chain: classify existing dependency checks and establish
+- [x] D07.9 — Supply chain: classify existing dependency checks and establish
   optional offline/imported evidence contract for RustSec/cargo-audit,
   cargo-geiger, compiler diagnostics and Miri where appropriate. These are
   distinct tools with distinct coverage; never treat unsafe count, advisory
   absence or a passing Miri execution as universal safety proof. Do not run
   external tools implicitly, execute untrusted code or require a network/build
-  for the native scanner.
-- [ ] D07.10 — Reconcile every security family against canonical catalog and
+  for the native scanner. See the [independent lockfile audit checkpoint](#d079-independent-lockfile-audit-coverage--2026-12-24).
+  Independent evidence is sufficient; optional report consolidation is not required.
+- [x] D07.10 — Reconcile every security family against canonical catalog and
   document native, compiler/external, owner-review and not-yet-covered cases.
+  See the [dated reconciliation](#d079d0710-executable-coverage-and-independent-evidence--2026-12-24).
+  Inventory completion is not closure of the individual security families.
 
 Exit: security inventory has explicit dispositions, supported rules and
 verified tests; uncovered semantics remain visible, not falsely marked safe.

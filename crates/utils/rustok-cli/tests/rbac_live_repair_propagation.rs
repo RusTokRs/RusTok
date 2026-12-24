@@ -25,13 +25,14 @@ use rustok_telemetry::rbac_invalidation_metrics::{
     RBAC_INVALIDATION_RECOVERIES_TOTAL,
 };
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    connect_postgres,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set};
 use sea_orm_migration::MigratorTrait;
 use serde::{Deserialize, Serialize};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use uuid::Uuid;
 
 const ADMIN_URL_ENV: &str = "RUSTOK_MIGRATION_SMOKE_ADMIN_URL";
@@ -102,17 +103,10 @@ async fn live_cli_system_role_repair_reaches_two_running_replicas_without_restar
 }
 
 async fn run_live_cli_repair_scenario() -> TestResult<()> {
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
-    assert_postgres_url(&admin_url);
+    let admin_url = required_env(ADMIN_URL_ENV)?;
     let database_name = unique_postgres_database_name("rustok_rbac_cli_live_repair");
-    let target_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url).await?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let scenario_result = async {
-        let db = connect_postgres(&target_url).await?;
+    with_postgres_database(&admin_url, &database_name, |fixture| async move {
+        let db = fixture.connection();
         Migrator::up(&db, None).await?;
         let tenant_id = insert_tenant(&db).await?;
         let first_user_id = insert_user(&db, tenant_id, "first").await?;
@@ -145,16 +139,16 @@ async fn run_live_cli_repair_scenario() -> TestResult<()> {
         let second_result_path = workspace.path().join("observer-second-result.json");
         let cli_result_path = workspace.path().join("cli-result.json");
 
-        let mut first_observer = spawn_observer(
-            &target_url,
+        let first_observer = spawn_observer(
+            &fixture,
             tenant_id,
             first_user_id,
             expected_generation,
             &first_ready_path,
             &first_result_path,
         )?;
-        let mut second_observer = spawn_observer(
-            &target_url,
+        let second_observer = spawn_observer(
+            &fixture,
             tenant_id,
             second_user_id,
             expected_generation,
@@ -174,8 +168,8 @@ async fn run_live_cli_repair_scenario() -> TestResult<()> {
             ));
         }
 
-        let mut cli = spawn_cli(&target_url, tenant_id, &cli_result_path)?;
-        wait_for_child(&mut cli, Duration::from_secs(15), "CLI repair").await?;
+        let cli = spawn_cli(&fixture, tenant_id, &cli_result_path)?;
+        wait_for_child(&cli, Duration::from_secs(15), "CLI repair").await?;
         let cli_result: CliProcessResult = read_json(&cli_result_path)?;
         if cli_result.exit_code != 0
             || !cli_result.stderr.is_empty()
@@ -201,13 +195,13 @@ async fn run_live_cli_repair_scenario() -> TestResult<()> {
         }
 
         wait_for_child(
-            &mut first_observer,
+            &first_observer,
             Duration::from_secs(12),
             "first observer",
         )
         .await?;
         wait_for_child(
-            &mut second_observer,
+            &second_observer,
             Duration::from_secs(12),
             "second observer",
         )
@@ -252,14 +246,10 @@ async fn run_live_cli_repair_scenario() -> TestResult<()> {
             }
         }
 
-        db.close().await?;
-        Ok(())
-    }
-    .await;
-
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    scenario_result
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await?;
+    Ok(())
 }
 
 #[test]
@@ -552,14 +542,14 @@ fn validate_observer_result(
 }
 
 fn spawn_observer(
-    database_url: &str,
+    fixture: &PostgresDatabase,
     tenant_id: Uuid,
     user_id: Uuid,
     expected_generation: u64,
     ready_path: &Path,
     result_path: &Path,
-) -> TestResult<Child> {
-    let mut command = child_command("observer", database_url, tenant_id, result_path)?;
+) -> TestResult<PostgresChild> {
+    let mut command = child_command("observer", fixture.url(), tenant_id, result_path)?;
     command
         .env(CHILD_USER_ID_ENV, user_id.to_string())
         .env(
@@ -567,11 +557,16 @@ fn spawn_observer(
             expected_generation.to_string(),
         )
         .env(CHILD_READY_PATH_ENV, ready_path);
-    Ok(command.spawn()?)
+    Ok(fixture.spawn_child(&mut command)?)
 }
 
-fn spawn_cli(database_url: &str, tenant_id: Uuid, result_path: &Path) -> TestResult<Child> {
-    Ok(child_command("cli", database_url, tenant_id, result_path)?.spawn()?)
+fn spawn_cli(
+    fixture: &PostgresDatabase,
+    tenant_id: Uuid,
+    result_path: &Path,
+) -> TestResult<PostgresChild> {
+    let mut command = child_command("cli", fixture.url(), tenant_id, result_path)?;
+    Ok(fixture.spawn_child(&mut command)?)
 }
 
 fn child_command(
@@ -631,7 +626,7 @@ async fn wait_for_durable_generation(
     .map_err(|_| test_error(format!("durable generation did not reach {expected}")))?
 }
 
-async fn wait_for_child(child: &mut Child, timeout: Duration, label: &str) -> TestResult<()> {
+async fn wait_for_child(child: &PostgresChild, timeout: Duration, label: &str) -> TestResult<()> {
     match tokio::time::timeout(timeout, child.wait()).await {
         Ok(status) => {
             let status = status?;
@@ -641,11 +636,9 @@ async fn wait_for_child(child: &mut Child, timeout: Duration, label: &str) -> Te
                 Err(test_error(format!("{label} exited with {status}")))
             }
         }
-        Err(_) => {
-            drop(child.kill().await);
-            drop(child.wait().await);
-            Err(test_error(format!("{label} exceeded {timeout:?}")))
-        }
+        // The fixture still owns every child and joins/reaps them before
+        // dropping the database, preserving any cleanup error with this timeout.
+        Err(_) => Err(test_error(format!("{label} exceeded {timeout:?}"))),
     }
 }
 

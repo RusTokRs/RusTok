@@ -5,11 +5,16 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/content-demo-mounted-storefront.yml"
+      - "modules.content.toml"
       - "apps/server/tests/content_demo_storefront_mount_sqlite.rs"
+      - "apps/server/src/services/forum_search_owner_revision.rs"
+      - "apps/server/src/services/field_definition_registry_bootstrap.rs"
+      - "apps/server/src/services/rbac_module_availability.rs"
       - "apps/server/Cargo.toml"
       - "apps/storefront/src/lib.rs"
       - "apps/storefront/src/locale_urls.rs"
       - "apps/storefront/src/section_routes.rs"
+      - "apps/storefront/src/forum_topic_route.rs"
       - "apps/storefront/Cargo.toml"
       - "crates/utils/rustok-starter/**"
       - "crates/modules/rustok-pages/storefront/**"
@@ -22,8 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: content-demo-mounted-storefront-${{ github.sha }}
-  cancel-in-progress: false
+  group: content-demo-mounted-storefront-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   native-storefront:

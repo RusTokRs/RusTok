@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use sea_orm::DatabaseConnection;
+#[cfg(any(feature = "mod-flex", test))]
+use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use rustok_core::field_schema::FlexError;
@@ -48,11 +50,13 @@ struct TopicFieldDefinitionService(
     Arc<dyn FieldDefinitionWriteAdmission>,
 );
 
+#[cfg(any(feature = "mod-flex", test))]
 struct ServerFieldDefinitionWriteAdmission(
     Option<rustok_core::ModuleRegistry>,
     flex_ports::FlexGenericDonors,
 );
 
+#[cfg(any(feature = "mod-flex", test))]
 #[async_trait]
 impl FieldDefinitionWriteAdmission for ServerFieldDefinitionWriteAdmission {
     async fn begin(
@@ -286,6 +290,7 @@ pub(crate) fn build_selected_field_def_registry(
     )
 }
 
+#[cfg(any(feature = "mod-flex", test))]
 pub(crate) fn build_governed_field_def_registry(
     events: &TransactionalEventBus,
     registry: Option<rustok_core::ModuleRegistry>,

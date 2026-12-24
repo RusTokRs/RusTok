@@ -33,7 +33,7 @@ fn imports_client(file: &syn::File) -> bool {
             && matches!(&item.tree, UseTree::Path(path) if path.ident == "reqwest" && client(&path.tree))))
 }
 
-fn redirect_policy(expr: &Expr) -> Option<bool> {
+pub(super) fn redirect_policy(expr: &Expr) -> Option<bool> {
     let Expr::Call(call) = expr else { return None };
     if conditional_attributes(&call.attrs) {
         return None;

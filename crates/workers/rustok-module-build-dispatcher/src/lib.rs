@@ -28,6 +28,8 @@ pub struct ModuleBuildDelivery {
     pub delivery_id: Uuid,
     pub request_id: Uuid,
     pub tenant_id: Uuid,
+    pub project_id: String,
+    pub attempt: u32,
 }
 
 /// External broker adapter. An implementation must acknowledge a delivery only
@@ -134,7 +136,8 @@ fn parse_build_delivery(envelope: &EventEnvelope) -> Result<ModuleBuildDelivery,
     let DomainEvent::ModuleBuildQueued {
         request_id,
         tenant_id,
-        ..
+        project_id,
+        attempt,
     } = &envelope.event
     else {
         return Err(format!(
@@ -153,6 +156,8 @@ fn parse_build_delivery(envelope: &EventEnvelope) -> Result<ModuleBuildDelivery,
         delivery_id: envelope.id,
         request_id: *request_id,
         tenant_id: *tenant_id,
+        project_id: project_id.clone(),
+        attempt: *attempt,
     })
 }
 
@@ -240,7 +245,13 @@ where
     ) -> Result<ModuleBuildDeliveryResult, ModuleBuildProtocolError> {
         match self
             .service
-            .dispatch_queued(delivery.tenant_id, delivery.request_id, self.worker)
+            .dispatch_queued(
+                delivery.tenant_id,
+                delivery.request_id,
+                &delivery.project_id,
+                delivery.attempt,
+                self.worker,
+            )
             .await
         {
             Ok(record) => Ok(ModuleBuildDeliveryResult::Persisted(record)),
@@ -274,8 +285,8 @@ where
 }
 
 /// Only a terminal-state indication is eligible for replay verification.
-/// A live claim must remain an error so the broker can redeliver after
-/// completion or lease expiry.
+/// An unresolved claim must remain an error so the broker redelivery can
+/// read an exact terminal receipt without executing again.
 fn map_delivery_error(
     error: ModuleBuildProtocolError,
 ) -> Result<ModuleBuildDeliveryResult, ModuleBuildProtocolError> {
@@ -294,7 +305,10 @@ mod tests {
     use rustok_modules::ModuleBuildProtocolError;
     use uuid::Uuid;
 
-    use super::{ModuleBuildDeliveryResult, map_delivery_error, validate_delivery_envelope};
+    use super::{
+        ModuleBuildDeliveryResult, map_delivery_error, parse_build_delivery,
+        validate_delivery_envelope,
+    };
 
     fn queued_envelope() -> EventEnvelope {
         let tenant_id = Uuid::new_v4();
@@ -312,7 +326,12 @@ mod tests {
 
     #[test]
     fn build_delivery_envelope_requires_valid_matching_metadata() {
-        assert!(validate_delivery_envelope(&queued_envelope()).is_ok());
+        let envelope = queued_envelope();
+        assert!(validate_delivery_envelope(&envelope).is_ok());
+        let delivery = parse_build_delivery(&envelope).expect("exact queue facts");
+        assert_eq!(delivery.tenant_id, envelope.tenant_id);
+        assert_eq!(delivery.project_id, "module-build-test");
+        assert_eq!(delivery.attempt, 1);
 
         let mut nil_tenant = queued_envelope();
         nil_tenant.tenant_id = Uuid::nil();
@@ -337,6 +356,10 @@ mod tests {
         assert_eq!(
             map_delivery_error(ModuleBuildProtocolError::ExecutionInProgress),
             Err(ModuleBuildProtocolError::ExecutionInProgress)
+        );
+        assert_eq!(
+            map_delivery_error(ModuleBuildProtocolError::ReconciliationRequired),
+            Err(ModuleBuildProtocolError::ReconciliationRequired)
         );
         assert_eq!(
             map_delivery_error(ModuleBuildProtocolError::NotQueued),

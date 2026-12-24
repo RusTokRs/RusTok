@@ -3001,8 +3001,10 @@ mod contract_projection_tests {
     async fn relay_dead_letters_incomplete_projection_instead_of_dispatching() {
         use crate::installation_selection::test_support::ProjectionFixture;
         use rustok_events::DomainEvent;
-        use rustok_outbox::{OutboxRelay, RelayConfig, SysEventsMigration, entity};
-        use sea_orm::{EntityTrait, Set};
+        use rustok_outbox::{
+            OutboxRelay, OutboxTransport, RelayConfig, SysEventsMigration, entity,
+        };
+        use sea_orm::EntityTrait;
         use sea_orm_migration::{MigrationTrait, SchemaManager};
 
         let fixture = ProjectionFixture::new().await;
@@ -3018,24 +3020,13 @@ mod contract_projection_tests {
             },
         );
         let event_id = root.id;
-        entity::Entity::insert(entity::ActiveModel {
-            id: Set(event_id),
-            tenant_id: Set(Some(fixture.tenant)),
-            event_type: Set(root.event_type.clone()),
-            schema_version: Set(root.schema_version as i16),
-            payload: Set(serde_json::to_value(root).unwrap()),
-            status: Set(entity::SysEventStatus::Pending),
-            retry_count: Set(0),
-            next_attempt_at: Set(None),
-            last_error: Set(None),
-            claimed_by: Set(None),
-            claimed_at: Set(None),
-            created_at: Set(chrono::Utc::now()),
-            dispatched_at: Set(None),
-        })
-        .exec_without_returning(&fixture.db)
-        .await
-        .unwrap();
+        // Use the production Outbox writer: its storage timestamp comes from
+        // the SQL clock after the writer reservation, not the envelope clock.
+        // A raw host-time insert can be ahead of SQLite's millisecond clock.
+        OutboxTransport::new(fixture.db.clone())
+            .publish(root)
+            .await
+            .unwrap();
         let downstream = Arc::new(CountingTransport(AtomicUsize::new(0)));
         let projector = SeaOrmArtifactEventSubscriptionProjector::new(
             fixture.db.clone(),

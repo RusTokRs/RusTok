@@ -43,13 +43,14 @@ To guarantee bit-for-bit reproducible source digests across different build host
   Validates `cas://<sha256>` URIs and rejects any digest mismatch before committing to CAS.
 - **Safe Workspace Extraction**:
   `CasArchiveStore::materialize` unpacks the CAS archive into an isolated destination directory with strict boundary checks, ensuring extracted files remain within the destination root.
+  `materialize_with_tree` returns local, non-wire logical tree evidence (including directories and empty files) alongside the existing compact receipt, computed from actual payload bytes in the authenticated stream.
 
 ## 5. Universal Logic Dimensions Verification
 
 1. **Preconditions & Bounds**:
    - Archive and extraction bounds enforced by `ArchiveLimits` (`max_archive_bytes`, `max_extracted_bytes`, `max_entries`).
    - Zero-valued bounds are rejected at creation.
-   - Maximum entry count capped at `MAX_ARCHIVE_ENTRIES` (65,536).
+   - Maximum entry count (including implicit directories) capped at `MAX_ARCHIVE_ENTRIES` (65,536).
 2. **Branch Completeness & Anti-Swallowing**:
    - All I/O, format, and limit errors mapped to typed domain errors (`CasArchiveError`, `SourceArchiveError`, `SourceTreeError`).
    - Non-zero padding, corrupted headers, and truncated archives trigger explicit `UnsafeArchive` or `CorruptedArchive`.
@@ -64,3 +65,10 @@ To guarantee bit-for-bit reproducible source digests across different build host
 6. **Order of Operations & Concurrency**:
    - Safe destination checks performed before creating files.
    - Atomic hard-link CAS publication guarantees race-free concurrent uploads without data loss or corruption.
+
+
+Inspection, extraction and the publisher candidate consume the same bounded
+hashed byte stream; writer receipts hash actual writes. Archive limits cover
+actual file, header, padding and terminator bytes. The shared path rules also
+reject file/directory collisions, noncanonical portable paths, root git/target,
+nested Cargo configuration/credentials and the worker-owned final descriptor.

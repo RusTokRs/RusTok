@@ -24,6 +24,7 @@ pub(super) mod secret_debug;
 pub(super) mod security_gate;
 mod suppressions;
 pub(super) mod tenant_cache;
+pub(super) mod tenant_transport_guard;
 pub(super) mod url_owner;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,6 +54,7 @@ pub(super) struct AstFinding {
 }
 
 pub(super) fn scan_observed(
+    path: &std::path::Path,
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
     test_file: bool,
@@ -70,8 +72,14 @@ pub(super) fn scan_observed(
         let mut visitor = AstVisitor::default();
         visitor.visit_file(file);
         findings.extend(visitor.findings);
-        let (patterns, occurrences) =
-            rust_patterns::scan_observed(file, lines, query_rules, observe_occurrences);
+        let (patterns, occurrences) = rust_patterns::scan_observed(
+            path,
+            file,
+            lines,
+            query_rules,
+            observe_occurrences,
+            permit_owner::retained_storage_spawn(path, file),
+        );
         findings.extend(patterns);
         observations = occurrences;
     } else if scan_build_io {

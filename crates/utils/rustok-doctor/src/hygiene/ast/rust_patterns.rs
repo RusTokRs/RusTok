@@ -1,6 +1,7 @@
 use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
+pub(super) use blocking_helpers::imports_possible_root_shadow;
 mod client_builds;
 mod json_copy;
 mod json_digest;
@@ -57,10 +58,12 @@ fn root_import(tree: &syn::UseTree, module: &str, symbol: &str) -> bool {
 }
 
 pub(super) fn scan_observed(
+    path: &std::path::Path,
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
     query_rules: bool,
     observe_occurrences: bool,
+    retained_storage_spawn: Option<(usize, usize)>,
 ) -> (
     Vec<AstFinding>,
     Vec<(usize, &'static str, Option<EvidenceSpans>)>,
@@ -68,6 +71,7 @@ pub(super) fn scan_observed(
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
         query_rules,
+        retained_storage_spawn,
         observations: observe_occurrences.then(Vec::new),
         ..RustPatternVisitor::default()
     };
@@ -209,7 +213,7 @@ pub(super) fn scan_observed(
     for line in stream_limits::imported_file_preflights(file, lines) {
         visitor.report_metadata_full_read(line);
     }
-    for line in object_reads::scan(file, lines) {
+    for line in object_reads::scan(path, file, lines) {
         visitor.add(
             line,
             RUST_FULL_STREAM_BUFFER,
@@ -283,6 +287,7 @@ struct RustPatternVisitor<'a> {
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
     query_rules: bool,
+    retained_storage_spawn: Option<(usize, usize)>,
     async_context: bool,
     transaction: TransactionEvidence,
 }
@@ -793,7 +798,7 @@ impl RustPatternVisitor<'_> {
         if self
             .source_lines
             .get(index)
-            .is_some_and(|source_line| source_line.comment.contains("SAFETY:"))
+            .is_some_and(|source_line| has_safety_rationale_marker(source_line.comment))
         {
             return true;
         }
@@ -802,7 +807,7 @@ impl RustPatternVisitor<'_> {
             if !source_line.code.trim().is_empty() {
                 break;
             }
-            if source_line.comment.contains("SAFETY:") {
+            if has_safety_rationale_marker(source_line.comment) {
                 return true;
             }
         }
@@ -814,7 +819,7 @@ impl RustPatternVisitor<'_> {
             .min(end_line)
             .min(self.source_lines.len());
         for source_line in &self.source_lines[start..end.max(start)] {
-            if source_line.comment.contains("SAFETY:") {
+            if has_safety_rationale_marker(source_line.comment) {
                 return true;
             }
             if !source_line.code.trim().is_empty() {
@@ -1322,6 +1327,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&local.attrs) {
             return;
         }
+        self.check_lookup_absence_local(local);
         if self.loop_depth > 0
             && let Some(init) = &local.init
             && let Some(owner) = fresh_buffer(&init.expr)
@@ -2177,6 +2183,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if let Expr::Call(call) = strip_parens(&item.base)
             && is_tokio_spawn(call)
+            && self.retained_storage_spawn
+                != Some((call.span().start().line, call.span().start().column))
         {
             self.add(
                 call.span().start().line,
@@ -2194,6 +2202,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&item.attrs) {
             return;
         }
+        self.check_lookup_absence_wrap(item);
         if matches!(strip_parens(&item.func), Expr::Path(_)) {
             self.check_boolean_arguments(&item.args);
         }
@@ -3000,6 +3009,21 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         visit::visit_expr_unsafe(self, item);
     }
+}
+
+// SourceLine.comment contains only lexically identified comment bytes.
+// A conventional leading label is distinct from a mention of the label
+// elsewhere in prose, including incomplete rationale markers.
+fn has_safety_rationale_marker(comment: &str) -> bool {
+    let comment = comment.trim_start();
+    let text = comment
+        .strip_prefix("//")
+        .or_else(|| comment.strip_prefix("/*"))
+        .or_else(|| comment.strip_prefix('*'))
+        .unwrap_or(comment)
+        .trim_start();
+    text.get(..7)
+        .is_some_and(|label| label.eq_ignore_ascii_case("SAFETY:"))
 }
 
 fn raw_owner_call(call: &ExprCall, operation: &str) -> Option<&'static str> {

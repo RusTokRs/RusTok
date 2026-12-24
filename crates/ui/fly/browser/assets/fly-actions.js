@@ -51,7 +51,18 @@
   var visibilityState = new WeakMap();
 
   function pageRoot(element) {
-    return element.closest(PAGE_ROOT) || element.ownerDocument.body;
+    var doc = element.ownerDocument || document;
+    var root = element.closest(PAGE_ROOT) || doc.body;
+    // Live module portals inside a landing remain owner UI, not authored
+    // controls or action targets. Host admission registers exact DOM nodes;
+    // authored HTML cannot claim this boundary with a marker.
+    var owners = doc[Symbol.for("rustok.fly.owner-surfaces")];
+    if (owners) {
+      for (var node = element; node && node !== root; node = node.parentElement) {
+        if (owners.has(node)) return null;
+      }
+    }
+    return root;
   }
 
   // Group discovery and traversal must obey the same boundary as ID lookup. In particular,
@@ -77,14 +88,14 @@
 
   function findIn(scope, id, root, attribute, accept) {
     if (scope.nodeType === 1 && scope.getAttribute(attribute) === id &&
-        (scope.closest(PAGE_ROOT) || scope.ownerDocument.body) === root &&
+        pageRoot(scope) === root &&
         (!accept || accept(scope))) return scope;
     // Only the fixed attribute name enters the selector; author input is compared as a value.
     var candidates = scope.querySelectorAll("[" + attribute + "]");
     for (var i = 0; i < candidates.length; i++) {
       var candidate = candidates[i];
       if (candidate.getAttribute(attribute) === id &&
-          (candidate.closest(PAGE_ROOT) || candidate.ownerDocument.body) === root &&
+          pageRoot(candidate) === root &&
           (!accept || accept(candidate))) return candidate;
     }
     return null;
@@ -519,7 +530,8 @@
   }
 
   function handleAction(action, element) {
-    if (!action || typeof action.kind !== "string") return false;
+    if (!action || typeof action.kind !== "string" || !element ||
+        typeof element.closest !== "function" || !pageRoot(element)) return false;
     switch (action.kind) {
       case "emit_event":
       case "provider_action":

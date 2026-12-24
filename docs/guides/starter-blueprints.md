@@ -135,7 +135,7 @@ The `StarterEngine` executes domain drivers in strict topological order to guara
 ### 4.2 Pages Driver & Storefront Routing
 - Imports landing pages and informational pages with canonical Fly documents (component tree and authored CSS rules).
 - **Domain Invariant:** In RusToK, pages created via `PageService::create_page` start in `ContentStatus::Draft`. For demo landing pages to render on the storefront (e.g. `/` route), the driver immediately transitions the page through `service.publish_reviewed` using the canonical `PageBuilderReviewedPublishRuntime` contract (`starter-blueprint-landing` scenario).
-- For pages declaring `assign_as_homepage: true`, exact RU/EN reviewed publications are assigned to the active default Channel Site slot through Channel's CAS command, only if that locale has no existing assignment. A slug by itself does not make a homepage.
+- For freshly created pages declaring `assign_as_homepage: true`, exact RU/EN reviewed publications may be assigned to empty active default Channel Site slots through Channel's CAS command. Re-import preserves existing or deliberately cleared slots; a slug by itself does not make a homepage.
 - Localized demo landing documents use explicit-language section destinations (`/ru/modules/blog`, `/en/modules/blog`, and the corresponding Forum paths), so a visitor keeps the document language even when the browser or tenant defaults differ. The host resolves the configured section route. Navigation menu entries remain language-neutral, and the built-in composition projection removes both link forms for unavailable owners.
 
 ### 4.3 Blog Driver & Author Identity
@@ -173,7 +173,7 @@ canonical rich-text documents.
 ## 6. Idempotency Guarantees
 
 Every driver in `rustok-starter` follows an **upsert / skip-if-exists** pattern:
-- **Pages**: Checks exact `(tenant_id, locale, slug)`, skips existing page content, and can repair a missing homepage assignment only from a currently published exact-locale artifact.
+- **Pages**: Checks exact `(tenant_id, locale, slug)` and skips existing page content. Only fresh creation may assign an empty homepage slot after receipt and exact-locale artifact verification; replay never repairs an absent slot automatically.
 - **Blog Posts**: Checks for post by `(tenant_id, slug)`. If present, skips re-insertion.
 - **Forum Topics**: Checks for existing topic by `(category_id, title)`.
 - **Navigation**: Finds menu by tenant and location. If existing, preserves the operator menu.
@@ -214,6 +214,43 @@ Before concluding any task involving starter blueprints or demo data:
    cargo test -p rustok-starter --test starter_import_integration
    ```
    *(Note: Remember rule 2.1 in `AGENTS.md` — maintainer runs full platform suites, but targeted integration tests for crate verification can be run when debugging or validating new drivers).*
+
+### 7.3 Selected-build verification and deployment acceptance
+
+For first-run showcase work, keep the selected composition separate from the
+installer's demo import intent. Core is mandatory; Content and Digital Case
+are independently selectable. A clean production installation defaults to no
+demo import. A production operator can explicitly enable owner demo content
+without selecting the Dev seed profile. A demo-friendly first-run wizard
+preselects Content and demo import. See the [preset plan](../modules/module-presets-plan.md)
+for the complete MP-10 acceptance requirements.
+
+Use the smallest relevant Actions workflow rather than compiling every module:
+
+| Change surface | Workflow and manual input | What a green run establishes |
+|---|---|---|
+| Native composition | [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml), `composition=content` (or `core`, `digital-case` when affected) | Manifest-derived separate server and CLI feature graphs and focused compilation/tests; not linked release binaries or installation. |
+| Fly editor/host | [Fly Page Builder](../../.github/workflows/fly-page-builder.yml), `suite=core`, `native-hosts`, or `wasm-hosts` | The chosen owner/host scope. `all` also runs the source, browser, layout and navigation contracts. |
+| Starter owner/installer intent | [Starter Demo](../../.github/workflows/starter-demo.yml) | Focused owner and installer contracts. |
+| Leptos public pages | [Content Demo Mounted Storefront](../../.github/workflows/content-demo-mounted-storefront.yml) | Real mounted SQLite fixtures with and without demo content, including localized home/article routes and Forum solution readback. |
+| Next.js public pages | [Browser E2E](../../.github/workflows/browser-e2e.yml), `demo_only=true` | Production Next build and browser routes using a fixture API; not a live installed backend. |
+| Signed native fixture source and process contract | [Content Native Fixture Check](../../.github/workflows/content-native-fixture-check.yml) | PostgreSQL fixture typecheck and a focused owned-process exit regression; no installation. |
+| Actual signed native installs | [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml), `signed_install=true` | Independently signed Content fixtures, disposable PostgreSQL, real installer and anonymous public readback for demo off and on. The default `false` runs preflights only. |
+
+The last row is intentionally manual and expensive; do not launch it for
+every source change. For a release decision, require both successful
+installation receipts and the three explicit PASS lines in the bounded
+`content-demo-native-<commit>-<attempt>` artifact. A failed managed startup
+must remain a failed admission: a classified last-entered stage helps
+diagnosis but does not prove the root cause or a serving deployment. The
+fixture evidence itself is not release admission. A separate live Next
+storefront connected to the installed backend remains necessary to claim
+end-to-end Next deployment verification; a fixture-API Playwright run is
+not that proof. The [installed Next browser harness](../../apps/next-frontend/README.md)
+can verify both already-running storefronts without rebuilding the backend;
+use the exact signed installation receipts independently. The harness's CI
+typecheck and scenario list do not constitute live execution. Do not close
+MP-10 based on these narrower checks alone.
 
 ---
 

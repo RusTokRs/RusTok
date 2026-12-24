@@ -833,6 +833,16 @@ pub(crate) fn governance_stage_blocked_reason_code(key: &str) -> Option<&'static
     }
 }
 
+fn positive_governance_revision(row: &QueryResult) -> Result<i64, ModuleGovernanceError> {
+    let revision: i64 = required_column(row, "revision")?;
+    if revision <= 0 {
+        return Err(ModuleGovernanceError::Store(
+            "Invalid registry governance revision".into(),
+        ));
+    }
+    Ok(revision)
+}
+
 #[cfg(test)]
 mod principal_identity_tests {
     use super::principal_matches_governance_actor;
@@ -896,14 +906,4 @@ mod principal_identity_tests {
             &actor_user
         ));
     }
-}
-
-fn positive_governance_revision(row: &QueryResult) -> Result<i64, ModuleGovernanceError> {
-    let revision: i64 = required_column(row, "revision")?;
-    if revision <= 0 {
-        return Err(ModuleGovernanceError::Store(
-            "Invalid registry governance revision".into(),
-        ));
-    }
-    Ok(revision)
 }

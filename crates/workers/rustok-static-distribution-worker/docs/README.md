@@ -54,8 +54,15 @@ For each immutable owner claim, the worker creates one stable attempt directory
 and writes bounded create-only inputs. An exact retry verifies and reuses those
 bytes; conflicting content fails closed. The fixed launcher receives only fixed
 argument names and paths, runs with a cleared environment, has no standard
-input/output channels, and is killed when its bounded execution future is
-dropped or times out.
+input/output channels, and shares the `rustok-runtime` exact native child
+owner with the fixed Cargo, embedded Admin and publisher commands. Trusted
+command execution requires a Linux host and readiness fails on other hosts.
+One monotonic deadline covers OS launch and final observation; a late zero
+exit is not success. Linux retains the original leader while checking its
+cooperative process group, rejects surviving members, and attempts bounded
+forced settlement on deadline or observation failure. Cancellation requests
+forced cleanup and transfers the child to the independent reaper. Signal
+termination or unconfirmed settlement is not a semantic build failure.
 
 A fixed `rustok-static-distribution-job` launcher is included in this crate. It
 materializes only the exact CAS identities from the job request through
@@ -81,8 +88,8 @@ and test-evidence publication. Its create-only receipt must bind the exact
 publisher-request digest, job request, generated output, composition, resolved
 lock, and test evidence. Publication must be idempotent by publisher-request
 digest because an owner reclaim can repeat the call after an infrastructure
-interruption. A valid existing publisher receipt is verified and reused; it is
-never overwritten.
+interruption. The publisher receipt must originate after the admitted publication command and
+its settled success; a pre-existing receipt in a new launch is rejected.
 
 The crate includes the fixed `rustok-static-distribution-publisher` binary. Its
 strict `rustok.static_distribution.publisher_config` document pins the OCI
@@ -110,7 +117,12 @@ copy of each manifest by its locally computed digest before returning its
 identity; the signing input is never obtained by rereading a tag.
 
 Registry authentication is a short-lived repository lease acquired through
-the shared `rustok-build-publication` credential boundary. The publisher signs
+the shared `rustok-build-publication` credential boundary. The publication
+entry points retain one absolute deadline; the broker minimum uses only its
+remaining budget plus the configured safety margin. Before each artifact,
+referrer, signature and signature-lookup operation, the actual lease must
+cover that remaining deadline. Cosign uses the same absolute deadline rather
+than resetting its timeout after artifact publication. The publisher signs
 only the exact digest-pinned native artifact with the shared KMS-only Cosign
 adapter and resolves the resulting signature manifest to a digest-pinned
 identity. Broker and Cosign programs are re-hashed before each invocation,
@@ -121,26 +133,40 @@ launcher.
 
 The launcher writes a terminal job receipt only for immutable source-policy,
 lock-resolution, test, or build outcomes, or after a valid publication receipt.
-A missing, malformed, mismatched, oversized, or symlink receipt is a transport
-failure and remains reclaimable by the owner lease; it is never converted into
-a successful or terminal build fact.
+A missing, malformed, mismatched, oversized, symlink, or unsettled receipt
+is a transport failure and remains reclaimable by the owner lease; it is
+never converted into a successful or terminal build fact. The worker writes
+a create-only `launcher-started` marker containing the immutable request
+digest before starting the launcher. After timely zero exit with observed
+cooperative group settlement, it validates the exact receipt and records its
+raw digest in create-only `launcher-settled`. An exact retry checks both
+markers and the current receipt digest. A receipt written before a deadline,
+cancellation or nonzero launcher exit does not permit replay. The launcher
+also writes `job-execution-started` before materialization; direct invocation
+cannot repeat an unsettled attempt. Markers are synced before admission and
+never removed by Drop.
 
 The launcher regenerates every input byte from the immutable work item,
 materializes the platform and reviewed sources into a new job-local workspace,
 enforces per-source and aggregate limits, verifies each promoted
 `Cargo.toml` package/version and raw `Cargo.lock` digest, rejects dependency
 alias collisions, and writes the generated Cargo graph, registry source, and
-composition manifest only in that isolated workspace. A reclaim removes only
-the known job-owned derived workspace and regenerates it from the unchanged
-create-only inputs; it never mutates the source archives or owner job bundle.
+composition manifest only in that isolated workspace. A reclaim obtains a new owner claim and attempt directory; immutable inputs
+are never overwritten. The existing attempt is not regenerated after an
+uncertain launch, even if its process-local lock was released. CAS extraction
+cleans only the directory it successfully created; materialization rejection
+must not remove a foreign or existing workspace.
 
-After a verified terminal publication, or after bounded failure diagnostics
-have been captured, cleanup deletes the derived workspace immediately. An
-explicit forensic hold may delay that cleanup, but ordinary audit/evidence
-retention is not such a hold. Create-only request inputs, terminal receipts,
-and protected log references remain in the attempt directory until their owner
-retention policy permits collection; they are sufficient to reproduce the
-derived workspace.
+Automatic cleanup after verified terminal settlement remains outstanding.
+An uncertain attempt and its derived outputs must be retained until operator
+reconciliation of processes, shared resources and external publication effects
+authorizes cleanup. In particular, a killed launcher may have started a
+nested separately owned process group, and parent-death signaling reaches only
+the direct child. Escaped descendants, unrelated tooling, filesystem/host
+loss, and the independent lifecycle of registry/KMS effects are not covered by
+the cooperative group proof or attempt markers. Existing workers must be
+stopped before adopting the new launcher/receipt-marker contract; an older
+receipt without settlement evidence is not automatically reusable.
 
 ## Native candidate preparation and server stage
 
@@ -214,6 +240,4 @@ Modules for admission. Installer rollout needs a separate supported controller.
 Target verification includes crate compilation and receipt/launcher integration
 tests plus registry publication, referrer, credential-expiry, executable
 mutation, and signing-failure cases. Deployment-owned registry/KMS
-configuration and end-to-end integration evidence remain. During the current
-shared-worktree implementation only the explicitly allowed formatting, diff,
-and metadata checks are run.
+configuration and end-to-end integration evidence remain. Scoped checks include the real fixed-command deadline/group and attempt receipt replay regressions, plus compilation and linting. No live registry or KMS operation is required for those tests.

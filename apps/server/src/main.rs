@@ -8,6 +8,7 @@
  * You may not remove or alter this copyright notice or license header.
  */
 
+use rustok_runtime::{ManagedCoreStartupFailure, ManagedCoreStartupStage};
 use rustok_telemetry::{LogFormat, TelemetryConfig};
 use std::ffi::{OsStr, OsString};
 
@@ -15,7 +16,24 @@ const DEFAULT_STACK_SIZE: usize = 8 * 1024 * 1024;
 const MIN_STACK_SIZE: usize = 2 * 1024 * 1024;
 const MAX_STACK_SIZE: usize = 64 * 1024 * 1024;
 
-fn main() -> eyre::Result<()> {
+#[allow(clippy::print_stderr)]
+fn main() -> std::process::ExitCode {
+    match run_main() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            if let Some(failure) = error.downcast_ref::<ManagedCoreStartupFailure>() {
+                eprintln!("Error: {failure}");
+                std::process::ExitCode::from(failure.stage.exit_code())
+            } else {
+                // Preserve ordinary command failures and their existing diagnostics.
+                eprintln!("Error: {error:?}");
+                std::process::ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+fn run_main() -> eyre::Result<()> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if let [command, nonce] = args.as_slice()
         && command == OsStr::new(rustok_runtime::NATIVE_STARTUP_PROBE_COMMAND)
@@ -263,11 +281,21 @@ async fn run_server(managed: bool) -> eyre::Result<()> {
     // The OTLP gRPC channel spawns its worker on the current Tokio runtime.
     let telemetry_cfg = telemetry_config();
     let has_otel = telemetry_cfg.otel.is_some();
-    let _telemetry = rustok_telemetry::init(telemetry_cfg)?;
-    let result = if managed {
-        rustok_server::host::run_managed().await
+    let _telemetry = rustok_telemetry::init(telemetry_cfg).map_err(|error| {
+        if managed {
+            eyre::Report::new(ManagedCoreStartupFailure {
+                stage: ManagedCoreStartupStage::Telemetry,
+            })
+        } else {
+            error.into()
+        }
+    })?;
+    let result: eyre::Result<()> = if managed {
+        rustok_server::host::run_managed_classified()
+            .await
+            .map_err(Into::into)
     } else {
-        rustok_server::host::run().await
+        rustok_server::host::run().await.map_err(Into::into)
     };
     if result.is_err() {
         tracing::error!(
@@ -278,7 +306,7 @@ async fn run_server(managed: bool) -> eyre::Result<()> {
     if has_otel {
         rustok_telemetry::otel::shutdown().await;
     }
-    result.map_err(Into::into)
+    result
 }
 
 fn is_validate_jwt_keyring_command(args: &[OsString]) -> bool {

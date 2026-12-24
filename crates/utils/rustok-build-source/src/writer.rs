@@ -11,7 +11,6 @@ use thiserror::Error;
 
 use super::{ArchiveLimits, COPY_BUFFER_BYTES, USTAR_BLOCK_BYTES};
 
-const FINAL_DESCRIPTOR_FILE: &str = "module-artifact-descriptor.json";
 const IGNORED_ROOT_PATHS: &[&str] = &[".git", "target"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +108,9 @@ impl SourceArchiveBuilder {
         source_root: &Path,
         destination: &Path,
     ) -> Result<SourceArchiveReceipt, SourceArchiveError> {
+        self.limits
+            .validate()
+            .map_err(|_| SourceArchiveError::ResourceLimit)?;
         let source_root = canonical_source_root(source_root)?;
         validate_destination(&source_root, destination)?;
         let files = collect_source_files(&source_root, self.limits)?;
@@ -130,21 +132,14 @@ impl SourceArchiveBuilder {
                 }
             })?;
         let result = write_archive(&mut archive, &files, self.limits.max_archive_bytes).and_then(
-            |archive_bytes| {
+            |receipt| {
                 archive.sync_all().map_err(io_error)?;
-                Ok(archive_bytes)
+                Ok(receipt)
             },
         );
         drop(archive);
-        let archive_bytes = match result {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                drop(fs::remove_file(destination));
-                return Err(error);
-            }
-        };
-        let source_digest = match hash_archive(destination) {
-            Ok(digest) => digest,
+        let (archive_bytes, source_digest) = match result {
+            Ok(receipt) => receipt,
             Err(error) => {
                 drop(fs::remove_file(destination));
                 return Err(error);
@@ -222,13 +217,16 @@ fn collect_tree_files(
     if files.is_empty() {
         return Err(SourceTreeError::UnsafeSource);
     }
+    limits
+        .validate()
+        .map_err(|_| SourceTreeError::ResourceLimit)?;
     let mut paths = BTreeSet::new();
     let mut directories = BTreeSet::new();
     let mut source_bytes = 0_u64;
     let mut normalized_files = Vec::with_capacity(files.len());
     for file in files {
         let normalized_path = normalized_tree_path(&file.path)?;
-        if !paths.insert(normalized_path.clone()) {
+        if directories.contains(&normalized_path) || !paths.insert(normalized_path.clone()) {
             return Err(SourceTreeError::UnsafeSource);
         }
         source_bytes = source_bytes
@@ -244,8 +242,18 @@ fn collect_tree_files(
             if directory.as_os_str().is_empty() {
                 break;
             }
-            directories.insert(directory.to_string_lossy().replace('\\', "/"));
+            let directory_path = directory.to_string_lossy().replace('\\', "/");
+            if paths.contains(&directory_path) {
+                return Err(SourceTreeError::UnsafeSource);
+            }
+            directories.insert(directory_path);
+            if paths.len().saturating_add(directories.len()) > limits.max_entries as usize {
+                return Err(SourceTreeError::ResourceLimit);
+            }
             parent = directory.parent();
+        }
+        if paths.len().saturating_add(directories.len()) > limits.max_entries as usize {
+            return Err(SourceTreeError::ResourceLimit);
         }
         normalized_files.push(SourceTreeFile {
             path: normalized_path,
@@ -265,7 +273,7 @@ fn collect_tree_files(
 }
 
 fn normalized_tree_path(path: &str) -> Result<String, SourceTreeError> {
-    if path.is_empty() || path.contains('\\') {
+    if !crate::canonical_source_path(path) {
         return Err(SourceTreeError::UnsafeSource);
     }
     let path = Path::new(path);
@@ -451,25 +459,21 @@ fn ignored_root_path(relative: &Path, metadata: &fs::Metadata) -> bool {
 }
 
 fn forbidden_source_path(relative: &Path) -> bool {
-    let normalized = relative
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(value) => value.to_str(),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/");
-    matches!(
-        normalized.as_str(),
-        FINAL_DESCRIPTOR_FILE | ".cargo/config" | ".cargo/config.toml"
-    )
+    crate::forbidden_source_path(relative)
 }
 
 fn safe_relative_path(path: &Path) -> bool {
-    !path.as_os_str().is_empty()
-        && path
-            .components()
-            .all(|component| matches!(component, Component::Normal(_)))
+    let Some(parts) = path
+        .components()
+        .map(|part| match part {
+            Component::Normal(value) => value.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    crate::canonical_source_path(&parts.join("/"))
 }
 
 fn normalized_archive_path(path: &Path) -> Result<String, SourceArchiveError> {
@@ -489,12 +493,19 @@ fn write_archive(
     archive: &mut File,
     files: &[SourceFile],
     maximum_bytes: u64,
-) -> Result<u64, SourceArchiveError> {
+) -> Result<(u64, String), SourceArchiveError> {
     let mut written = 0_u64;
+    let mut hasher = Sha256::new();
     for source in files {
         let header = ustar_header(&source.archive_path, source.bytes)?;
-        write_bounded(archive, &header, &mut written, maximum_bytes)?;
-        let mut input = File::open(&source.source_path).map_err(io_error)?;
+        write_bounded(archive, &header, &mut written, maximum_bytes, &mut hasher)?;
+        let mut input =
+            crate::open_regular_archive(&source.source_path, source.bytes).map_err(|error| {
+                match error {
+                    crate::CasArchiveError::Io(message) => SourceArchiveError::Io(message),
+                    _ => SourceArchiveError::UnsafeSource,
+                }
+            })?;
         let metadata = input.metadata().map_err(io_error)?;
         if !metadata.is_file() || metadata.len() != source.bytes {
             return Err(SourceArchiveError::UnsafeSource);
@@ -507,7 +518,13 @@ fn write_archive(
             input
                 .read_exact(&mut buffer[..chunk])
                 .map_err(|_| SourceArchiveError::UnsafeSource)?;
-            write_bounded(archive, &buffer[..chunk], &mut written, maximum_bytes)?;
+            write_bounded(
+                archive,
+                &buffer[..chunk],
+                &mut written,
+                maximum_bytes,
+                &mut hasher,
+            )?;
             remaining -= u64::try_from(chunk).map_err(|_| SourceArchiveError::ResourceLimit)?;
         }
         let mut extra = [0_u8; 1];
@@ -526,6 +543,7 @@ fn write_archive(
                 &[0_u8; USTAR_BLOCK_BYTES][..padding],
                 &mut written,
                 maximum_bytes,
+                &mut hasher,
             )?;
         }
     }
@@ -534,8 +552,12 @@ fn write_archive(
         &[0_u8; USTAR_BLOCK_BYTES * 2],
         &mut written,
         maximum_bytes,
+        &mut hasher,
     )?;
-    Ok(written)
+    Ok((
+        written,
+        format!("sha256:{}", hex::encode(hasher.finalize())),
+    ))
 }
 
 fn ustar_header(path: &str, bytes: u64) -> Result<[u8; USTAR_BLOCK_BYTES], SourceArchiveError> {
@@ -604,6 +626,7 @@ fn write_bounded(
     bytes: &[u8],
     written: &mut u64,
     maximum: u64,
+    hasher: &mut Sha256,
 ) -> Result<(), SourceArchiveError> {
     let next = written
         .checked_add(u64::try_from(bytes.len()).map_err(|_| SourceArchiveError::ResourceLimit)?)
@@ -612,22 +635,9 @@ fn write_bounded(
         return Err(SourceArchiveError::ResourceLimit);
     }
     output.write_all(bytes).map_err(io_error)?;
+    hasher.update(bytes);
     *written = next;
     Ok(())
-}
-
-fn hash_archive(path: &Path) -> Result<String, SourceArchiveError> {
-    let mut archive = File::open(path).map_err(io_error)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; COPY_BUFFER_BYTES];
-    loop {
-        let read = archive.read(&mut buffer).map_err(io_error)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
 }
 
 fn io_error(error: impl std::fmt::Display) -> SourceArchiveError {
@@ -800,14 +810,14 @@ mod tests {
         let workspace = TestDirectory::create();
         let source = workspace.0.join("source");
         fs::create_dir(&source).expect("source");
-        fs::write(source.join(FINAL_DESCRIPTOR_FILE), b"{}").expect("descriptor");
+        fs::write(source.join(crate::FINAL_DESCRIPTOR_FILE), b"{}").expect("descriptor");
         let archive = workspace.0.join("source.tar");
         assert!(matches!(
             SourceArchiveBuilder::new(limits()).write(&source, &archive),
             Err(SourceArchiveError::UnsafeSource)
         ));
 
-        fs::remove_file(source.join(FINAL_DESCRIPTOR_FILE)).expect("remove descriptor");
+        fs::remove_file(source.join(crate::FINAL_DESCRIPTOR_FILE)).expect("remove descriptor");
         fs::create_dir(source.join(".cargo")).expect("Cargo config directory");
         fs::write(
             source.join(".cargo/config.toml"),

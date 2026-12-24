@@ -112,7 +112,6 @@ fn auth_reactivity_adds_no_polling_storage_or_identity_rendering() {
 fn retired_workspace_cannot_publish_or_navigate() {
     for marker in [
         "if !is_current()",
-        "if is_current() && items_request_nonce.get() == request_nonce",
         "authorize_notification_open_selected(",
         "apply_notification_group_state_selected(",
     ] {
@@ -121,6 +120,50 @@ fn retired_workspace_cannot_publish_or_navigate() {
             "missing scope fence: {marker}"
         );
     }
+    // Both response paths must validate the current auth scope, the exact
+    // request nonce, and the still-expanded group before publishing state.
+    // Normalize formatting only; do not weaken or omit any scope predicate.
+    for (start, end, group, mutation) in [
+        (
+            "let toggle_group =",
+            "let load_more_items =",
+            "requested_group",
+            "set_group_items.set(",
+        ),
+        (
+            "let load_more_items =",
+            "let apply_group_action =",
+            "group_key",
+            "set_group_items.update(",
+        ),
+    ] {
+        let callback = STOREFRONT_UI
+            .split_once(start)
+            .and_then(|(_, source)| source.split_once(end))
+            .map(|(callback, _)| callback)
+            .expect("group callback must exist");
+        let after_response = callback
+            .split_once(".await;")
+            .map(|(_, response)| response)
+            .expect("group callback must await the selected transport");
+        let source = after_response
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let guard = format!(
+            "if is_current() && items_request_nonce.get() == request_nonce && expanded_group.get().as_deref() == Some({group}.as_str()) {{"
+        );
+        assert!(
+            source
+                .find(&guard)
+                .expect("missing auth/nonce/group scope fence")
+                < source
+                    .find(mutation)
+                    .expect("missing group state publication"),
+            "group state must only publish after validating the current scope"
+        );
+    }
+
     let open = STOREFRONT_UI
         .split("let open_notification =")
         .nth(1)

@@ -290,7 +290,8 @@ impl ManagedFirstInstall {
                 Err(error) => format!("{reason}; {error}"),
             }
         } else {
-            crate::native_process::terminate_after_failure(&mut self.child, reason).await
+            crate::native_process::terminate_after_managed_core_failure(&mut self.child, reason)
+                .await
         }
     }
 }
@@ -493,8 +494,19 @@ impl NativeReadinessObserver {
                         let mut failure =
                             "managed Core did not expose a serving readiness response".into();
                         while Instant::now() < deadline {
-                            if !matches!(child.is_running(), Ok(true)) {
-                                return Err("managed Core process group is no longer live".into());
+                            match child.is_running() {
+                                Ok(true) => {}
+                                Ok(false) => {
+                                    return Err(
+                                        "managed Core process group is no longer live".into()
+                                    );
+                                }
+                                Err(error) => {
+                                    return Err(format!(
+                                        "managed Core ownership check failed ({:?})",
+                                        error.kind()
+                                    ));
+                                }
                             }
                             match exact_owned_listener(&mut child, &snapshot, port).await {
                                 Ok(before) => match probe(&self.http, port).await {
@@ -534,9 +546,10 @@ impl NativeReadinessObserver {
         let (listener, status, control) = match ready {
             Ok(ready) => ready,
             Err(error) => {
-                return Err(
-                    crate::native_process::terminate_after_failure(&mut child, error).await,
-                );
+                return Err(crate::native_process::terminate_after_managed_core_failure(
+                    &mut child, error,
+                )
+                .await);
             }
         };
         let observation = NativeServingObservation {

@@ -20,7 +20,7 @@ import { TopicStatusLabel } from './topic-status-label';
 import { useTranslations } from '@rustok/next-fluent';
 
 import { hasTopicFeedNarrowing, type TopicFilterTab } from './topic-feed-selection';
-import { forumFeedHref, forumReplyHref, forumTopicFeedHref } from './category-route';
+import { forumFeedHref, forumReplyHref, forumTopicFeedHref, forumTopicHref } from './category-route';
 import { isForumReplyId } from './reply-anchor';
 import { THREAD_REPLIES } from './thread-outline';
 
@@ -337,7 +337,11 @@ export function TopicFeed({
             const feedContext = {
               category: selectedCategoryId, tag: tagId, search: searchQuery, tab: activeTab,
             };
-            const topicHref = locale ? forumTopicFeedHref(`/${locale}/forum/t/${topic.id}`, feedContext) : undefined;
+            // The owner-selected locale and slug identify the canonical public
+            // topic. Do not generate the legacy UUID compatibility path from
+            // the feed's requested locale (which may differ on fallback).
+            const topicRoute = locale ? forumTopicHref(topic) : undefined;
+            const topicHref = topicRoute ? forumTopicFeedHref(topicRoute, feedContext) : undefined;
             const solutionRoute = isForumReplyId(topic.solutionReplyId)
               ? forumReplyHref(topic, topic.solutionReplyId)
               : undefined;

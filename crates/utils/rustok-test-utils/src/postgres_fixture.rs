@@ -4,10 +4,10 @@
 //! Tokio runtime is necessary for asynchronous cleanup after cancellation.
 
 use crate::db::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url,
+    connect_postgres, create_postgres_database_with_template, drop_postgres_database_if_exists,
+    postgres_connect_options, postgres_database_url,
 };
-use sea_orm::{DatabaseConnection, DbErr};
+use sea_orm::{Database, DatabaseConnection, DbErr};
 use std::{
     fmt,
     future::Future,
@@ -18,7 +18,7 @@ use tokio::{process::Command, sync::oneshot, task::JoinError};
 
 mod child;
 use child::ChildRegistry;
-pub use child::PostgresChild;
+pub use child::{PostgresChild, PostgresExternalCompletion};
 
 #[derive(Debug)]
 pub enum FixtureFailure<E> {
@@ -35,6 +35,10 @@ pub enum FixtureFailure<E> {
 pub enum CleanupFailure {
     /// The fixture database is retained when child termination is uncertain.
     ReapChild(std::io::Error),
+    /// A trusted process-tree owner did not provide successful completion evidence.
+    UnconfirmedDescendantCompletion,
+    /// Opaque owner-managed runtime did not establish that all work settled.
+    UnconfirmedExternalCompletion,
     CloseDatabase(DbErr),
     DropDatabase(DbErr),
     CloseAdmin(DbErr),
@@ -49,9 +53,14 @@ pub struct PostgresFixtureError<E> {
 }
 
 fn child_reap_failed(cleanup: &[CleanupFailure]) -> bool {
-    cleanup
-        .iter()
-        .any(|failure| matches!(failure, CleanupFailure::ReapChild(_)))
+    cleanup.iter().any(|failure| {
+        matches!(
+            failure,
+            CleanupFailure::ReapChild(_)
+                | CleanupFailure::UnconfirmedDescendantCompletion
+                | CleanupFailure::UnconfirmedExternalCompletion
+        )
+    })
 }
 
 fn fixture_stage<E>(primary: &Option<FixtureFailure<E>>) -> &'static str {
@@ -135,9 +144,14 @@ impl<E> PostgresFixtureGroupError<E> {
     }
 
     fn child_reap_failed(&self) -> bool {
-        self.cleanup
-            .iter()
-            .any(|entry| matches!(&entry.failure, CleanupFailure::ReapChild(_)))
+        self.cleanup.iter().any(|entry| {
+            matches!(
+                &entry.failure,
+                CleanupFailure::ReapChild(_)
+                    | CleanupFailure::UnconfirmedDescendantCompletion
+                    | CleanupFailure::UnconfirmedExternalCompletion
+            )
+        })
     }
 }
 
@@ -230,6 +244,17 @@ impl PostgresDatabase {
         Ok(db)
     }
 
+    /// Opens a registered one-session pool for PostgreSQL lock witnesses.
+    /// Its connection-local state (such as application_name) is not shared
+    /// with the primary pool or other worker sessions.
+    pub async fn connect_single_session(&self) -> Result<DatabaseConnection, DbErr> {
+        let mut options = postgres_connect_options(&self.url);
+        options.max_connections(1).min_connections(1);
+        let db = Database::connect(options).await?;
+        self.pools.lock().unwrap().push(db.clone());
+        Ok(db)
+    }
+
     /// For tests that need independent client processes; keep this URL private.
     /// Spawn direct client processes using [Self::spawn_child] so ownership
     /// survives cancellation of the worker.
@@ -242,6 +267,26 @@ impl PostgresDatabase {
     /// cleanup and deletion of any database in the group. Detached descendants are not supported.
     pub fn spawn_child(&self, command: &mut Command) -> std::io::Result<PostgresChild> {
         self.children.spawn(command)
+    }
+
+    /// Register a trusted test process that internally owns descendant work.
+    /// The caller must confirm its successful exit and owner-specific
+    /// completion evidence. If it fails, times out, is cancelled, or lacks
+    /// confirmation, the supervisor reaps the direct child but retains all
+    /// acquired databases. This does not kill or enumerate grandchildren.
+    pub fn spawn_child_with_completion_contract(
+        &self,
+        command: &mut Command,
+    ) -> std::io::Result<PostgresChild> {
+        self.children.spawn_with_completion_contract(command)
+    }
+
+    /// Before entering opaque owner-managed runtime work, register a
+    /// completion obligation. Confirm only after its explicit shutdown/drain
+    /// evidence. Unconfirmed work retains all acquired databases on failure or
+    /// cancellation; no arbitrary external process is signalled by this guard.
+    pub fn require_external_completion(&self) -> PostgresExternalCompletion {
+        self.children.require_external_completion()
     }
 }
 
@@ -298,6 +343,39 @@ where
     R: Send + 'static,
     E: Send + 'static,
 {
+    with_postgres_databases_using_template(admin_url, database_names, false, work).await
+}
+
+/// Like [with_postgres_databases], but acquire every database from PostgreSQL's
+/// pristine `template0`. Use this for migration comparisons that must exclude
+/// administrator additions to the default template. Acquisition, cancellation,
+/// child ownership and cleanup have the identical supervisor contract.
+pub async fn with_postgres_databases_from_template0<const N: usize, F, Fut, R, E>(
+    admin_url: &str,
+    database_names: [&str; N],
+    work: F,
+) -> Result<R, PostgresFixtureGroupError<E>>
+where
+    F: FnOnce([PostgresDatabase; N]) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<R, E>> + Send + 'static,
+    R: Send + 'static,
+    E: Send + 'static,
+{
+    with_postgres_databases_using_template(admin_url, database_names, true, work).await
+}
+
+async fn with_postgres_databases_using_template<const N: usize, F, Fut, R, E>(
+    admin_url: &str,
+    database_names: [&str; N],
+    template0: bool,
+    work: F,
+) -> Result<R, PostgresFixtureGroupError<E>>
+where
+    F: FnOnce([PostgresDatabase; N]) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<R, E>> + Send + 'static,
+    R: Send + 'static,
+    E: Send + 'static,
+{
     // Validate the complete request before external work. Duplicate requested
     // names are a caller error, not a reason to create and then drop a database.
     assert!(N > 0, "PostgreSQL fixture group must contain a database");
@@ -334,7 +412,9 @@ where
                         return Err(FixtureFailure::Cancelled);
                     }
                     // Never cancel CREATE midflight or drop an uncertain creation.
-                    if let Err(error) = create_postgres_database(&admin, &name).await {
+                    if let Err(error) =
+                        create_postgres_database_with_template(&admin, &name, template0).await
+                    {
                         failed_database = Some(name);
                         return Err(FixtureFailure::Create(error));
                     }

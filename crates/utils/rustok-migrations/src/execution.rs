@@ -495,8 +495,8 @@ fn verify_prefix(migrations: &[Step], applied: &HashSet<String>, expected: usize
 #[cfg(test)]
 mod tests {
     use rustok_test_utils::{
-        connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-        postgres_database_url, unique_postgres_database_name,
+        postgres_fixture::{PostgresDatabase, with_postgres_database},
+        unique_postgres_database_name,
     };
 
     use super::*;
@@ -544,23 +544,19 @@ mod tests {
     -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let admin_url = std::env::var("RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL")?;
         let name = unique_postgres_database_name("rustok_installer_retry");
-        let url = postgres_database_url(&admin_url, &name);
-        let admin = connect_postgres(&admin_url).await?;
-        create_postgres_database(&admin, &name).await?;
-
-        let result = tokio::spawn(async move { exercise_installer_retry(&url).await }).await;
-        let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-        result??;
-        cleanup?;
+        with_postgres_database(&admin_url, &name, |fixture| async move {
+            exercise_installer_retry(&fixture).await
+        })
+        .await?;
         Ok(())
     }
 
     async fn exercise_installer_retry(
-        url: &str,
+        fixture: &PostgresDatabase,
     ) -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use InstallerSchemaPhase::{Owner, Remaining};
         const OWNER: &[&str] = &["m01_owner", "m03_owner"];
-        let db = connect_postgres(url).await?;
+        let db = fixture.connection();
         let apply = |phase| {
             let db = &db;
             async move {
@@ -603,7 +599,7 @@ mod tests {
         db.execute_unprepared("CREATE TABLE ready (id integer PRIMARY KEY)")
             .await?;
         apply(Remaining).await?;
-        let runner = StepRunner::connect(url, inventory()?.into_migrations()).await?;
+        let runner = StepRunner::connect(fixture.url(), inventory()?.into_migrations()).await?;
         let owner = apply(Owner).await;
         let remaining = apply(Remaining).await;
         runner.close().await?;
@@ -613,7 +609,6 @@ mod tests {
         apply(Owner).await?;
         apply(Remaining).await?;
         assert!(manager.has_table("interrupted_step").await?);
-        db.close().await?;
         Ok(())
     }
 }

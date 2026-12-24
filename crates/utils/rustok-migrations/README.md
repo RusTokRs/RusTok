@@ -60,6 +60,30 @@ database before booting the matching server with automatic migration disabled.
 It does not use a full historical migration plan to provision a scoped host.
 The full-plan PostgreSQL migration smoke remains separate.
 
+### Independent stock schema boundaries
+
+`moderation-schema` selects Moderation and platform prerequisites only.
+Moderation's DDL does not reference Checkout/Fulfillment tables. When
+`checkout-schema` is independently selected, the composer uses the owner's
+historical Checkout predecessor so the complete historical plan and its
+declarations are unchanged. Without Checkout it uses the independent owner
+chain; all four migration identities and DDL remain unchanged.
+
+`digital-key-schema` explicitly selects the Digital Key owner migrations.
+Digital Case and the full historical composition retain them; Core and Content
+omit them. The standard journal binding includes the absent Digital Key owner
+and all other omitted schema owners. Old Core/Content databases created with
+the previous broader compiled inventory retain their original marker, history
+and tables; the narrower build rejects these rather than relabeling the
+database, dropping tables or marking migrations applied. Use a fresh
+disposable database for new scoped tests; persisted installations require a
+separately governed transfer or compatible retained composition.
+
+The exact Content server and CLI dependency graphs are checked by the
+installer preparation `--verify-content-boundary` option against the shipped
+owner catalogs. Transport-neutral ports are not owner implementations.
+
+
 The crate does not depend on `apps/server`. The HTTP host owns request runtime
 only; operational schema changes are invoked through the platform CLI or the
 installer workflow.
@@ -308,6 +332,14 @@ ordered table row multisets. Text representations preserve numeric precision,
 SQL NULL, duplicates and JSON source values. Each journal must match its own
 executable plan; consolidated journal identities may differ.
 
+The PostgreSQL observation regression uses two exclusively acquired
+`template0` databases in the shared group supervisor. A partial creation
+failure cannot authorize removing the colliding database. Bounded opaque
+observer processes must settle successfully before fixture cleanup is allowed;
+an uncertain process/reader failure retains the owned group for recovery.
+The production verification algorithm and role/template-specific harness
+remain unchanged.
+
 The observer requires complete read privileges and quiescent fixture writers.
 Fixture URLs explicitly name their host, user and database and currently do not
 accept query options or fragments. IPv6 and percent-encoded identities are
@@ -503,3 +535,10 @@ released-prefix/installer coverage and trusted replacement admission remain
 pending in the [canonical plan](../../../docs/guides/safe-database-migrations-and-squashing.md).
 Fresh-session restart tests cover committed boundaries; they do not establish
 process-crash recovery for every production migration or external side effect.
+
+
+The ignored `execution::tests::postgres_installer_retries_with_the_shared_writer_lock`
+scenario uses the shared exclusive disposable PostgreSQL supervisor and the
+explicit `RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL`. It retains the separate
+session-bound StepRunner and advisory writer-lock assertions; the scoped Test
+utilities CI runs that exact owner test without the full composition.

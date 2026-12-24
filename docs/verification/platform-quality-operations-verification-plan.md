@@ -132,6 +132,20 @@ Configuration/evidence checkpoint, 2026-12-24:
   vulnerabilities, warnings in unmaintained/unsound/yanked categories
   (7/10/3). The existing exception register validator passes. Do not
   silence warnings or change policy by counting them as clean.
+- [x] Extend the existing weekly/manual Dependencies workflow's RustSec
+  lane to dynamically discover all tracked Cargo lockfiles, without
+  executing or compiling dormant/standalone targets. Validate colocated
+  tracked manifests, preserve the root exception policy and independently
+  report tool exit, lockfile checksum and advisory DB revision per root.
+  With cargo-audit 0.22.2 and DB
+  `bc59f0e1a3b483937cc168f612e1fee83e0216ec`, the actual wrapper at
+  input `fd205bd7` audited all three tracked Rust roots successfully as
+  operations: root 0 vulnerabilities / 20 warnings (exit 0); dormant
+  Dioxus 0 / 4 (exit 0); Athanor 7 / 40 (exit 1, findings). No missing
+  yanked-crate index entries on these fresh-index runs. The separate
+  Athanor dependency findings remain for owner remediation; root
+  cargo-deny policy and scheduled full CI are unchanged. The next GitHub
+  scheduled/manual matrix execution remains to be observed.
 - [x] Switch to [CodeQL Advanced](../../.github/workflows/codeql.yml):
   Actions, Rust, JavaScript/TypeScript and Python, build mode none,
   scheduled twice daily and manually dispatchable. The maintainer reported

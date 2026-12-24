@@ -685,3 +685,15 @@ Public mapping, write admission, request fingerprints and receipt replay/finaliz
 are preserved. See the [current contract](./product-public-error-diagnostic-safety.md#catalog-command-diagnostics-continuation-2026-10-19).
 Six scoped source guards and Rust formatting/idempotence pass; two new Rust scenarios
 are deliberately unrun. Compilation, tracing capture and transaction/runtime gates remain open.
+
+
+The Flex schema projection fixture now uses one exclusive group for its
+source and Product databases. Both direct Product service generations,
+optional Taxonomy service and mounted host are registered before readiness;
+the embedded Flex gRPC task aborts on drop. Mounted host output has a
+per-stream cap. If a host invokes a browser/probe, successful exit plus
+mounted output/trace evidence must explicitly confirm descendant completion;
+timeout, failure or cancellation retains both databases for operator recovery
+rather than pretending unknown grandchildren have been reaped. The existing
+Product Flex workflow runs the isolated PostgreSQL/service case; optional
+mounted host/browser evidence remains manual.

@@ -29,20 +29,48 @@ jobs:
           node-version: 22
       - run: node scripts/verify/verify-advisory-exceptions.mjs
 
-  audit:
-    name: Security Audit
+  discover-lockfiles:
+    name: Discover Cargo lockfiles
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      directories: ${{ steps.lockfiles.outputs.directories }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test Cargo lockfile audit orchestration
+        run: python -m unittest discover -s scripts/ci -p 'test_*cargo_lockfile*.py'
+      - name: Enumerate tracked Cargo lockfile roots
+        id: lockfiles
+        shell: bash
+        run: |
+          directories=$(python scripts/ci/discover-cargo-lockfiles.py)
+          printf 'directories=%s\n' "$directories" >> "$GITHUB_OUTPUT"
+
+  audit:
+    name: Security Audit (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: discover-lockfiles
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ${{ fromJSON(needs.discover-lockfiles.outputs.directories) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - uses: taiki-e/install-action@1ceecae37ba251f3f09906445d948ebfd5c4e06c
         with:
           tool: cargo-audit@0.22.2
-      - name: Run cargo audit
-        run: cargo audit
+      - name: Audit locked graph and record evidence
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/audit-cargo-lockfile.sh"
 
   deny:
     name: Cargo Deny

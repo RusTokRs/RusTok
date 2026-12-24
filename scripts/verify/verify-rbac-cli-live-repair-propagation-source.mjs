@@ -87,9 +87,19 @@ for (const marker of [
   "listener.is_running()",
   "watchdog.is_running()",
   "process_id",
+  "required_env(ADMIN_URL_ENV)?",
+  "with_postgres_database(&admin_url, &database_name",
+  "let db = fixture.connection();",
+  "fixture.spawn_child(&mut command)",
+  "child: &PostgresChild",
 ]) requireText(sources.harness, marker, `${files.harness}: live CLI repair topology`);
 
 for (const forbidden of [
+  "drop_postgres_database_if_exists",
+  "create_postgres_database",
+  "postgres://postgres:postgres@localhost",
+  ".spawn()?",
+  "drop(child.kill()",
   "apply_system_role_repair_in_transaction",
   "reserve_permission_invalidation_generation",
   "repair_system_roles_committed",
@@ -108,6 +118,23 @@ for (const forbidden of [
   "RUSTOK_CACHE_REDIS_SERVER_BIN",
   "RBAC_PERMISSION_INVALIDATION_CHANNEL",
 ]) forbidText(sources.harness, forbidden, `${files.harness}: forbidden shortcut`);
+
+for (const [start, end] of [
+  ["fn spawn_observer(", "fn spawn_cli("],
+  ["fn spawn_cli(", "fn child_command("],
+]) {
+  const startOffset = sources.harness.indexOf(start);
+  const endOffset = sources.harness.indexOf(end, startOffset + 1);
+  if (startOffset < 0 || endOffset <= startOffset) {
+    failures.push(`${files.harness}: missing supervised child boundaries ${start}`);
+  } else {
+    requireText(
+      sources.harness.slice(startOffset, endOffset),
+      "fixture.spawn_child(&mut command)",
+      `${files.harness}: each direct child must be fixture-owned (${start})`,
+    );
+  }
+}
 
 for (const marker of [
   "pub async fn run_with_runtime",

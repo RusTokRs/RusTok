@@ -20,6 +20,7 @@ import { useTranslations } from "@rustok/next-fluent";
 import { useCart } from "@rustok/cart-frontend";
 import { useStorefrontModuleEnabled } from "@/shared/lib/enabled-modules-context";
 import {
+  belongsToLanding,
   installLandingBridge,
   LANDING_CONTROL_SELECTOR,
   syncLandingCommerceActions,
@@ -55,7 +56,7 @@ export function FlyActionBridge() {
     const selector = "[data-fly-island='cart_count']";
     const syncCounters = () => {
       for (const counter of root.querySelectorAll(selector)) {
-        if (counter.closest("[data-fly-page-body], .fly-page-body") !== root) continue;
+        if (!belongsToLanding(counter, root)) continue;
         const text = uncertain ? "—" : cart.isLoading || cart.isUpdating ? "…" : String(cart.itemCount);
         if (counter.textContent !== text) counter.textContent = text;
         counter.setAttribute("aria-busy", cart.isLoading || cart.isUpdating ? "true" : "false");

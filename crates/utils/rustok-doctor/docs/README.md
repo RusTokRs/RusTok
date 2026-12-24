@@ -38,12 +38,19 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 36 source diagnostics and one optional compiler
+The current map contains 55 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
-are contract-review only. All other executable and owner-review entries
-remain outside the initial selection, not certified safe. Library callers
+are contract-review only. The security coverage report also includes a
+deterministic primary-family summary: source, compiler, contract-review,
+potential-vulnerability and review-candidate rule counts. JSON exposes
+these as `families` and the excluded executable counts as
+`unclassified_source_rules` and `unclassified_compiler_rules`, alongside
+`unclassified_owner_review_patterns`. The selected and excluded counts
+reconcile exactly with the ordinary catalog. These are counts of rules,
+not findings, risks, proof or code coverage. All other executable and
+owner-review entries remain outside the selection, not certified safe. Library callers
 can use `security_family(pattern_id)` or `security_profile(pattern_id)` on
 existing findings; nothing changes the core scanner or findings returned
 by the library.
@@ -97,14 +104,174 @@ gate restrictions. A clean security review does not demonstrate absence
 of vulnerability. Neither security evidence level establishes exploitability,
 regardless of severity or confidence.
 
+The `P-RUST-CREDENTIAL-ERROR-AS-DENIAL` advisory distinguishes a
+completed negative credential match from unavailable verification. It
+recognizes direct adapters of RusToK's fallible password and OAuth
+client-secret verification APIs that collapse every error into a fixed
+denial or negative boolean. Explicitly classified operational errors,
+legitimate input parsing and unrelated verifiers are outside this source
+shape. Keep internal error classification without disclosing sensitive
+authentication information; the rule does not prove a deployed defect.
+
+The existing `P-RUST-MATCH-ERROR-FALLBACK` advisory is also selected by
+security review. In addition to its established literal/default fallback
+shapes, it detects a direct `Ok(Some(...))` success arm paired with
+`Ok(None)` from an unclassified error (including direct returns).
+It also recognizes a lookup-shaped call converted via `.ok()` at a direct
+or immediately adjacent `let Some(...) ... else { return Ok(None); }`
+boundary, or in a direct `Ok(...)` wrapper. Standalone Option conversion,
+input parsing, explicit error propagation, and intervening operations are
+not treated as successful absence by this selector.
+An operational failure is not proof of an absent entity; explicit
+missing-entity handling, typed error propagation and intentional
+observed recovery remain distinct. It is nonblocking and does not
+establish that any particular error is reachable in production.
+
+The `P-RUST-OPERATION-ERROR-AS-NOT-FOUND` advisory addresses a
+different error translation from the existing explicit access-denial
+concealment advisory. A direct lookup, visibility or recognized I/O
+operation may fail for reasons unrelated to absence; mapping every
+failure to a missing-entity error can erase operational evidence.
+Only narrow direct mappings or a sole explicit missing-entity return
+after an unclassified error check are selected. Actual types, reachable
+failures and owner privacy policy remain subject to review. It is
+nonblocking and does not require publicly exposing error details.
+
+The `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` review recognizes a
+direct raw error binding in the public message of the RusToK
+`GraphQLError::internal_error` helper, or a standard GraphQL error
+constructor with a visible internal error variant or conventional
+SeaORM query source. The INTERNAL_ERROR extension is a classification,
+not a redaction mechanism. A stable user message, a classified
+error adapter or a generic domain error without visible internal
+provenance is not selected by this shape. Review the actual response
+contract rather than assuming that every error string is sensitive.
+The same ID also reviews a two-statement GraphQL adapter that explicitly
+classifies a matching typed `Database(_)` variant as INTERNAL_ERROR or
+INTERNAL_SERVER_ERROR, then returns an identified error constructor
+using the whole original error's `to_string()` and an identified
+`ErrorExtensions::extend_with` closure setting exactly that code.
+An immutable adjacent code binding and the same error identity are
+required. Dynamic code selection, additional transformations, unrelated
+constructors and generic Storage or other owner Display policies are not
+inferred by this whole-error selector.
+At the exact Profiles GraphQL query/mutation owners, the typed
+`map_profile_error` adapter also materializes the whole Display into
+an adjacent immutable alias and classifies `ProfileError::Database(_)`
+in a direct match arm (including an unguarded grouped OR pattern).
+Forwarding that alias to the canonical `GraphQLError::internal_error`
+still exposes the backing diagnostic. Require canonical owner imports,
+unambiguous types and the explicit database alternative. Fixed messages,
+ordinary validation/absence classification, guarded cases and other
+owners are excluded.
+The exact Pages `map_pages_error` and `starter_error` adapters additionally
+match the typed PagesError's literal wildcard `PAGES_OPERATION_FAILED`
+code and the same raw-message plus code-extension structure. Its Database
+Display retains the backend diagnostic. This exception is restricted to
+those verified owner adapters, not all wildcard operation-failed codes;
+the artifact audit and repair adapters with fixed public messages remain
+outside the selector. The Pages scenario-baseline, site-symbol and layout-template GraphQL owners additionally review direct or explicitly bound services constructed from the typed context database. A success-only Result::map does not redact PagesError; arbitrary aliases, unrelated services, JSON serialization and transformed messages are excluded. The Pages domain query also checks the typed PageService database/event-bus constructor, public-list helper parameters, the two canonical slug-read alternatives, the raw page lookup catch-all and the typed published-artifact cache builder. Explicit not-found/public-forbidden concealment remains distinct from raw backing failures.
+At the canonical AI query, mutation and subscription owner roots, the
+same ID also recognizes direct awaited `crate::AiManagementService`
+calls to the reviewed AiResult-returning methods, with their visible
+argument counts, immediately mapped to an error message from the raw
+bound failure. AiError can retain database, runtime, provider and
+transport diagnostics. The structured policy PortError code, explicit
+bounded messages, unrelated validation calls and deferred closures
+remain distinct. The exact AI assignment query also admits the adjacent immutable Result of the two assignment-list branches, immediately forwarded to the same raw error constructor before its success-value collection. No general call-target or local-result flow is inferred.
+At Newsletter's canonical query and mutation roots, the same rule reviews the explicitly typed NewsletterGraphqlRuntimeData Arc, owner-local SubscriberService/CampaignService construction and immediately following reviewed NewsletterResult call. The exact GraphQL prelude and DTO owner glob are admitted; arbitrary imports, shadows, other services and deferred or interposed work are excluded. The confirmation mapper retains only the static InvalidConfirmation message and uses a fixed fallback for backing failures; it remains a clean control.
+At Messenger's canonical GraphQL query and mutation roots, the same
+review separately recognizes the immediate next statement after a
+visible MessengerService constructor or the typed GraphQL runtime-data
+service binding, including the exact same-type device-key builder
+branch and the direct message-pagination alternatives. Reviewed
+MessengerResult methods must have the expected argument counts and
+receiver; the raw GraphQL message conflicts with the sibling HTTP
+adapter's bounded Database/Internal messages. Unknown or shadowed
+receivers, intervening statements, deferred bodies, E2EE registry
+validation and explicitly safe messages remain outside that selector.
+The canonical Alloy query and mutation roots also select direct
+storage/execution-log operations returning ScriptResult through the
+single immutable scoped runtime local, with the explicit GraphQL
+context and owner helper. A direct success-only Result::map or the
+two direct execution-history match branches can preserve that error
+source; the explicit Err binding of a direct storage result is also
+reviewed. Unknown calls, ambiguous local bindings, deferred bodies,
+the redacted AlloyAuthoringError/cron review error and statically safe
+messages are not inferred as this owner flow.
+
+The `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` advisory applies the same
+public-message distinction to the canonical `rustok_web::HttpError`
+internal/explicit HTTP 500 constructors and visibly transparent local
+wrappers. It checks direct error bindings, direct format interpolation
+and an adjacent string alias of the matched failure. The 500 status and
+code do not redact the JSON message. File-local Axum response types
+are also selected when their visible constructor stores the explicit 500
+status and raw message and the IntoResponse implementation passes the
+message directly or through a single envelope with identified Serde
+serialized fields. The same ID also covers a file-local typed RusToK
+backend error mapper returning Leptos `ServerFnError`, if an identified
+default HTTP `#[server]` endpoint returns that mapper through a direct
+`.map_err` tail (including an explicit SSR/non-SSR branch pair). The
+standard server-function error encoder retains the raw message in the
+HTTP 500 body. Only a matching conventional internal variant, a direct
+raw argument or its formatted diagnostic, and the canonical Leptos
+prelude are selected; generic `ServerFnError` and custom encoders,
+unreturned intermediates, ordinary validation and classified messages
+remain outside the selector. Custom redaction, unmodeled carrier
+projections, ordinary non-500 validation/conflict responses and
+arbitrary strings are not inferred.
+The exact Search admin SSR owner also reviews its whole rustok_core::Error mapper when the default server endpoint immediately propagates a reviewed direct database-backed Search result with ?. Only the canonical local DTO mapping glob and noncompeting explicit context imports are admitted; unknown services, discarded or deferred results and safe mapped messages remain excluded. The same exact admin owner reviews direct `.map_err(ServerFnError::new)?` on qualified `SearchSettingsService::load_effective` (`DbErr`). The exact Search storefront SSR owner reviews its shared `server_error(impl std::fmt::Display)` only when a qualified `execute_audience_eligible_search` CoreResult immediately propagates through it. Neither generic Display mappers nor arbitrary extractor/validation errors are inferred. The exact AI admin SSR owner likewise reviews its shared Display mapper only when a reviewed qualified `AiManagementService` AiResult immediately propagates. Its canonical `rustok_auth_ui::ui::leptos::AuthorizedBrowserClient` is admitted as client-side request metadata, not a change to the default HTTP error encoder. GraphQL and SSR share the reviewed service-method arity table; arbitrary client/codec overrides remain excluded. The exact Region admin owner also reviews direct `ServerFnError::new` on database-backed `RegionService` calls through the verified local immutable service constructor and, for detail, its typed file-local helper directly returned by a default SSR endpoint. The known list success-projection chain preserves immediate error propagation. No arbitrary local type inference or call graph is implied. The exact Brand admin owner reuses the local immutable service proof, requires the canonical `BrandPort` import returning BrandResult (not the sanitized public port), and reviews raw `map_err` closures on direct reads or the three visible returned command-match arms. Only the documented constructor/builder chain and reviewed method arities are admitted. The exact public Pages host-route SSR adapter additionally reviews four database-backed owner-result paths: the Tenant fallback lookup, explicit route/page match fallback returning raw errors, and artifact-existence closure. The local route service and imported constructor/arity proofs are bounded to the visible locale loop and fallback block; deliberate not-found/conflict/forbidden projections are not flagged. The exact public Profiles SSR adapter reuses the explicit raw returned-error match selector when the canonical ProfilePresentationService audience constructor, social/taxonomy builder chain and reviewed handle-lookup arity establish the owner result. Intentional not-found/privacy concealment is not a raw-error finding. The exact public Pages data and Navigation active-menu SSR adapters additionally reuse the canonical tenant fallback proof. Pages reviews its immutable PageService public slug/list reads and the published artifact cache builder in the visible selected-page branch. Navigation reviews the returned active-menu match's raw remaining error, not the deliberate missing-menu/locale projection. All calls require reviewed imports, constructor/arity and visible immediate propagation.
+
+The `P-RUST-CREDENTIAL-FORM-REDIRECT` review recognizes a visibly
+configured reqwest client on a file-local typed owner whose fixed HTTPS
+POST sends a configured authentication credential in a direct form.
+The default redirect policy may replay form bytes on HTTP 307/308;
+a default-client fallback can also drop an otherwise explicit policy.
+Only bounded direct construction, field/form bindings and standard
+redirect policy shapes are considered. An explicitly non-redirecting
+client without permissive fallback, unknown/custom policies, arbitrary
+URLs and transformed forms are outside this selector.
+
+The `P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT` advisory recognizes
+a directly constructed std/Tokio managed child whose executable and
+explicit environment map are sibling fields of a config parameter, and
+whose builder sets a matching configured credential before a visible
+direct spawn. Only bounded non-escaping builder steps and simple
+builder-only conditional branches are considered. Clearing the
+environment, ambiguous command identity, unknown helpers, aliases,
+unrelated command configuration or mismatched cfg predicates stop the
+proof. An explicit map alone does not clear the parent's environment;
+verify the owner deployment and allowed inputs rather than treating
+every ordinary subprocess as a security failure.
+
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector
-settings, Storage configuration, and Auth GraphQL/bootstrap/REST credential
-types (including historical owner shapes for baseline scans). It detects
+settings, Storage configuration, Auth GraphQL/bootstrap/REST credential
+types, and Security policy domain, update input and persistence model
+CAPTCHA secret fields (including historical owner shapes for baseline scans).
+The public CAPTCHA site key is not selected. Auth's client-side form
+request DTOs and the cookie session response are also selected at their
+explicit source owners. The client session, admin API request context,
+create-user password and issued invite token have existing redacted
+formatter controls; the rule checks those fields without warning on
+their intentionally visible non-secret metadata. No browser logging or
+wire serialization is inferred. It detects
 direct Debug derives on recognized raw fields and direct raw forwarding in
 the single-expression formatter builder chain. The connector's opaque
 acknowledgement enum also checks its historical consumer ID/current
 delivery nonce, including direct forwarding from a recognized match arm.
+The core SIEM webhook configuration is reviewed at its exact owner for
+raw destination URL, authorization header and static extra headers
+(including `HashMap<String, String>` for that field only). Outer
+SecurityConfig/SiemConfig wrappers are not separate findings.
+Installer's `SecretValue::Plaintext.value` is now reviewed at the
+direct enum owner, including direct custom match-arm forwarding.
+It carries database URL or administrator password material nested in
+the installer plan. Reference locators and outer plan wrappers are
+not separate findings. The owner seed request password and optional
+demo customer password fields are also checked; existing static or
+configured-state redaction remains valid.
 This is an advisory owner-contract check before any actual log sink, not
 a general diagnostic taint detector. Nested redacting owners are checked
 independently rather than warning on an outer wrapper. Redacting wrappers,
@@ -467,11 +634,11 @@ identity handling or a measured performance regression.
 
 The central hygiene catalog also includes a curated Rust engineering inventory covering ownership and borrowing, zero-copy boundaries, allocations and collections, cache locality and layout, async/concurrency, API design, and unsafe invariants. These catalog-only entries are reported as `owner_review`; they do not imply an automatic source detector. Upstream Clippy names are reference candidates, not automatically enabled Doctor diagnostics.
 
-The native Rust-engineering AST pass additionally checks borrowed clone and owned-conversion candidates (including immediate read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy opportunities, Box::leak lifetime escapes, explicit temporary Vec collection, direct JSON serialization buffers, bounded named JSON size guards for to_vec/to_string whose remaining visible scope uses only encoded byte length, and narrow JSON buffers consumed only by SHA-256 at a return boundary, front removal and shrinking inside repeatedly evaluated loop regions, a narrow negated contains_key/insert pattern, redundant collection boxing, LinkedList usage, packed struct/union layout, transmute/MaybeUninit/zeroed calls, unchecked Pin operations, and unsafe blocks without nearby SAFETY rationale. The zero-copy check only inspects typed immutable inputs; it does not infer an impl receiver's concrete self type. These checks do not run Clippy and remain heuristic because Doctor does not resolve Rust types or interprocedural flow. See the Native Doctor AST detector scope in the central catalog for exact boundaries.
+The native Rust-engineering AST pass additionally checks borrowed clone and owned-conversion candidates (including immediate read-only view chains), narrow DeserializeOwned/borrowed-input zero-copy opportunities, Box::leak lifetime escapes, explicit temporary Vec collection, direct JSON serialization buffers, bounded named JSON size guards for to_vec/to_string whose remaining visible scope uses only encoded byte length, and narrow JSON buffers consumed only by SHA-256 at a return boundary, front removal and shrinking inside repeatedly evaluated loop regions, a narrow negated contains_key/insert pattern, redundant collection boxing, LinkedList usage, packed struct/union layout, transmute/MaybeUninit/zeroed calls, unchecked Pin operations, and unsafe blocks without a nearby leading case-insensitive SAFETY: comment label (not merely a mention in arbitrary comment prose). The zero-copy check only inspects typed immutable inputs; it does not infer an impl receiver's concrete self type. These checks do not run Clippy and remain heuristic because Doctor does not resolve Rust types or interprocedural flow. See the Native Doctor AST detector scope in the central catalog for exact boundaries.
 
 Native source review also covers locally read-only Rc/Arc ownership, nested owning pointers, explicit alignment of at least 64 bytes, local fixed-width primitive arrays of at least 64 KiB, Mutex-wrapped atomic-capable scalars, and narrow read-only owned String/Vec arguments in private synchronous functions. These are advisory candidates, not layout, stack placement, atomic ordering, or ownership proofs. False sharing and actual type layout require target-specific evidence.
 
-Additional native candidates cover large SmallVec inline storage, repeated positive-capacity scratch-buffer construction, literal range Vec growth, qualified synchronous executor entry inside async bodies, immediately awaited Tokio tasks, and task handles accumulated in loops. They do not establish actual allocations, runtime bounds, or task cancellation equivalence.
+Additional native candidates cover large SmallVec inline storage, repeated positive-capacity scratch-buffer construction, literal range Vec growth, qualified synchronous executor entry inside async bodies, immediately awaited Tokio tasks, and task handles accumulated in loops. They do not establish actual allocations, runtime bounds, or task cancellation equivalence. For the documented Storage health probe, the ordinary immediately-awaited-spawn cost review now abstains on the exact owner task anchor when successful bounded lock admission is propagated, the named guard moves into the task and remains through the operation and health recording. The separate Storage cancellation rule continues to review missing/early-released guards. Unknown shapes and unrelated spawns remain candidates. This narrow positive owner contract is not general cancellation analysis.
 
 Native API and synchronization review also covers adjacent positional boolean literals, direct map_err-to-string closures, private borrowed-string dispatch over finite literal alternatives, immediate scalar inspection through explicitly spelled Tokio Mutex guards, and nested format! arguments in qualified log/tracing macros inside loops. These source candidates do not establish domain intent, cross-caller lock semantics, or measured telemetry cost.
 
@@ -487,11 +654,11 @@ Native memory review also recognizes directly discarded Box/Rc/Arc into_raw resu
 
 Native numeric review also detects direct NaN comparisons, non-integral literal unsigned division cast to float, literal arithmetic that exercises wrapping or saturation, direct count-times-size_of allocation layout products, reversed literal forward ranges in for loops, and mismatched units in qualified Duration accessor/constructor pairs. For unsigned binary division and ranges either operand can supply the explicit fixed-width type, but overflowing method calls require an explicitly typed receiver. Out-of-range and conflicting literal types are not treated as valid numeric evidence. General overflow, inferred types, financial semantics, target widths and numeric precision remain owner or compiler review topics.
 
-Native I/O and timer review also detects repeated qualified literal regex compilation, qualified writer flush in loops, direct byte iteration over freshly opened standard files, repeated Tokio interval construction, and immediate full-body consumption of direct reqwest::get responses, and a returning Content-Length preflight immediately followed by a whole-body read of an explicitly typed reqwest response parameter. The preflight does not enforce the read budget for an unknown-length body. The existing client lifecycle rule includes qualified reqwest builders in loops. Actual I/O cost, response limits, independent await ordering and connection ownership require additional context.
+Native I/O and timer review also detects repeated qualified literal regex compilation, qualified writer flush in loops, direct byte iteration over freshly opened standard files, repeated Tokio interval construction, and immediate full-body consumption of direct reqwest::get responses, and a returning Content-Length preflight immediately followed by a whole-body read of an explicitly typed reqwest response parameter. The preflight does not enforce the read budget for an unknown-length body. The same whole-body rule recognizes the documented Stripe, artifact HTTP and Automation stored responses and the two Security CAPTCHA adapters when the latter send a direct fixed HTTPS form POST from their file-local typed reqwest client and materialize the response. A configured timeout is not a byte cap; use a streaming budget or a separately established enforceable limit. Noncanonical or unknown response ownership remains unassessed. The existing client lifecycle rule includes qualified reqwest builders in loops. Actual I/O cost, response limits, independent await ordering and connection ownership require additional context.
 
 Native abstraction review also recognizes attribute-free private argument-free constant async functions, immediately awaited non-move constant async blocks, directly awaited boxed concrete async blocks, identical literal/unit conditional branches, and private unit-result functions with explicitly ignored inputs and unconditional Ok(()). These candidates do not establish that a future contract, recursive boxing, condition evaluation or intentional no-op is unnecessary.
 
-Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. File-size preflight review also recognizes explicit root imports of standard fs, adjacent returning metadata guards and whole-file reads or fresh-file reads into an empty Vec. Metadata is not a read budget. Whole-object store reads through explicitly imported, file-local typed StorageRuntime fields are also reviewed; ranged and streamed reads are excluded. Direct synchronous filesystem calls through explicit root std::fs aliases in async functions/methods are reviewed without guessing deferred closures or local shadows. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
+Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. File-size preflight review also recognizes explicit root imports of standard fs, adjacent returning metadata guards and whole-file reads or fresh-file reads into an empty Vec. Metadata is not a read budget. Equivalent visible regular-file predicates using metadata.file_type().is_file() are admitted with the same returning size guard, including the Pages retained provider-health packet before its late byte-length check. The same source rule reviews the documented Vault/Kubernetes workload token and CA whole-file reads at their exact owner methods; it does not infer arbitrary file paths or prohibit projected-volume symlink rotation. The same rule also reviews the AI deployment Vault token file and the installer local secret/dotenv reads at their explicit setup owners; validating a credential or selecting a dotenv key after reading is not an input-byte limit. The host deployment YAML reader is also reviewed at its exact async load_config path/read/parser chain; strict schema parsing and redacted errors do not enforce a byte budget. The existing bounded JWT keyring reader remains a clean control. The server composition and package manifest loaders are reviewed at their exact manager, co-requisite and validation owners, including the optional-package Result match that preserves missing versus other I/O errors. Manifest parsing and availability checks do not cap consumed bytes. Bounded helper reads, other paths and unproven std/Tokio bindings remain outside these selectors. Whole-object store reads through file-local typed StorageRuntime fields are also reviewed, including direct locals in an immediate for-loop body. Canonical Modules upload completion is recognized through the documented parent reexports; unrelated wildcard imports, nested/deferred bodies, ranged and streamed reads remain excluded. A backend's own enforced range is distinct from the caller's authorized chunk or object size. Direct synchronous filesystem calls through explicit root std::fs aliases in async functions/methods are reviewed without guessing deferred closures or local shadows. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
 
 Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures including flat tuple field conversions, and a narrow contains-before-push deduplication loop. Repeated key lookup review covers the leading mapping-closure search and up to three leading for-loop searches, optionally after a returning rejection guard. Field and zero-argument accessor equality in the loop is structural evidence, not proof the accessor is pure or the collection stable. The same rule reviews a leading per-item any() key membership test in a direct iterator filter; the outer element and captured collection must be distinct, and arbitrary predicates or Option filters remain unassessed. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
 
@@ -546,7 +713,7 @@ These rules emit heuristic findings. Feature evaluation, macro
 expansion, Cargo lint configuration, and cross-function skip propagation are
 outside the source check.
 
-Masked source views own one buffer each; per-line records borrow those buffers, and full-file checks reuse the original masks without rejoining them. Bounded multiline SQL and lexical checks also borrow byte-offset windows, preserving the former newline-join boundaries. Tenant fallback review prefers the specific tenant diagnostic for a single directly assigned fallback, recognizes qualified UUID/default constructors, and preserves separate identity candidates on the same line. An in-memory tenant check is a review candidate, not proof of an unscoped query; keep defensive checks and verify the actual database boundary.
+Masked source views own one buffer each; per-line records borrow those buffers, and full-file checks reuse the original masks without rejoining them. Bounded multiline SQL and lexical checks also borrow byte-offset windows, preserving the former newline-join boundaries. Tenant fallback review prefers the specific tenant diagnostic for a single directly assigned fallback, recognizes qualified UUID/default constructors, and preserves separate identity candidates on the same line. An in-memory tenant check is a review candidate, not proof of an unscoped query; keep defensive checks and verify the actual database boundary. A direct leading mismatch guard that returns `Err` on the immutable input `&rustok_api::AuthContext` or `&rustok_api::RequestContext` and typed `uuid::Uuid` tenant parameter is instead recognized as input admission, not a post-hoc database-row check. The scanner requires explicit qualified or matching imported type names and an unambiguous same-line comparison; only leading error-return guards may precede it. Unknown aliases/imports, generic parameters, shadowing, other statements, compound predicates and incomplete AST analysis retain the legacy review. This does not suppress any fallback finding or prove complete authorization.
 
 Unprepared SQL interpolation tracks direct formatted local bindings and propagates their known state through direct name, borrow, and clone aliases, resolving the nearest visible source binding before any destination shadowing. Direct leading push_str and += operations can propagate dynamic format or tracked alias evidence into the destination; a direct same-scope clear resets that evidence, whereas a nested clear cannot prove the outer value is cleared. Arbitrary transformations and calls are not followed. Nested assignment updates the nearest tracked binding; a nested literal assignment does not erase potential dynamic evidence on an unproven path. Equality comparisons do not change binding state, and multiple execution calls on one line are all considered. String arguments must parse as single Rust string literals, not merely start and end with quotes. This remains a bounded lexical heuristic, not SQL taint analysis.
 

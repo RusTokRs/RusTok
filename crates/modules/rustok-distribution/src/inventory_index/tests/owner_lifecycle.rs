@@ -21,6 +21,10 @@ use rustok_inventory::{
     },
 };
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration};
+use rustok_test_utils::{
+    postgres_fixture::{PostgresDatabase, with_postgres_databases},
+    unique_postgres_database_name,
+};
 use sea_orm::{EntityTrait, PaginatorTrait};
 use sea_orm_migration::MigrationTrait;
 
@@ -40,18 +44,34 @@ const PRODUCT_B: Uuid = Uuid::from_u128(40);
 #[ignore = "requires isolated RUSTOK_INVENTORY_INDEX_DATABASE_URL PostgreSQL database"]
 async fn postgres_inventory_owner_baseline_replays_then_updates_and_deletes_stock() -> TestResult<()>
 {
-    let (db, schema) = postgres_database().await;
-    let fixture = Fixture::empty(db.clone()).await;
-    let outcome = exercise(&fixture, &schema).await;
-    let cleanup = db
-        .execute_unprepared(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
-        .await;
-    outcome?;
-    cleanup?;
+    let url = std::env::var("RUSTOK_INVENTORY_INDEX_DATABASE_URL")?;
+    let owner_name = unique_postgres_database_name("inventory_index_owner");
+    let destination_name = unique_postgres_database_name("inventory_index_destination");
+    with_postgres_databases(
+        &url,
+        [&owner_name, &destination_name],
+        |[owner, destination]| async move {
+            let db = owner.connect_single_session().await?;
+            let schema = format!("inventory_index_{}", Uuid::new_v4().simple());
+            db.execute_unprepared(&format!(
+                "CREATE SCHEMA \"{schema}\"; SET search_path TO \"{schema}\""
+            ))
+            .await?;
+            let fixture = Fixture::empty(db).await;
+            let target = destination.connection();
+            exercise(&fixture, &schema, &owner, &target).await
+        },
+    )
+    .await?;
     Ok(())
 }
 
-async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
+async fn exercise(
+    fixture: &Fixture,
+    schema: &str,
+    owner_fixture: &PostgresDatabase,
+    target: &DatabaseConnection,
+) -> TestResult<()> {
     let db = &fixture.db;
     let location = Uuid::from_u128(11);
     // Only Product identities are fixtures. Inventory and Index use their native migrations/APIs.
@@ -98,7 +118,7 @@ async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
         db.clone(),
         events.clone(),
     );
-    assert_zero_quantity_reads_do_not_wait(db, schema, &inventory, &owner).await?;
+    assert_zero_quantity_reads_do_not_wait(db, schema, owner_fixture, &inventory, &owner).await?;
     assert!(!history.start_baseline(&owner, BASELINE).await?.active);
     let saved = history
         .advance_baseline(
@@ -385,6 +405,8 @@ async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
     assert_eq!(fixture.inbox_count().await, initial_inbox_count + 4);
     channel_projection_lifecycle::exercise(
         fixture,
+        owner_fixture,
+        target,
         &history,
         &owner,
         &events,
@@ -398,12 +420,13 @@ async fn exercise(fixture: &Fixture, schema: &str) -> TestResult<()> {
 async fn assert_zero_quantity_reads_do_not_wait(
     db: &DatabaseConnection,
     schema: &str,
+    owner_fixture: &PostgresDatabase,
     inventory: &InventoryService,
     owner: &PortContext,
 ) -> TestResult<()> {
     let outbox_before = SysEvents::find().count(db).await?;
     // Hold owner locks from a separate session; the scenario pool has one connection.
-    let locker = Database::connect(std::env::var("RUSTOK_INVENTORY_INDEX_DATABASE_URL")?).await?;
+    let locker = owner_fixture.connect_single_session().await?;
     let lock = locker.begin().await?;
     lock.execute_unprepared(&format!(
         "SET LOCAL search_path TO \"{schema}\";

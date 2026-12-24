@@ -196,8 +196,12 @@ below wherever they differ.
   before converting individual async pipes. Partial registration failure
   causes bounded forced settlement; the independent prestarted reaper
   retains abandoned unreaped handles without blocking the runtime. No
-  setup failure or unconfirmed exit can authorize fence release. Linux native launches
-  additionally isolate cooperating roles in their own group and defer
+  setup failure or unconfirmed exit can authorize fence release. This exact
+  local process owner is centralized in `rustok-runtime` and reused by
+  Modules' pinned AWS/Python maintenance tools. Expected leader status
+  with executing residual members rejects tool output, including when a
+  descendant inherits stdout. Linux native launches additionally isolate
+  cooperating roles in their own group and defer
   leader reaping until group settlement. An observed executing member
   after leader exit forces bounded group cleanup and prevents a clean stop
   receipt or launch-fence release. A raw reaped leader cannot authorize
@@ -209,8 +213,32 @@ below wherever they differ.
   slice: descriptor validation is cached by canonical descriptor digest in
   `ArtifactRuntime` (the policy-token threading remains open; production
   dispatch is fenced by the lifecycle executor re-check). R3-46 closed: CLI
-  Cargo runs in its own Unix process group and timeout/overflow kills the
-  group. The R3-24 PostgreSQL caveat is resolved by inspection:
+  Cargo uses the shared host process owner, with exact Unix group signaling
+  (Linux cooperative membership observation) or Windows direct-child
+  control. One stage deadline covers non-reaping exit observation, both
+  output streams and final reap; timeout or overflow causes bounded failure
+  settlement, not a new execution window. Escaped descendants and Windows
+  blocking pipe teardown are separate host containment work. Local queued
+  Cargo/Trunk now uses the same child owner and an original two-hour
+  per-command deadline with inherited logs. The workspace lock records an
+  unresolved launch before spawn; interruption keeps the marker across
+  OS-lock release and blocks reuse until operator process/output reconciliation.
+  This does not grant release authority, a global lease or DB crash recovery.
+  The trusted static build worker also owns each fixed command through the
+  same Linux child owner and its original deadline. It records one launch per
+  claim/attempt and binds receipt replay to the exact validated bytes after
+  clean launcher exit. Interrupted attempts retain their workspace and cannot
+  rerun; new owner claims receive new paths. Nested separate groups, escaped
+  processes, remote publication and post-settlement cleanup remain explicit
+  gaps. The shared build-publication broker and Cosign now use the exact Linux
+  child owner. Broker response admission retains the leader through bounded
+  pipe EOF and final reap. Credential expiry is fractional and anchored to
+  the original monotonic ceiling; observed expiry/clock failure is sticky.
+  Cosign rechecks the pinned program and the remaining lease after the cache
+  lock; cancellation or uncertain settlement discards that cache generation.
+  Static publication carries its original deadline through every artifact,
+  referrer and signature operation. Remote OCI/KMS effects remain external
+  evidence. The R3-24 PostgreSQL caveat is resolved by inspection:
   `module_transition_checkpoints` has no RLS by design (documented in the
   crate operations docs), so the fence is sound on both backends. Deliberately
   deferred with rationale: executor-readiness evaluation stays unwired
@@ -1763,7 +1791,22 @@ of an admitted blob.
   message size. The shared process-wide admission semaphore bounds work across
   all connections and sheds after a deployment-bounded wait, while readiness
   remains available without a permit. SIGTERM/Ctrl+C performs tonic graceful
-  shutdown and cancelled Cosign futures kill their child process. Its same
+  shutdown and cancelled Cosign futures request exact owned-process stop.
+  Verification now requires an absolute digest-pinned binary on Linux, caps
+  raw evidence output, and retains the leader through stdout EOF and group
+  observation before reap. One original deadline spans every command and
+  root alternative; retiring-root expiry caps its own window, including final
+  result admission. Signature JSON must bind the exact OCI manifest; nested
+  CycloneDX components and malformed vulnerability collections cannot bypass
+  policy. Transport distinguishes explicit rejection from infrastructure
+  unavailability. The verifier now clears ambient child environment, imports
+  explicitly selected scoped registry/provider and trust inputs at startup,
+  and executes with an exclusive private 0700 HOME/TUF cache generation.
+  Cache admission shares the original deadline; only timely successful
+  settlement permits reuse. Policy revisions are positive and key sources
+  explicit. Escaped descendants, provider identity and file containment,
+  air-gapped TUF bootstrap and live registry/KMS outcomes remain separate
+  work. Its same
   mTLS-protected listener exposes a readiness RPC only
   after fail-closed startup validation, so deployment supervision uses the
   authenticated transport rather than a plaintext health port. The transport
@@ -2360,8 +2403,10 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   `rustok-module-build-worker` now provides the separately deployable process:
   its process-wide admission bound applies across all authenticated connections,
   readiness remains permit-free, and SIGTERM/Ctrl+C starts bounded tonic
-  graceful shutdown. Cancellation drops and kills every worker-owned child
-  process rather than leaving a build running after its RPC future ends. The
+  graceful shutdown. The four fixed launcher/metadata/materializer/WIT
+  commands use the shared Linux exact native process owner with joined stdin,
+  combined bounded output, non-reaping observation and final reap. Cancellation
+  requests forced settlement; no remote OCI or escaped-child stop is inferred. The
   worker invokes only a fixed image-owned non-symlink OCI job launcher whose
   SHA-256 digest is configured and rehashed at construction, readiness, and
   immediately before spawning in a fixed workdir with a cleared environment,
@@ -2372,8 +2417,15 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   source contract is a digest-addressed `cas://sha256:<hex>` archive from a
   deployment-mounted read-only root. The worker rehashes and materializes it
   through the shared `rustok-build-source` strict USTAR parser into a
-  request-scoped directory
-  before the runner starts. Source digest, archive-safety, and extraction-limit
+  create-only request/attempt workspace before the runner starts. A synced
+  private fence prevents duplicate local deletion/relaunch; a complete
+  validated terminal receipt binds the exact request digest and result for
+  local replay. Prelaunch settled failures can release their own empty
+  reservation; externally started or cancelled attempts are retained for
+  reconciliation. Across worker replicas, pod loss and external OCI/registry
+  effects, distributed idempotency and physical settlement remain unproven;
+  bounded workspace GC is an explicit operational gap. Source digest,
+  archive-safety, and extraction-limit
   violations become terminal owner-validated build results rather than
   retryable broker transport failures. The delivery host must consume the
   outbox-published event through a real external broker consumer group, perform
@@ -2423,18 +2475,34 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   than returning an unconditional success. Every launched job must also emit a
   bounded immutable-request-matching OCI receipt, including its opaque job ID,
   fixed image digest, build attempt, source scenario digest, dependency-lock
-  digest, toolchain digest, WIT digest, exact component target, and a
+  digest, toolchain digest, WIT digest, exact component target and Cargo
+  executable Cargo/rustc SHA-256, cold cache digest and exact owner execution fence (receipt v8), plus the
+  exact stdout result digest and a
   domain-separated digest of the exact request JSON delivered to the launcher,
   before the worker accepts its terminal result. The receipt schema rejects
   unknown fields, so a launcher cannot smuggle unreviewed controls into
   evidence consumed by later code.
+  The worker opens its output directory before external tools and anchors
+  receipt, component, SBOM, provenance and descriptor I/O to that original
+  descriptor. Reads reject symlinks, hard links and special files, cap actual
+  bytes and reject observed changes; payload/evidence hashes bind inspection
+  and publication. The pinned wasm-tools CLI accepts digest-verified stdin,
+  not a mutable pathname. Publication consumes the sealed worker-finalized
+  descriptor value, never the mutable diagnostic file. Local result scope
+  includes the pinned Cargo, wasm-tools and optional materializer identities.
+  Deployment must update the launcher v8, isolation attestation v2 and
+  materializer v3 together,
+  protect image tools/ancestors, and provide Linux procfs; descriptor-relative
+  output access does not prove whole-tree or provider quiescence.
   Startup and
   readiness also require the deployment-owned
   `RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION` file: a bounded, regular JSON
-  attestation must match the fixed runtime/image and prove unprivileged,
+  attestation must match the fixed runtime/image and declare unprivileged,
   host-mount-free, socket-free, host-network/PID-isolated, resource-limited,
   ephemeral-job settings. It also binds the exact launcher digest and requires
-  false tenant-database and general-platform-secret access facts. The
+  false tenant-database and general-platform-secret access facts and true
+  read-only seed, private writable Cargo home and private supervisor receipt
+  controls. The
   attestation schema rejects unknown fields, there is no attestation-free
   constructor, and every build rechecks readiness and reloads the
   deployment-owned file before accepting work. This is
@@ -2493,15 +2561,19 @@ credentials.
    native links before starting the runner. The worker now implements this
    fail-closed preflight, including bounded resolved-lock graph inspection,
    registry checksums, and pinned Git revisions. The worker now also runs the
-   fixed image-owned Cargo executable as `cargo metadata --locked --offline`
+   fixed SHA-256-pinned image-owned Cargo executable as `cargo metadata --locked --offline`
    against a trusted deployment-materialized cache, then verifies the returned
    package/source graph, custom-build/native-link facts, workspace paths, and
    resolve-node closure under request deadline/output limits. Scoped egress now
    invokes only a fixed materializer adapter for a separately isolated OCI
-   network sandbox. Its receipt must bind the source, raw lock digest, and the
-   exact ordered endpoint list; its fresh Cargo home is checked for symlinks and
-   Cargo config or credentials before worker Cargo remains forced offline. The
-   fixed OCI job receives only that verified cache, a fixed Cargo executable,
+   network sandbox. The pinned adapter's v2 receipt binds the exact canonical
+   request digest, request ID, attempt, source, raw lock digest and ordered
+   endpoint list; stale/malformed receipts are infrastructure errors. Its fresh
+   Cargo home is checked for symbolic/hard links, special files and Cargo
+   config or credentials before worker Cargo remains forced offline. Cache
+   validation does not freeze the tree; remote source/cache isolation and
+   actual termination remain deployment proofs. The fixed OCI job receives
+   only that verified cache, a fixed Cargo executable and digest,
    request-scoped home/target/output paths, and `CARGO_NET_OFFLINE=true`; it
    cannot inherit worker credentials or use a deployment Cargo configuration.
 4. Inspect the graph using `cargo metadata`/`cargo_metadata`.
@@ -2582,7 +2654,9 @@ The terminal result contains:
   `rustok-modules-cli` now implements the canonical init/validate/test/build/
   package/publish/inspect command set:
   create-new project writes, pinned Cargo lock generation with bounded timeout,
-  rollback of only the newly created root on failure, and read-only validation
+  create-new materialization with owner-local partial-write cleanup and
+  retained incomplete projects on subsequent Cargo/validation failure,
+  and read-only validation
   of source manifest, SDK/template/toolchain provenance, native target,
   fail-closed dependency policy, and checksummed lock graph. Package creates a
   deterministic file-only USTAR source archive outside the project through the
@@ -2806,7 +2880,8 @@ identity.
   revisions, and fail-closed SLSA/CycloneDX allow-lists. `VerificationTrustRoots`
   requires one active root and permits only one explicit retiring root, which is
   evaluated with the same mode-specific checks strictly before its configured
-  Unix-second expiry; it is never an unbounded fallback.
+  Unix-second expiry and admitted only within the original monotonic root
+  window; it is never an unbounded fallback.
 - [x] Separate author signature, build-service attestation, marketplace approval,
   and platform admission decisions. `ModuleBuildPublicationReceipt` v6 now
   records only `build_service` as its signature authority; author signature and
@@ -4721,3 +4796,93 @@ This plan is complete only when all of the following are proven:
   quarantine, and revocation preserve the same durable revisions and identity;
 - the old hardcoded optional-module runtime path and all internal compatibility
   fallbacks are deleted.
+
+
+### Build execution fencing follow-up (2026-12-24)
+
+The module-build queue now grants execution only on queued-to-running CAS.
+The exact tenant/request/project/attempt must match the queued event. A live
+or expired claim cannot be taken over: redelivery queries the original fence
+through `RecoverCompleted`, which never launches tools. Exact late result
+settlement remains valid. Migration 000352 protects old writer paths; receipt
+scope v3, OCI receipt v6 and dependency materializer receipt v3 bind the exact
+fence. Stop/drain legacy dispatchers and workers before coordinated rollout.
+Outstanding gaps: provider-level distributed identity/quiescence, audited
+operator reconciliation for missing/unbound receipts, and live PostgreSQL and
+OCI deployment evidence.
+
+
+### Archive stream and scoped source isolation follow-up (2026-12-24)
+
+The shared archive owner now parses, hashes, extracts or mirrors a single
+bounded opened stream, counts implicit directory nodes, and rejects path and
+file/directory aliases consistently with source authoring. Dynamic builds
+require disjoint CAS/workspace/default cache roots. Scoped materialization
+receives only its own dependency source; the build source is freshly extracted
+from verified CAS after preparation. Both source copies and scoped cache use
+one local input budget. Metadata runs with private home/target and source
+configuration/cache checks are repeated before launch. External mount and
+cache-freeze proofs, locked cached package-content verification and whole-job
+disk quotas remain open.
+
+
+### Verified offline cache and compiler follow-up (2026-12-24)
+
+The dynamic worker now imports only Cargo.lock-checksummed crates.io archives
+and necessary sparse-index records into a new metadata home. Expansion,
+canonical paths, package manifest policy, exact resolved lock identities and
+edges, and retained input budgets are checked. Metadata uses an explicit
+digest-pinned rustc with the requested version. The worker creates a second
+cold build home from the exact verified file manifest, excluding all unpacked
+metadata/provider sources and mutable Cargo state. OCI receipt v7 binds rustc
+and initial cache digest; local receipt scope v4 rejects older unbound receipts.
+The current authoring profile uses crates.io; Git/alternate registries remain
+unverified infrastructure. Actual OCI mounts, index feature metadata trust,
+provider quiescence and complete disk quota enforcement still require evidence.
+
+
+### Derived sparse index follow-up (2026-12-24)
+
+Cargo sparse metadata is now derived from the checksum-verified normalized
+manifests and immutable lock identities, not copied from the provider.
+Only already locked versions are emitted using current Cargo sparse cache
+format 3/index format 2. Dependency aliases, kinds, targets, optional/default
+features, extended feature syntax, MSRV and links are preserved; unsupported
+or ambiguous declarations fail closed. Synthetic yanked status is a restriction
+on new resolution, not evidence of live registry status. OCI receipt v7 still
+binds the initial cold cache digest; local receipt scope v5 rejects prior
+provider-index receipts. Real OCI mounting and provider settlement remain
+deployment proofs.
+
+
+#### Immutable seed and supervisor receipt follow-up (2026-12-24)
+
+The worker stages a separate cold seed, not the launcher's writable Cargo
+home. Metadata HOME/target and build HOME/target are independent. The worker
+reserves three compressed copies and two expanded homes and charges actual
+retained scratch. The seed's exact tree and local inode/version observations
+are rechecked before and after launcher execution. OCI receipt v8 moves the
+receipt to a separately retained supervisor directory and binds the exact
+stdout result digest. Attestation v2 declares the required isolation controls;
+local scope v6 fences older receipts. Changes/uncertain checks fail closed
+without terminal settlement. Real gVisor/Kata copy/mount controls, complete
+resource limits, physical quiescence and operator recovery remain open.
+
+
+Local source-tree evidence continuation (2026-12-25): the shared archive
+parser yields per-entry bytes/digests and directory identities from the exact
+CAS stream. The dynamic worker rechecks the retained exact tree during
+validation, around dependency preparation, metadata and the OCI launcher.
+Source drift or missing evidence remains transport uncertainty; local receipt
+scope v7 refuses earlier results. The external OCI receipt v8 and isolation
+attestation v2 are unchanged. Physical read-only source mounts, protected
+ancestors and remote settlement still require deployment evidence.
+
+
+Terminal receipt persistence continuation (2026-12-25): reserve an unnamed
+private inode before launching, retain the attempt root, synchronize the
+exact inode and link it create-only. Read-only recovery rejects aliased,
+changed, unbounded or non-private receipts and syncs the existing name.
+Local scope v8 fences pathname-based receipts; external wire schemas are
+unchanged. Require Linux O_TMPFILE/linkat and durable sync support; actual
+remote settlement and audited operator reconciliation remain open.

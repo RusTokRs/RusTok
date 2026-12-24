@@ -935,6 +935,19 @@ fn scan_crate_source_observed(
     let lexical = parsed
         .as_ref()
         .map(|file| ast::LexicalContext::from_file(content, file));
+    let transport_guards = if !scan.test_file
+        && !scan.build_file
+        && !scan.vendored
+        && content.contains("tenant_id")
+        && (content.contains("AuthContext") || content.contains("RequestContext"))
+    {
+        parsed
+            .as_ref()
+            .map(ast::tenant_transport_guard::lines)
+            .unwrap_or_default()
+    } else {
+        BTreeSet::new()
+    };
     let mut test_scopes = Vec::new();
     let mut pending_test = false;
     let mut loop_depths = Vec::new();
@@ -1268,6 +1281,7 @@ fn scan_crate_source_observed(
                 depth,
                 statement_offset,
                 lexical: lexical.as_ref(),
+                transport_guard: transport_guards.contains(&line_number),
                 reactive: &reactive,
                 publication: has_offset(&publications, line_start, offset),
                 includes: &includes,
@@ -1309,6 +1323,7 @@ fn scan_crate_source_observed(
         && let Some(parsed) = parsed
     {
         let (mut ast_findings, ast_occurrences) = ast::scan_observed(
+            path,
             &parsed,
             &lines,
             scan.test_file,
@@ -1338,14 +1353,18 @@ fn scan_crate_source_observed(
         }
         if !scan.test_file && !scan.build_file {
             ast_findings.extend(ast::secret_debug::scan(path, &parsed));
-            ast_findings.extend(ast::security_gate::scan(&parsed));
+            ast_findings.extend(ast::security_gate::scan(path, &parsed, content));
             ast_findings.extend(ast::url_owner::scan(path, &parsed));
             ast_findings.extend(ast::http_body_owner::scan(path, &parsed));
             ast_findings.extend(ast::permit_owner::scan(path, &parsed));
+            ast_findings.extend(ast::mounted_secret::scan_startup(path, &parsed));
+            ast_findings.extend(ast::mounted_secret::scan_manifest_files(path, &parsed));
             if path.ends_with(Path::new("crates/modules/rustok-auth/src/credentials.rs")) {
                 ast_findings.extend(ast::auth_crypto::scan(&parsed));
             } else if path.ends_with(Path::new("crates/utils/rustok-secrets/src/lib.rs")) {
                 ast_findings.extend(ast::mounted_secret::scan(&parsed));
+            } else if path.ends_with(Path::new("crates/utils/rustok-secrets/src/remote.rs")) {
+                ast_findings.extend(ast::mounted_secret::scan_remote(&parsed));
             } else if path.ends_with(Path::new(
                 "crates/modules/rustok-modules/src/capability_http.rs",
             )) {
@@ -1410,6 +1429,7 @@ struct RuleContext<'a> {
     depth: usize,
     statement_offset: usize,
     lexical: Option<&'a ast::LexicalContext<'a>>,
+    transport_guard: bool,
     reactive: &'a OnceCell<Vec<usize>>,
     publication: bool,
     includes: &'a BTreeMap<usize, (&'a str, String)>,
@@ -1444,6 +1464,7 @@ fn check_rules(
         depth,
         statement_offset,
         lexical,
+        transport_guard,
         reactive,
         publication,
         includes,
@@ -2046,7 +2067,9 @@ fn check_rules(
                 "Possible default tenant selector. Verify that missing tenant authority fails closed.",
                 "tenant_id.ok_or(DomainError::TenantNotFound)?");
         }
-        if re!(r"\bif\s+[A-Za-z_]\w*\.tenant_id\s*!=\s*tenant_id\b").is_match(text)
+        let post_hoc = re!(r"\bif\s+[A-Za-z_]\w*\.tenant_id\s*!=\s*tenant_id\b");
+        if post_hoc.is_match(text)
+            && !(transport_guard && post_hoc.find_iter(text).count() == 1)
             && !scan.has_invariant(index, text)
         {
             scan.add(number, TENANT_FALLBACK_LEAK, "Post-Hoc In-Memory Tenant Isolation", Severity::Critical,
@@ -2329,9 +2352,26 @@ mod finding_budget_tests {
         let views = source::lex(source);
         let file = views.parse_rust().unwrap_or_else(|error| panic!("{error}"));
         let lines = views.lines();
-        let (plain, unused) = ast::scan_observed(&file, &lines, false, true, false, true, false);
-        let (observed, occurrences) =
-            ast::scan_observed(&file, &lines, false, true, false, true, true);
+        let (plain, unused) = ast::scan_observed(
+            Path::new("src/service.rs"),
+            &file,
+            &lines,
+            false,
+            true,
+            false,
+            true,
+            false,
+        );
+        let (observed, occurrences) = ast::scan_observed(
+            Path::new("src/service.rs"),
+            &file,
+            &lines,
+            false,
+            true,
+            false,
+            true,
+            true,
+        );
         assert!(unused.is_empty());
         assert_eq!(plain.len(), observed.len());
         for (left, right) in plain.iter().zip(&observed) {

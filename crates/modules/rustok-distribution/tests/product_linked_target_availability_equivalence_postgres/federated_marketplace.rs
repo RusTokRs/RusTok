@@ -37,7 +37,7 @@ pub(super) async fn exercise_offer_publication(
     owner: &DatabaseConnection,
     index: &TestDatabase,
     storage: Uuid,
-    owner_url: &str,
+    owner_fixture: &PostgresDatabase,
     commerce: (
         &PostgresIndexQueryPort,
         &IndexQuery,
@@ -155,7 +155,7 @@ pub(super) async fn exercise_offer_publication(
 
     // The normal fixture pool has one connection. Use a second session
     // to contend for a row lock rather than exhausting the publisher pool.
-    let locker = connect(owner_url).await?;
+    let locker = owner_fixture.connect_single_session().await?;
     let held = locker.begin().await?;
     assert!(
         held.query_one_raw(Statement::from_sql_and_values(
@@ -608,7 +608,7 @@ pub(super) async fn exercise_offer_publication(
         wait_admitted.await?;
         // Independent owner connection: a Pricing row used for this page must
         // still be held, not re-read from a potentially newer owner snapshot.
-        let competitor = connect(owner_url).await?;
+        let competitor = owner_fixture.connect_single_session().await?;
         let blocked = competitor
             .query_one_raw(Statement::from_string(
                 DbBackend::Postgres,
