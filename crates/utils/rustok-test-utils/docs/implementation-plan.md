@@ -1036,7 +1036,16 @@ The current minimal tenant prerequisite is included. No production migration
 source changes. Add only the strict dev-only test-utils edge to Forum.
 The existing Forum/Moderation CI job compiles both exact test targets in one
 Cargo invocation and checks the combined graph excludes unrelated domains.
-Actual four-case migration runtime proof is pending.
+Exact [51683881285](https://github.com/RusTokRs/RusTok/actions/runs/51683881285)
+compiled both targets together; receipt replay 2/2, Moderation 9/9, revision
+admission and both SQLite cases green. The real PostgreSQL upgrade exposed
+a pre-existing SQL alias collision in the historical relation-copy trigger:
+PL/pgSQL resolves `old` to its implicit trigger record. Cleanup succeeded.
+Apply a forward owner migration changing only those relation aliases and
+retaining previous predicates and evidence. Preserve exact historical
+backfill evidence, then advance the upgraded fixture through all remaining
+owner migrations before checking the same trigger assertions; historical
+production migration source is unchanged. Runtime proof remains pending.
 
 ## Verification
 

@@ -91,6 +91,16 @@ async fn postgres_moderation_revision_migration_clean_upgrade_and_trigger_contra
                 .up(&SchemaManager::new(&upgrade_db))
                 .await?;
             assert_backfilled_revisions(&upgrade_db, seed).await?;
+
+            // The historical PostgreSQL relation-copy trigger predates the
+            // revision clock and collides with PL/pgSQL's OLD record. Prove
+            // the original revision migration's backfill at its exact
+            // boundary, then advance through the actual remaining owner
+            // history (including the forward alias repair) before testing
+            // the live trigger contract.
+            seed_legacy_category_translation(&upgrade_db, seed).await?;
+            complete_forum_after_revision_migration(&upgrade_db).await?;
+            assert_backfilled_revisions(&upgrade_db, seed).await?;
             exercise_revision_triggers(&upgrade_db, seed).await?;
             assert_new_subject_initialization(&upgrade_db, seed).await?;
 
@@ -152,6 +162,34 @@ async fn install_forum_before_revision_migration(
         migration.up(&manager).await?;
     }
     Ok(revision_migration)
+}
+
+async fn complete_forum_after_revision_migration(db: &DatabaseConnection) -> TestResult<()> {
+    let manager = SchemaManager::new(db);
+    let migrations = ForumModule.migrations();
+    let index = migrations
+        .iter()
+        .position(|m| m.name().contains("add_forum_moderation_subject_revisions"))
+        .ok_or_else(|| test_error("Moderation revision migration not found"))?;
+    for migration in migrations.into_iter().skip(index + 1) {
+        migration.up(&manager).await?;
+    }
+    Ok(())
+}
+
+async fn seed_legacy_category_translation(
+    db: &DatabaseConnection,
+    seed: ForumSeed,
+) -> TestResult<()> {
+    let backend = db.get_database_backend();
+    let id = sql_uuid(backend, Uuid::new_v4());
+    let tenant = sql_uuid(backend, seed.tenant_id);
+    let category = sql_uuid(backend, seed.category_id);
+    db.execute_unprepared(&format!(
+        "INSERT INTO forum_category_translations (id, tenant_id, category_id, locale, name, slug) VALUES ({id}, {tenant}, {category}, 'en', 'Clock category', 'clock-category')"
+    ))
+    .await?;
+    Ok(())
 }
 
 async fn install_all_forum_migrations(db: &DatabaseConnection) -> TestResult<()> {

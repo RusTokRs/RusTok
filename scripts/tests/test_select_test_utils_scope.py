@@ -99,6 +99,25 @@ class ScopeTests(unittest.TestCase):
                          {"forum-moderation-postgres"})
         self.assertEqual(scope.select(["crates/modules/rustok-forum/tests/unknown.rs"], None, None), scope.ALL)
 
+    def test_forum_alias_repair_only_routes_its_owner(self):
+        after = (Path(__file__).resolve().parents[2] / scope.FORUM_MIGRATIONS / "mod.rs").read_text()
+        # Reverse the exact migration registration additions.
+        repair = scope.FORUM_ALIAS_REPAIR
+        before = after.replace(f"mod {repair};\n", "").replace(
+            f"        Box::new({repair}::Migration),\n", ""
+        ).replace(
+            f'        MigrationDependencyDescriptor::new(\n            "{repair}",\n'
+            '            vec!["m20260722_000005_seed_forum_relation_revisions"],\n        ),\n', ""
+        ).replace(
+            f'            MigrationSafetyMetadata::new(\n                "{repair}",\n'
+            "                MigrationSafetyClass::MaintenanceOnly,\n"
+            "                MigrationPhaseConstraint::MaintenanceWindow,\n            ),\n", ""
+        )
+        self.assertEqual(scope.forum_alias_repair_registration_scope(before, after),
+                         {"forum-moderation-postgres"})
+        self.assertEqual(scope.forum_alias_repair_registration_scope(before, after + "// change"),
+                         scope.ALL)
+
     def test_mixed_owner_tests_take_union(self):
         paths = [
             "crates/modules/rustok-blog/tests/widgets.rs",

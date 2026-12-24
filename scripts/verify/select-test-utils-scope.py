@@ -16,6 +16,8 @@ from pathlib import Path
 WORKFLOW = ".github/workflows/test-utils-contract.yml"
 SELECTOR = "scripts/verify/select-test-utils-scope.py"
 SELECTOR_TEST = "scripts/tests/test_select_test_utils_scope.py"
+FORUM_MIGRATIONS = "crates/modules/rustok-forum/src/migrations/"
+FORUM_ALIAS_REPAIR = "m20261225_000052_repair_forum_relation_revision_copy_aliases"
 PROFILES = ("shared", "blog", "digital-key", "outbox")
 STANDALONE = {
     "disposable-postgres": "disposable_postgres",
@@ -167,9 +169,48 @@ def lock_scope(before, after):
     return selected
 
 
+def forum_alias_repair_registration_scope(before, after):
+    """Only the positively identified owner-local function repair may narrow.
+
+    The compatibility workflow separately verifies the composed migration
+    plan. Any other registration/production edit still selects all scopes.
+    """
+    additions = (
+        ("mod m20261223_000051_add_forum_topic_cover_role;",
+         f"mod m20261223_000051_add_forum_topic_cover_role;\nmod {FORUM_ALIAS_REPAIR};"),
+        ("        Box::new(m20261223_000051_add_forum_topic_cover_role::Migration),",
+         f"        Box::new(m20261223_000051_add_forum_topic_cover_role::Migration),\n"
+         f"        Box::new({FORUM_ALIAS_REPAIR}::Migration),"),
+        ("pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {\n    vec![",
+         "pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {\n    vec![\n"
+         f'        MigrationDependencyDescriptor::new(\n            "{FORUM_ALIAS_REPAIR}",\n'
+         '            vec!["m20260722_000005_seed_forum_relation_revisions"],\n        ),'),
+        ("    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {\n        vec![",
+         "    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {\n        vec![\n"
+         f'            MigrationSafetyMetadata::new(\n                "{FORUM_ALIAS_REPAIR}",\n'
+         "                MigrationSafetyClass::MaintenanceOnly,\n"
+         "                MigrationPhaseConstraint::MaintenanceWindow,\n            ),"),
+    )
+    candidate = before
+    for old, new in additions:
+        if candidate.count(old) != 1:
+            return set(ALL)
+        candidate = candidate.replace(old, new)
+    return {"forum-moderation-postgres"} if candidate == after else set(ALL)
+
+
 def path_scope(path, read_before, read_after):
     if path == WORKFLOW:
         return workflow_scope(read_before(path), read_after(path))
+    if path == FORUM_MIGRATIONS + "mod.rs":
+        return forum_alias_repair_registration_scope(read_before(path), read_after(path))
+    if path == FORUM_MIGRATIONS + FORUM_ALIAS_REPAIR + ".rs":
+        # This is the explicitly tested owner-local SQL function repair.
+        # Removal or failed reads must fall back to the shared matrix.
+        read_after(path)
+        return {"forum-moderation-postgres"}
+    if path == FORUM_MIGRATIONS + "README.md":
+        return {"forum-moderation-postgres"}
     if path == "Cargo.lock":
         return lock_scope(read_before(path), read_after(path))
     if path in MANIFESTS:

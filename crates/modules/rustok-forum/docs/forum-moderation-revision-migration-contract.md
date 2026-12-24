@@ -1,6 +1,6 @@
 # Forum moderation revision migration contract
 
-Status: **supervised / targeted CI pending**
+Status: **supervised / forward PostgreSQL trigger correction pending CI**
 
 ## Scope
 
@@ -27,7 +27,13 @@ The upgrade scenario also creates a second topic/reply after the migration and r
 
 ## Trigger parity
 
-After upgrade, the same assertion sequence is used on both backends.
+After the original revision migration, both backends verify exact backfill.
+SQLite checks the historical triggers immediately; PostgreSQL advances through
+the remaining actual owner migrations, including the forward repair for an
+older relation-copy SQL alias that collides with the implicit PL/pgSQL OLD
+record. The historical migration remains unchanged. The same full assertion
+sequence is then used on the corrected PostgreSQL runtime and historical
+SQLite schema; no assertion is dropped.
 
 For topics, the clock must advance for:
 
