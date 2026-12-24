@@ -579,6 +579,22 @@ impl<A> Owner<A> {
         }
         Ok(())
     }
+    async fn repeated(&self, keys: Vec<Path>) -> Result<(), Error> {
+        for key in keys {
+            let bytes = self.storage.objects.get(&key).await?.bytes().await?; // report
+            verify_bytes(&bytes)?;
+        }
+        Ok(())
+    }
+    async fn nested_loop(&self, keys: Vec<Path>) -> Result<(), Error> {
+        for batch in keys {
+            for key in batch {
+                let bytes = self.storage.objects.get(&key).await?.bytes().await?;
+                verify_bytes(&bytes)?;
+            }
+        }
+        Ok(())
+    }
     async fn unrelated(&self, key: &Path, other: Other) -> Result<(), Error> {
         let bytes = other.storage.objects.get(key).await?.bytes().await?;
         verify_bytes(&bytes)
@@ -643,6 +659,66 @@ impl<StorageRuntime> Generic<StorageRuntime> {
         scan(&source.replace("struct Owner<A>", "mod rustok_storage {}\nstruct Owner<A>"))
             .is_empty()
     );
+}
+
+#[test]
+fn whole_object_upload_completion_reviews_chunk_before_late_size_check() {
+    let path = "crates/modules/rustok-modules/src/data/upload.rs";
+    let source = r#"use super::*;
+use super::constants::*;
+struct SeaOrmArtifactDataObjectUploadService<A> { storage: StorageRuntime, authorizer: A }
+impl<A> SeaOrmArtifactDataObjectUploadService<A> {
+    async fn complete(&self, rows: Vec<Row>) -> Result<(), Error> {
+        for row in rows {
+            let key = row.key;
+            let size = row.size;
+            let bytes = self.storage.objects.get(&key).await.map_err(error)?.bytes().await.map_err(error)?;
+            if bytes.len() != size { return Err(Error::Integrity); }
+        }
+        Ok(())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .collect::<Vec<_>>()
+    };
+    let findings = selected(path, source);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 9);
+    assert!(findings[0].rule_name.contains("Whole Object Store"));
+    assert!(selected("src/upload.rs", source).is_empty());
+    let oversized_import = format!(
+        "use super::{{{}}};\n{source}",
+        (0..300)
+            .map(|n| format!("Symbol{n}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    assert!(selected(path, &oversized_import).is_empty());
+    for clean in [
+        source.replace("SeaOrmArtifactDataObjectUploadService", "OtherOwner"),
+        source.replace("async fn complete", "async fn other"),
+        source.replace("storage: StorageRuntime", "storage: custom::StorageRuntime"),
+        source.replace("use super::*;", "use custom::*;"),
+        format!("use custom::StorageRuntime;\n{source}"),
+        format!("use custom::*;\n{source}"),
+        format!("struct StorageRuntime;\n{source}"),
+        source.replace("let bytes = self", "struct Local; let bytes = self"),
+        source.replace(".get(&key)", ".get_opts(&key, bounded_options())"),
+        source.replace(
+            "let bytes = self.storage.objects.get(&key).await.map_err(error)?.bytes().await.map_err(error)?;",
+            "let result = self.storage.objects.get(&key).await.map_err(error)?; let bytes = read_bounded(result, size).await?;",
+        ),
+        source.replace(
+            "let bytes = self.storage.objects.get(&key).await.map_err(error)?.bytes().await.map_err(error)?;",
+            "let bytes = async { self.storage.objects.get(&key).await.map_err(error)?.bytes().await.map_err(error)? }.await?;",
+        ),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
 }
 
 #[test]

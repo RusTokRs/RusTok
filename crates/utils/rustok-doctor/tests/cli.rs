@@ -8144,6 +8144,45 @@ pub mod http_adapters {
 }
 
 #[test]
+fn whole_object_upload_security_projection_retains_existing_rule_and_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-modules/src/data/upload.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use super::*;
+struct SeaOrmArtifactDataObjectUploadService<A> { storage: StorageRuntime, authorizer: A }
+impl<A> SeaOrmArtifactDataObjectUploadService<A> {
+    async fn complete(&self, rows: Vec<Row>) -> Result<()> {
+        for row in rows {
+            let bytes = self.storage.objects.get(&row.key).await?.bytes().await.map_err(SYNTHETIC_CHUNK_BODY_MARKER)?;
+            verify(&bytes)?;
+        }
+        Ok(())
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_CHUNK_BODY_MARKER"));
+    let security = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_CHUNK_BODY_MARKER"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
+}
+
+#[test]
 fn permit_owner_security_projection_is_advisory_and_redacted() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

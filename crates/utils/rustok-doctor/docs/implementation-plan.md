@@ -2651,6 +2651,71 @@ selected IDs); no rule removed or gate threshold changed. No owner
 source, dependency pins or CI triggers modified. Full workspace and
 owner tests remain with the maintainer.
 
+### D07.7: stored upload chunks must be bounded before materialization — 2026-12-24
+
+Input main `f1ec8ccc0b1a0a8d4b2b219dffcdefd900e68d71`. Followed up
+the Storage probe range question with pinned object_store 0.14.2.
+Its local GetResult captures a file descriptor and selected range from
+that descriptor's metadata, and bytes() reads that range even if the
+file subsequently grows. The HTTP GET adapter requires Content-Length,
+builds the initial full-object range from metadata, and verifies
+Content-Range on ranged requests/retries. Its Stream collection uses
+the range as an allocation hint, not a running limit on emitted body
+bytes. A synthetic inconsistent stream alone does not establish that
+the deployed S3 adapter returns such a mismatch. The Storage health
+probe already checks the expected size on the same GET; no new
+finding for that preflight was introduced based on conjecture.
+
+A distinct current source witness does not require an inconsistent
+provider. `SeaOrmArtifactDataObjectUploadService::complete` in
+`crates/modules/rustok-modules/src/data/upload.rs:578` reads each
+stored upload chunk using unrestricted GetResult::bytes() before
+checking its recorded byte count/digest and the remaining total.
+The owner already defines a 44 KiB incoming sandbox chunk ceiling
+and a 32 MiB completed object ceiling. A valid larger stored object
+can nevertheless be fully materialized before the integrity rejection;
+the actual object may disagree with its original upload receipt.
+No claim of user ability to replace a staging object or production
+exploitability is made. The previous Doctor missed this exact loop.
+Its two existing migration whole-object findings remain unchanged.
+Governance's same-GET streaming checks and Translation's metadata,
+range and running byte budget remain negative controls.
+
+Extended the existing `P-RUST-FULL-STREAM-BUFFER` producer, no new ID.
+File-root typed StorageRuntime methods can now review direct whole-
+object local initializers in an immediate for-loop body. The exact
+Modules upload source/owner/complete method additionally admits the
+parent's documented, direct StorageRuntime and ObjectStoreExt
+reexports (data/mod.rs), with explicit super::* and no competing
+short names, unrelated wildcard or over-budget import tree. The
+same qualified get/await/bytes chain and propagated error adapters
+are reused; ranged requests, bounded decoder/streaming calls, local
+items, nested/deferred bodies and unknown receivers remain outside
+this selector. This is owner-specific source evidence, not generic
+cross-module import/type resolution or a proof of runtime flow.
+
+**Independent evidence:** three isolated object_store 0.14.2 / Tokio
+1.54.1 tests, pinned Clippy. An honest InMemory GET for a synthetic
+16 KiB stored chunk materializes all bytes before a late 8 KiB check;
+same-GET metadata can reject this before accumulation. The native
+local descriptor range stays at 8 KiB after the file grows, while
+a fresh GET observes the growth. Deliberately inconsistent synthetic
+stream metadata/range is additionally rejected by the running
+stream budget before appending excess data. The 8 KiB comparison is
+a fixture limit, not an owner policy; no real provider, credential
+or external storage was accessed.
+
+**Verification:** two focused source tests, 28 security CLI tests,
+one focused library occurrence-budget test and three independent
+storage tests (34 distinct tests); scoped Clippy and fmt pass.
+The 38-scope comparison (preceding 36 plus Storage and Translation)
+on this exact input has 4,622 Rust files, all 1,678 old full finding
+records preserved and exactly one new Modules upload candidate,
+no AST parse failures. Security coverage JSON is byte-identical
+(56 selected IDs); no rule, threshold, owner source, workflow
+trigger or dependency pin changed. Full package/runtime tests are
+left to the maintainer.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

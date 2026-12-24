@@ -73,6 +73,7 @@ pub(super) fn scan_observed(
         visitor.visit_file(file);
         findings.extend(visitor.findings);
         let (patterns, occurrences) = rust_patterns::scan_observed(
+            path,
             file,
             lines,
             query_rules,

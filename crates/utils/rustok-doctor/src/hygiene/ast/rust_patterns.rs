@@ -57,6 +57,7 @@ fn root_import(tree: &syn::UseTree, module: &str, symbol: &str) -> bool {
 }
 
 pub(super) fn scan_observed(
+    path: &std::path::Path,
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
     query_rules: bool,
@@ -211,7 +212,7 @@ pub(super) fn scan_observed(
     for line in stream_limits::imported_file_preflights(file, lines) {
         visitor.report_metadata_full_read(line);
     }
-    for line in object_reads::scan(file, lines) {
+    for line in object_reads::scan(path, file, lines) {
         visitor.add(
             line,
             RUST_FULL_STREAM_BUFFER,
