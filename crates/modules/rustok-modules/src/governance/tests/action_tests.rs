@@ -675,14 +675,16 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
         "INSERT INTO registry_module_owners (slug, owner_principal) VALUES ('sample_module', ?)",
         [actor_principal.to_string().into()],
     )).await.expect("bind current reviewer");
-    service
+    let held = service
         .hold_publish_request(hold.clone())
         .await
         .expect("hold request");
-    service
-        .hold_publish_request(hold.clone())
-        .await
-        .expect("hold request replay");
+    assert_eq!(held.resulting_status, "on_hold");
+    assert_eq!(held.resulting_revision, 2);
+    assert_eq!(
+        service.hold_publish_request(hold.clone()).await.unwrap(),
+        held
+    );
     let mut changed_revision = hold.clone();
     changed_revision.expected_revision = 2;
     assert_eq!(
@@ -709,28 +711,31 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
         .await
         .expect("transfer owner");
     assert_eq!(
-        service.hold_publish_request(hold).await,
+        service.hold_publish_request(hold.clone()).await,
         Err(ModuleGovernanceError::PublishRequestReviewUnauthorized)
     );
     let resume_idempotency_key = Uuid::new_v4();
-    service
-        .resume_publish_request(ModulePublishRequestResumeCommand {
-            request_id: "request-1".to_string(),
-            expected_revision: 2,
-            context: ModuleCommandContext {
-                actor_id,
-                tenant_id: None,
-                trace_id: format!("test:review:{resume_idempotency_key}"),
-                correlation_id: resume_idempotency_key,
-                idempotency_key: resume_idempotency_key,
-            },
-            actor_principal,
-            actor_can_manage_modules: true,
-            reason: "window closed".to_string(),
-            reason_code: "review_complete".to_string(),
-        })
+    let resume = ModulePublishRequestResumeCommand {
+        request_id: "request-1".to_string(),
+        expected_revision: 2,
+        context: ModuleCommandContext {
+            actor_id,
+            tenant_id: None,
+            trace_id: format!("test:review:{resume_idempotency_key}"),
+            correlation_id: resume_idempotency_key,
+            idempotency_key: resume_idempotency_key,
+        },
+        actor_principal: actor_principal.clone(),
+        actor_can_manage_modules: true,
+        reason: "window closed".to_string(),
+        reason_code: "review_complete".to_string(),
+    };
+    let resumed = service
+        .resume_publish_request(resume.clone())
         .await
         .expect("resume request");
+    assert_eq!(resumed.resulting_status, "approved");
+    assert_eq!(resumed.resulting_revision, 3);
     let request = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
@@ -767,4 +772,25 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
         .collect::<Vec<_>>();
     assert!(event_types.iter().any(|event| event == "request_held"));
     assert!(event_types.iter().any(|event| event == "request_resumed"));
+    let mut fresh_hold = hold.clone();
+    fresh_hold.expected_revision = 3;
+    fresh_hold.actor_can_manage_modules = true;
+    fresh_hold.context.idempotency_key = Uuid::new_v4();
+    let latest = service.hold_publish_request(fresh_hold).await.unwrap();
+    assert_eq!(latest.resulting_revision, 4);
+    assert_eq!(latest.resulting_status, "on_hold");
+    assert_eq!(
+        service
+            .resume_publish_request(resume.clone())
+            .await
+            .unwrap(),
+        resumed,
+        "a replay confirms original resume, not later hold"
+    );
+    // An unproven/corrupt historical receipt cannot fabricate an outcome.
+    database.execute_unprepared("UPDATE registry_publish_request_review_operations SET resulting_revision=99 WHERE operation_kind='resume'").await.unwrap();
+    assert!(matches!(
+        service.resume_publish_request(resume).await,
+        Err(ModuleGovernanceError::Store(_))
+    ));
 }

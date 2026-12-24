@@ -3728,6 +3728,10 @@ multi-node reconciliation path consumed by those transports.
   schema-only previews do not assert readiness. Owner-transfer target
   lookup follows exact owner/replay preflight, and create/enqueue replies
   return the original owner command status instead of a subsequent read.
+  Approval/review now return the original committed status and successor
+  revision; native and Next Admin and CLI verify these fields. Migration
+  000350 protects request identity, exact original outcome and immutable
+  decision receipts; no historic result is fabricated.
 - [x] Reuse canonical framework-neutral build/release snapshots across
   `SharedBuildControl`, GraphQL, and native admin. `rustok-api` owns the typed
   status/stage/profile contract, `rustok-build` alone maps SeaORM persistence,

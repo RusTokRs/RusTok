@@ -1950,6 +1950,32 @@ try {
   ) {
     fail("owner transfer must authorize current owner or exact historical replay before any tenant user target lookup");
   }
+  const reviewAdapterStart = registryGovernancePublishingAdapterSource.indexOf("pub async fn approve_publish_request(");
+  const reviewAdapter = registryGovernancePublishingAdapterSource.slice(reviewAdapterStart);
+  const decisionReceiptOwnerSource = read("crates/modules/rustok-modules/src/governance/receipts_reviews.rs");
+  const publicationDecisionSource = read("crates/modules/rustok-modules/src/governance/publication.rs");
+  const decisionMigrationSource = read("crates/modules/rustok-modules/src/migrations/m20261224_000350_registry_decision_receipts.rs");
+  const nextDecisionContract = read("apps/next-admin/src/features/modules/components/detail/governance-contract.ts");
+  const nativeDecisionContract = read("apps/admin/src/features/modules/components/detail/governance.rs");
+  const cliDecisionReceipt = read("xtask/src/registry_request_lifecycle.rs");
+  if (
+    !reviewAdapter.includes("anyhow::Result<ModulePublishRequestDecisionResult>") ||
+    reviewAdapter.includes("publish_request_status_snapshot_for_authority(") ||
+    !decisionReceiptOwnerSource.includes("o.resulting_status, o.resulting_revision") ||
+    !decisionReceiptOwnerSource.includes("receipt_count") ||
+    !decisionReceiptOwnerSource.includes("read_publish_request_review_result(tx, backend, receipt, true)") ||
+    !publicationDecisionSource.includes("read_publication_decision_receipt(") ||
+    !publicationDecisionSource.includes("receipt_count") ||
+    !decisionMigrationSource.includes("registry decision receipt is immutable") ||
+    !decisionMigrationSource.includes("same_outcome") ||
+    !registryPublishStatusApiSource.includes("resultingRequestRevision") ||
+    !registryPublishStatusControllerSource.includes("resulting_request_revision: Some(receipt.resulting_revision)") ||
+    !nextDecisionContract.includes("result.resultingRequestRevision") ||
+    !nativeDecisionContract.includes("result.resulting_request_revision") ||
+    !cliDecisionReceipt.includes("response.resulting_request_revision")
+  ) {
+    fail("review and approval must confirm the exact immutable, unique owner decision receipt and reviewed successor, not a later status projection");
+  }
   const privateDownloadStart = registryPublishStatusControllerSource.indexOf("async fn download_publish_artifact(");
   const privateDownloadEnd = registryPublishStatusControllerSource.indexOf("/// POST /v2/catalog/publish/{request_id}/validate", privateDownloadStart);
   const privateDownloadSource = registryPublishStatusControllerSource.slice(privateDownloadStart, privateDownloadEnd);

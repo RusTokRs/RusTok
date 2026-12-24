@@ -82,8 +82,22 @@ pub(crate) struct RegistryValidationStageHttpRequest {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct RegistryMutationHttpResponse {
     pub(crate) accepted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dry_run: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) slug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) version: Option<String>,
     pub(crate) request_id: Option<String>,
     pub(crate) status: Option<String>,
+    #[serde(
+        default,
+        rename = "resultingRequestRevision",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) resulting_request_revision: Option<i64>,
     pub(crate) next_step: Option<String>,
     #[serde(default)]
     pub(crate) errors: Vec<String>,

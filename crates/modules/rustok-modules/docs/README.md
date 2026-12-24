@@ -1941,7 +1941,13 @@ shape and current origin/attachment, not external execution or trust.
 Owner transfer authorizes the exact current binding or immutable replay before
 host target IO; write locks and CAS remain mandatory. Creation and validation
 enqueue responses confirm their original owner command status rather than a
-subsequent lifecycle read.
+subsequent lifecycle read. Review and approval use
+`ModulePublishRequestDecisionResult`: original request identity, resulting
+status and successor revision. A correct replay returns these same facts,
+not current state. Migration 000350 protects immutable decision receipts,
+canonical request identity and unique original outcomes; fresh decisions
+read back the receipt and exact request effect before commit. Malformed or
+ambiguous historical receipts fail closed rather than inventing outcomes.
 The browser-visible status and generic governance mutation envelopes are the
 strict shared `rustok_api::RegistryPublishStatus` and `RegistryMutationResult`
 contracts. The server carries the owner-issued gate, action, and complete

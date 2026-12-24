@@ -267,6 +267,14 @@ pub struct RegistryMutationResult {
     pub accepted: bool,
     pub request_id: Option<String>,
     pub status: Option<String>,
+    /// Exact committed review/approval successor, absent on dry-runs and
+    /// operations without a request-decision receipt.
+    #[serde(
+        rename = "resultingRequestRevision",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resulting_request_revision: Option<i64>,
     pub slug: String,
     pub version: String,
     pub warnings: Vec<String>,

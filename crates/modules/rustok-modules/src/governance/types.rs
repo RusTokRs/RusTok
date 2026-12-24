@@ -68,6 +68,18 @@ pub struct ModuleOwnerTransferCommand {
     pub reason_code: String,
 }
 
+/// Owner-issued outcome of one settled review or final publication command.
+/// It identifies the original committed transition, not the request's later
+/// lifecycle. Exact replays return these same facts after live authorization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModulePublishRequestDecisionResult {
+    pub request_id: String,
+    pub slug: String,
+    pub version: String,
+    pub resulting_status: String,
+    pub resulting_revision: i64,
+}
+
 /// Authenticated host input for a terminal publish-request rejection.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModulePublishRequestRejectCommand {

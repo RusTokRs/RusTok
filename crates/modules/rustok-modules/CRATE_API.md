@@ -274,6 +274,14 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   `owner_transfer_preflight_replay` separates an immutable exact replay
   from a fresh currently authorized command; it performs no mutation and
   does not replace the canonical locked transfer.
+- `ModulePublishRequestDecisionResult` confirms the original review or final
+  publication request identity, resulting status and exact revision successor.
+  Review replays validate the persisted receipt count/status/revision under
+  the current request/owner lock; final publication replays validate the
+  exact release and pinned approval. Fresh settlement reads the durable
+  receipt back before commit. Migration 000350 makes decision receipts and
+  canonical request identity immutable and prevents duplicate outcomes.
+  The caller reads status separately for subsequent commands.
   `SeaOrmModuleGovernanceService::upload_publish_artifact_bytes` is the shared
   upload entrypoint: owner-issued key, create-only unattached slot,
   bounded byte verification and exact attachment receipt on every attempt.

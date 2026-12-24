@@ -17,7 +17,7 @@ impl SeaOrmModuleGovernanceService {
     pub async fn publish_request(
         &self,
         command: ModulePublishRequestPublicationCommand,
-    ) -> Result<(), ModuleGovernanceError> {
+    ) -> Result<ModulePublishRequestDecisionResult, ModuleGovernanceError> {
         let command = command.normalized()?;
         let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
@@ -79,107 +79,18 @@ impl SeaOrmModuleGovernanceService {
                 "registry publication slug/version changed during fence acquisition".into(),
             ));
         }
-        let existing_operation = tx
-            .query_one_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT expected_revision, CAST(actor_principal AS TEXT) AS actor_principal, \
-                     CAST(publisher_principal AS TEXT) AS publisher_principal, \
-                     CAST(allow_owner_rebind AS TEXT) AS allow_owner_rebind, \
-                     CAST(approval_override AS TEXT) AS approval_override, \
-                     CAST(actor_id AS TEXT) AS actor_id, trace_id, \
-                     CAST(correlation_id AS TEXT) AS correlation_id, release_id \
-                     FROM registry_publication_operations \
-                     WHERE request_id = {} AND idempotency_key = {}{request_lock}",
-                    mark(1),
-                    mark(2),
-                ),
-                vec![
-                    command.request_id.clone().into(),
-                    backend.uuid_value(command.context.idempotency_key),
-                ],
-            ))
-            .await
-            .map_err(store_error)?;
-        if let Some(operation) = existing_operation {
-            let stored_actor: serde_json::Value = serde_json::from_str(
-                &operation
-                    .try_get::<String>("", "actor_principal")
-                    .map_err(store_error)?,
-            )
-            .map_err(store_error)?;
-            let stored_publisher: serde_json::Value = serde_json::from_str(
-                &operation
-                    .try_get::<String>("", "publisher_principal")
-                    .map_err(store_error)?,
-            )
-            .map_err(store_error)?;
-            let stored_override: Option<ModulePublishApprovalOverride> = operation
-                .try_get::<Option<String>>("", "approval_override")
-                .map_err(store_error)?
-                .map(|value| serde_json::from_str::<ModulePublishApprovalOverride>(&value))
-                .transpose()
-                .map_err(store_error)?;
-            let stored_allow_owner_rebind = operation
-                .try_get::<String>("", "allow_owner_rebind")
-                .map_err(store_error)?;
-            let stored_actor_id = operation
-                .try_get::<String>("", "actor_id")
-                .map_err(store_error)?;
-            let expected_allow_owner_rebind = if backend == SupportedBackend::Postgres {
-                if command.actor_can_manage_modules {
-                    "true"
-                } else {
-                    "false"
-                }
-            } else if command.actor_can_manage_modules {
-                "1"
-            } else {
-                "0"
-            };
-            let stored_expected_revision: Option<i64> = operation
-                .try_get("", "expected_revision")
-                .map_err(store_error)?;
-            if stored_expected_revision != Some(command.expected_revision)
-                || !governance_principal_user_id(&stored_publisher)
-                    .is_some_and(|id| id.eq_ignore_ascii_case(&command.expected_publisher_id))
-                || stored_actor != command.actor_principal
-                || stored_allow_owner_rebind != expected_allow_owner_rebind
-                || stored_override.as_ref().map(|value| &value.reason) != command.reason.as_ref()
-                || stored_override.as_ref().map(|value| &value.reason_code)
-                    != command.reason_code.as_ref()
-                || stored_actor_id != command.context.actor_id.to_string()
-            {
-                return Err(ModuleGovernanceError::PublicationIdempotencyConflict);
-            }
-            let release_id: String = operation.try_get("", "release_id").map_err(store_error)?;
-            let release_exists = tx
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT release.id, release.checksum_sha256, CAST(release.publisher_principal AS TEXT) AS publisher_principal, CAST(artifact.artifact AS TEXT) AS artifact \
-                         FROM registry_module_releases AS release \
-                         INNER JOIN registry_module_release_artifacts AS artifact \
-                           ON artifact.release_id = release.id \
-                         WHERE release.id = {} AND release.request_id = {} \
-                         AND artifact.request_id = release.request_id AND release.slug = {} AND release.version = {} LIMIT 1",
-                        mark(1), mark(2), mark(3), mark(4)
-                    ),
-                    vec![release_id.into(), command.request_id.clone().into(), fenced_slug.clone().into(), fenced_version.clone().into()],
-                ))
-                .await
-                .map_err(store_error)?;
-            let release =
-                release_exists.ok_or(ModuleGovernanceError::PublishedRequestMissingRelease)?;
-            if required_json_text(&release, "publisher_principal")? != stored_publisher {
-                return Err(ModuleGovernanceError::PublishedRequestMissingRelease);
-            }
-            // Read-only redelivery is not a substitute for current authority,
-            // nor proof that the original exact approval still exists.
-            resolve_publication_publisher(&tx, backend, &command, &fenced_slug).await?;
-            require_marketplace_approval_replay(&tx, backend, &command, &release).await?;
+        if let Some(result) = read_publication_decision_receipt(
+            &tx,
+            backend,
+            &command,
+            &fenced_slug,
+            &fenced_version,
+            false,
+        )
+        .await?
+        {
             tx.rollback().await.map_err(store_error)?;
-            return Ok(());
+            return Ok(result);
         }
 
         let verified = match verify_publish_request_prerequisites(&tx, backend, &command).await {
@@ -538,9 +449,9 @@ impl SeaOrmModuleGovernanceService {
             vec![
                 self.infrastructure.prefixed_id("rge").into(),
                 slug.into(),
-                command.request_id.into(),
+                command.request_id.clone().into(),
                 release_id.into(),
-                Value::Json(Some(Box::new(command.actor_principal))),
+                Value::Json(Some(Box::new(command.actor_principal.clone()))),
                 Value::Json(Some(Box::new(publisher_principal))),
                 Value::Json(Some(Box::new(serde_json::json!({
                     "version": version,
@@ -556,11 +467,175 @@ impl SeaOrmModuleGovernanceService {
         ))
         .await
         .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        let result = read_publication_decision_receipt(
+            &tx,
+            backend,
+            &command,
+            &fenced_slug,
+            &fenced_version,
+            true,
+        )
+        .await?
+        .ok_or(ModuleGovernanceError::PublishedRequestMissingRelease)?;
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        Ok(())
+        Ok(result)
     }
+}
+
+async fn read_publication_decision_receipt(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    command: &ModulePublishRequestPublicationCommand,
+    fenced_slug: &str,
+    fenced_version: &str,
+    require_current: bool,
+) -> Result<Option<ModulePublishRequestDecisionResult>, ModuleGovernanceError> {
+    let mark = |n| backend.placeholder(n);
+    let request_lock = if backend == SupportedBackend::Postgres {
+        " FOR UPDATE"
+    } else {
+        ""
+    };
+    let existing_operation = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT expected_revision, CAST(actor_principal AS TEXT) AS actor_principal, \
+                     CAST(publisher_principal AS TEXT) AS publisher_principal, \
+                     CAST(allow_owner_rebind AS TEXT) AS allow_owner_rebind, \
+                     CAST(approval_override AS TEXT) AS approval_override, \
+                     CAST(actor_id AS TEXT) AS actor_id, trace_id, \
+                     CAST(correlation_id AS TEXT) AS correlation_id, release_id, \
+                     (SELECT COUNT(*) FROM registry_publication_operations same_request WHERE same_request.request_id = o.request_id) AS receipt_count \
+                     FROM registry_publication_operations o \
+                     WHERE o.request_id = {} AND o.idempotency_key = {}{request_lock}",
+                mark(1),
+                mark(2),
+            ),
+            vec![
+                command.request_id.clone().into(),
+                backend.uuid_value(command.context.idempotency_key),
+            ],
+        ))
+        .await
+        .map_err(store_error)?;
+    if let Some(operation) = existing_operation {
+        let stored_actor: serde_json::Value = serde_json::from_str(
+            &operation
+                .try_get::<String>("", "actor_principal")
+                .map_err(store_error)?,
+        )
+        .map_err(store_error)?;
+        let stored_publisher: serde_json::Value = serde_json::from_str(
+            &operation
+                .try_get::<String>("", "publisher_principal")
+                .map_err(store_error)?,
+        )
+        .map_err(store_error)?;
+        let stored_override: Option<ModulePublishApprovalOverride> = operation
+            .try_get::<Option<String>>("", "approval_override")
+            .map_err(store_error)?
+            .map(|value| serde_json::from_str::<ModulePublishApprovalOverride>(&value))
+            .transpose()
+            .map_err(store_error)?;
+        let stored_allow_owner_rebind = operation
+            .try_get::<String>("", "allow_owner_rebind")
+            .map_err(store_error)?;
+        let stored_actor_id = operation
+            .try_get::<String>("", "actor_id")
+            .map_err(store_error)?;
+        let expected_allow_owner_rebind = if backend == SupportedBackend::Postgres {
+            if command.actor_can_manage_modules {
+                "true"
+            } else {
+                "false"
+            }
+        } else if command.actor_can_manage_modules {
+            "1"
+        } else {
+            "0"
+        };
+        let stored_expected_revision: Option<i64> = operation
+            .try_get("", "expected_revision")
+            .map_err(store_error)?;
+        if stored_expected_revision != Some(command.expected_revision)
+            || !governance_principal_user_id(&stored_publisher)
+                .is_some_and(|id| id.eq_ignore_ascii_case(&command.expected_publisher_id))
+            || stored_actor != command.actor_principal
+            || stored_allow_owner_rebind != expected_allow_owner_rebind
+            || stored_override.as_ref().map(|value| &value.reason) != command.reason.as_ref()
+            || stored_override.as_ref().map(|value| &value.reason_code)
+                != command.reason_code.as_ref()
+            || stored_actor_id != command.context.actor_id.to_string()
+        {
+            return Err(ModuleGovernanceError::PublicationIdempotencyConflict);
+        }
+        if required_column::<i64>(&operation, "receipt_count")? != 1 {
+            return Err(ModuleGovernanceError::Store(
+                "registry publication receipt is ambiguous".into(),
+            ));
+        }
+        let release_id: String = operation.try_get("", "release_id").map_err(store_error)?;
+        let release_exists = tx
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT release.id, release.checksum_sha256, CAST(release.publisher_principal AS TEXT) AS publisher_principal, CAST(artifact.artifact AS TEXT) AS artifact \
+                         FROM registry_module_releases AS release \
+                         INNER JOIN registry_module_release_artifacts AS artifact \
+                           ON artifact.release_id = release.id \
+                         WHERE release.id = {} AND release.request_id = {} \
+                         AND artifact.request_id = release.request_id AND release.slug = {} AND release.version = {} LIMIT 1",
+                        mark(1), mark(2), mark(3), mark(4)
+                    ),
+                    vec![release_id.into(), command.request_id.clone().into(), fenced_slug.to_owned().into(), fenced_version.to_owned().into()],
+                ))
+                .await
+                .map_err(store_error)?;
+        let release =
+            release_exists.ok_or(ModuleGovernanceError::PublishedRequestMissingRelease)?;
+        if required_json_text(&release, "publisher_principal")? != stored_publisher {
+            return Err(ModuleGovernanceError::PublishedRequestMissingRelease);
+        }
+        // Read-only redelivery is not a substitute for current authority,
+        // nor proof that the original exact approval still exists.
+        resolve_publication_publisher(tx, backend, command, fenced_slug).await?;
+        require_marketplace_approval_replay(tx, backend, command, &release).await?;
+        let settled = command
+            .expected_revision
+            .checked_add(1)
+            .ok_or(ModuleGovernanceError::InvalidPublishRequestPublicationCommand)?;
+        let request = tx
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT status, revision FROM registry_publish_requests WHERE id = {}",
+                    mark(1)
+                ),
+                [command.request_id.clone().into()],
+            ))
+            .await
+            .map_err(store_error)?
+            .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+        let current_revision: i64 = required_column(&request, "revision")?;
+        if required_column::<String>(&request, "status")? != "published"
+            || current_revision < settled
+            || (require_current && current_revision != settled)
+        {
+            return Err(ModuleGovernanceError::PublishedRequestMissingRelease);
+        }
+        return Ok(Some(ModulePublishRequestDecisionResult {
+            request_id: command.request_id.clone(),
+            slug: fenced_slug.to_owned(),
+            version: fenced_version.to_owned(),
+            resulting_status: "published".into(),
+            resulting_revision: settled,
+        }));
+    }
+
+    Ok(None)
 }
 
 /// Resolve publisher and independent platform reviewer from the current locked

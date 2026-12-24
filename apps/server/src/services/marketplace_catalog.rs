@@ -592,6 +592,12 @@ pub struct RegistryMutationResponse {
     pub accepted: bool,
     pub request_id: Option<String>,
     pub status: Option<String>,
+    /// Immutable successor of a settled review/approval, not a later read.
+    #[serde(
+        rename = "resultingRequestRevision",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resulting_request_revision: Option<i64>,
     pub slug: String,
     pub version: String,
     pub warnings: Vec<String>,

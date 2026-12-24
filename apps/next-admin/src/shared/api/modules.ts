@@ -210,6 +210,7 @@ export interface RegistryMutationResult {
   accepted: boolean;
   request_id?: string | null;
   status?: string | null;
+  resultingRequestRevision?: number | null;
   slug: string;
   version: string;
   warnings: string[];

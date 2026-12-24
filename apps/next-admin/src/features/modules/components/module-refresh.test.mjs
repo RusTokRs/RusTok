@@ -257,6 +257,7 @@ const governancePolicy = {
 };
 const governanceCommand = {
   action: 'reject',
+  expectedRequestRevision: 7,
   slug: 'forum',
   requestId: 'request',
   version: '2.0.0',
@@ -286,6 +287,7 @@ const governanceReceipt = {
   accepted: true,
   request_id: 'request',
   status: 'rejected',
+  resultingRequestRevision: 8,
   slug: 'forum',
   version: '2.0.0',
   warnings: [],
@@ -393,12 +395,11 @@ test('only an exact owner receipt settles a governance command', () => {
     requireGovernanceReceipt(governanceReceipt, governanceCommand),
     governanceReceipt
   );
-  assert.equal(
+  assert.throws(() =>
     requireGovernanceReceipt(
       { ...governanceReceipt, accepted: false },
       governanceCommand
-    ).accepted,
-    false
+    )
   );
   for (const invalid of [
     null,
@@ -408,7 +409,10 @@ test('only an exact owner receipt settles a governance command', () => {
     { ...governanceReceipt, slug: 'other' },
     { ...governanceReceipt, version: 'other' },
     { ...governanceReceipt, accepted: 'true' },
-    { ...governanceReceipt, warnings: null }
+    { ...governanceReceipt, warnings: null },
+    { ...governanceReceipt, resultingRequestRevision: 9 },
+    { ...governanceReceipt, resultingRequestRevision: undefined },
+    { ...governanceReceipt, status: 'approved' }
   ])
     assert.throws(() => requireGovernanceReceipt(invalid, governanceCommand));
   const transfer = {
@@ -424,7 +428,8 @@ test('only an exact owner receipt settles a governance command', () => {
         action: 'owner_transfer',
         request_id: null,
         version: '',
-        status: 'owner_transferred'
+        status: 'owner_transferred',
+        resultingRequestRevision: undefined
       },
       transfer
     ).version,
@@ -433,7 +438,12 @@ test('only an exact owner receipt settles a governance command', () => {
   const yank = { ...governanceCommand, action: 'yank', requestId: null };
   assert.equal(
     requireGovernanceReceipt(
-      { ...governanceReceipt, action: 'yank', status: 'yanked' },
+      {
+        ...governanceReceipt,
+        action: 'yank',
+        status: 'yanked',
+        resultingRequestRevision: undefined
+      },
       yank
     ).version,
     '2.0.0'

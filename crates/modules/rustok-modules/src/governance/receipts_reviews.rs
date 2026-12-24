@@ -50,17 +50,29 @@ pub(crate) async fn publish_request_review_replay(
     tx: &DatabaseTransaction,
     backend: SupportedBackend,
     receipt: &PublishRequestReviewReceipt<'_>,
-) -> Result<bool, ModuleGovernanceError> {
+) -> Result<Option<ModulePublishRequestDecisionResult>, ModuleGovernanceError> {
+    read_publish_request_review_result(tx, backend, receipt, false).await
+}
+
+async fn read_publish_request_review_result(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    receipt: &PublishRequestReviewReceipt<'_>,
+    require_current: bool,
+) -> Result<Option<ModulePublishRequestDecisionResult>, ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
     let existing = tx
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT operation_kind, expected_revision, CAST(actor_id AS TEXT) AS actor_id, \
-                 trace_id, CAST(correlation_id AS TEXT) AS correlation_id, \
-                 CAST(actor_principal AS TEXT) AS actor_principal, reason, reason_code \
-                 FROM registry_publish_request_review_operations \
-                 WHERE request_id = {} AND idempotency_key = {}",
+                "SELECT o.operation_kind, o.expected_revision, CAST(o.actor_id AS TEXT) AS actor_id, \
+                 CAST(o.actor_principal AS TEXT) AS actor_principal, o.reason_code, \
+                 o.resulting_status, o.resulting_revision, r.slug, r.version, \
+                 r.status AS current_status, r.revision AS current_revision, \
+                 (SELECT COUNT(*) FROM registry_publish_request_review_operations same_revision WHERE same_revision.request_id = o.request_id AND same_revision.resulting_revision = o.resulting_revision) AS receipt_count \
+                 FROM registry_publish_request_review_operations o \
+                 INNER JOIN registry_publish_requests r ON r.id = o.request_id \
+                 WHERE o.request_id = {} AND o.idempotency_key = {}",
                 mark(1),
                 mark(2),
             ),
@@ -72,7 +84,7 @@ pub(crate) async fn publish_request_review_replay(
         .await
         .map_err(store_error)?;
     let Some(existing) = existing else {
-        return Ok(false);
+        return Ok(None);
     };
     let stored_actor: serde_json::Value = serde_json::from_str(
         &existing
@@ -100,7 +112,38 @@ pub(crate) async fn publish_request_review_replay(
     {
         return Err(ModuleGovernanceError::PublishRequestReviewIdempotencyConflict);
     }
-    Ok(true)
+    let resulting_status: String = required_column(&existing, "resulting_status")?;
+    let resulting_revision: i64 = required_column(&existing, "resulting_revision")?;
+    let current_revision: i64 = required_column(&existing, "current_revision")?;
+    let current_status: String = required_column(&existing, "current_status")?;
+    let status_matches = match receipt.operation_kind {
+        "reject" => resulting_status == "rejected",
+        "request_changes" => resulting_status == "changes_requested",
+        "hold" => resulting_status == "on_hold",
+        "resume" => matches!(
+            resulting_status.as_str(),
+            "submitted" | "approved" | "changes_requested"
+        ),
+        _ => false,
+    };
+    if !status_matches
+        || required_column::<i64>(&existing, "receipt_count")? != 1
+        || receipt.expected_revision.checked_add(1) != Some(resulting_revision)
+        || current_revision < resulting_revision
+        || (require_current && current_revision != resulting_revision)
+        || (current_revision == resulting_revision && current_status != resulting_status)
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry review receipt has invalid settled outcome".into(),
+        ));
+    }
+    Ok(Some(ModulePublishRequestDecisionResult {
+        request_id: receipt.request_id.to_owned(),
+        slug: required_column(&existing, "slug")?,
+        version: required_column(&existing, "version")?,
+        resulting_status,
+        resulting_revision,
+    }))
 }
 
 pub(crate) async fn record_publish_request_review_receipt(
@@ -111,7 +154,7 @@ pub(crate) async fn record_publish_request_review_receipt(
     receipt: &PublishRequestReviewReceipt<'_>,
     resulting_status: &str,
     resulting_revision: i64,
-) -> Result<(), ModuleGovernanceError> {
+) -> Result<ModulePublishRequestDecisionResult, ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
     tx.execute_raw(Statement::from_sql_and_values(
         backend.db_backend(),
@@ -153,5 +196,17 @@ pub(crate) async fn record_publish_request_review_receipt(
     ))
     .await
     .map_err(store_error)?;
-    Ok(())
+    let result = read_publish_request_review_result(tx, backend, receipt, true)
+        .await?
+        .ok_or_else(|| {
+            ModuleGovernanceError::Store("registry review receipt was not durably recorded".into())
+        })?;
+    if result.resulting_status != resulting_status
+        || result.resulting_revision != resulting_revision
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry review receipt changed during settlement".into(),
+        ));
+    }
+    Ok(result)
 }
