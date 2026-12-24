@@ -8406,6 +8406,62 @@ async fn probe_storage_io() -> Result<()> {
 }
 
 #[test]
+fn storage_probe_owned_spawn_keeps_security_review_and_ordinary_cost_separate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    let source = r#"async fn run_owned_storage_probe(
+    state: &StorageHealthProbeState, stop: &StopHandle,
+    operation: impl Future<Output = Result<()>> + Send + 'static,
+    record_backend_health: impl FnOnce(bool) + Send + 'static,
+) -> Result<()> {
+    let guard = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT,
+        await_worker_startup_or_stop(stop, Arc::clone(&state.operation_lock).lock_owned()))
+        .await.map_err(error)?.ok_or_else(error)?;
+    tokio::spawn(async move {
+        let _guard = guard;
+        let result = operation.await;
+        record_backend_health(result.is_ok());
+        result
+    }).await.map_err(error)?
+}
+async fn unrelated() { tokio::spawn(async { work().await }).await; }
+"#;
+    fs::write(root.join(path), source).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    let data: Value = serde_json::from_slice(&ordinary.stdout).unwrap();
+    let spawn_lines: Vec<_> = data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["pattern_id"] == "P-RUST-UNNECESSARY-TASK-SPAWN")
+        .map(|f| f["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(spawn_lines, [16]);
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&security.stdout).unwrap()["total_findings"],
+        0
+    );
+    fs::write(
+        root.join(path),
+        source.replace("let _guard = guard;", "let _ = guard;"),
+    )
+    .unwrap();
+    let regression = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(regression.status.success(), "{regression:?}");
+    let report: Value = serde_json::from_slice(&regression.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-STORAGE-PROBE-WAITER-CANCELLATION"
+    );
+}
+
+#[test]
 fn rate_limiter_absence_security_review_is_advisory_and_redacted() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

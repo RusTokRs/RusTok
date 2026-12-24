@@ -61,6 +61,7 @@ pub(super) fn scan_observed(
     lines: &[crate::source::SourceLine<'_>],
     query_rules: bool,
     observe_occurrences: bool,
+    retained_storage_spawn: Option<(usize, usize)>,
 ) -> (
     Vec<AstFinding>,
     Vec<(usize, &'static str, Option<EvidenceSpans>)>,
@@ -68,6 +69,7 @@ pub(super) fn scan_observed(
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
         query_rules,
+        retained_storage_spawn,
         observations: observe_occurrences.then(Vec::new),
         ..RustPatternVisitor::default()
     };
@@ -283,6 +285,7 @@ struct RustPatternVisitor<'a> {
     source_lines: &'a [crate::source::SourceLine<'a>],
     loop_depth: usize,
     query_rules: bool,
+    retained_storage_spawn: Option<(usize, usize)>,
     async_context: bool,
     transaction: TransactionEvidence,
 }
@@ -2178,6 +2181,8 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         if let Expr::Call(call) = strip_parens(&item.base)
             && is_tokio_spawn(call)
+            && self.retained_storage_spawn
+                != Some((call.span().start().line, call.span().start().column))
         {
             self.add(
                 call.span().start().line,

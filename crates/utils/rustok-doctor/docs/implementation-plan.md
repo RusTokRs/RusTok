@@ -2596,6 +2596,61 @@ scanner settings or workflow triggers modified; full package and
 runtime tests remain with the maintainer. D08 remains conditional
 on managed Rust CodeQL evidence.
 
+### D07.7: reconcile independent Storage probe task and spawn-cost review — 2026-12-24
+
+Input main `0c639469731b97894df569802dd57fed303566de`. The existing
+Storage owner contract requires an independently spawned task to retain
+its per-runtime staging-key guard through write, read-back, cleanup
+and ordered health recording. The caller may be cancelled while the
+task must continue. On the actual current
+`apps/server/src/services/storage_health_probe.rs:173`, Doctor's
+generic `P-RUST-UNNECESSARY-TASK-SPAWN` observation was contradictory
+to the already recorded cancellation contract: replacing the immediate
+join with inline await is not behaviorally equivalent at this boundary.
+
+Reused the existing `storage_probe` owner selector and the shared
+admitted-lock/task/result shapes to recognize **positive** evidence:
+the single canonical async worker declaration, exact propagated timed
+lock admission and stop gate, immutable incoming owner parameters,
+one named binding moving the admitted guard into the async move task,
+the operation await, ordered health recording and returned result.
+The ordinary AST producer abstains only at the positively recognized
+qualified spawn call's original line/column anchor (not by filename,
+absence of another finding, or comment). Multiple/unresolved workers,
+missing or non-propagated admission, missing/wildcard/early-released
+guard, unknown transfer, changed publication and unrelated tasks still
+receive the generic review. The existing independent
+`P-STORAGE-PROBE-WAITER-CANCELLATION` and
+`P-STORAGE-PROBE-CLEANUP-VERIFICATION` producers remain unchanged.
+The shared generic occurrence observer follows the same anchor
+decision; other calls on the same line are preserved. No general
+task ownership analysis, real backend or process-death proof.
+
+**Independent control:** Tokio 1.54.1 and object_store 0.14.2 using
+InMemory, synthetic staging key and explicit cleanup gate. Aborting
+the inline waiter releases the mutex while the object is still present;
+aborting the waiter of the owned task keeps the mutex held until
+cleanup removes the object. Both tests and strict Clippy passed.
+A separate deliberately inconsistent synthetic GetResult stream
+(range/metadata five bytes, actual stream ten bytes) confirmed that
+the library's stream collection uses the range as a size hint, not a
+hard collection limit. The native file branch separately reads a range;
+no production backend length mismatch is established. The current
+probe's metadata-check/whole-read shape merits independent backend
+contract review before deciding on an additional source candidate;
+no new size rule is asserted here.
+
+**Verification:** four focused source tests, 27 security CLI tests,
+one library occurrence-budget test and three independent storage
+fixture tests (35 distinct tests). Scoped Clippy and fmt passed.
+Across the same 36 selected scopes, 4,531 Rust files, exactly one
+ordinary false-positive observation removed, all other 1,649 of the
+1,650 original complete finding records preserved, zero new records
+or parse failures. Security coverage remains byte-identical (56
+selected IDs); no rule removed or gate threshold changed. No owner
+source, dependency pins or CI triggers modified. Full workspace and
+owner tests remain with the maintainer.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

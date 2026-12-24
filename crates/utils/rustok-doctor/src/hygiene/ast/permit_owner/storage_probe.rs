@@ -175,6 +175,17 @@ fn prefix_releases_guard(prefix: &[Stmt], guard: &syn::Ident) -> bool {
     }
 }
 
+fn worker_task(rest: &[Stmt]) -> Option<(&syn::ExprCall, &syn::ExprAsync)> {
+    let [Stmt::Expr(join, None)] = rest else {
+        return None;
+    };
+    let spawn = call(awaited_operation(join)?, &["tokio", "spawn"], 1)?;
+    let Expr::Async(task) = &spawn.args[0] else {
+        return None;
+    };
+    (task.capture.is_some() && !conditional_attributes(&task.attrs)).then_some((spawn, task))
+}
+
 fn worker_probe(function: &syn::ItemFn) -> Option<AstFinding> {
     if function.sig.ident != "run_owned_storage_probe" {
         return None;
@@ -189,17 +200,103 @@ fn worker_probe(function: &syn::ItemFn) -> Option<AstFinding> {
     if operation_suffix(rest).is_some_and(|prefix| prefix.is_empty()) {
         return Some(waiter_finding(init.span().start().line, true));
     }
-    let [Stmt::Expr(join, None)] = rest else {
-        return None;
-    };
-    let Expr::Async(task) = &call(awaited_operation(join)?, &["tokio", "spawn"], 1)?.args[0] else {
-        return None;
-    };
-    if task.capture.is_none() || conditional_attributes(&task.attrs) {
-        return None;
-    }
+    let (_, task) = worker_task(rest)?;
     prefix_releases_guard(operation_suffix(&task.block.stmts)?, guard)
         .then(|| waiter_finding(task.span().start().line, false))
+}
+
+fn propagated_admission(expr: &Expr) -> bool {
+    let Expr::Try(available) = expr else {
+        return false;
+    };
+    let Some(option) = method(&available.expr, "ok_or_else", 1) else {
+        return false;
+    };
+    let Expr::Try(bounded) = option.receiver.as_ref() else {
+        return false;
+    };
+    let Some(mapped) = method(&bounded.expr, "map_err", 1) else {
+        return false;
+    };
+    !conditional_attributes(&available.attrs)
+        && !conditional_attributes(&bounded.attrs)
+        && matches!(mapped.receiver.as_ref(), Expr::Await(wait) if !conditional_attributes(&wait.attrs))
+        && probe_admission(expr)
+}
+
+// Positive owner evidence is deliberately separate from the absence of a
+// cancellation finding. Only the exact retained-guard/current observation
+// sequence authorizes the ordinary spawn-cost selector to abstain.
+fn retained_worker_spawn(function: &syn::ItemFn) -> Option<(usize, usize)> {
+    if function.sig.asyncness.is_none()
+        || conditional_attributes(&function.attrs)
+        || !function.sig.generics.params.is_empty()
+    {
+        return None;
+    }
+    let [admission, rest @ ..] = function.block.stmts.as_slice() else {
+        return None;
+    };
+    let (guard, init) = local(admission)?;
+    if !propagated_admission(init) {
+        return None;
+    }
+    // The task awaits the admitted incoming future and records its result.
+    // Require the actual owner parameters, not unrelated names in the body.
+    let params: Vec<_> = function
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|arg| {
+            let syn::FnArg::Typed(arg) = arg else {
+                return None;
+            };
+            let Pat::Ident(binding) = arg.pat.as_ref() else {
+                return None;
+            };
+            (binding.mutability.is_none()
+                && binding.by_ref.is_none()
+                && binding.subpat.is_none()
+                && !conditional_attributes(&binding.attrs)
+                && !conditional_attributes(&arg.attrs))
+            .then_some(&binding.ident)
+        })
+        .collect();
+    if params.len() != 4
+        || !["state", "stop", "operation", "record_backend_health"]
+            .iter()
+            .all(|name| params.iter().any(|param| *param == *name))
+    {
+        return None;
+    }
+    let (spawn, task) = worker_task(rest)?;
+    let [keep, result, _, _] = task.block.stmts.as_slice() else {
+        return None;
+    };
+    let [_] = operation_suffix(&task.block.stmts)? else {
+        return None;
+    };
+    // A named local is retained until scope exit; wildcard/early drop/helper
+    // transfer are not positive evidence. The suffix has no other guard uses.
+    let (binding, retained) = local(keep)?;
+    let (result_name, _) = local(result)?;
+    if !ident_expr(retained, guard) || binding == result_name || params.contains(&binding) {
+        return None;
+    }
+    let start = spawn.span().start();
+    Some((start.line, start.column))
+}
+
+pub(super) fn retained_spawn(file: &syn::File) -> Option<(usize, usize)> {
+    let mut workers = file.items.iter().filter_map(|item| match item {
+        Item::Fn(function) if function.sig.ident == "run_owned_storage_probe" => Some(function),
+        _ => None,
+    });
+    let worker = workers.next()?;
+    if workers.next().is_some() {
+        return None;
+    }
+    retained_worker_spawn(worker)
 }
 
 fn waiter_finding(line: usize, inline: bool) -> AstFinding {

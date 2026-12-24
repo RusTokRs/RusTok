@@ -326,6 +326,13 @@ fn oci_reentry(method_item: &syn::ImplItemFn) -> Option<AstFinding> {
     None
 }
 
+pub(super) fn retained_storage_spawn(path: &Path, file: &syn::File) -> Option<(usize, usize)> {
+    if !path.ends_with("apps/server/src/services/storage_health_probe.rs") {
+        return None;
+    }
+    storage_probe::retained_spawn(file)
+}
+
 pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding> {
     let mut findings = Vec::new();
     if path.ends_with("apps/server/src/auth.rs") {

@@ -54,6 +54,7 @@ pub(super) struct AstFinding {
 }
 
 pub(super) fn scan_observed(
+    path: &std::path::Path,
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
     test_file: bool,
@@ -71,8 +72,13 @@ pub(super) fn scan_observed(
         let mut visitor = AstVisitor::default();
         visitor.visit_file(file);
         findings.extend(visitor.findings);
-        let (patterns, occurrences) =
-            rust_patterns::scan_observed(file, lines, query_rules, observe_occurrences);
+        let (patterns, occurrences) = rust_patterns::scan_observed(
+            file,
+            lines,
+            query_rules,
+            observe_occurrences,
+            permit_owner::retained_storage_spawn(path, file),
+        );
         findings.extend(patterns);
         observations = occurrences;
     } else if scan_build_io {

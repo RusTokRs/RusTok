@@ -1323,6 +1323,7 @@ fn scan_crate_source_observed(
         && let Some(parsed) = parsed
     {
         let (mut ast_findings, ast_occurrences) = ast::scan_observed(
+            path,
             &parsed,
             &lines,
             scan.test_file,
@@ -2347,9 +2348,26 @@ mod finding_budget_tests {
         let views = source::lex(source);
         let file = views.parse_rust().unwrap_or_else(|error| panic!("{error}"));
         let lines = views.lines();
-        let (plain, unused) = ast::scan_observed(&file, &lines, false, true, false, true, false);
-        let (observed, occurrences) =
-            ast::scan_observed(&file, &lines, false, true, false, true, true);
+        let (plain, unused) = ast::scan_observed(
+            Path::new("src/service.rs"),
+            &file,
+            &lines,
+            false,
+            true,
+            false,
+            true,
+            false,
+        );
+        let (observed, occurrences) = ast::scan_observed(
+            Path::new("src/service.rs"),
+            &file,
+            &lines,
+            false,
+            true,
+            false,
+            true,
+            true,
+        );
         assert!(unused.is_empty());
         assert_eq!(plain.len(), observed.len());
         for (left, right) in plain.iter().zip(&observed) {

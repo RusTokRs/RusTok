@@ -8739,6 +8739,85 @@ fn storage_probe_waiter_cancellation_owner_review_checks_guard_through_cleanup()
 }
 
 #[test]
+fn storage_probe_owned_task_is_not_an_unnecessary_spawn() {
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    let current = r#"async fn run_owned_storage_probe(
+    state: &StorageHealthProbeState,
+    stop: &StopHandle,
+    operation: impl Future<Output = Result<()>> + Send + 'static,
+    record_backend_health: impl FnOnce(bool) + Send + 'static,
+) -> Result<()> {
+    let guard = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT,
+        await_worker_startup_or_stop(stop, Arc::clone(&state.operation_lock).lock_owned()))
+        .await.map_err(error)?.ok_or_else(error)?;
+    tokio::spawn(async move {
+        let _guard = guard;
+        let result = operation.await;
+        record_backend_health(result.is_ok());
+        result
+    }).await.map_err(error)?
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| {
+                f.pattern_id == "P-RUST-UNNECESSARY-TASK-SPAWN"
+                    || f.pattern_id == "P-STORAGE-PROBE-WAITER-CANCELLATION"
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(selected(path, current).is_empty());
+    let outside = selected("src/storage_health_probe.rs", current);
+    assert_eq!(outside.len(), 1);
+    assert_eq!(outside[0].pattern_id, "P-RUST-UNNECESSARY-TASK-SPAWN");
+    for insecure in [
+        current.replace("let _guard = guard;", ""),
+        current.replace("let _guard = guard;", "let _ = guard;"),
+        current.replace("let _guard = guard;", "drop(guard);"),
+        current.replace(
+            "let _guard = guard;",
+            "let retained = guard; drop(retained);",
+        ),
+    ] {
+        let hits = selected(path, &insecure);
+        assert_eq!(hits.len(), 2, "{insecure}");
+        assert!(
+            hits.iter()
+                .any(|f| f.pattern_id == "P-STORAGE-PROBE-WAITER-CANCELLATION")
+        );
+        assert!(
+            hits.iter()
+                .any(|f| f.pattern_id == "P-RUST-UNNECESSARY-TASK-SPAWN")
+        );
+    }
+    for unknown in [
+        current.replace("let _guard = guard;", "let _guard = opaque(guard);"),
+        current.replace("operation_lock", "other_lock"),
+        current.replace(".await.map_err(error)?.ok_or_else(error)?;", ".await;"),
+        current.replace(".ok_or_else(error)?;", ".ok_or_else(error);"),
+        current.replace(
+            "record_backend_health(result.is_ok());",
+            "opaque_record(result.is_ok());",
+        ),
+        current.replace("run_owned_storage_probe", "other_worker"),
+        current.replace("async move", "async"),
+    ] {
+        let hits = selected(path, &unknown);
+        assert_eq!(hits.len(), 1, "{unknown}");
+        assert_eq!(hits[0].pattern_id, "P-RUST-UNNECESSARY-TASK-SPAWN");
+    }
+    let same_line = format!(
+        "{} async fn other() {{ tokio::spawn(async {{ work().await }}).await; }}",
+        current.replace('\n', " ")
+    );
+    let hits = selected(path, &same_line);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].pattern_id, "P-RUST-UNNECESSARY-TASK-SPAWN");
+    assert_eq!(hits[0].line, 1);
+}
+
+#[test]
 fn storage_probe_cleanup_verification_owner_review_checks_absence_confirmation() {
     let path = "apps/server/src/services/storage_health_probe.rs";
     let select = |path: &str, source: &str| {
