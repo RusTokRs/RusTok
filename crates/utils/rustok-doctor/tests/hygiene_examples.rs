@@ -10611,3 +10611,75 @@ impl std::fmt::Debug for SiemWebhookConfig {
         .is_empty()
     );
 }
+
+#[test]
+fn host_deployment_yaml_whole_file_read_requires_visible_owner_chain() {
+    let path = "apps/server/src/host.rs";
+    let source = r#"use tokio::io::AsyncReadExt;
+async fn load_config() -> Result<HostConfig> {
+    let environment = resolve_environment()?;
+    let config_dir = resolve_config_dir()?;
+    let path = config_dir.join(format!("{environment}.yaml"));
+    let raw = tokio::fs::read_to_string(&path).await.map_err(|e| wrap(e))?;
+    parse_host_config(&raw, &path)
+}
+async fn read_jwt_keyring_file(path: &Path) -> Result<Vec<u8>> {
+    let file = tokio::fs::File::open(path).await?;
+    let mut bytes = Vec::new();
+    file.take((MAX + 1) as u64).read_to_end(&mut bytes).await?;
+    if bytes.len() > MAX { return Err(too_large()); }
+    Ok(bytes)
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [6]);
+    assert!(selected("src/host.rs", source).is_empty());
+    for variant in [
+        source.replace(
+            "tokio::fs::read_to_string(&path)",
+            "read_bounded_yaml(&path)",
+        ),
+        source.replace(
+            "tokio::fs::read_to_string(&path)",
+            "tokio::fs::read_to_string(&other)",
+        ),
+        source.replace(
+            "parse_host_config(&raw, &path)",
+            "parse_host_config(&other, &path)",
+        ),
+        source.replace(
+            "parse_host_config(&raw, &path)",
+            "parse_host_config(&raw, &other)",
+        ),
+        source.replace(
+            "parse_host_config(&raw, &path)",
+            "parse_config(&raw, &path)",
+        ),
+        source.replace("{environment}.yaml", "{environment}.toml"),
+        source.replace("let path = config_dir.join", "let path = other_dir.join"),
+        source.replace("async fn load_config()", "async fn load_other()"),
+        source.replace(
+            "async fn load_config()",
+            "#[cfg(test)] async fn load_config()",
+        ),
+        source.replace("async fn load_config()", "async fn load_config<T>()"),
+        source.replace(
+            "async fn load_config()",
+            "async fn load_config(path: PathBuf)",
+        ),
+        source.replace("let raw =", "let mut raw ="),
+        source.replace("let raw =", "use fake as tokio;\n    let raw ="),
+        source.replace("let raw =", "let path = other_path;\n    let raw ="),
+        format!("mod tokio {{}}\n{source}"),
+        format!("use fake::tokio::{{self}};\n{source}"),
+        format!("use fake as tokio;\n{source}"),
+    ] {
+        assert!(selected(path, &variant).is_empty(), "{variant}");
+    }
+}

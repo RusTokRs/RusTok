@@ -9411,3 +9411,34 @@ impl std::fmt::Debug for SiemWebhookConfig {
         "information_exposure"
     );
 }
+
+#[test]
+fn host_yaml_security_projection_reuses_existing_resource_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/host.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"async fn load_config() -> Result<HostConfig> {
+    let environment = resolve_environment()?;
+    let config_dir = resolve_config_dir()?;
+    let path = config_dir.join(format!("{environment}.yaml"));
+    let raw = tokio::fs::read_to_string(&path).await.map_err(|e| wrap(e, "SYNTHETIC_HOST_YAML"))?;
+    parse_host_config(&raw, &path)
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_HOST_YAML"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_HOST_YAML"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}

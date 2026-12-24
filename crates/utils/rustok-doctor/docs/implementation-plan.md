@@ -3249,6 +3249,52 @@ runtime code, dependency or gate changes. Full package/runtime tests
 remain with the maintainer; D07.5 remains open for demonstrated
 remaining gaps, and D08 is conditional on managed Rust CodeQL evidence.
 
+### D07.7: host deployment YAML byte admission — 2026-12-25
+
+Input main `317b3e1da941a28a213764c0b91acaeac62ac389`.
+The canonical configuration reference defines deployment YAML as
+`{RUSTOK_CONFIG_DIR}/{environment}.yaml`. The executable host and offline
+relay configuration entry points call load_config. In
+`apps/server/src/host.rs:1650`, the selected YAML file is consumed using
+Tokio read_to_string before parse_host_config. The schema denies unknown
+fields and the parser deliberately suppresses secret-bearing diagnostics,
+but this is after the file is materialized. Unlike this read, the same
+owner's read_jwt_keyring_file uses a maximum-plus-one byte reader and
+rejects oversized contents; it remains a clean comparison control.
+The configuration directory is operator-selected; no tenant-controlled
+path, deployed oversized file or YAML exploit is inferred.
+
+Reuse `P-RUST-FULL-STREAM-BUFFER` for the exact async load_config
+owner's adjacent immutable path, direct awaited read with mapped error
+propagation, and raw/path parser arguments. Do not infer arbitrary
+Tokio reads, unresolved helpers or alternate paths. Conditional/generic
+functions, competing Tokio imports (including grouped self/aliases),
+local item shadows and bounded helpers remain excluded. Generalize
+the existing bounded import-shadow detection to the selected root;
+preserve previous std behavior. No owner runtime change, new rule ID,
+global size threshold or general flow engine. Review an owner-approved
+actual byte limit before parsing; retain UTF-8 and existing fail-closed,
+secret-redacted parsing behavior.
+
+**Independent evidence:** separate fixture with Tokio 1.54.1 (the
+workspace version) and Rust 1.100.1 shows the real whole-file helper
+retains oversized synthetic YAML, while a maximum-plus-one reader
+accepts exactly the cap, rejects cap+1, missing file and invalid
+UTF-8 before interpretation. The fixture and strict Clippy pass;
+Clippy alone emits no resource-bound diagnostic. No real host
+configuration, credentials or network endpoints were accessed.
+The fixture tests byte admission, not the host's complete parser.
+
+**Verification:** 54 distinct targeted tests (host and credential
+hygiene, blocking helper regression, security CLI and independent
+Tokio fixture); strict Clippy/formatting pass. Across 42 owner
+scopes, 4,772 Rust files, all 1,794 previous complete findings
+preserved plus exactly one new host YAML candidate, no AST parse
+failures. Security coverage JSON unchanged (56 executable IDs).
+Documentation and strict new-hygiene delta pass. Full package/runtime
+tests remain with maintainer. D07.7 remains open for demonstrated
+owner gaps and D08 remains conditional on managed Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
