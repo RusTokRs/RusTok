@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 54 source diagnostics and one optional compiler
+The current map contains 55 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -177,6 +177,16 @@ unreturned intermediates, ordinary validation and classified messages
 remain outside the selector. Custom redaction, unmodeled carrier
 projections, ordinary non-500 validation/conflict responses and
 arbitrary strings are not inferred.
+
+The `P-RUST-CREDENTIAL-FORM-REDIRECT` review recognizes a visibly
+configured reqwest client on a file-local typed owner whose fixed HTTPS
+POST sends a configured authentication credential in a direct form.
+The default redirect policy may replay form bytes on HTTP 307/308;
+a default-client fallback can also drop an otherwise explicit policy.
+Only bounded direct construction, field/form bindings and standard
+redirect policy shapes are considered. An explicitly non-redirecting
+client without permissive fallback, unknown/custom policies, arbitrary
+URLs and transformed forms are outside this selector.
 
 The `P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT` advisory recognizes
 a directly constructed std/Tokio managed child whose executable and

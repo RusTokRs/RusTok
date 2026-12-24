@@ -9264,3 +9264,109 @@ impl ManagedBroker {
     assert_eq!(selected(straight).len(), 1);
     assert!(selected(&straight.replace("child.envs", "child.env_clear().envs")).is_empty());
 }
+
+#[test]
+fn credential_form_redirect_requires_visible_secret_form_and_client_policy() {
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("crates/module/src/provider.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-CREDENTIAL-FORM-REDIRECT")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"#[cfg(feature = "http")]
+mod adapters {
+    use super::*;
+    struct Verifier { client: reqwest::Client, secret_key: String }
+    impl Verifier {
+        fn new(secret_key: String) -> Self {
+            Self {
+                client: reqwest::Client::builder().timeout(duration).build().unwrap_or_default(),
+                secret_key,
+            }
+        }
+    }
+    impl Verification for Verifier {
+        async fn verify(&self, token: &str, remote_ip: Option<&IpAddr>) -> Result<(), Error> {
+            let mut params = vec![("secret", self.secret_key.as_str()), ("response", token)];
+            let ip_str;
+            if let Some(ip) = remote_ip {
+                ip_str = ip.to_string();
+                params.push(("remoteip", &ip_str));
+            }
+            let response = self.client.post("https://provider.invalid/verify").form(&params).send().await.map_err(map_failure)?;
+            consume(response).await
+        }
+    }
+}
+"#;
+    let hits = selected(source);
+    assert_eq!(
+        hits.iter().map(|hit| hit.line).collect::<Vec<_>>(),
+        [8],
+        "{hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .all(|hit| hit.confidence == rustok_doctor::Confidence::Heuristic)
+    );
+    let safe_policy = source.replace(
+        ".timeout(duration)",
+        ".timeout(duration).redirect(reqwest::redirect::Policy::none())",
+    );
+    assert_eq!(
+        selected(&safe_policy).len(),
+        1,
+        "default fallback re-admits redirects"
+    );
+    assert!(selected(&safe_policy.replace("unwrap_or_default()", "expect(\"client\")")).is_empty());
+    assert_eq!(
+        selected(&source.replace(".unwrap_or_default()", ".expect(\"client\")")).len(),
+        1
+    );
+    assert_eq!(
+        selected(&source.replace(
+            "reqwest::Client::builder().timeout(duration).build().unwrap_or_default()",
+            "reqwest::Client::new()"
+        ))
+        .len(),
+        1
+    );
+    let last_none = safe_policy.replace(".redirect(reqwest::redirect::Policy::none())", ".redirect(reqwest::redirect::Policy::limited(2)).redirect(reqwest::redirect::Policy::none())").replace("unwrap_or_default()", "expect(\"client\")");
+    assert!(selected(&last_none).is_empty());
+
+    for variant in [
+        source.replace("reqwest::Client::builder()", "custom::Client::builder()"),
+        source.replace("reqwest::Client::builder()", "provided_builder()"),
+        source.replace(".timeout(duration)", ".redirect(custom_policy())"),
+        source.replace("secret_key: String }", "secret_key: CustomSecret }"),
+        source.replace(
+            "\"secret\", self.secret_key.as_str()",
+            "\"public\", self.secret_key.as_str()",
+        ),
+        source.replace("self.secret_key.as_str()", "sanitized_key()"),
+        source.replace(".form(&params)", ".form(&unrelated)"),
+        source.replace(".post(\"https://provider.invalid/verify\")", ".post(url)"),
+        source.replace(
+            ".post(\"https://provider.invalid/verify\")",
+            ".get(\"https://provider.invalid/verify\")",
+        ),
+        source.replace(".send().await", ".build()"),
+        source.replace(
+            "            let response",
+            "            params.clear();\n            let response",
+        ),
+        source.replace(
+            "            let response",
+            "            redact(&mut params);\n            let response",
+        ),
+        source.replace("params.push", "other.push"),
+        source.replace("remoteip", "secret"),
+        source.replace("mod adapters {", "mod adapters { mod reqwest {}"),
+        source.replace("use super::*;", "use unrelated as reqwest;"),
+        source.replace("feature = \"http\"", "test"),
+        source.replace("fn new(secret_key", "fn with_client(secret_key"),
+        source.replace("async fn verify(&self", "async fn verify(&mut self"),
+    ] {
+        assert!(selected(&variant).is_empty(), "{variant}");
+    }
+}

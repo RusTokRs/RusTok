@@ -8784,3 +8784,49 @@ fn launch(settings: &DeploymentSettings) -> Result<Child, Error> {
         "review_candidate"
     );
 }
+
+#[test]
+fn credential_form_redirect_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/provider.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"struct Provider { client: reqwest::Client, secret_key: String }
+impl Provider {
+    fn new(SYNTHETIC_FORM_SENTINEL: String) -> Self {
+        Self { client: reqwest::Client::new(), secret_key: SYNTHETIC_FORM_SENTINEL }
+    }
+    async fn verify(&self, token: &str) -> Result<(), Error> {
+        let params = vec![("secret", self.secret_key.as_str()), ("response", token)];
+        let response = self.client.post("https://provider.invalid/verify").form(&params).send().await?;
+        consume(response).await
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_FORM_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_FORM_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-CREDENTIAL-FORM-REDIRECT";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

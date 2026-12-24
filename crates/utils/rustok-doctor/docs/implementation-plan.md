@@ -2370,6 +2370,80 @@ Full package, owner runtime and workspace integration tests remain
 with the maintainer. No owner or CI change. D08 is still conditional
 on the actual managed Rust CodeQL comparison.
 
+### D07.5/D07.6: credential form redirect replay — 2026-12-24
+
+Input main `912a671f083e45da841c493ca94aa81dc6ed886e`. Reviewed
+credential passage in managed process arguments first; the current
+production search did not establish a distinct argv disclosure
+witness (token-file path is not the token, PostgreSQL test fixtures
+are not production, Redis command arguments are not OS process args).
+Do not add a name-only argv diagnostic for those shapes.
+
+A separate live confidentiality class exists in the Security HTTP
+provider adapters. TurnstileVerifier and RecaptchaVerifier in
+`crates/modules/rustok-security/src/adapters/captcha.rs` (client
+construction lines 111 and 169) both store a configured secret key,
+build a reqwest client with the standard redirect policy and a default
+fallback, and POST a form carrying that secret to a fixed HTTPS
+verification endpoint. The default `captcha-http` feature enables
+these adapters. Fixed initial authority and HTTPS do not establish
+the authority of a subsequent Location URL: a 307 or 308 can replay
+the form body. This is a potential disclosure if a destination returns
+such a redirect; no assertion of actual provider behavior, exploitability
+or a deployed secret is made. The adapters themselves were not invoked.
+
+Added `P-RUST-CREDENTIAL-FORM-REDIRECT`, ContractReview /
+InformationExposure / PotentialVulnerability. The source selector
+requires a file-local owner with a named qualified reqwest Client
+field and configured String credential field, a visible direct
+constructor returning Self, and a matching async method with a
+literal form list containing the same owner's raw credential
+(`secret` / `secret_key`, or the supported corresponding key/field
+pairs). It follows only the directly awaited fixed HTTPS
+POST/form/send operation, including the specific optional remote-IP
+insertion into the same form. No generic URL taint, provider identity
+inference, arbitrary transforms, unknown helper clients, custom
+redirect policies or general interprocedural analysis. Reuses the
+existing recognized reqwest redirect policy selector and honors last
+explicit policy; an explicit non-redirecting client with no
+permissive fallback remains distinct. The default-client fallback
+is a separate possible path even after a configured no-redirect
+builder. Existing generic error-fallback and artifact broker checks
+are not duplicated or replaced. Nested inline production modules
+are traversed with bounded depth and conventional test-only/cfg_attr
+exclusions; competing local namespaces are not resolved.
+
+**Comparison/evidence:** workspace reqwest 0.13.5 documents its
+[default redirect policy](https://docs.rs/reqwest/0.13.5/reqwest/redirect/index.html).
+A standalone fixture with that version, Axum 0.8.9 and Tokio 1.54.1,
+two loopback HTTP listeners on different ephemeral ports and synthetic
+form values demonstrates 307 and 308 replay to the second authority
+when redirects are allowed. With Policy::none() the first response
+is returned and the second listener receives zero requests. Both
+fixture tests and pinned Clippy passed. No provider website, real
+CAPTCHA, real token, credentials or external endpoint were accessed.
+This demonstrates the library's redirect semantics, not a live
+production attack. CodeQL's
+[SSRF](https://codeql.github.com/codeql-query-help/rust/rust-request-forgery/)
+and [cleartext transmission](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-transmission/)
+queries remain separate general data-flow and encryption analysis.
+The specific owner form/destination-authority contract is not a
+generic SSRF classifier. No absence of actual CodeQL alerts is
+claimed; D08 remains conditional on managed Rust scan evidence.
+
+**Verification:** one focused source test with distinct positive and
+negative controls, 23 security CLI tests and two loopback fixture
+tests (26 total). Pinned Clippy, fmt and documentation checks.
+Security coverage now selects 56 IDs (55 source, one compiler, 35
+contract review); no former diagnostic ID removed and gates unchanged.
+Expanded inclusive comparison (previous 29 scopes plus Security,
+Payment and Digiseller): 4,363 parsed files, all 1,607 former full
+finding records preserved, exactly two new Security adapter candidates,
+no AST parse failures. Remediation gate and strict new-hygiene delta
+pass. No owner files, CI triggers, real provider integration or dependency
+versions changed; full workspace/package/runtime tests remain with
+the maintainer.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

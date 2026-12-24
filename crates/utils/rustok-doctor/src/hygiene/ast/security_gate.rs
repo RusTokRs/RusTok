@@ -2,6 +2,7 @@
 //! loss of typed credential-verification outcomes and public error messages.
 mod child_environment;
 mod credential_errors;
+mod credential_form;
 mod graphql_public_error;
 mod http_local_carrier;
 mod http_public_error;
@@ -218,6 +219,12 @@ pub(in crate::hygiene) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding
         } else {
             Vec::new()
         };
+    if source.contains("reqwest")
+        && source.contains("form")
+        && (source.contains("secret") || source.contains("password") || source.contains("api_key"))
+    {
+        findings.extend(credential_form::scan(file));
+    }
     if source.contains("Command") && source.contains("envs") && source.contains("spawn") {
         findings.extend(child_environment::scan(file));
     }
