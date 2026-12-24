@@ -3046,8 +3046,17 @@ closed. The supervisor still tracks these pools (closing a closed SQLx pool
 is safe) and handles early failures and terminal cleanup. Former post-close
 teardown sleeps are removed; controlled race deadlines and polling are
 unchanged. The separate Flex selected-journal logical WAL/replication-slot
-scenario is not this migration: it already exclusively creates its database
-and requires specialized slot cleanup.
+scenario originally already created exclusively but could leak resources
+on panic or cancellation. The follow-up now uses the same supervisor. On
+PostgreSQL 16, database deletion removes its inactive database-specific logical
+slots under the database lock, but refuses an active slot
+([PostgreSQL 16.16 drop implementation](https://github.com/postgres/postgres/blob/REL_16_16/src/backend/commands/dbcommands.c)).
+No global slot-name drop is needed. The selected-journal test checks the slot
+is absent after cleanup; a new disposable logical WAL case proves a duplicate
+slot in a different database fails with SQLSTATE 42710, that cancellation
+removes the owned inactive slot and database, and that an independent sentinel
+slot survives both paths. No live publisher or broker is started; production
+journal, checkpoint admission, and Flex assertions remain unchanged.
 
 Owner evidence is pending. Use the existing scoped workflows, or the
 following targets with `cargo test --locked -p rustok-server --no-default-features`, their stated `--features`, and `-- --ignored`:
@@ -3057,7 +3066,7 @@ following targets with `cargo test --locked -p rustok-server --no-default-featur
 | mod-alloy | alloy_script_presentation_translation_target_postgres |
 | mod-flex | flex_schema_translation_target_postgres |
 | mod-flex | flex_standalone_translation_policy_rbac_postgres |
-| mod-flex | flex_standalone_translation_target_postgres (select flex_standalone_registered_translation_provider_multi_replica_evidence_postgres with --ignored --exact; separate logical WAL environment) |
+| mod-flex | flex_standalone_translation_target_postgres (all three ignored tests require explicit disposable PostgreSQL with logical WAL; existing owner workflow enables it) |
 | mod-translation | oauth_app_translation_target_postgres |
 | mod-seo,mod-translation | seo_translation_target_postgres |
 | mod-taxonomy,mod-flex | taxonomy_category_flex_translation_policy_rbac_postgres |
