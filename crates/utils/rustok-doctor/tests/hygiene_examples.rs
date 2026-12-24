@@ -8294,3 +8294,143 @@ fn media_image_response_admission_owner_review_checks_backing_bytes() {
         .is_empty()
     );
 }
+
+#[test]
+fn credential_broker_exchange_deadline_owner_review_checks_wait_and_pipe_join() {
+    let path = "crates/utils/rustok-build-publication/src/credentials.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
+    async fn acquire(&self) -> Result<()> {
+        stdin.write_all(&request).await.map_err(error)?;
+        drop(stdin);
+        let output = tokio::spawn(read_bounded(stdout));
+        let status = timeout(minimum_ttl, child.wait()).await.map_err(error)?.map_err(error)?;
+        let output = output.await.map_err(error)?.map_err(error)?;
+        Ok(())
+    }
+}"#;
+    let hits = select(path, old);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 6);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(select("src/credentials.rs", old).is_empty());
+    for unknown in [
+        old.replace("CommandRegistryCredentialBroker", "OtherBroker"),
+        old.replace("child.wait()", "whole_exchange()"),
+        old.replace("tokio::spawn(read_bounded(stdout))", "owned_reader(stdout)"),
+        old.replace("let output = output.await", "let output = other.await"),
+    ] {
+        assert!(select(path, &unknown).is_empty(), "{unknown}");
+    }
+    let helper = r#"async fn collect_broker_response() -> Result<Vec<u8>> {
+    let write = async move { stdin.write_all(request).await.map_err(error) };
+    let read = async move { read_bounded(stdout).await.map_err(error) };
+    let ((), output, ()) = timeout(execution_timeout, async { tokio::try_join!(write, read, wait) }).await.map_err(error)??;
+    Ok(output)
+}"#;
+    assert!(select(path, helper).is_empty());
+    let unbounded = helper.replace("timeout(execution_timeout, async { tokio::try_join!(write, read, wait) }).await.map_err(error)??", "tokio::try_join!(write, read, wait)?");
+    assert_eq!(select(path, &unbounded).len(), 1);
+    assert!(
+        select(
+            path,
+            &unbounded.replace(
+                "stdin.write_all(request).await",
+                "bounded_write(stdin, request).await"
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &unbounded.replace("write, read, wait", "write, other, wait")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn media_multipart_deadline_owner_review_checks_reads_and_resets() {
+    let path = "crates/modules/rustok-media/src/controllers/mod.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-MEDIA-MULTIPART-READ-DEADLINE")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"pub async fn upload(mut multipart: Multipart) -> Result<()> {
+    while let Some(field) = multipart.next_field().await.map_err(error)? {
+        let bytes = field.bytes().await.map_err(error)?;
+        save(bytes).await?;
+    }
+    Ok(())
+}
+async fn upload_profile_image(mut multipart: Multipart) -> Result<()> {
+    let field = multipart.next_field().await?.ok_or(error)?;
+    let bytes = field.bytes().await?;
+    if multipart.next_field().await?.is_some() { return Err(error()); }
+    Ok(())
+}"#;
+    let hits = select(path, old);
+    assert_eq!(
+        hits.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [2, 3, 9, 10, 11]
+    );
+    assert!(
+        hits.iter()
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    assert!(select("src/controllers/mod.rs", old).is_empty());
+    let fixed = old
+        .replace(
+            "multipart.next_field().await",
+            "read_multipart_before(deadline, multipart.next_field()).await",
+        )
+        .replace(
+            "field.bytes().await",
+            "read_multipart_before(deadline, field.bytes()).await",
+        );
+    assert!(select(path, &fixed).is_empty());
+    let reset = fixed.replace(
+        "read_multipart_before(deadline",
+        "read_multipart_before(Instant::now() + MULTIPART_READ_TIMEOUT",
+    );
+    let hits = select(path, &reset);
+    assert_eq!(hits.len(), 5);
+    assert!(hits.iter().all(|f| f.rule_name.contains("Restarts")));
+    let old_helper = r#"async fn read_multipart_before<T>(deadline: Instant, read: impl Future<Output=T>) -> Result<T> {
+    tokio::time::timeout(MULTIPART_READ_TIMEOUT, read).await.map_err(error)
+}"#;
+    assert_eq!(select(path, old_helper).len(), 1);
+    assert!(
+        select(
+            path,
+            &old_helper.replace("timeout(MULTIPART_READ_TIMEOUT", "timeout_at(deadline")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("fn upload(", "fn other_upload(")
+                .replace("fn upload_profile_image", "fn other_profile_image")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("multipart.next_field()", "other.next_field()")
+                .replace("field.bytes()", "other.bytes()")
+        )
+        .is_empty()
+    );
+}

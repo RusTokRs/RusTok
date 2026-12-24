@@ -1447,6 +1447,62 @@ owner scan. Continue D07.7 with the credential broker's joined pipe/exit
 deadline and Media upload's overall multipart deadline only if the
 evidence supports unique owner diagnostics.
 
+### D07.7: whole credential broker exchange and multipart read deadlines — 2026-12-24
+
+Two owner-local contracts extend resource-safety advisory coverage:
+
+- `P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE` recognizes the historical
+  credential broker's adjacent spawned bounded stdout reader,
+  child-wait-only timeout and subsequent reader join. A finite output
+  cap does not ensure EOF or progress; the reader can also detach when
+  its awaiting task is cancelled. The direct unbounded join of the
+  canonical write/read/wait futures in the current helper is also
+  recognized. Keep all three futures in one timeout and owner scope;
+  this is not generic process/cancellation analysis or termination proof.
+- `P-MEDIA-MULTIPART-READ-DEADLINE` recognizes raw awaited multipart
+  field/body operations in the Media upload, profile upload and
+  shared single-file reader. It also recognizes a relative constant
+  timeout in the canonical helper or explicit new deadline per read.
+  Use one original monotonic deadline across field/body/final envelope
+  reads, leaving persistence outside it. Alternate wrappers and
+  arbitrary deadline/control-flow proofs remain owner review.
+
+**Actual evidence:** `485e22a45c97a1aa0f571f1ef8bc46cbba3fefb2`
+corrected the broker's partial deadline; previous Doctor missed the
+historical wait/reader sequence, candidate finds it at parent line
+163, none on fixed/current source. `6e32679d0917a9e7fe97a4aa8693839fb25393c5`
+corrected Media's five raw read sites (parent lines 233/247/307/317/318);
+previous Doctor missed those sites, candidate reports all five before
+and none on fixed/current source. Its separate public-image allocation
+finding is unchanged. Five independent current-source copies yield
+nine appropriate findings: restored historical acquisition and
+unbounded canonical join (one each), raw or reset-deadline multipart
+reads (three each), and the relative helper timeout (one). No owner
+module code is altered.
+
+**Independent control:** actual Tokio 1.54.1, synthetic bounded duplex
+pipes and paused clock (no child process, credentials or real upload).
+A blocked request write exceeds the old child-only deadline; the
+joined exchange times out, and an old separately spawned stdout reader
+remains alive when its outer waiter is cancelled. The joined read
+instead drops its pipe on timeout. Two 60 ms synthetic multipart reads
+each pass a fresh 100 ms timeout (observed 122 ms including timer
+rounding); the original 100 ms shared deadline rejects the second.
+The local fixture passed strict Clippy. This confirms the resource
+ownership/temporal failure modes, not actual process termination or
+whole Media ingress behavior.
+
+**Verification:** eleven focused source and nine security CLI tests,
+scoped Clippy and fmt passed. Previous/candidate inclusive reports
+byte-match Build Publication (5 files / 2 findings), Media (41 / 7)
+and server (410 / 129), without AST parse failures. Security inventory
+now selects 46 IDs (45 source, one compiler); the two new advisories
+leave default gating unchanged. Full package, xtask, actual owner
+integration and standalone CodeQL scan remain unrun. Continue with
+witness-based cancellation ownership, e.g. the Storage probe waiter
+or shutdown/admission boundaries, and D07.8 error-security only where
+existing diagnostics do not already cover the behavior.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

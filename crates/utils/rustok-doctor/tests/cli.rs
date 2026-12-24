@@ -8051,3 +8051,73 @@ fn deadline_and_media_security_reviews_are_advisory_and_redacted() {
         );
     }
 }
+
+#[test]
+fn exchange_deadline_security_reviews_are_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pairs = [
+        (
+            "crates/utils/rustok-build-publication/src/credentials.rs",
+            "P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE",
+            r#"impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
+    async fn acquire(&self) -> Result<()> {
+        let output = tokio::spawn(read_bounded(stdout));
+        let status = timeout(minimum_ttl, child.wait()).await.map_err(SYNTHETIC_EXCHANGE_SENTINEL)?;
+        let output = output.await.map_err(error)?;
+        Ok(())
+    }
+}"#,
+        ),
+        (
+            "crates/modules/rustok-media/src/controllers/mod.rs",
+            "P-MEDIA-MULTIPART-READ-DEADLINE",
+            r#"async fn read_single_file(mut multipart: Multipart) -> Result<()> {
+    let field = multipart.next_field().await.map_err(SYNTHETIC_EXCHANGE_SENTINEL)?;
+    Ok(())
+}"#,
+        ),
+    ];
+    for (path, id, source) in pairs {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), source).unwrap();
+        let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+        assert!(normal.status.success(), "{normal:?}");
+        let normal_report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+        assert!(
+            !normal_report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["pattern_id"] == id)
+        );
+        let inclusive = doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                path,
+                "--include-contract-review",
+                "--json",
+            ],
+        );
+        assert!(inclusive.status.success(), "{inclusive:?}");
+        assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_EXCHANGE_SENTINEL"));
+        let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+        assert!(security.status.success(), "{security:?}");
+        assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_EXCHANGE_SENTINEL"));
+        let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+        let hits = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["pattern_id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}
