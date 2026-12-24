@@ -506,11 +506,31 @@ Forum-total = total
 Forum-write = Write
 Forum-totalTopics = Total Topics
 Forum-categoryTotalsHint = Category totals include topics and replies that may not be visible to you.
-Forum-categoryRootCount = Root categories: { $count }
-Forum-categoryTotalCount = All categories: { $count }
-Forum-categorySubcategoryCount = Subcategories: { $count }
-Forum-categoryTopicCount = Topics: { $count }
-Forum-categoryReplyCount = Replies: { $count }
+Forum-categoryRootCount =
+    { $count ->
+        [one] Root category: { $count }
+       *[other] Root categories: { $count }
+    }
+Forum-categoryTotalCount =
+    { $count ->
+        [one] Total: { $count } category
+       *[other] All categories: { $count }
+    }
+Forum-categorySubcategoryCount =
+    { $count ->
+        [one] Subcategory: { $count }
+       *[other] Subcategories: { $count }
+    }
+Forum-categoryTopicCount =
+    { $count ->
+        [one] Topic: { $count }
+       *[other] Topics: { $count }
+    }
+Forum-categoryReplyCount =
+    { $count ->
+        [one] Reply: { $count }
+       *[other] Replies: { $count }
+    }
 Forum-categoryLanguage = Language
 Forum-categoryTopicsLabel = topics
 Forum-categoryTopicsTotal = Total topics in category (may include hidden topics)

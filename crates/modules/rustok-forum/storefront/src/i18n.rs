@@ -203,6 +203,26 @@ mod tests {
 
     #[test]
     fn category_overview_labels_are_localized() {
+        for (key, expected) in [
+            ("forum.categories.overviewRootCount", "Root category: 1"),
+            ("forum.categories.overviewTotalCount", "Total: 1 category"),
+            ("forum.categories.overviewSubcategoryCount", "Subcategory: 1"),
+            ("forum.categories.overviewTopicCount", "Topic: 1"),
+            ("forum.categories.overviewReplyCount", "Reply: 1"),
+        ] {
+            assert_eq!(
+                visible(&count_message(Some("en"), key, "?", 1_u64)),
+                expected
+            );
+        }
+        for (key, expected) in [
+            ("forum.thread.share", "نسخ رابط الموضوع"),
+            ("forum.thread.shareCopied", "تم نسخ رابط الموضوع"),
+            ("forum.thread.shareFailed", "تعذر نسخ الرابط"),
+            ("forum.thread.permalink", "فتح رابط الموضوع"),
+        ] {
+            assert_eq!(t(Some("ar"), key, "?"), expected);
+        }
         for (locale, expected) in [
             ("en", "Root categories: 3"),
             ("ru", "Корневые категории: 3"),
