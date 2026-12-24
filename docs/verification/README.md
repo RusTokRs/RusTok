@@ -364,8 +364,16 @@ daily at 06:37 UTC and on manual dispatch. The distinct
 1024-byte enum variant size (strict compatibility thresholds are 32, 4096,
 16, 1000 and 4096 respectively). It also requests targeted diagnostics for
 potentially lossy casts, fallible `From`, oversized futures, forgotten
-destructors and undocumented unsafe blocks. These selected warnings are
-visible in the uploaded compiler log; unrelated compiler/strict lint failures
+destructors and undocumented unsafe blocks. It also enables six opt-in
+Clippy diagnostics for shapes delegated by Doctor to the compiler ecosystem:
+`map_err_ignore`, `format_push_string`, `mutex_atomic`, `mutex_integer`,
+`or_fun_call` and `needless_collect`. These are review warnings, not
+new blocking policy; deliberate error redaction, coordinated mutex state
+and intentional allocations require owner judgment. The broad
+`unused_results` and `let_underscore_must_use` checks remain explicit
+opt-in captures rather than workspace-wide review noise. See the
+[verified overlap register](../standards/logic-hygiene-patterns.md#verified-compiler-overlap).
+These selected warnings are visible in the uploaded compiler log; unrelated compiler/strict lint failures
 still fail the review run. There is no broad lint cap, auto-fix or
 `continue-on-error`. The strict profile is not weakened. Promote diagnostics
 to errors individually after triaging representative results; do not enable
