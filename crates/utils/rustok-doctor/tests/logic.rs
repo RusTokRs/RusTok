@@ -1478,3 +1478,67 @@ fn none_defaults(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
         .collect();
     assert_eq!(duplicates, [1]);
 }
+
+#[test]
+fn match_error_fallback_distinguishes_successful_absence_from_failure() {
+    let source = r#"async fn load() -> Result<Option<Record>, Error> {
+    let first = match repository.get(id).await {
+        Ok(record) => Ok(Some(record.into())),
+        Err(_) => Ok(None),
+    };
+    let second = match repository.find(name).await {
+        Err(_error) => { return Ok(None); }
+        Ok(record) => { return Ok(Some(record)); }
+    };
+    let classified = match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(Error::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    };
+    let guarded = match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(_) if allow_absence() => Ok(None),
+    };
+    let observed = match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(_) => { record_failure(); Ok(None) },
+    };
+    let unknown = match repository.get(id).await {
+        Ok(record) => convert(record),
+        Err(_) => Ok(None),
+    };
+    let bare = match parse(id) {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    };
+    let typed = match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(Error::NotFound) => Ok(None),
+    };
+    let timeout = match received {
+        Ok(result) => result?,
+        Err(_) => return Ok(None),
+    };
+    Ok(None)
+}
+#[cfg(test)]
+fn test_only() { match get() { Ok(value) => Ok(Some(value)), Err(_) => Ok(None) }; }
+"#;
+    for path in ["src/graphql.rs", "crates/another/src/service.rs"] {
+        let findings = scan_source(Path::new(path), source);
+        let hits: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-MATCH-ERROR-FALLBACK")
+            .collect();
+        assert_eq!(
+            hits.iter().map(|finding| finding.line).collect::<Vec<_>>(),
+            [4, 7],
+            "{hits:?}"
+        );
+        assert!(
+            hits.iter()
+                .all(|finding| finding.confidence == Confidence::Heuristic)
+        );
+        assert!(hits.iter().all(|finding| finding.rule_name == "Lookup Error Replaced With Successful Absence"));
+    }
+}

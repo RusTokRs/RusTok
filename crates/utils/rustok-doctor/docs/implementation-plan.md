@@ -121,7 +121,7 @@ scheduled workflow uses this exact pack or that its models cover RusToK.
 | D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
 | D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
 | D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
-| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL` (last three contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK` (last four contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
 | D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
 
 Source inspection of the pinned Rust model pack found explicit Axum remote
@@ -1662,6 +1662,54 @@ authority, and confirm a unique diagnostic class before adding a rule.
 Continue D07.8 on reusable false-success and operational-error translation
 boundaries only with independent owner evidence. Preserve intentional public
 concealment and typed internal observability; no rule per historical defect.
+
+### D07.8: successful absence is not an operational failure — 2026-12-24
+
+- Extended the existing `P-RUST-MATCH-ERROR-FALLBACK` ID and classified
+  it as ErrorSecurity / ReviewCandidate (still ContractReview). Two-arm
+  Result matches with a direct `Ok(Some(...))` success and unconditional
+  `Ok(None)` from `Err(_)` or an underscore-prefixed binding are recognized,
+  including single-expression blocks and explicit returns. This is
+  distinct from a bare Result-to-Option conversion. Existing literal/default
+  findings retain their original identity, confidence and wording.
+  Explicit NotFound variants with typed propagation, guarded matches,
+  side-effecting recovery, and unknown return shapes remain outside the
+  new selector. Neither resolved types nor the actual concealment policy
+  are inferred; no new native rule or gate was introduced.
+- **Live evidence:** Alloy `src/graphql/query.rs:106` and `:134` (script by
+  ID and name) currently return successful absence for every storage
+  error. The SeaORM storage implementations separately return
+  `ScriptError::Storage` on query failure and `ScriptError::NotFound`
+  on absence. The neighboring `deleted_evidence_retention` resolver
+  already classifies the missing-entity case explicitly and is not
+  flagged. Isolated copies of both current adapters matched; copies with
+  an explicit missing-entity arm and other errors propagated matched zero.
+  The owner has not been changed here; these are source review candidates,
+  not a reproduced live outage or an authorization bypass.
+- The Rust 1.100.1 Result truth-table microtest proves that a completed
+  lookup and true NotFound are preserved by classification while the
+  wildcard adapter loses storage unavailability. Pinned standard Clippy
+  accepts both versions with warnings denied; this is an owner-contract
+  distinction, not a competing style/type lint. No CodeQL absence claim.
+- Verification: all 32 scoped logic tests, 13 security CLI tests,
+  Clippy and fmt. Inclusive before/after: 2,563 files across server,
+  Alloy, Auth, Blog, Forum, Modules, Outbox and Product, all 856 existing
+  finding records unchanged, exactly two new Alloy candidates, no AST
+  parse failures. Timeout-to-idle in Outbox remains outside the new
+  shape. Security inventory selects 51 IDs (50 source, one compiler),
+  default guard unchanged. As in the preceding checkpoint, temporary
+  local Cargo.lock regeneration was needed for unrelated
+  Accounting/Marketplace dependencies; not included in the change.
+  Concurrent main commit `8ae7ac5d` synchronized those lock edges;
+  scoped `cargo check --locked -p rustok-doctor` then passed on the refreshed
+  parent without a local lock delta. Full workspace/owner integration
+  and CodeQL remain unrun.
+
+Next D07.8: consider an equally narrow error-to-absence adapter using
+`.ok()` followed by an explicit successful absence return, with the
+Product SEO correction `c64d7834702cf3de89265d7714c5019c66e6ef96` as
+independent evidence. Compare actual tool coverage and require the visible
+absence boundary; do not flag every intentional Result-to-Option conversion.
 
 ### Verified state
 

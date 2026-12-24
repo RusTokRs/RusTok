@@ -621,6 +621,38 @@ pub(in crate::hygiene) fn validation_success_fallback(item: &ExprMethodCall) -> 
             .is_some_and(|binding| name(body) == Some(binding))
 }
 
+// A Result<Option<_>> boundary is different from Result::ok(): here a
+// failed lookup can be presented as a successfully established absence.
+// Only direct Ok payloads (including explicit return) are modeled.
+fn optional_result_payload(expr: &Expr) -> Option<&Expr> {
+    if super::conditional_expression(expr) {
+        return None;
+    }
+    let expression = match strip_parens(expr) {
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            direct_return(&block.block).or_else(|| direct_tail(expr))?
+        }
+        _ => direct_tail(expr)?,
+    };
+    let expression = match strip_parens(expression) {
+        Expr::Return(ret) if ret.attrs.is_empty() => ret.expr.as_deref()?,
+        expression => expression,
+    };
+    constructor_argument(expression, "Ok")
+}
+
+fn absent_result_arm(expr: &Expr) -> bool {
+    optional_result_payload(expr)
+        .and_then(name)
+        .is_some_and(|ident| ident == "None")
+}
+
+fn present_result_arm(expr: &Expr) -> bool {
+    optional_result_payload(expr)
+        .and_then(|value| constructor_argument(value, "Some"))
+        .is_some()
+}
+
 fn literal_default(expr: &Expr) -> bool {
     if literal(expr)
         || matches!(strip_parens(expr), Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty())
@@ -2298,14 +2330,28 @@ impl RustPatternVisitor<'_> {
             if let Some(pat) = variant_pattern(&arm.pat, "Ok") {
                 success = Some((pat, arm));
             } else if let Some(pat) = variant_pattern(&arm.pat, "Err")
-                && matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty())
+                && (matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty())
+                    || plain_pattern(pat).is_some_and(|name| name.to_string().starts_with('_')))
             {
-                failure = Some(arm);
+                failure = Some((pat, arm));
             }
         }
-        let (Some((success_pat, success)), Some(failure)) = (success, failure) else {
+        let (Some((success_pat, success)), Some((failure_pat, failure))) = (success, failure)
+        else {
             return;
         };
+        if present_result_arm(&success.body) && absent_result_arm(&failure.body) {
+            self.add(
+                failure.span().start().line, RUST_MATCH_ERROR_FALLBACK, "Lookup Error Replaced With Successful Absence", super::Severity::High,
+                "A Result match returns Ok(Some(...)) on success but turns an unclassified error into Ok(None). Failed lookup is indistinguishable from a successful absence at this boundary.",
+                "Preserve typed operational failures and map only the documented missing-entity outcome to None. Verify any intentional concealment policy and internal observability.",
+            );
+            return;
+        }
+        // Preserve the existing literal/default rule and its finding identity.
+        if !matches!(failure_pat, Pat::Wild(wild) if wild.attrs.is_empty()) {
+            return;
+        }
         let (Some(success_body), Some(failure_body)) =
             (direct_tail(&success.body), direct_tail(&failure.body))
         else {

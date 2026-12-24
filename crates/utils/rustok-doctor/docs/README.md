@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 49 source diagnostics and one optional compiler
+The current map contains 50 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -105,6 +105,15 @@ denial or negative boolean. Explicitly classified operational errors,
 legitimate input parsing and unrelated verifiers are outside this source
 shape. Keep internal error classification without disclosing sensitive
 authentication information; the rule does not prove a deployed defect.
+
+The existing `P-RUST-MATCH-ERROR-FALLBACK` advisory is also selected by
+security review. In addition to its established literal/default fallback
+shapes, it detects a direct `Ok(Some(...))` success arm paired with
+`Ok(None)` from an unclassified error (including direct returns).
+An operational failure is not proof of an absent entity; explicit
+missing-entity handling, typed error propagation and intentional
+observed recovery remain distinct. It is nonblocking and does not
+establish that any particular error is reachable in production.
 
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector
