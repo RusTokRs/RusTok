@@ -1,7 +1,10 @@
 //! Exact, fixture-local expectations for owner-provided test port doubles.
 //! No network clients are intercepted automatically.
 
-use std::{fmt, sync::{Arc, Mutex}};
+use std::{
+    fmt,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallError {
@@ -48,7 +51,10 @@ pub struct CallRecorder<K, V> {
 
 impl<K, V> Clone for CallRecorder<K, V> {
     fn clone(&self) -> Self {
-        Self { operation: self.operation, state: Arc::clone(&self.state) }
+        Self {
+            operation: self.operation,
+            state: Arc::clone(&self.state),
+        }
     }
 }
 
@@ -66,7 +72,10 @@ impl<K, V> ExpectedCalls<K, V> {
     }
 
     pub fn recorder(&self) -> CallRecorder<K, V> {
-        CallRecorder { operation: self.operation, state: Arc::clone(&self.state) }
+        CallRecorder {
+            operation: self.operation,
+            state: Arc::clone(&self.state),
+        }
     }
 
     pub fn finish(mut self) -> Result<(), CallError> {
@@ -109,7 +118,10 @@ impl<K: PartialEq, V> CallRecorder<K, V> {
     pub fn take(&self, key: &K) -> Result<V, CallError> {
         let mut state = self.state.lock().unwrap();
         if !state.closed
-            && let Some(index) = state.expected.iter().position(|(expected, _)| expected == key)
+            && let Some(index) = state
+                .expected
+                .iter()
+                .position(|(expected, _)| expected == key)
         {
             return Ok(state.expected.remove(index).1);
         }

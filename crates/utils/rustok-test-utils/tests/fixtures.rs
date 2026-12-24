@@ -1,7 +1,7 @@
 use rustok_core::{SecurityContext, UserRole};
 use rustok_test_utils::{
-    assert_valid_postgres_database_name, postgres_database_url, setup_test_db,
-    super_admin_context, unique_postgres_database_name, user_context,
+    assert_valid_postgres_database_name, postgres_database_url, setup_test_db, super_admin_context,
+    unique_postgres_database_name, user_context,
 };
 use sea_orm::ConnectionTrait;
 use std::collections::HashSet;
@@ -147,10 +147,7 @@ impl sea_orm_migration::MigrationName for Script {
 
 #[async_trait::async_trait]
 impl sea_orm_migration::MigrationTrait for Script {
-    async fn up(
-        &self,
-        manager: &sea_orm_migration::SchemaManager,
-    ) -> Result<(), sea_orm::DbErr> {
+    async fn up(&self, manager: &sea_orm_migration::SchemaManager) -> Result<(), sea_orm::DbErr> {
         manager.get_connection().execute_unprepared(self.0).await?;
         Ok(())
     }
@@ -183,21 +180,42 @@ async fn migrated_fixtures_have_independent_schema_and_rollback() {
         setup_test_db_with_migrations::<FixtureMigrator>(),
         setup_test_db()
     );
-    first.execute_unprepared("INSERT INTO fixture VALUES (1)").await.unwrap();
+    first
+        .execute_unprepared("INSERT INTO fixture VALUES (1)")
+        .await
+        .unwrap();
     with_rollback(&first, async |txn| {
-        txn.execute_unprepared("INSERT INTO fixture VALUES (2)").await.unwrap();
-        let row = txn.query_one_raw(sea_orm::Statement::from_string(
-            sea_orm::DbBackend::Sqlite, "SELECT COUNT(*) AS total FROM fixture"
-        )).await.unwrap().unwrap();
+        txn.execute_unprepared("INSERT INTO fixture VALUES (2)")
+            .await
+            .unwrap();
+        let row = txn
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT COUNT(*) AS total FROM fixture",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), 2);
-    }).await;
+    })
+    .await;
     for (db, expected) in [(first, 1), (second, 0)] {
-        let row = db.query_one_raw(sea_orm::Statement::from_string(
-            sea_orm::DbBackend::Sqlite, "SELECT COUNT(*) AS total FROM fixture"
-        )).await.unwrap().unwrap();
+        let row = db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT COUNT(*) AS total FROM fixture",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(row.try_get::<i64>("", "total").unwrap(), expected);
     }
-    assert!(plain.execute_unprepared("SELECT * FROM fixture").await.is_err());
+    assert!(
+        plain
+            .execute_unprepared("SELECT * FROM fixture")
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -206,26 +224,43 @@ async fn failing_migration_does_not_prevent_an_independent_fixture() {
     let result = tokio::spawn(setup_test_db_with_migrations::<FailingMigrator>()).await;
     assert!(matches!(result, Err(error) if error.is_panic()));
     let good = setup_test_db_with_migrations::<FixtureMigrator>().await;
-    good.execute_unprepared("SELECT * FROM fixture").await.unwrap();
+    good.execute_unprepared("SELECT * FROM fixture")
+        .await
+        .unwrap();
 }
 
 #[test]
 fn builders_construct_explicit_values_without_domain_validation() {
-    use rustok_test_utils::fixtures::{NodeFixture, NodeTranslationFixture, ProductFixture, TenantFixture, UserFixture};
+    use rustok_test_utils::fixtures::{
+        NodeFixture, NodeTranslationFixture, ProductFixture, TenantFixture, UserFixture,
+    };
     let customer = UserFixture::customer().build();
     let tenant = TenantFixture::new().build();
-    let node = NodeFixture::post().with_author(customer.id).with_category(tenant.id).with_translation(
-        NodeTranslationFixture::new().with_locale("fr").with_title("Traduction"),
-    ).build();
+    let node = NodeFixture::post()
+        .with_author(customer.id)
+        .with_category(tenant.id)
+        .with_translation(
+            NodeTranslationFixture::new()
+                .with_locale("fr")
+                .with_title("Traduction"),
+        )
+        .build();
     assert_eq!(node.author_id, Some(customer.id));
     assert_eq!(node.category_id, Some(tenant.id));
     assert_eq!(node.translations[1].locale, "fr");
     assert_eq!(customer.security_context().user_id, Some(customer.id));
-    let invalid = ProductFixture::new().with_id(Uuid::nil()).with_price(-1.0).with_inventory(-1).build();
+    let invalid = ProductFixture::new()
+        .with_id(Uuid::nil())
+        .with_price(-1.0)
+        .with_inventory(-1)
+        .build();
     assert!(invalid.id.is_nil());
     assert_eq!(invalid.price, -1.0);
     assert_eq!(invalid.inventory_quantity, -1);
-    let invalid = UserFixture::new().with_email("").with_id(Uuid::nil()).build();
+    let invalid = UserFixture::new()
+        .with_email("")
+        .with_id(Uuid::nil())
+        .build();
     assert!(invalid.email.is_empty());
     assert!(invalid.id.is_nil());
 }
@@ -245,5 +280,9 @@ fn actor_permissions_are_request_snapshots_not_ambient_grants() {
     assert_eq!(granted.user_id, revoked.user_id);
     assert!(granted.permissions().contains(&permission));
     assert!(!revoked.permissions().contains(&permission));
-    assert!(!SecurityContext::public_read().permissions().contains(&permission));
+    assert!(
+        !SecurityContext::public_read()
+            .permissions()
+            .contains(&permission)
+    );
 }

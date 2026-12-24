@@ -1,8 +1,9 @@
 //! Opt in only on a disposable PostgreSQL server; nothing uses a default URL.
 
 use rustok_test_utils::{
-    connect_postgres, unique_postgres_database_name,
+    connect_postgres,
     postgres_fixture::{FixtureFailure, PostgresFixtureError, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement};
 use std::time::Duration;
@@ -13,11 +14,17 @@ fn disposable_admin_url() -> String {
 }
 
 async fn exists(admin: &DatabaseConnection, name: &str) -> bool {
-    admin.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1) AS present",
-        [name.to_owned().into()],
-    )).await.unwrap().unwrap().try_get("", "present").unwrap()
+    admin
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1) AS present",
+            [name.to_owned().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "present")
+        .unwrap()
 }
 
 #[tokio::test]
@@ -30,24 +37,33 @@ async fn exclusive_create_never_drops_preexisting_sentinel() {
 
     with_postgres_database(&url, &name, move |database| async move {
         let db = database.connection();
-        db.execute_unprepared("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)").await?;
-        db.execute_unprepared("INSERT INTO sentinel VALUES (42)").await?;
+        db.execute_unprepared("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)")
+            .await?;
+        db.execute_unprepared("INSERT INTO sentinel VALUES (42)")
+            .await?;
 
         let duplicate: Result<(), PostgresFixtureError<DbErr>> =
             with_postgres_database(&collision_url, &collision_name, |_| async {
                 panic!("a colliding fixture must never execute work");
-            }).await;
+            })
+            .await;
         let failure = duplicate.unwrap_err();
         assert!(matches!(failure.primary, Some(FixtureFailure::Create(_))));
         assert!(failure.cleanup.is_empty());
 
         let replica = database.connect().await?;
-        let row = replica.query_one_raw(Statement::from_string(
-            DbBackend::Postgres, "SELECT id FROM sentinel"
-        )).await?.unwrap();
+        let row = replica
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT id FROM sentinel",
+            ))
+            .await?
+            .unwrap();
         assert_eq!(row.try_get::<i32>("", "id")?, 42);
         Ok::<_, DbErr>(())
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 
     let admin = connect_postgres(&url).await.unwrap();
     assert!(!exists(&admin, &name).await);
@@ -64,7 +80,9 @@ async fn operation_failure_and_panic_still_remove_owned_database() {
         let replica = database.connect().await?;
         replica.execute_unprepared("CREATE INVALID SQL").await?;
         Ok::<_, DbErr>(())
-    }).await.unwrap_err();
+    })
+    .await
+    .unwrap_err();
     assert!(matches!(failure.primary, Some(FixtureFailure::Work(_))));
     assert!(failure.cleanup.is_empty());
     assert!(!exists(&admin, &failed_name).await);
@@ -74,7 +92,8 @@ async fn operation_failure_and_panic_still_remove_owned_database() {
         with_postgres_database(&url, &panic_name, |database| async move {
             let _replica = database.connect().await?;
             panic!("synthetic failure");
-        }).await;
+        })
+        .await;
     let failure = result.unwrap_err();
     assert!(matches!(failure.primary, Some(FixtureFailure::Worker(error)) if error.is_panic()));
     assert!(failure.cleanup.is_empty());
@@ -95,9 +114,13 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
             let _replica = database.connect().await?;
             started.send(()).expect("caller should be alive");
             std::future::pending::<Result<(), DbErr>>().await
-        }).await
+        })
+        .await
     });
-    tokio::time::timeout(Duration::from_secs(15), wait).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(15), wait)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(exists(&admin, &name).await);
     caller.abort();
     assert!(matches!(caller.await, Err(error) if error.is_cancelled()));
@@ -105,6 +128,8 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
         while exists(&admin, &name).await {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-    }).await.expect("supervisor did not remove the exclusively created fixture");
+    })
+    .await
+    .expect("supervisor did not remove the exclusively created fixture");
     admin.close().await.unwrap();
 }

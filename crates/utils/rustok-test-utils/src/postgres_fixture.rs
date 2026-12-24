@@ -8,7 +8,12 @@ use crate::db::{
     postgres_database_url,
 };
 use sea_orm::{DatabaseConnection, DbErr};
-use std::{fmt, future::Future, sync::{Arc, Mutex}, time::Duration};
+use std::{
+    fmt,
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{sync::oneshot, task::JoinError};
 
 #[derive(Debug)]
@@ -216,9 +221,11 @@ where
         }
     });
 
-    result.await.unwrap_or_else(|error| Err(PostgresFixtureError {
-        database_name: database_name.to_owned(),
-        primary: Some(FixtureFailure::Supervisor(error)),
-        cleanup: Vec::new(),
-    }))
+    result.await.unwrap_or_else(|error| {
+        Err(PostgresFixtureError {
+            database_name: database_name.to_owned(),
+            primary: Some(FixtureFailure::Supervisor(error)),
+            cleanup: Vec::new(),
+        })
+    })
 }

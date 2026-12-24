@@ -265,6 +265,24 @@ Fifth implementation pass (main base `ffa88640f517fc64d54ba9b9b5672de786669a3c`)
   maintainer's instruction to verify later on a separate refreshed branch.
   Unfinished or unproven acceptance items remain open.
 
+## Development branch verification
+
+The maintainer requested subsequent work in a separate PR. Branch
+`test-utils/verification-2026-12-24` starts from main
+`1324891f6f3939b02a3592490b4c5e99a8ff73c7`. Reconcile later main changes
+before integrating; never replace the branch history.
+
+- Installed the repository-pinned Rust 1.100.1 toolchain for scoped checks.
+- `cargo metadata --locked --no-deps --format-version 1` passed: 28
+  declarations of this crate, all dev dependencies, including the new
+  Digital Keys consumer. Normal and build feature graph evidence is still
+  pending.
+- Rustfmt applied to directly affected Rust sources and the same scoped
+  `rustfmt --check` passed; `git diff --check` passed.
+- The targeted crate check and integration tests must be recorded against
+  the exact PR head before acceptance boxes can close. The full workspace
+  and owner PostgreSQL suites remain outside the agent's scoped invocation.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

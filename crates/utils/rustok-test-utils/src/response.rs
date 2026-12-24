@@ -137,8 +137,16 @@ impl<'a> ResponseCheck<'a> {
     }
 }
 
-fn error(operation: &'static str, assertion: &'static str, path: Option<&'static str>) -> ResponseError {
-    ResponseError { operation, assertion, path }
+fn error(
+    operation: &'static str,
+    assertion: &'static str,
+    path: Option<&'static str>,
+) -> ResponseError {
+    ResponseError {
+        operation,
+        assertion,
+        path,
+    }
 }
 
 fn pointer<'a>(
@@ -173,7 +181,11 @@ fn decode_at<T: DeserializeOwned>(
         .map_err(|_| error(operation, "unexpected JSON type or shape", Some(path)))
 }
 
-fn check_null(value: &Value, operation: &'static str, path: &'static str) -> Result<(), ResponseError> {
+fn check_null(
+    value: &Value,
+    operation: &'static str,
+    path: &'static str,
+) -> Result<(), ResponseError> {
     match pointer(value, operation, path)? {
         None => Err(error(operation, "missing JSON path", Some(path))),
         Some(Value::Null) => Ok(()),
@@ -181,7 +193,11 @@ fn check_null(value: &Value, operation: &'static str, path: &'static str) -> Res
     }
 }
 
-fn check_missing(value: &Value, operation: &'static str, path: &'static str) -> Result<(), ResponseError> {
+fn check_missing(
+    value: &Value,
+    operation: &'static str,
+    path: &'static str,
+) -> Result<(), ResponseError> {
     if pointer(value, operation, path)?.is_none() {
         Ok(())
     } else {
@@ -201,21 +217,34 @@ impl<'a> GraphqlCheck<'a> {
     /// Requires a response object containing data, errors, or both.
     /// Error messages are structurally validated but never printed.
     pub fn new(operation: &'static str, response: &'a Value) -> Result<Self, ResponseError> {
-        let object = response.as_object().ok_or_else(|| error(operation, "invalid GraphQL envelope", None))?;
+        let object = response
+            .as_object()
+            .ok_or_else(|| error(operation, "invalid GraphQL envelope", None))?;
         let errors = match object.get("errors") {
             None => &[][..],
-            Some(Value::Array(errors)) if errors.iter().all(|e| {
-                e.get("message").is_some_and(Value::is_string)
-            }) => errors.as_slice(),
+            Some(Value::Array(errors))
+                if errors
+                    .iter()
+                    .all(|e| e.get("message").is_some_and(Value::is_string)) =>
+            {
+                errors.as_slice()
+            }
             Some(_) => return Err(error(operation, "invalid GraphQL errors", Some("/errors"))),
         };
         if !object.contains_key("data") && errors.is_empty() {
             return Err(error(operation, "missing GraphQL data and errors", None));
         }
-        if object.get("data").is_some_and(|data| !data.is_null() && !data.is_object()) {
+        if object
+            .get("data")
+            .is_some_and(|data| !data.is_null() && !data.is_object())
+        {
             return Err(error(operation, "invalid GraphQL data", Some("/data")));
         }
-        Ok(Self { operation, response, errors })
+        Ok(Self {
+            operation,
+            response,
+            errors,
+        })
     }
 
     pub fn assert_no_errors(&self) -> Result<&Self, ResponseError> {
@@ -225,7 +254,11 @@ impl<'a> GraphqlCheck<'a> {
 
     pub fn assert_error_count(&self, expected: usize) -> Result<(), ResponseError> {
         if self.errors.len() != expected {
-            return Err(error(self.operation, "unexpected GraphQL error count", Some("/errors")));
+            return Err(error(
+                self.operation,
+                "unexpected GraphQL error count",
+                Some("/errors"),
+            ));
         }
         Ok(())
     }
@@ -233,13 +266,17 @@ impl<'a> GraphqlCheck<'a> {
     /// Typed value relative to the data object. Always assert the error
     /// contract independently, particularly when partial data is expected.
     pub fn data_at<T: DeserializeOwned>(&self, path: &'static str) -> Result<T, ResponseError> {
-        let data = self.response.get("data")
+        let data = self
+            .response
+            .get("data")
             .ok_or_else(|| error(self.operation, "missing GraphQL data", Some("/data")))?;
         decode_at(data, self.operation, path)
     }
 
     pub fn data_null(&self, path: &'static str) -> Result<(), ResponseError> {
-        let data = self.response.get("data")
+        let data = self
+            .response
+            .get("data")
             .ok_or_else(|| error(self.operation, "missing GraphQL data", Some("/data")))?;
         check_null(data, self.operation, path)
     }
@@ -256,7 +293,8 @@ impl<'a> GraphqlCheck<'a> {
     }
 
     fn error_at(&self, index: usize) -> Result<&Value, ResponseError> {
-        self.errors.get(index)
+        self.errors
+            .get(index)
             .ok_or_else(|| error(self.operation, "missing GraphQL error", Some("/errors")))
     }
 
@@ -273,16 +311,28 @@ impl<'a> GraphqlCheck<'a> {
     ) -> Result<(), ResponseError> {
         let field = pointer(self.error_at(index)?, self.operation, path)?;
         if field.and_then(Value::as_str) != Some(expected) {
-            return Err(error(self.operation, "unexpected GraphQL error extension", Some(path)));
+            return Err(error(
+                self.operation,
+                "unexpected GraphQL error extension",
+                Some(path),
+            ));
         }
         Ok(())
     }
 
     pub fn error_path(&self, index: usize, expected: &[Value]) -> Result<(), ResponseError> {
-        if self.error_at(index)?.get("path").and_then(Value::as_array).map(Vec::as_slice)
+        if self
+            .error_at(index)?
+            .get("path")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
             != Some(expected)
         {
-            return Err(error(self.operation, "unexpected GraphQL error path", Some("/errors/path")));
+            return Err(error(
+                self.operation,
+                "unexpected GraphQL error path",
+                Some("/errors/path"),
+            ));
         }
         Ok(())
     }
@@ -323,7 +373,9 @@ pub mod axum {
         pub fn check(&self) -> ResponseCheck<'_> {
             // Multiple content type headers are ambiguous even if one looks valid.
             let content_type = if self.headers.get_all(CONTENT_TYPE).iter().count() == 1 {
-                self.headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
+                self.headers
+                    .get(CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
             } else {
                 None
             };
@@ -348,6 +400,10 @@ pub mod axum {
         let body = to_bytes(body, limit)
             .await
             .map_err(|_| error(operation, "bounded body collection failed", None))?;
-        Ok(CollectedResponse { operation, headers: parts.headers, body })
+        Ok(CollectedResponse {
+            operation,
+            headers: parts.headers,
+            body,
+        })
     }
 }

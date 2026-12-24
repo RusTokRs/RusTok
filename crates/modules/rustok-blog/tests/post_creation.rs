@@ -20,17 +20,51 @@ async fn rest_creation_replays_the_original_id_and_refuses_changed_input() {
         "command_id": Uuid::new_v4(), "locale": "en", "title": "REST creation",
         "content": RichTextDocument::single_paragraph("Body"), "publish": false, "tags": []
     });
-    let first = http(app.clone(), "POST", "/api/blog/posts", input.clone(), StatusCode::CREATED)
-        .await.check().json::<Uuid>().unwrap();
+    let first = http(
+        app.clone(),
+        "POST",
+        "/api/blog/posts",
+        input.clone(),
+        StatusCode::CREATED,
+    )
+    .await
+    .check()
+    .json::<Uuid>()
+    .unwrap();
     assert!(!first.is_nil());
-    let replay = http(app.clone(), "POST", "/api/blog/posts", input.clone(), StatusCode::CREATED)
-        .await.check().json::<Uuid>().unwrap();
+    let replay = http(
+        app.clone(),
+        "POST",
+        "/api/blog/posts",
+        input.clone(),
+        StatusCode::CREATED,
+    )
+    .await
+    .check()
+    .json::<Uuid>()
+    .unwrap();
     assert_eq!(replay, first);
     input["title"] = json!("Different input");
-    http(app.clone(), "POST", "/api/blog/posts", input.clone(), StatusCode::CONFLICT)
-        .await.check().json::<rustok_web::ErrorBody>().unwrap();
+    http(
+        app.clone(),
+        "POST",
+        "/api/blog/posts",
+        input.clone(),
+        StatusCode::CONFLICT,
+    )
+    .await
+    .check()
+    .json::<rustok_web::ErrorBody>()
+    .unwrap();
     input.as_object_mut().unwrap().remove("command_id");
-    let invalid = http(app, "POST", "/api/blog/posts", input, StatusCode::UNPROCESSABLE_ENTITY).await;
+    let invalid = http(
+        app,
+        "POST",
+        "/api/blog/posts",
+        input,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
     assert!(!invalid.check().text("text/plain").unwrap().is_empty());
     let counts = db
         .query_one_raw(Statement::from_string(
@@ -173,8 +207,17 @@ async fn selected_channel_writer_reaches_rest_and_graphql_creation() {
         "tags": [], "channel_slugs": ["web"]
     });
     let absent = router(db.clone(), bus.clone(), tenant.clone(), Some(auth.clone()));
-    http(absent, "POST", "/api/blog/posts", rest_input.clone(), StatusCode::INTERNAL_SERVER_ERROR)
-        .await.check().json::<rustok_web::ErrorBody>().unwrap();
+    http(
+        absent,
+        "POST",
+        "/api/blog/posts",
+        rest_input.clone(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await
+    .check()
+    .json::<rustok_web::ErrorBody>()
+    .unwrap();
     let selected = transport::router_with_channel(
         db.clone(),
         bus.clone(),
@@ -182,8 +225,17 @@ async fn selected_channel_writer_reaches_rest_and_graphql_creation() {
         Some(auth.clone()),
         true,
     );
-    let created = http(selected, "POST", "/api/blog/posts", rest_input, StatusCode::CREATED)
-        .await.check().json::<Uuid>().unwrap();
+    let created = http(
+        selected,
+        "POST",
+        "/api/blog/posts",
+        rest_input,
+        StatusCode::CREATED,
+    )
+    .await
+    .check()
+    .json::<Uuid>()
+    .unwrap();
     assert!(!created.is_nil());
 
     let input = json!({

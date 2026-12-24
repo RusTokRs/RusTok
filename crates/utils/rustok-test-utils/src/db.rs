@@ -354,7 +354,9 @@ where
 {
     let txn = db.begin().await.expect("Failed to begin transaction");
     let result = f(&txn).await;
-    txn.rollback().await.expect("Failed to roll back transaction");
+    txn.rollback()
+        .await
+        .expect("Failed to roll back transaction");
     result
 }
 
