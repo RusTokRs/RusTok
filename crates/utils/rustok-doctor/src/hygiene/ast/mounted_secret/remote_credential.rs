@@ -5,7 +5,10 @@ use std::path::Path;
 use syn::spanned::Spanned;
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
 
-use super::{AstFinding, Severity, local, method, named_local, path_expr, path_is};
+use super::{
+    AstFinding, Severity, local, method, named_local, path_expr, path_is, plain_binding,
+    qualified_call, root_shadowed,
+};
 use crate::catalog::rule::RUST_FULL_STREAM_BUFFER;
 use crate::syntax::conditional_attributes;
 
@@ -27,14 +30,6 @@ fn mapped_operation<'a>(expr: &'a Expr, mapper: &str, asynchronous: bool) -> Opt
     } else {
         Some(&map.receiver)
     }
-}
-
-fn qualified_call<'a>(expr: &'a Expr, path: &[&str], arity: usize) -> Option<&'a syn::ExprCall> {
-    let Expr::Call(call) = expr else { return None };
-    (call.args.len() == arity
-        && !conditional_attributes(&call.attrs)
-        && path_expr(&call.func, path))
-    .then_some(call)
 }
 
 fn self_field_reference(expr: &Expr, name: &str) -> bool {
@@ -271,12 +266,6 @@ fn direct_setup_read(expr: &Expr, expected_path: &str) -> Option<usize> {
     path_expr(&read.args[0], &[expected_path]).then_some(read.span().start().line)
 }
 
-fn plain_binding(pat: &Pat, name: &str) -> bool {
-    matches!(pat, Pat::Ident(binding) if binding.ident == name
-        && binding.by_ref.is_none() && binding.mutability.is_none()
-        && binding.subpat.is_none() && !conditional_attributes(&binding.attrs))
-}
-
 fn none_pattern(pat: &Pat) -> bool {
     plain_binding(pat, "None")
         || matches!(pat, Pat::Path(path) if path.qself.is_none()
@@ -381,23 +370,6 @@ fn installer_setup_read(function: &syn::ItemFn, dotenv: bool) -> Option<usize> {
         .and_then(|expr| direct_setup_read(expr, "path"))
 }
 
-fn root_shadowed(file: &syn::File, root: &str) -> bool {
-    let mut budget = 1024;
-    file.items.iter().any(|item| match item {
-        Item::Mod(module) => module.ident == root,
-        Item::Type(ty) => ty.ident == root,
-        Item::Struct(item) => item.ident == root,
-        Item::Enum(item) => item.ident == root,
-        Item::Union(item) => item.ident == root,
-        Item::Trait(item) => item.ident == root,
-        Item::ExternCrate(item) => item.rename.as_ref().is_some_and(|(_, name)| name == root),
-        Item::Use(item) => {
-            super::super::rust_patterns::imports_possible_root_shadow(&item.tree, root, &mut budget)
-        }
-        _ => false,
-    })
-}
-
 // The host's deployment YAML is distinct from the bounded JWT keyring file.
 // Inspect the direct adjacent path/read/parser chain, not arbitrary Tokio calls
 // or path selection logic. No tenant-controlled path is inferred.
@@ -461,7 +433,7 @@ fn host_yaml_line(function: &syn::ItemFn) -> Option<usize> {
 }
 
 fn scan_host_yaml(file: &syn::File) -> Vec<AstFinding> {
-    if root_shadowed(file, "tokio") {
+    if root_shadowed(file, "tokio", |_| false) {
         return Vec::new();
     }
     file.items.iter().filter_map(|item| {
@@ -483,7 +455,7 @@ pub(in crate::hygiene) fn scan_startup(path: &Path, file: &syn::File) -> Vec<Ast
     }
     let ai = path.ends_with("crates/modules/rustok-ai/src/runtime_extensions.rs");
     let installer = path.ends_with("crates/utils/rustok-installer/src/secrets.rs");
-    if (!ai && !installer) || root_shadowed(file, "std") {
+    if (!ai && !installer) || root_shadowed(file, "std", |_| false) {
         return Vec::new();
     }
     file.items.iter().filter_map(|item| {

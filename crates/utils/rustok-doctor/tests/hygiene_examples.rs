@@ -10683,3 +10683,144 @@ async fn read_jwt_keyring_file(path: &Path) -> Result<Vec<u8>> {
         assert!(selected(path, &variant).is_empty(), "{variant}");
     }
 }
+
+#[test]
+fn server_manifest_read_budgets_are_limited_to_canonical_readers() {
+    let manager_path = "apps/server/src/modules/manifest/mod.rs";
+    let core_path = "apps/server/src/modules/manifest/corequisites.rs";
+    let validation_path = "apps/server/src/modules/manifest/validation.rs";
+    let manager = r#"pub use plans::*;
+pub use types::*;
+pub use validation::*;
+struct ManifestManager;
+impl ManifestManager {
+    fn read_module_package_manifest(path: impl AsRef<Path>) -> Result<ModulePackageManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = std::fs::read_to_string(path).map_err(|e| wrap(e))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+    fn load_from_path(path: impl AsRef<Path>) -> Result<ModulesManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = std::fs::read_to_string(path).map_err(|e| wrap(e))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+    async fn load_from_path_async(path: impl AsRef<Path>) -> Result<ModulesManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = tokio::fs::read_to_string(path).await.map_err(|e| wrap(e))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+    fn elsewhere(path: impl AsRef<Path>) -> Result<ModulesManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = std::fs::read_to_string(path).map_err(|e| wrap(e))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+}
+"#;
+    let core = r#"fn load_package_corequisites(spec: &ManifestModuleSpec) -> Result<Map, ManifestError> {
+    let Some(path) = module_package_manifest_path(spec) else { return Ok(empty()); };
+    if !path.exists() { return Ok(empty()); }
+    let raw = std::fs::read_to_string(&path).map_err(|e| wrap(e))?;
+    rustok_manifest::parse_package_corequisites(&raw).map_err(|e| wrap(e))
+}
+"#;
+    let validation = r#"use super::types::*;
+fn module_package_ui_surface_flags(spec: &ManifestModuleSpec) -> Result<ModuleUiSurfaceFlags, ManifestError> {
+    let Some(path) = module_package_manifest_path(spec) else { return Ok(empty()); };
+    if !path.exists() { return Ok(empty()); }
+    let raw = std::fs::read_to_string(&path).map_err(|e| wrap(e))?;
+    let package_manifest: ModulePackageManifest = toml::from_str(&raw).map_err(|e| wrap(e))?;
+    Ok(flags(package_manifest))
+}
+fn apply_module_package_manifest_inner(slug: &str, spec: &ManifestModuleSpec, required: bool) -> Result<ManifestModuleSpec, ManifestError> {
+    let Some(path) = module_package_manifest_path(spec) else { return missing(required); };
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => { return missing(required); }
+        Err(error) => { return Err(wrap(error)); }
+    };
+    let package_manifest: ModulePackageManifest = toml::from_str(&raw).map_err(|e| wrap(e))?;
+    merge(spec, package_manifest)
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(manager_path, manager), [8, 13, 18]);
+    assert_eq!(selected(core_path, core), [4]);
+    assert_eq!(selected(validation_path, validation), [5, 11]);
+    for (path, source) in [
+        (manager_path, manager),
+        (core_path, core),
+        (validation_path, validation),
+    ] {
+        assert!(selected("src/manifest.rs", source).is_empty());
+        for variant in [
+            source
+                .replace("std::fs::read_to_string", "bounded_read")
+                .replace("tokio::fs::read_to_string", "bounded_read_async"),
+            source
+                .replace("read_to_string(path)", "read_to_string(other)")
+                .replace("read_to_string(&path)", "read_to_string(&other)"),
+            source
+                .replace("from_str(&raw)", "from_str(&other)")
+                .replace(
+                    "parse_package_corequisites(&raw)",
+                    "parse_package_corequisites(&other)",
+                ),
+            format!("use unknown::*;\n{source}"),
+            format!("use fake::std::{{self}};\n{source}"),
+            format!("mod tokio {{}}\n{source}"),
+            source.replace("let raw =", "use fake as std;\n        let raw ="),
+        ] {
+            assert!(selected(path, &variant).is_empty(), "{variant}");
+        }
+    }
+    assert!(
+        selected(
+            manager_path,
+            &manager.replace("impl ManifestManager", "impl Other")
+        )
+        .is_empty()
+    );
+    assert!(
+        selected(
+            core_path,
+            &core.replace(
+                "module_package_manifest_path(spec)",
+                "module_package_manifest_path(other)"
+            )
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        selected(
+            validation_path,
+            &validation.replace("Ok(raw) => raw", "Ok(raw) => redact(raw)")
+        ),
+        [5]
+    );
+    assert_eq!(
+        selected(
+            validation_path,
+            &validation.replace(
+                "let package_manifest: ModulePackageManifest",
+                "let package_manifest: OtherManifest"
+            )
+        ),
+        Vec::<usize>::new()
+    );
+    assert_eq!(
+        selected(
+            manager_path,
+            &manager.replace(
+                "async fn load_from_path_async",
+                "#[cfg(test)] async fn load_from_path_async"
+            )
+        ),
+        [8, 13]
+    );
+}

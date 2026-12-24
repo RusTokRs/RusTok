@@ -3295,6 +3295,61 @@ Documentation and strict new-hygiene delta pass. Full package/runtime
 tests remain with maintainer. D07.7 remains open for demonstrated
 owner gaps and D08 remains conditional on managed Rust CodeQL.
 
+### D07.7: server composition and package manifest byte admission — 2026-12-25
+
+Input main `7a4f43f741d76810b9cc7538a3fce56e3b99c0d2`.
+The canonical modules manifest contract distinguishes the composition
+root `modules.toml` and package-owned `rustok-module.toml`.
+The server's ManifestManager loads these files for actual startup,
+installer/registry operations, static settings and package version
+assertions. Local per-package loaders also compute co-requisites,
+UI surface flags and merge the authoritative package metadata; they
+are not independent sources of module identity. Six direct whole-file
+reads lack visible enforced byte admission: manifest/mod.rs:45,66,81
+(sync package/composition and async composition), corequisites.rs:100,
+validation.rs:859,933 (UI and required/optional package metadata).
+The final reader's Result match handles missing files distinctly
+from other errors; that does not cap bytes already materialized.
+The CLI packaging path has explicit metadata preflights but that
+is a distinct owner and does not prove enforced read bounds.
+
+Reuse `P-RUST-FULL-STREAM-BUFFER` for these exact server manifest
+owners, not general TOML parsing. Require the recognized path
+binding, qualified std/Tokio direct read with mapped propagation
+or direct Result match forwarding its own Ok(raw) value, and adjacent
+same-raw parser. Admit only the canonical manager contract reexports
+(plans, types, validation) and validation's sibling types import,
+after confirming those modules do not export competing std, tokio,
+toml or rustok_manifest roots. Other wildcard imports, root/local
+shadows, conditional/generic declarations, unrelated owners,
+different paths/values and bounded readers remain excluded.
+Reuse existing syntax and bounded import checks; one explicit
+read-shape enum avoids ambiguous boolean mode combinations.
+Do not infer tenant-selected paths, current oversized files or
+a TOML parser vulnerability. Owner remediation should preserve
+package authority, required/optional NotFound distinctions,
+UTF-8 and an owner-approved actual byte limit before interpretation.
+
+**Independent evidence:** isolated Rust 1.100.1 fixture with Tokio
+1.54.1 and TOML 1.2.3 (workspace versions) verifies that both standard
+and Tokio whole-file helpers read a valid synthetic manifest exceeding
+a 4 KiB illustrative cap (comment padding still parses). Maximum-plus-one
+reads accept exactly the cap, reject cap+1 and invalid UTF-8, and
+preserve NotFound. Fixture and strict Clippy pass; Clippy alone
+does not identify the missing admission contract. No real manifest,
+runtime package, network request or secret was used by the fixture.
+
+**Verification:** 52 distinct targeted tests (manifest, earlier
+credential/host hygiene, security CLI and independent fixture);
+strict Clippy/formatting pass. Across 42 owner scopes, 4,772 Rust
+files, all 1,795 previous complete findings preserved with exactly
+six new manifest candidates and zero AST parse failures. Security
+coverage JSON unchanged (56 executable IDs). Documentation and
+strict new-hygiene delta pass. Owner runtime sources, dependencies
+and gate policy are unchanged. Full package/runtime tests remain
+with maintainer. D07.7 remains open for demonstrated owner gaps;
+D08 remains conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
