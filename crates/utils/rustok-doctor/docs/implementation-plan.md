@@ -3446,6 +3446,61 @@ Full package/runtime testing remains with the maintainer.
 D07.8 remains open for evidenced remaining gaps; D08 is conditional
 on managed Rust CodeQL evidence.
 
+### D07.8: Newsletter GraphQL owner-local error-message boundary — 2026-12-25
+
+Input main `b55fcf3e365d7b1b3aca2cd8066e5c664dc1472b`.
+Newsletter's owner contract explicitly requires owner-safe GraphQL
+error mapping. The public subscribe/confirm/unsubscribe operations
+derive tenant identity from the host; the administrative queries and
+mutations require tenant-scoped permissions. Neither admission
+mechanism redacts errors. Both SubscriberService and CampaignService
+operate on the typed runtime's database and return NewsletterResult;
+NewsletterError::Database retains its wrapped SeaORM DbErr Display.
+Thirteen current whole-error projections at graphql/query.rs:36,69,100,131
+and graphql/mutation.rs:30,77,104,130,153,180,211,237,263 pass the raw
+message to Error::new. This includes the public subscribe/unsubscribe
+paths. The confirmation resolver instead retains only the static
+InvalidConfirmation message and uses a fixed fallback for other
+failures, and the campaign command port maps database failure to
+a bounded unavailable message. They are deliberate negative controls.
+The general port error adapter and unrelated owner flows are not
+classified here; no exposed live database diagnostic is claimed.
+
+Reuse P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE at the exact
+NewsletterQuery/NewsletterMutation GraphQL owner roots. Require the
+typed Context and NewsletterGraphqlRuntimeData Arc, its database
+clone in an immutable local service constructor, and immediately
+adjacent awaited reviewed NewsletterResult method/arity and direct
+raw mapper. The canonical async-graphql prelude and local DTO glob
+are admitted after checking the actual DTO owner exports no
+competing selected roots. Unknown globs/imports, local/runtime
+shadowing, intervening statements, unknown services, transformed
+or static public messages and deferred calls are excluded. Reuse
+the common GraphQL finding/evidence and deduplicate by line with a
+bounded ordered set. No generic type resolution or data-flow engine.
+
+**Independent evidence:** Rust 1.100.1 with thiserror 2.0.21
+(workspace version) synthetic backing-error Display fixture reproduces
+the raw database marker; the confirmation mapping excludes it while
+retaining the intended static invalid-confirmation message. Both
+fixture and strict Clippy pass; no real SeaORM connection, database
+diagnostic or GraphQL endpoint was accessed. Prior async-graphql
+7.2.1 sink evidence establishes that its message constructor does
+not redact the supplied string. The synthetic backing type does not
+claim to exercise a real database driver.
+
+**Verification:** nine GraphQL-focused hygiene tests, 42 security
+CLI tests and the independent fixture (52 distinct tests) passed.
+Scoped strict Clippy and formatting pass. Across 43 owner scopes
+(adding Newsletter's 29 files), 4,801 Rust files, all 1,809 previous
+complete findings preserved and exactly 13 new Newsletter candidates
+(4 query, 9 mutation), zero AST parse failures. Security coverage
+JSON unchanged (56 executable IDs). Documentation and strict
+new-hygiene delta pass. Owner code, dependencies and gate policy
+unchanged. Full package/runtime tests remain with maintainer.
+D07.8 remains open for evidenced gaps; D08 is conditional on
+managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

@@ -3,6 +3,7 @@
 mod ai_assignments;
 mod alloy;
 mod messenger;
+mod newsletter;
 use super::public_error_common::error_arm;
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
 use crate::catalog::rule::RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE;
@@ -629,6 +630,17 @@ enum ScanContext {
     AlloyMethod,
 }
 
+fn raw_finding(line: usize) -> AstFinding {
+    AstFinding {
+        line,
+        pattern_id: RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE,
+        rule_name: "Internal Diagnostic Forwarded to GraphQL Message",
+        severity: Severity::High,
+        message: "A recognized GraphQL error constructor forwards the unclassified internal failure or its string representation directly to the response message. An INTERNAL_ERROR code does not redact its message.".to_owned(),
+        suggested_fix: "Choose an owner-approved bounded public error message and preserve safe internal diagnostic context separately. Keep typed validation and deliberate public errors distinct.".to_owned(),
+    }
+}
+
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
     let symbols = Symbols::from_file(file);
     let owner = graphql_owner(path, file);
@@ -707,14 +719,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                     suggested_fix: "Preserve the typed code and map the database variant to an owner-approved bounded public message; keep appropriate internal diagnostics separate.".to_owned(),
                 });
             }
-            findings.extend(scope.lines.into_iter().map(|line| AstFinding {
-                line,
-                pattern_id: RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE,
-                rule_name: "Internal Diagnostic Forwarded to GraphQL Message",
-                severity: Severity::High,
-                message: "A recognized GraphQL error constructor forwards the unclassified internal failure or its string representation directly to the response message. An INTERNAL_ERROR code does not redact its message.".to_owned(),
-                suggested_fix: "Choose an owner-approved bounded public error message and preserve safe internal diagnostic context separately. Keep typed validation and deliberate public errors distinct.".to_owned(),
-            }));
+            findings.extend(scope.lines.into_iter().map(raw_finding));
         }
     };
     for item in &file.items {
@@ -768,6 +773,17 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             }
             _ => {}
         }
+    }
+    let newsletter_lines = newsletter::scan(path, file, &symbols);
+    if !newsletter_lines.is_empty() {
+        let mut seen: std::collections::BTreeSet<_> =
+            findings.iter().map(|finding| finding.line).collect();
+        findings.extend(
+            newsletter_lines
+                .into_iter()
+                .filter(|line| seen.insert(*line))
+                .map(raw_finding),
+        );
     }
     findings
 }

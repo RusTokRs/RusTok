@@ -10937,3 +10937,111 @@ impl AiQuery {
         assert!(selected(path, &clean).is_empty(), "{clean}");
     }
 }
+
+#[test]
+fn graphql_newsletter_error_disclosure_requires_typed_runtime_and_direct_service() {
+    let query = "crates/modules/rustok-newsletter/src/graphql/query.rs";
+    let mutation = "crates/modules/rustok-newsletter/src/graphql/mutation.rs";
+    let source = r#"use async_graphql::*;
+use crate::NewsletterGraphqlRuntimeData;
+use crate::graphql::types::*;
+use crate::services::{CampaignService, SubscriberService};
+#[Object]
+impl NewsletterQuery {
+    async fn subscriber(&self, ctx: &Context<'_>) -> Result<GqlSubscriber> {
+        let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
+        let tenant = tenant(ctx)?;
+        let service = SubscriberService::new(runtime.db.clone());
+        let response = service.get(tenant, id).await.map_err(|e| Error::new(e.to_string()))?;
+        Ok(response.into())
+    }
+    async fn campaign(&self, ctx: &Context<'_>) -> Result<GqlCampaign> {
+        let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
+        let tenant = tenant(ctx)?;
+        let service = CampaignService::new(runtime.db.clone());
+        let response = service.list(tenant, query).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(response.into())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(query, source), [11, 18]);
+    assert_eq!(
+        selected(
+            mutation,
+            &source.replace("NewsletterQuery", "NewsletterMutation")
+        ),
+        [11, 18]
+    );
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    for clean in [
+        source.replace("impl NewsletterQuery", "impl OtherQuery"),
+        source.replace("#[Object]", "#[Other]"),
+        source.replace("ctx: &Context<'_>", "ctx: &OtherContext<'_>"),
+        source.replace("Arc<NewsletterGraphqlRuntimeData>", "Arc<OtherRuntime>"),
+        source.replace(
+            "crate::NewsletterGraphqlRuntimeData",
+            "other::NewsletterGraphqlRuntimeData",
+        ),
+        source.replace("crate::services", "other::services"),
+        source.replace("runtime.db.clone()", "other.db.clone()"),
+        source.replace(
+            "let tenant = tenant(ctx)?;",
+            "let runtime = unknown(); let tenant = tenant(ctx)?;",
+        ),
+        source.replace("let response =", "audit(); let response ="),
+        source.replace(
+            "let response =",
+            "let service = another_service(); let response =",
+        ),
+        source
+            .replace("service.get(tenant, id)", "service.get(tenant)")
+            .replace("service.list(tenant, query)", "service.list(tenant)"),
+        source
+            .replace("service.get", "unknown.get")
+            .replace("service.list", "unknown.list"),
+        source
+            .replace("service.get", "service.other")
+            .replace("service.list", "service.other"),
+        source.replace("e.to_string()", "\"unavailable\""),
+        source.replace("e.to_string()", "e.code"),
+        source
+            .replace("let response = service", "let response = async { service")
+            .replace(
+                "))?;\n        Ok(response.into())",
+                "))? }.await;\n        Ok(response.into())",
+            ),
+        format!("use other::*;\n{source}"),
+        format!("use other::Error;\n{source}"),
+        format!("mod async_graphql {{}}\n{source}"),
+        source.replace("use async_graphql::*", "use unknown::*"),
+    ] {
+        assert!(selected(query, &clean).is_empty(), "{clean}");
+    }
+
+    let confirmation = r#"use async_graphql::*;
+use crate::NewsletterGraphqlRuntimeData;
+use crate::services::SubscriberService;
+#[Object]
+impl NewsletterMutation {
+    async fn newsletter_confirm_subscription(&self, ctx: &Context<'_>) -> Result<bool> {
+        let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
+        let service = SubscriberService::new(runtime.db.clone());
+        service.confirm(tenant, id, token).await.map_err(|error| match error {
+            crate::NewsletterError::InvalidConfirmation => Error::new(error.to_string()),
+            _ => Error::new("temporarily unavailable")
+        })?;
+        Ok(true)
+    }
+}
+"#;
+    assert!(selected(mutation, confirmation).is_empty());
+    let raw_confirmation = confirmation.replace("match error {\n            crate::NewsletterError::InvalidConfirmation => Error::new(error.to_string()),\n            _ => Error::new(\"temporarily unavailable\")\n        }", "Error::new(error.to_string())");
+    assert_eq!(selected(mutation, &raw_confirmation), [9]);
+}

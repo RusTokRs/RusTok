@@ -170,6 +170,7 @@ bound failure. AiError can retain database, runtime, provider and
 transport diagnostics. The structured policy PortError code, explicit
 bounded messages, unrelated validation calls and deferred closures
 remain distinct. The exact AI assignment query also admits the adjacent immutable Result of the two assignment-list branches, immediately forwarded to the same raw error constructor before its success-value collection. No general call-target or local-result flow is inferred.
+At Newsletter's canonical query and mutation roots, the same rule reviews the explicitly typed NewsletterGraphqlRuntimeData Arc, owner-local SubscriberService/CampaignService construction and immediately following reviewed NewsletterResult call. The exact GraphQL prelude and DTO owner glob are admitted; arbitrary imports, shadows, other services and deferred or interposed work are excluded. The confirmation mapper retains only the static InvalidConfirmation message and uses a fixed fallback for backing failures; it remains a clean control.
 At Messenger's canonical GraphQL query and mutation roots, the same
 review separately recognizes the immediate next statement after a
 visible MessengerService constructor or the typed GraphQL runtime-data

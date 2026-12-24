@@ -9545,3 +9545,44 @@ impl AiQuery {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn newsletter_owner_security_projection_preserves_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-newsletter/src/graphql/mutation.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::*;
+use crate::NewsletterGraphqlRuntimeData;
+use crate::services::SubscriberService;
+#[Object]
+impl NewsletterMutation {
+    async fn newsletter_subscribe(&self, ctx: &Context<'_>) -> Result<GqlSubscriber> {
+        let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
+        let service = SubscriberService::new(runtime.db.clone());
+        let response = service.subscribe(tenant, input).await.map_err(|SYNTHETIC_NEWSLETTER_DB| Error::new(SYNTHETIC_NEWSLETTER_DB.to_string()))?;
+        Ok(response.into())
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_NEWSLETTER_DB"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_NEWSLETTER_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
