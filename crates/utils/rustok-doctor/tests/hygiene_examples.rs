@@ -12176,3 +12176,98 @@ async fn active_menu_native() -> Result<Payload, ServerFnError> {
         assert_eq!(selected(nav_path, &replacement), expected, "{replacement}");
     }
 }
+
+#[test]
+fn siem_webhook_diagnostics_report_raw_owner_url_and_request_error_only() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"use tracing::{info, warn};
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct SecurityAudit { siem: SiemConfig }
+impl SiemWebhookExporter {
+    async fn send_batch(&self, events: &[AuditEvent]) {
+        let mut req = self.client.post(&self.config.url).json(&payload);
+        match req.send().await {
+            Ok(resp) if resp.status().is_success() => {
+                tracing::debug!(url = %self.config.url, count = events.len(), "sent");
+            }
+            Ok(resp) => {
+                warn!(url = %self.config.url, status = %resp.status(), count = events.len(), "failed");
+            }
+            Err(e) => {
+                warn!(url = %self.config.url, error = %e, count = events.len(), "failed");
+            }
+        }
+    }
+}
+impl SecurityAudit {
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => {
+                tracing::info!(url = %cfg.url, batch_size = cfg.batch_size, "enabled");
+                Some(SiemWebhookExporter::new(cfg.clone()))
+            }
+            SiemConfig::Disabled => None,
+        };
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-BOUNDED-OWNER-FACTS")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [11, 14, 17, 26]);
+    assert!(selected("src/audit.rs", source).is_empty());
+    let url_redacted = source
+        .replace("%self.config.url", "true")
+        .replace("%cfg.url", "true");
+    assert_eq!(selected(path, &url_redacted), [17]);
+    assert!(selected(path, &url_redacted.replace("%e,", "%e.without_url(),")).is_empty());
+    for clean in [
+        source.replace("client: reqwest::Client", "client: other::Client"),
+        source.replace("url: String", "url: SafeUrl"),
+        source.replace("struct SiemWebhookExporter", "struct OtherExporter"),
+        format!("use other as tracing;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    assert_eq!(
+        selected(
+            path,
+            &source.replace("req.send().await", "other.send().await")
+        ),
+        [26]
+    );
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                "tracing::info!(url = %cfg.url",
+                "tracing::info!(url = %cfg.url.len()"
+            )
+        ),
+        [11, 14, 17]
+    );
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                "SiemConfig::Webhook(cfg) => {",
+                "SiemConfig::Webhook(cfg) => { let cfg = other;"
+            )
+        ),
+        [11, 14, 17]
+    );
+    assert!(
+        selected(
+            path,
+            &url_redacted.replace("Err(e) => {", "Err(e) => { let e = other;")
+        )
+        .is_empty()
+    );
+}
