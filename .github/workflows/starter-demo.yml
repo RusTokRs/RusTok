@@ -102,6 +102,7 @@ jobs:
       - name: Verify selected modules and exact demo receipt
         run: |
           cargo test --locked -p rustok-installer --lib admitted_module_selection_rejects_unavailable_duplicate_and_core_disables
+          cargo test --locked -p rustok-installer --lib production_demo_content_requires_opt_in_not_dev_seed
           cargo test --locked -p rustok-installer --test base_bundle_install_tests demo_import_is_explicit_and_runs_after_verified_identity
           cargo test --locked -p rustok-installer-cli --no-default-features --features content --lib install_demo_intent_is_independent_of_modules
       - name: Check installer server demo adapter and named distribution inputs

@@ -115,8 +115,9 @@ impl SeedProfile {
         }
     }
 
-    /// Seed intent is independent of module activation. Dev requests sample
-    /// content for the verified enabled owners; it never selects modules.
+    /// Legacy development seed requests sample content for the verified
+    /// enabled owners; it never selects modules. New installs use the
+    /// independent InstallPlan demo intent.
     pub const fn imports_demo_data(self) -> bool {
         matches!(self, Self::Dev)
     }
@@ -616,10 +617,24 @@ pub struct InstallPlan {
     pub modules: ModuleSelection,
     pub topology: InstallTopology,
     pub seed_profile: SeedProfile,
+    /// Explicit owner-content import, independent of environment, module
+    /// selection and legacy development seed principals.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub import_demo_data: bool,
     pub secrets_mode: SecretMode,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 impl InstallPlan {
+    /// Preserve legacy Dev requests, but never require Dev for safe,
+    /// explicit sample-content import in a production deployment.
+    pub const fn requests_demo_data(&self) -> bool {
+        self.import_demo_data || self.seed_profile.imports_demo_data()
+    }
+
     pub fn production_minimal(
         placement: InstancePlacement,
         database_url: SecretValue,
@@ -644,6 +659,7 @@ impl InstallPlan {
                 .bind_composition(composition.revision, composition.hash)
                 .bind_distribution(distribution),
             seed_profile: SeedProfile::Minimal,
+            import_demo_data: false,
             secrets_mode: SecretMode::ExternalSecret,
         }
     }

@@ -531,6 +531,7 @@ mod tests {
                 .bind_composition("test".to_string(), "a".repeat(64))
                 .bind_distribution(valid_distribution),
             seed_profile: SeedProfile::Dev, // VIOLATION 4: Dev seed in production
+            import_demo_data: false,
             secrets_mode: SecretMode::DotenvFile, // VIOLATION 5: Dotenv in production
         };
 

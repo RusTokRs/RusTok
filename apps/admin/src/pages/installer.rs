@@ -453,7 +453,7 @@ pub fn InstallerPage() -> impl IntoView {
                                     set_checked=set_import_demo_data
                                 />
                                 <p class="text-xs text-muted-foreground">
-                                    "Optional; imports only the verified enabled module owners. Production installs keep this off."
+                                    "Optional in every environment; off by default. Imports only verified enabled module owners without creating demo accounts."
                                 </p>
                             </div>
                             <SelectField
@@ -1059,11 +1059,8 @@ fn build_install_plan(params: BuildInstallPlanParams) -> Result<InstallPlan, Str
             disable: parse_module_list(&params.disable_modules),
         },
         topology: InstallTopology::for_mode(InstallTopologyMode::Monolith),
-        seed_profile: if params.import_demo_data {
-            SeedProfile::Dev
-        } else {
-            SeedProfile::Minimal
-        },
+        seed_profile: SeedProfile::Minimal,
+        import_demo_data: params.import_demo_data,
         secrets_mode: parse_secret_mode(&params.secrets_mode)?,
     })
 }

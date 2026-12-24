@@ -360,7 +360,7 @@ where
     if !report.passed() {
         return Err(InstallExecutionError::new("installer preflight failed"));
     }
-    if plan.seed_profile.imports_demo_data() && !ports.supports_demo_import() {
+    if plan.requests_demo_data() && !ports.supports_demo_import() {
         return Err(InstallExecutionError::new(
             "selected installer has no demonstration importer",
         ));
@@ -729,7 +729,7 @@ where
         ports.set_state(&database.runtime, &session, InstallState::Verified),
     )
     .await?;
-    let demo = if plan.seed_profile.imports_demo_data() {
+    let demo = if plan.requests_demo_data() {
         let outcome = recoverable_stage(
             ports,
             &database.runtime,

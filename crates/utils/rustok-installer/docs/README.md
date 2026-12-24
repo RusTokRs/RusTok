@@ -318,10 +318,15 @@ for ownership and rollout.
 ### Demonstration data
 
 The installer allows explicit demo opt-in independently of admitted module
-selection: the setup checkbox and CLI `--import-demo-data true` map to the
-existing `SeedProfile::Dev` plan intent. Missing or false is a clean install;
-production plans reject Dev. Seed and administrator stages do not enable
-unrequested modules or create a fixed-password demonstration principal.
+selection and seed profile: the setup checkbox and CLI `--import-demo-data true`
+set the explicit `InstallPlan.import_demo_data` flag. It defaults to false in
+all environments. A production installer may explicitly opt in under Minimal
+without weakening its secret, deployment, or administrator requirements. The
+legacy Dev seed profile is still rejected in production; older non-production
+Dev plans continue to request sample content. The redacted plan checksum
+binds the effective demo intent before any target writes. Seed and administrator
+stages do not enable unrequested modules or create a fixed-password
+demonstration principal.
 
 After the admitted distribution is deployed and the tenant, real administrator
 and effective modules are verified, the native demo adapter projects the

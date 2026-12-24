@@ -1604,6 +1604,7 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
             .into_binding()
             .map_err(|_| input("base-distribution receipt could not be bound"))?,
     );
+    let (seed_profile, import_demo_data) = parse_install_seed_intent(options)?;
     Ok(InstallPlan {
         placement,
         environment: option(options, "environment")
@@ -1641,7 +1642,8 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
             disable: csv_option(options, "disable_modules"),
         },
         topology,
-        seed_profile: parse_install_seed_intent(options)?,
+        seed_profile,
+        import_demo_data,
         secrets_mode: option(options, "secrets_mode")
             .as_deref()
             .map(SecretMode::parse_cli_value)
@@ -1669,7 +1671,9 @@ fn secret_option(
     )))
 }
 
-fn parse_install_seed_intent(options: &serde_json::Value) -> CliCoreResult<SeedProfile> {
+fn parse_install_seed_intent(
+    options: &serde_json::Value,
+) -> CliCoreResult<(SeedProfile, bool)> {
     let profile = option(options, "seed_profile")
         .as_deref()
         .map(SeedProfile::parse_cli_value)
@@ -1691,18 +1695,17 @@ fn parse_install_seed_intent(options: &serde_json::Value) -> CliCoreResult<SeedP
                 .ok_or_else(|| input("import_demo_data must be true or false"))
         })
         .transpose()?;
-    if let (Some(profile), Some(requested)) = (profile, requested) {
-        if profile.imports_demo_data() != requested {
-            return Err(input("seed_profile conflicts with import_demo_data"));
-        }
+    // Only an explicit opt-out conflicts with a legacy Dev profile.
+    // Content import can be selected alongside Minimal without Dev.
+    if profile == Some(SeedProfile::Dev) && requested == Some(false) {
+        return Err(input(
+            "legacy dev seed_profile conflicts with import_demo_data=false",
+        ));
     }
-    Ok(profile.unwrap_or_else(|| {
-        if requested == Some(true) {
-            SeedProfile::Dev
-        } else {
-            SeedProfile::Minimal
-        }
-    }))
+    Ok((
+        profile.unwrap_or(SeedProfile::Minimal),
+        requested.unwrap_or(false),
+    ))
 }
 
 fn csv_option(options: &serde_json::Value, name: &str) -> Vec<String> {
@@ -2041,13 +2044,21 @@ mod tests {
                 false,
             ),
         ] {
-            assert_eq!(
-                parse_install_seed_intent(&options)
-                    .unwrap()
-                    .imports_demo_data(),
-                expected
-            );
+            let (profile, demo) = parse_install_seed_intent(&options).unwrap();
+            assert_eq!(profile, SeedProfile::Minimal);
+            assert_eq!(demo, expected);
         }
+        assert_eq!(
+            parse_install_seed_intent(
+                &serde_json::json!({"seed_profile":"minimal","import_demo_data":true})
+            )
+            .unwrap(),
+            (SeedProfile::Minimal, true)
+        );
+        assert_eq!(
+            parse_install_seed_intent(&serde_json::json!({"seed_profile":"dev"})).unwrap(),
+            (SeedProfile::Dev, false)
+        );
         assert!(
             parse_install_seed_intent(
                 &serde_json::json!({"import_demo_data": false, "seed_profile":"dev"})

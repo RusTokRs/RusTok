@@ -57,7 +57,7 @@ rustok-cli starter import --tenant-slug demo --starter default --email admin@dem
 
 ### 3.2 CLI Tenant Provisioning (`rustok-cli seed apply`)
 
-The `demo` environment with `dev` profile selects the default blueprint automatically. Use `--starter none` to opt out. Local and test environments remain opt-in; production seed is prohibited:
+The `demo` environment with `dev` profile selects the default blueprint automatically. Use `--starter none` to opt out. Local and test environments remain opt-in; the standalone production Dev seed is prohibited. A first-install plan can explicitly request owner content using `install apply --import-demo-data true` under Minimal, without development principals:
 
 ```bash
 rustok-cli seed apply --environment demo --tenant-slug demo --profile dev --enable-modules pages,page_builder,blog,forum,taxonomy,navigation

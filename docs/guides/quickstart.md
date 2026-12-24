@@ -185,7 +185,7 @@ cargo xtask install-dev
 
 ### Starter Blueprints & Demo Data
 
-The default starter blueprint produces the Fly-authored RU/EN homepage and assigns it to the active default Channel, with Blog and Forum content and header navigation. A demo environment using the dev seed profile automatically selects this pack; production seed remains prohibited.
+The default starter blueprint produces the Fly-authored RU/EN homepage and assigns it to the active default Channel, with Blog and Forum content and header navigation. A demo environment using the dev seed profile automatically selects this pack. The installer can explicitly request the same owner content with `--import-demo-data true`, independently of environment and module selection; production still rejects the legacy Dev seed profile and defaults to no demo content.
 
 Use `--tenant-slug default` for the default Compose tenant. The commands below
 show the `demo` tenant used by the non-Docker bootstrap.

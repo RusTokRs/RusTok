@@ -60,6 +60,7 @@ fn test_plan(email: &str) -> InstallPlan {
         topology: InstallTopology::for_mode(InstallTopologyMode::Monolith)
             .bind_composition("test-distribution@1".to_string(), "a".repeat(64)),
         seed_profile: SeedProfile::Minimal,
+        import_demo_data: false,
         secrets_mode: SecretMode::Env,
     }
 }
