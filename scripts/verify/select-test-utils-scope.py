@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Conservative owner routing for the test-utils PR workflow.
+
+Only positively identified owner-local test changes are narrowed. Shared
+implementation, unresolved diffs, production manifest changes and other lock
+changes retain the complete existing matrix. No package is compiled here.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import tomllib
+from pathlib import Path
+
+WORKFLOW = ".github/workflows/test-utils-contract.yml"
+SELECTOR = "scripts/verify/select-test-utils-scope.py"
+SELECTOR_TEST = "scripts/tests/test_select_test_utils_scope.py"
+PROFILES = ("shared", "blog", "digital-key", "outbox")
+STANDALONE = {
+    "disposable-postgres": "disposable_postgres",
+    "distribution-postgres": "distribution_postgres",
+    "installer-persistence-typecheck": "installer_persistence",
+    "blog-postgres": "blog_postgres",
+    "moderation-postgres": "moderation_postgres",
+}
+ALL = set(PROFILES) | set(STANDALONE)
+OWNER_SCOPES = {
+    "rustok-moderation": {"moderation-postgres"},
+    "rustok-blog": {"blog", "blog-postgres"},
+    "rustok-digital-key": {"digital-key"},
+    "rustok-outbox": {"outbox"},
+    "rustok-taxonomy": {"disposable-postgres"},
+    "rustok-channel": {"disposable-postgres"},
+    "rustok-region": {"disposable-postgres"},
+    "rustok-pricing": {"disposable-postgres"},
+    "rustok-modules": {"disposable-postgres"},
+    "rustok-distribution": {"distribution-postgres"},
+    "rustok-installer-persistence": {"installer-persistence-typecheck"},
+}
+MANIFESTS = {
+    f"crates/modules/{name}/Cargo.toml": name
+    for name in OWNER_SCOPES
+    if name != "rustok-installer-persistence"
+}
+MANIFESTS["crates/utils/rustok-installer-persistence/Cargo.toml"] = "rustok-installer-persistence"
+MATRIX_STATIC = "        profile: [shared, blog, digital-key, outbox]"
+MATRIX_ROUTED = "        profile: ${{ fromJSON(needs.scope.outputs.profiles) }}"
+ROUTES = {"contracts": "run_contracts", **STANDALONE}
+PATH_LINE = re.compile(r'^      - "([^"\n]+)"\n?', re.M)
+JOB_LINE = re.compile(r"^  ([a-z][a-z0-9_-]*):\s*$", re.M)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True)
+
+
+def split_workflow(source):
+    header, sep, rest = source.partition("\njobs:\n")
+    if not sep:
+        raise ValueError("workflow jobs boundary not found")
+    matches = list(JOB_LINE.finditer(rest))
+    if not matches or rest[:matches[0].start()].strip():
+        raise ValueError("unrecognized workflow job layout")
+    jobs = {}
+    for index, match in enumerate(matches):
+        name = match[1]
+        if name in jobs:
+            raise ValueError("duplicate workflow job")
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(rest)
+        jobs[name] = rest[match.end():end].strip("\n").rstrip()
+    return header, jobs
+
+
+def route_line(job):
+    return f"    if: needs.scope.outputs.{ROUTES[job]} == 'true'"
+
+
+def validate_routing(source):
+    _, jobs = split_workflow(source)
+    if set(jobs) != {"scope", *ROUTES}:
+        raise ValueError("unexpected workflow job inventory")
+    for job in ROUTES:
+        lines = jobs[job].splitlines()
+        if lines.count("    needs: scope") != 1 or lines.count(route_line(job)) != 1:
+            raise ValueError(f"missing exact routing gate for {job}")
+    if jobs["contracts"].splitlines().count(MATRIX_ROUTED) != 1:
+        raise ValueError("missing routed contract matrix")
+
+
+def normalize_job(job, source):
+    lines = [
+        line for line in source.splitlines()
+        if line not in ("    needs: scope", route_line(job))
+    ]
+    if job == "contracts":
+        lines = [MATRIX_STATIC if line == MATRIX_ROUTED else line for line in lines]
+    return "\n".join(lines).rstrip()
+
+
+def workflow_scope(before, after):
+    """Select jobs with actual execution changes, not just routing wiring.
+
+    Unknown global configuration edits and removed jobs/trigger paths are
+    deliberately broad. The new selector job itself has no build and always
+    executes its tests.
+    """
+    old_header, old = split_workflow(before)
+    new_header, new = split_workflow(after)
+    if (PATH_LINE.sub("", old_header) != PATH_LINE.sub("", new_header)
+            or not set(PATH_LINE.findall(old_header)) <= set(PATH_LINE.findall(new_header))
+            or not set(old) <= set(new)
+            or set(new) != {"scope", *ROUTES}):
+        return set(ALL)
+    selected = set()
+    for job in ROUTES:
+        if job not in old or normalize_job(job, old[job]) != normalize_job(job, new[job]):
+            selected.update(PROFILES if job == "contracts" else [job])
+    return selected
+
+
+def fixture_manifest_scope(before, after, owner):
+    """A dev-only fixture dependency change does not affect the runtime graph."""
+    old = tomllib.loads(before)
+    new = tomllib.loads(after)
+    for document in (old, new):
+        deps = document.get("dev-dependencies", {})
+        deps.pop("rustok-test-utils", None)
+        if not deps:
+            document.pop("dev-dependencies", None)
+    return set(OWNER_SCOPES[owner]) if old == new else set(ALL)
+
+
+def lock_scope(before, after):
+    """Narrow only exact test-utils dev dependency edge changes on known owners.
+
+    Package versions, checksums, sources, additions/removals and other edges may
+    change multiple graphs. Treat all such changes as shared/unknown.
+    """
+    old = tomllib.loads(before)
+    new = tomllib.loads(after)
+
+    def packages(document):
+        entries = document.pop("package")
+        result = {(p["name"], p["version"], p.get("source")): p for p in entries}
+        if len(result) != len(entries):
+            raise ValueError("ambiguous lock identities")
+        return result
+
+    old_packages, new_packages = packages(old), packages(new)
+    if old != new or old_packages.keys() != new_packages.keys():
+        return set(ALL)
+    selected = set()
+    for key, a in old_packages.items():
+        b = new_packages[key]
+        if a == b:
+            continue
+        old_edges, new_edges = set(a.get("dependencies", [])), set(b.get("dependencies", []))
+        old_other = {k: v for k, v in a.items() if k != "dependencies"}
+        new_other = {k: v for k, v in b.items() if k != "dependencies"}
+        if (old_other != new_other or old_edges ^ new_edges != {"rustok-test-utils"}
+                or key[0] not in OWNER_SCOPES):
+            return set(ALL)
+        selected.update(OWNER_SCOPES[key[0]])
+    return selected
+
+
+def path_scope(path, read_before, read_after):
+    if path == WORKFLOW:
+        return workflow_scope(read_before(path), read_after(path))
+    if path == "Cargo.lock":
+        return lock_scope(read_before(path), read_after(path))
+    if path in MANIFESTS:
+        return fixture_manifest_scope(read_before(path), read_after(path), MANIFESTS[path])
+    if path in (SELECTOR, SELECTOR_TEST, "crates/utils/rustok-test-utils/docs/implementation-plan.md"):
+        return set()
+    for owner, scopes in OWNER_SCOPES.items():
+        base = f"crates/modules/{owner}/"
+        if owner == "rustok-installer-persistence":
+            base = "crates/utils/rustok-installer-persistence/"
+        if path.startswith(base + "tests/"):
+            return set(scopes)
+        # Only the already targeted owner-local test sources, not production.
+        if owner == "rustok-blog" and path in (
+            base + "src/services/post/tests/admin_list_filters.rs",
+            base + "src/services/scheduler/scheduled_publish_worker_tests.rs",
+        ):
+            return set(scopes)
+        if owner == "rustok-digital-key" and (path == base + "src/controllers/tests.rs"
+                or path.startswith(base + "src/controllers/tests/")):
+            return set(scopes)
+        if owner == "rustok-moderation" and path.startswith(base + "docs/"):
+            return set(scopes)
+    if re.fullmatch(r"scripts/verify/verify-moderation-(?:postgres-[\w-]+|application-operation-migration)-contract\.mjs", path):
+        return {"moderation-postgres"}
+    if path.startswith("crates/utils/rustok-test-utils/docs/"):
+        return {"shared"}
+    # Includes all shared implementation, production sources, root manifests
+    # and unknown changes. Never silently narrow these.
+    return set(ALL)
+
+
+def select(paths, read_before, read_after):
+    selected = set()
+    for path in paths:
+        try:
+            selected.update(path_scope(path, read_before, read_after))
+        except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError):
+            return set(ALL)
+        if selected == ALL:
+            return selected
+    return selected
+
+
+def select_pr(base, head):
+    try:
+        common = git("merge-base", base, head).strip()
+        paths = git("diff", "--name-only", "--no-renames", "-z", common, head).split("\0")
+        return select(
+            [path for path in paths if path],
+            lambda path: git("show", f"{common}:{path}"),
+            lambda path: git("show", f"{head}:{path}"),
+        )
+    except (ValueError, OSError, subprocess.CalledProcessError):
+        print("PR comparison unavailable; running every existing scope")
+        return set(ALL)
+
+
+def write_outputs(selected, output):
+    profiles = [name for name in PROFILES if name in selected]
+    # Avoid evaluating an empty matrix on a skipped job.
+    values = {
+        "run_contracts": str(bool(profiles)).lower(),
+        "profiles": json.dumps(profiles or ["shared"]),
+        **{key: str(job in selected).lower() for job, key in STANDALONE.items()},
+    }
+    with Path(output).open("a") as stream:
+        for key, value in values.items():
+            stream.write(f"{key}={value}\n")
+    print("Selected Rust scopes:", ", ".join(sorted(selected)) or "(none; routing checks only)")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--event", required=True)
+    parser.add_argument("--base", default="")
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args()
+    validate_routing(Path(WORKFLOW).read_text())
+    if args.event == "pull_request" and args.base:
+        selected = select_pr(args.base, args.head)
+    else:
+        # Explicit workflow_dispatch remains the complete contract.
+        selected = set(ALL)
+    write_outputs(selected, args.output)
+
+
+if __name__ == "__main__":
+    main()

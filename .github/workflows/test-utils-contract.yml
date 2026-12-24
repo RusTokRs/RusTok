@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/test-utils-contract.yml"
+      - "scripts/verify/select-test-utils-scope.py"
+      - "scripts/tests/test_select_test_utils_scope.py"
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/utils/rustok-test-utils/**"
@@ -65,14 +67,48 @@ env:
   RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
+  scope:
+    name: Select Test utilities owner scopes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_contracts: ${{ steps.select.outputs.run_contracts }}
+      profiles: ${{ steps.select.outputs.profiles }}
+      disposable_postgres: ${{ steps.select.outputs.disposable_postgres }}
+      distribution_postgres: ${{ steps.select.outputs.distribution_postgres }}
+      installer_persistence: ${{ steps.select.outputs.installer_persistence }}
+      blog_postgres: ${{ steps.select.outputs.blog_postgres }}
+      moderation_postgres: ${{ steps.select.outputs.moderation_postgres }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify owner scope routing
+        run: python3 -m unittest discover -s scripts/tests -p test_select_test_utils_scope.py
+      - name: Select changed owner jobs from the exact PR diff
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify/select-test-utils-scope.py \
+            --event "$EVENT_NAME" --base "$BASE_SHA" --head "$HEAD_SHA" --output "$GITHUB_OUTPUT"
+
   contracts:
+    needs: scope
+    if: needs.scope.outputs.run_contracts == 'true'
     name: Scoped contracts (${{ matrix.profile }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        profile: [shared, blog, digital-key, outbox]
+        profile: ${{ fromJSON(needs.scope.outputs.profiles) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -196,6 +232,8 @@ jobs:
           cargo check --locked -p rustok-outbox --no-default-features --features service --test service_iggy
 
   disposable-postgres:
+    needs: scope
+    if: needs.scope.outputs.disposable_postgres == 'true'
     name: Disposable PostgreSQL fixture ownership
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -342,6 +380,8 @@ jobs:
           done
 
   distribution-postgres:
+    needs: scope
+    if: needs.scope.outputs.distribution_postgres == 'true'
     name: Independent Distribution PostgreSQL ownership
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -387,6 +427,8 @@ jobs:
         run: cargo check --locked -p rustok-distribution --features mod-inventory,mod-pricing,mod-region,mod-marketplace_listing --test product_linked_target_availability_equivalence_postgres
 
   installer-persistence-typecheck:
+    needs: scope
+    if: needs.scope.outputs.installer_persistence == 'true'
     name: Supervised Installer fixture type-check
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -405,6 +447,8 @@ jobs:
         run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features
 
   blog-postgres:
+    needs: scope
+    if: needs.scope.outputs.blog_postgres == 'true'
     name: Blog owner PostgreSQL contracts
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -471,6 +515,8 @@ jobs:
 
 
   moderation-postgres:
+    needs: scope
+    if: needs.scope.outputs.moderation_postgres == 'true'
     name: Moderation owner PostgreSQL contracts
     runs-on: ubuntu-latest
     timeout-minutes: 35

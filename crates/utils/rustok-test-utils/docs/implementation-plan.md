@@ -966,7 +966,29 @@ shared ownership path while retaining all business markers; the scheduler
 stop marker belongs to the existing shared Runtime scheduler, not its
 domain adapter. Targeted CI compiles only Moderation and its dependencies
 and requires six real PostgreSQL cases plus two SQLite migration cases and
-one admission negative. Fresh Rust/real PostgreSQL CI remains pending.
+one admission negative. The first scoped run [51670907326](https://github.com/RusTokRs/RusTok/actions/runs/51670907326)
+passed eight of nine jobs; a stale recovery test import failed strict
+`-D warnings`. The corrected exact `a6fc054` Moderation job
+[159734591503](https://github.com/RusTokRs/RusTok/actions/runs/51674470770/job/159734591503)
+passed all nine tests, including six real PostgreSQL contracts, two SQLite
+migration controls and explicit admission (zero failed/ignored). The
+remaining automatically triggered owner jobs are unrelated to the Moderation
+change.
+
+### Owner-scoped CI routing
+
+The maintainer requested avoiding unrelated compilation. The existing
+non-cancelling workflow now first compares the exact PR head with its merge
+base. Proven owner-local test changes select only their existing contract
+jobs; adding the strict dev-only test-utils dependency and its exact lock
+edge follows the same owner. Changes to commands in a workflow job select
+that job; selector-only wiring does not make unrelated jobs run. Shared
+implementation, root/production manifest changes, unclassified files,
+unresolved comparisons and lock version/other edges conservatively select
+the complete existing matrix. Manual workflow_dispatch remains a full
+contract run. The selector has no Rust build; source regression tests verify
+routing, mixed owners, workflow changes, shared fallback and concurrent main
+advances. The actual #4945 diff selects only `moderation-postgres`.
 
 ## Verification
 
