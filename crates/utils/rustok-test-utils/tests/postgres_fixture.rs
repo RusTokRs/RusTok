@@ -357,8 +357,10 @@ async fn missing_descendant_completion_retains_every_owned_database() {
             )
             .unwrap();
         assert!(child.wait().await.unwrap().success());
-        // Intentionally omit confirmation. This synthetic process has no
-        // descendants, but the registry must not assume that from its exit.
+        // Intentionally omit both completion witnesses. The synthetic process
+        // has no descendants and the opaque work is a test double.
+        let unfinished = owner.require_external_completion();
+        drop(unfinished);
         Ok::<(), DbErr>(())
     })
     .await;
@@ -371,6 +373,10 @@ async fn missing_descendant_completion_retains_every_owned_database() {
     assert!(error.cleanup.iter().any(|entry| matches!(
         &entry.failure,
         CleanupFailure::UnconfirmedDescendantCompletion
+    )));
+    assert!(error.cleanup.iter().any(|entry| matches!(
+        &entry.failure,
+        CleanupFailure::UnconfirmedExternalCompletion
     )));
     let retained = [exists(&admin, &owner).await, exists(&admin, &target).await];
     assert_eq!(retained, [true, true]);

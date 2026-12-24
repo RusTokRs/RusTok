@@ -137,9 +137,24 @@ impl PostgresChild {
     }
 }
 
+/// A completion witness for an opaque runtime with its own lifecycle
+/// authority. Dropping it without confirming shutdown is intentionally not
+/// success; the database group is retained for recovery.
+pub struct PostgresExternalCompletion {
+    completed: Arc<AtomicBool>,
+}
+
+impl PostgresExternalCompletion {
+    /// Consume the witness only after explicit owner shutdown/drain proof.
+    pub fn confirm(self) {
+        self.completed.store(true, Ordering::Release);
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct ChildRegistry {
     children: Arc<Mutex<Vec<PostgresChild>>>,
+    external: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
 }
 
 impl ChildRegistry {
@@ -170,6 +185,12 @@ impl ChildRegistry {
         Ok(PostgresChild { child, completion })
     }
 
+    pub(super) fn require_external_completion(&self) -> PostgresExternalCompletion {
+        let completed = Arc::new(AtomicBool::new(false));
+        self.external.lock().unwrap().push(Arc::clone(&completed));
+        PostgresExternalCompletion { completed }
+    }
+
     pub(super) async fn reap_all(&self) -> Vec<CleanupFailure> {
         let children = std::mem::take(&mut *self.children.lock().unwrap());
         let mut failures = Vec::new();
@@ -185,6 +206,11 @@ impl ChildRegistry {
                 failures.push(CleanupFailure::UnconfirmedDescendantCompletion);
             }
         }
+        let external = std::mem::take(&mut *self.external.lock().unwrap());
+        failures.extend(external.into_iter().filter_map(|completed| {
+            (!completed.load(Ordering::Acquire))
+                .then_some(CleanupFailure::UnconfirmedExternalCompletion)
+        }));
         failures
     }
 }
@@ -319,6 +345,21 @@ mod tests {
         assert_eq!(output.stdout, b"12345678");
         assert!(output.status.success());
         confirmed.confirm_descendant_completion().await.unwrap();
+        assert!(registry.reap_all().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn opaque_runtime_requires_explicit_drain_confirmation() {
+        let registry = ChildRegistry::default();
+        let confirmed = registry.require_external_completion();
+        confirmed.confirm();
+        let unfinished = registry.require_external_completion();
+        drop(unfinished);
+        assert!(matches!(
+            registry.reap_all().await.as_slice(),
+            [CleanupFailure::UnconfirmedExternalCompletion]
+        ));
+        registry.require_external_completion().confirm();
         assert!(registry.reap_all().await.is_empty());
     }
 

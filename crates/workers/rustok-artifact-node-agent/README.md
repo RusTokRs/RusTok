@@ -62,8 +62,14 @@ Setup failure or reparenting before setup aborts execution. This stops the
 direct trusted role when its spawning agent thread dies, including abrupt
 agent termination without Rust Drop. The managed launch fence is
 quarantined before the first spawn attempt, not after a Child is returned:
-async process registration can fail after OS process creation. A spawn
-error cannot release the fence or authorize another attempt.
+async process registration can fail after OS process creation. Stock
+native launches now use the standard OS child handle directly, establishing
+its exact stop guard before converting the individual stdin/stdout pipes
+to Tokio adapters. A partial registration failure triggers bounded forced
+settlement without losing the process handle. The abandonment reaper is
+started before OS creation; it owns unreaped handles after cancellation
+without blocking the async runtime. A spawn error cannot release the fence
+or authorize another attempt.
 
 The agent authenticates to `rustok-artifact-node-controller` with mTLS, reads
 only the exact admitted payload digest from platform CAS, writes it atomically
@@ -100,7 +106,8 @@ that stay in the group and remain visible to the supervisor. There is no
 hard real-time guarantee during a live runtime/host freeze. Linux kernel
 cgroup containment, Windows Job Objects, complete host/agent-loss
 quiescence, external provider effects and sustained Recovery remain
-unproved. Exact process settlement when Tokio loses the child during async
-spawn registration remains pending; managed spawn errors require deliberate
-reconciliation, not automatic restart. See the [deployment contract](./docs/README.md) and the
+unproved. A failed stop, unavailable/disconnected reaper or uninterruptible
+child remains unconfirmed; the independent reaper retains waitable handles
+until exit and never authorizes clean drain. Managed spawn errors require
+deliberate reconciliation, not automatic restart. See the [deployment contract](./docs/README.md) and the
 [module control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).

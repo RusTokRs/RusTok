@@ -55,6 +55,9 @@ reports a typed cleanup error. A trusted nested process may use the explicit
 completion contract; missing successful exit and verified descendant
 completion retains the owned database group even after direct-child reap.
 The supervisor never promises to enumerate or kill unknown grandchildren.
+Use `require_external_completion` before opaque owner-managed runtime work;
+only verified owner drain/shutdown permits confirmation, otherwise databases
+are retained with a typed cleanup failure.
 Bound captured streams using `wait_with_output_bounded`. For a test using multiple databases or
 processes across independent database owners, use `with_postgres_databases` with
 a fixed array of distinct names, rather than nesting independent supervisors.

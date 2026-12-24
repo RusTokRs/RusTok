@@ -191,9 +191,12 @@ below wherever they differ.
   setting; privileged exec/credential changes can clear it. This is
   failure cleanup, not a receipt. Complete kernel containment and
   host failure enforcement remain outstanding. The managed local fence
-  now latches before invoking Tokio spawn and prohibits another attempt;
-  an async registration error after OS creation cannot authorize fence
-  release. Exact lost-handle settlement remains outstanding. Linux native launches
+  now latches before OS creation and prohibits another attempt. Stock
+  native launches retain the standard OS child and its exact stop guard
+  before converting individual async pipes. Partial registration failure
+  causes bounded forced settlement; the independent prestarted reaper
+  retains abandoned unreaped handles without blocking the runtime. No
+  setup failure or unconfirmed exit can authorize fence release. Linux native launches
   additionally isolate cooperating roles in their own group and defer
   leader reaping until group settlement. An observed executing member
   after leader exit forces bounded group cleanup and prevents a clean stop

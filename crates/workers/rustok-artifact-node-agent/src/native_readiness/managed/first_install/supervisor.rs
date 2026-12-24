@@ -769,10 +769,8 @@ fi
                 .env(CHILD_HTTP, "1")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true);
-            let child = fence.spawn(&mut command).unwrap();
-            let mut child = OwnedNativeChild::from_spawned(child).unwrap();
+                .stderr(Stdio::null());
+            let mut child = fence.spawn(&mut command).await.unwrap();
             let pid = child.id().unwrap();
             let listener = timeout(Duration::from_secs(8), async {
                 loop {

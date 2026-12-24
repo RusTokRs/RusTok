@@ -5,18 +5,17 @@
 
 use std::{
     io,
-    process::ExitStatus,
+    process::{Child, ExitStatus},
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use tokio::{
-    process::Child,
     sync::oneshot,
     time::{Instant, sleep, sleep_until},
 };
 
 #[cfg(windows)]
-use std::os::windows::io::{AsRawHandle, BorrowedHandle, OwnedHandle};
+use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
 
 #[derive(Clone)]
 pub(crate) struct NativeStopHandle {
@@ -51,16 +50,9 @@ struct StopState {
 impl NativeStopHandle {
     pub(super) fn new(child: &Child) -> io::Result<Self> {
         #[cfg(target_os = "linux")]
-        let group = super::group::exact_group(child)?;
+        let group = super::group::exact_group_pid(super::group::child_pid(Some(child.id()))?)?;
         #[cfg(windows)]
-        let process = {
-            let raw = child
-                .raw_handle()
-                .ok_or_else(|| io::Error::other("native child process handle missing"))?;
-            // SAFETY: the original Child retains this actual process handle
-            // throughout the synchronous duplication. No PID lookup occurs.
-            unsafe { BorrowedHandle::borrow_raw(raw) }.try_clone_to_owned()?
-        };
+        let process = child.as_handle().try_clone_to_owned()?;
         Ok(Self {
             inner: Arc::new(Mutex::new(StopState {
                 forced: false,
@@ -118,8 +110,8 @@ impl NativeStopHandle {
     pub(super) fn abandon(&self) -> io::Result<()> {
         let mut state = self.lock()?;
         let result = state.force();
-        // The caller drops the Child immediately after this operation.
-        // Even if signal failed, never address its old group again.
+        // The caller takes exclusive ownership of abandonment and reaping.
+        // Never address the original group through the watchdog again.
         state.detached = true;
         result.map(drop)
     }
@@ -204,28 +196,24 @@ impl StopState {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use crate::native_process::OwnedNativeChild;
-    use tokio::process::Command;
+    use std::{os::unix::process::CommandExt, process::Command};
 
     #[tokio::test]
     async fn retained_signal_capability_is_terminal_after_reap_or_abandonment() {
-        let raw = Command::new("/bin/sh")
-            .process_group(0)
-            .args(["-c", "exit 0"])
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
+        let mut child = OwnedNativeChild::spawn(
+            Command::new("/bin/sh")
+                .process_group(0)
+                .args(["-c", "exit 0"]),
+        )
+        .await
+        .unwrap();
         let stop = child.stop_handle();
         assert!(child.wait().await.unwrap().success());
         assert!(!stop.force().unwrap());
 
-        let raw = Command::new("/bin/sleep")
-            .process_group(0)
-            .arg("60")
-            .kill_on_drop(true)
-            .spawn()
+        let child = OwnedNativeChild::spawn(Command::new("/bin/sleep").process_group(0).arg("60"))
+            .await
             .unwrap();
-        let child = OwnedNativeChild::from_spawned(raw).unwrap();
         let stop = child.stop_handle();
         drop(child);
         assert!(!stop.force().unwrap());

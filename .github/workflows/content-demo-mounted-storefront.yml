@@ -1,0 +1,59 @@
+name: Content Demo Mounted Storefront
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/content-demo-mounted-storefront.yml"
+      - "apps/server/tests/content_demo_storefront_mount_sqlite.rs"
+      - "apps/server/Cargo.toml"
+      - "apps/storefront/src/lib.rs"
+      - "apps/storefront/src/locale_urls.rs"
+      - "apps/storefront/src/section_routes.rs"
+      - "apps/storefront/Cargo.toml"
+      - "crates/utils/rustok-starter/**"
+      - "crates/modules/rustok-pages/storefront/**"
+      - "crates/modules/rustok-blog/storefront/**"
+      - "crates/modules/rustok-forum/storefront/**"
+      - "crates/modules/rustok-navigation/storefront/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: content-demo-mounted-storefront-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  native-storefront:
+    name: Real Leptos routes with demo off and on (SQLite fixture)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      RUSTOK_MODULES_MANIFEST: "modules.content.toml"
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: content-demo-mounted-storefront
+      - name: Mount native storefront over actual starter owners
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-server --no-default-features \
+            --features embed-storefront,mod-pages,mod-blog,mod-forum,mod-navigation \
+            --test content_demo_storefront_mount_sqlite \
+            mounted_content_demo_off_and_on_render_real_home_blog_and_forum \
+            -- --nocapture | tee "$RUNNER_TEMP/mounted-content-demo.log"
+          grep -F 'test mounted_content_demo_off_and_on_render_real_home_blog_and_forum ... ok' \
+            "$RUNNER_TEMP/mounted-content-demo.log"

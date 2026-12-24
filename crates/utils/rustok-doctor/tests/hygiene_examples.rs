@@ -8294,3 +8294,279 @@ fn media_image_response_admission_owner_review_checks_backing_bytes() {
         .is_empty()
     );
 }
+
+#[test]
+fn credential_broker_exchange_deadline_owner_review_checks_wait_and_pipe_join() {
+    let path = "crates/utils/rustok-build-publication/src/credentials.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
+    async fn acquire(&self) -> Result<()> {
+        stdin.write_all(&request).await.map_err(error)?;
+        drop(stdin);
+        let output = tokio::spawn(read_bounded(stdout));
+        let status = timeout(minimum_ttl, child.wait()).await.map_err(error)?.map_err(error)?;
+        let output = output.await.map_err(error)?.map_err(error)?;
+        Ok(())
+    }
+}"#;
+    let hits = select(path, old);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 6);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(select("src/credentials.rs", old).is_empty());
+    for unknown in [
+        old.replace("CommandRegistryCredentialBroker", "OtherBroker"),
+        old.replace("child.wait()", "whole_exchange()"),
+        old.replace("tokio::spawn(read_bounded(stdout))", "owned_reader(stdout)"),
+        old.replace("let output = output.await", "let output = other.await"),
+    ] {
+        assert!(select(path, &unknown).is_empty(), "{unknown}");
+    }
+    let helper = r#"async fn collect_broker_response() -> Result<Vec<u8>> {
+    let write = async move { stdin.write_all(request).await.map_err(error) };
+    let read = async move { read_bounded(stdout).await.map_err(error) };
+    let ((), output, ()) = timeout(execution_timeout, async { tokio::try_join!(write, read, wait) }).await.map_err(error)??;
+    Ok(output)
+}"#;
+    assert!(select(path, helper).is_empty());
+    let unbounded = helper.replace("timeout(execution_timeout, async { tokio::try_join!(write, read, wait) }).await.map_err(error)??", "tokio::try_join!(write, read, wait)?");
+    assert_eq!(select(path, &unbounded).len(), 1);
+    assert!(
+        select(
+            path,
+            &unbounded.replace(
+                "stdin.write_all(request).await",
+                "bounded_write(stdin, request).await"
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &unbounded.replace("write, read, wait", "write, other, wait")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn media_multipart_deadline_owner_review_checks_reads_and_resets() {
+    let path = "crates/modules/rustok-media/src/controllers/mod.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-MEDIA-MULTIPART-READ-DEADLINE")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"pub async fn upload(mut multipart: Multipart) -> Result<()> {
+    while let Some(field) = multipart.next_field().await.map_err(error)? {
+        let bytes = field.bytes().await.map_err(error)?;
+        save(bytes).await?;
+    }
+    Ok(())
+}
+async fn upload_profile_image(mut multipart: Multipart) -> Result<()> {
+    let field = multipart.next_field().await?.ok_or(error)?;
+    let bytes = field.bytes().await?;
+    if multipart.next_field().await?.is_some() { return Err(error()); }
+    Ok(())
+}"#;
+    let hits = select(path, old);
+    assert_eq!(
+        hits.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [2, 3, 9, 10, 11]
+    );
+    assert!(
+        hits.iter()
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    assert!(select("src/controllers/mod.rs", old).is_empty());
+    let fixed = old
+        .replace(
+            "multipart.next_field().await",
+            "read_multipart_before(deadline, multipart.next_field()).await",
+        )
+        .replace(
+            "field.bytes().await",
+            "read_multipart_before(deadline, field.bytes()).await",
+        );
+    assert!(select(path, &fixed).is_empty());
+    let reset = fixed.replace(
+        "read_multipart_before(deadline",
+        "read_multipart_before(Instant::now() + MULTIPART_READ_TIMEOUT",
+    );
+    let hits = select(path, &reset);
+    assert_eq!(hits.len(), 5);
+    assert!(hits.iter().all(|f| f.rule_name.contains("Restarts")));
+    let old_helper = r#"async fn read_multipart_before<T>(deadline: Instant, read: impl Future<Output=T>) -> Result<T> {
+    tokio::time::timeout(MULTIPART_READ_TIMEOUT, read).await.map_err(error)
+}"#;
+    assert_eq!(select(path, old_helper).len(), 1);
+    assert!(
+        select(
+            path,
+            &old_helper.replace("timeout(MULTIPART_READ_TIMEOUT", "timeout_at(deadline")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("fn upload(", "fn other_upload(")
+                .replace("fn upload_profile_image", "fn other_profile_image")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("multipart.next_field()", "other.next_field()")
+                .replace("field.bytes()", "other.bytes()")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn storage_probe_waiter_cancellation_owner_review_checks_guard_through_cleanup() {
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-STORAGE-PROBE-WAITER-CANCELLATION")
+            .collect::<Vec<_>>()
+    };
+    let inline = r#"pub async fn probe_storage_backend(ctx: &Ctx, storage: &StorageRuntime) -> Result<()> {
+    let state = storage_health_probe_state(ctx);
+    let _operation_guard = state.operation_lock.lock().await;
+    let probe = storage_health_probe_key(&state)?;
+    if storage.objects.put_opts(&probe, data, options).await.is_err() {
+        if storage.objects.delete(&probe).await.is_err() { report(); }
+        return Err(error());
+    }
+    storage.objects.delete(&probe).await.map_err(error)?;
+    Ok(())
+}"#;
+    let hits = select(path, inline);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 3);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(select("src/storage_health_probe.rs", inline).is_empty());
+    assert!(
+        select(
+            path,
+            &inline.replace("operation_lock.lock()", "other_lock.lock()")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &inline.replace(
+                "storage.objects.put_opts(&probe, data, options).await",
+                "owned_write().await"
+            )
+        )
+        .is_empty()
+    );
+    let current = r#"async fn run_owned_storage_probe() -> Result<()> {
+    let guard = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT,
+        await_worker_startup_or_stop(stop, Arc::clone(&state.operation_lock).lock_owned()))
+        .await.map_err(error)?.ok_or_else(error)?;
+    tokio::spawn(async move {
+        let _guard = guard;
+        let result = operation.await;
+        record_backend_health(result.is_ok());
+        result
+    }).await.map_err(error)?
+}"#;
+    assert!(select(path, current).is_empty());
+    for regression in [
+        current.replace("let _guard = guard;", ""),
+        current.replace("let _guard = guard;", "drop(guard);"),
+        current.replace("let _guard = guard;", "let _ = guard;"),
+        current.replace(
+            "let _guard = guard;",
+            "let guard_alias = guard; drop(guard_alias);",
+        ),
+    ] {
+        let hits = select(path, &regression);
+        assert_eq!(hits.len(), 1, "{regression}");
+        assert!(hits[0].rule_name.contains("Does Not Retain"));
+    }
+    let direct = current.replace("tokio::spawn(async move {\n        let _guard = guard;\n        let result = operation.await;\n        record_backend_health(result.is_ok());\n        result\n    }).await.map_err(error)?", "operation.await");
+    assert_eq!(select(path, &direct).len(), 1);
+    assert!(
+        select(
+            path,
+            &current.replace("let _guard = guard;", "let owned = transfer(guard);")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn storage_probe_cleanup_verification_owner_review_checks_absence_confirmation() {
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-STORAGE-PROBE-CLEANUP-VERIFICATION")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"async fn probe_storage_io() -> Result<()> {
+    let cleanup = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, storage.objects.delete(probe)).await;
+    if !matches!(cleanup, Ok(Ok(()))) { return Err(error()); }
+    round_trip.map_err(str::to_owned)
+}"#;
+    let hits = select(path, old);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 2);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert!(select("src/storage_health_probe.rs", old).is_empty());
+    assert!(select(path, &old.replace("probe_storage_io", "other_probe")).is_empty());
+    let fixed = r#"async fn probe_storage_io() -> Result<()> {
+    let cleanup = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, async {
+        match storage.objects.delete(probe).await {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        match storage.objects.head(probe).await {
+            Err(object_store::Error::NotFound { .. }) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }).await;
+    if !matches!(cleanup, Ok(Ok(true))) { return Err(error()); }
+    round_trip.map_err(str::to_owned)
+}"#;
+    assert!(select(path, fixed).is_empty());
+    let false_positive = fixed.replace("Ok(_) => Ok(false)", "Ok(_) => Ok(true)");
+    assert_eq!(select(path, &false_positive).len(), 1);
+    assert!(
+        select(
+            path,
+            &false_positive.replace(
+                "matches!(cleanup, Ok(Ok(true)))",
+                "matches!(cleanup, Ok(Ok(false)))"
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("storage.objects.delete(probe)", "verified_delete(probe)")
+        )
+        .is_empty()
+    );
+}

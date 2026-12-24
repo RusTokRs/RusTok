@@ -39,7 +39,10 @@
   completion proof. Without confirmation, the supervisor reaps the direct
   child but retains all acquired databases and returns typed
   `CleanupFailure::UnconfirmedDescendantCompletion`. It never enumerates or
-  kills unknown grandchildren. `wait_with_output_bounded(limit)` drains
+  kills unknown grandchildren. `require_external_completion()` provides
+  the same fail-safe retention obligation for opaque owner-managed runtime
+  operations; confirm only after verified drain/shutdown.
+  `wait_with_output_bounded(limit)` drains
   both pipes with a per-stream byte limit; overflow leaves cleanup owned.
   If a child cannot be confirmed reaped, `CleanupFailure::ReapChild` retains
   the owned database for operator recovery rather than racing the process. Work errors, panics, and cleanup errors are retained separately.

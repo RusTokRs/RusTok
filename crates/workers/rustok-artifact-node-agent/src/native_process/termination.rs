@@ -80,19 +80,22 @@ pub(crate) async fn confirm_clean_exit(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use std::process::Stdio;
-    use tokio::process::Command;
+    use std::{
+        os::unix::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    use tokio::process::Command as TokioCommand;
 
     #[tokio::test]
     async fn blocked_eof_is_forcibly_reaped_but_not_clean_evidence() {
-        let child = Command::new("/bin/sleep")
-            .process_group(0)
-            .arg("60")
-            .stdin(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let mut child = OwnedNativeChild::from_spawned(child).unwrap();
+        let mut child = OwnedNativeChild::spawn(
+            Command::new("/bin/sleep")
+                .process_group(0)
+                .arg("60")
+                .stdin(Stdio::piped()),
+        )
+        .await
+        .unwrap();
         drop(child.take_stdin());
         let error = confirm_clean_exit(&mut child, Duration::from_millis(20), "fixture")
             .await
@@ -106,13 +109,13 @@ mod tests {
     #[tokio::test]
     async fn clean_nonzero_and_previously_reaped_children_remain_distinct() {
         for code in [0, 7] {
-            let child = Command::new("/bin/sh")
-                .process_group(0)
-                .args(["-c", &format!("exit {code}")])
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            let mut child = OwnedNativeChild::from_spawned(child).unwrap();
+            let mut child = OwnedNativeChild::spawn(
+                Command::new("/bin/sh")
+                    .process_group(0)
+                    .args(["-c", &format!("exit {code}")]),
+            )
+            .await
+            .unwrap();
             let result = confirm_clean_exit(&mut child, Duration::from_secs(2), "fixture").await;
             assert_eq!(result.is_ok(), code == 0);
             assert_eq!(
@@ -140,20 +143,20 @@ mod tests {
         }
     }
 
-    fn background(script: &str, witness: &Witness) -> OwnedNativeChild {
-        let child = Command::new("/bin/sh")
-            .process_group(0)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .args(["-c", script, "fixture"])
-            .arg(&witness.0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        OwnedNativeChild::from_spawned(child).unwrap()
+    async fn background(script: &str, witness: &Witness) -> OwnedNativeChild {
+        OwnedNativeChild::spawn(
+            Command::new("/bin/sh")
+                .process_group(0)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .args(["-c", script, "fixture"])
+                .arg(&witness.0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .await
+        .unwrap()
     }
 
     async fn witnessed_pid(witness: &Witness) -> u32 {
@@ -194,10 +197,11 @@ mod tests {
     #[tokio::test]
     async fn successful_leader_with_residual_group_member_is_not_clean() {
         let witness = Witness::new();
-        let mut child = background(r#"sleep 60 & echo $! > "$1"; exit 0"#, &witness);
+        let mut child = background(r#"sleep 60 & echo $! > "$1"; exit 0"#, &witness).await;
         let descendant = witnessed_pid(&witness).await;
         let neighbor_witness = Witness::new();
-        let mut neighbor = background(r#"sleep 60 & echo $! > "$1"; wait"#, &neighbor_witness);
+        let mut neighbor =
+            background(r#"sleep 60 & echo $! > "$1"; wait"#, &neighbor_witness).await;
         let neighbor_pid = witnessed_pid(&neighbor_witness).await;
         let error = confirm_clean_exit(&mut child, Duration::from_secs(3), "fixture")
             .await
@@ -221,11 +225,12 @@ mod tests {
     #[tokio::test]
     async fn independent_watchdog_signals_retained_group_without_owner_polling() {
         let witness = Witness::new();
-        let mut child = background(r#"sleep 60 & echo $! > "$1"; wait"#, &witness);
+        let mut child = background(r#"sleep 60 & echo $! > "$1"; wait"#, &witness).await;
         let leader = child.id().unwrap();
         let descendant = witnessed_pid(&witness).await;
         let neighbor_witness = Witness::new();
-        let mut neighbor = background(r#"sleep 60 & echo $! > "$1"; wait"#, &neighbor_witness);
+        let mut neighbor =
+            background(r#"sleep 60 & echo $! > "$1"; wait"#, &neighbor_witness).await;
         let neighbor_pid = witnessed_pid(&neighbor_witness).await;
         let eof = child.stop_handle().watchdog(Duration::from_millis(100));
         drop(eof);
@@ -245,13 +250,10 @@ mod tests {
 
     #[tokio::test]
     async fn delayed_watchdog_poll_does_not_restart_the_grace_period() {
-        let raw = Command::new("/bin/sleep")
-            .process_group(0)
-            .arg("60")
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
+        let mut child =
+            OwnedNativeChild::spawn(Command::new("/bin/sleep").process_group(0).arg("60"))
+                .await
+                .unwrap();
         let leader = child.id().unwrap();
         let eof = child.stop_handle().watchdog(Duration::from_secs(1));
         drop(eof);
@@ -267,13 +269,13 @@ mod tests {
 
     #[tokio::test]
     async fn watchdog_cannot_signal_or_change_clean_status_after_owner_reap() {
-        let raw = Command::new("/bin/sh")
-            .process_group(0)
-            .args(["-c", "exit 0"])
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
+        let mut child = OwnedNativeChild::spawn(
+            Command::new("/bin/sh")
+                .process_group(0)
+                .args(["-c", "exit 0"]),
+        )
+        .await
+        .unwrap();
         let eof = child.stop_handle().watchdog(Duration::from_millis(150));
         let status = child.wait().await.unwrap();
         assert!(status.success());
@@ -286,7 +288,7 @@ mod tests {
     #[tokio::test]
     async fn forced_zero_exit_cannot_become_clean_evidence() {
         let witness = Witness::new();
-        let mut child = background(r#"sleep 60 & echo $! > "$1"; exit 0"#, &witness);
+        let mut child = background(r#"sleep 60 & echo $! > "$1"; exit 0"#, &witness).await;
         let descendant = witnessed_pid(&witness).await;
         let leader = child.id().unwrap();
         assert_not_executing(leader).await;
@@ -301,7 +303,7 @@ mod tests {
     #[tokio::test]
     async fn cancellation_signals_own_group_before_leader_reaping() {
         let witness = Witness::new();
-        let child = background(r#"sleep 60 & echo $! > "$1"; wait"#, &witness);
+        let child = background(r#"sleep 60 & echo $! > "$1"; wait"#, &witness).await;
         let descendant = witnessed_pid(&witness).await;
         drop(child);
         assert_not_executing(descendant).await;
@@ -309,7 +311,7 @@ mod tests {
 
     #[tokio::test]
     async fn foreign_process_group_is_never_signaled() {
-        let mut child = Command::new("/bin/sleep")
+        let mut child = TokioCommand::new("/bin/sleep")
             .arg("60")
             .kill_on_drop(true)
             .spawn()
@@ -322,15 +324,16 @@ mod tests {
     }
     #[tokio::test]
     async fn raw_reaped_leader_does_not_claim_group_cleanup() {
-        let raw = Command::new("/bin/sh")
+        let raw = TokioCommand::new("/bin/sh")
             .process_group(0)
             .args(["-c", "exit 0"])
             .kill_on_drop(true)
             .spawn()
             .unwrap();
         let mut raw = raw;
-        // The raw child cannot become an owned signal capability after reap.
+        // The raw child cannot establish a group signal capability after reap.
         assert!(raw.wait().await.unwrap().success());
-        assert!(OwnedNativeChild::from_spawned(raw).is_err());
+        assert!(super::super::validate_drain_child(&raw).is_err());
+        assert!(super::super::group::signal_owned_group(&raw).is_err());
     }
 }

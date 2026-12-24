@@ -1,0 +1,367 @@
+#![cfg(all(
+    feature = "embed-storefront",
+    feature = "mod-pages",
+    feature = "mod-blog",
+    feature = "mod-forum",
+    feature = "mod-navigation"
+))]
+
+//! Mount the real Leptos storefront over the canonical starter owners in an
+//! isolated SQLite database. This complements, not replaces, the signed
+//! PostgreSQL installer pilot and the Next production browser fixture.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use chrono::Utc;
+use rustok_api::module_policy::{
+    ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
+    SharedModuleEffectivePolicyReader,
+};
+use rustok_api::{
+    ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
+    ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
+    ModuleEffectivePolicyView, ResolvedRequestLocale, SiteLocaleAdmission, TenantContext,
+    TenantContextExtension,
+};
+use rustok_channel::homepage_assignments::in_process_homepage_read_port;
+use rustok_channel::{ChannelModule, ChannelService};
+use rustok_core::{MigrationSource, SecurityContext};
+use rustok_navigation::NavigationModule;
+use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
+use rustok_pages::PagesModule;
+use rustok_starter::StarterEngine;
+use rustok_taxonomy::TaxonomyModule;
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+};
+use sea_orm_migration::SchemaManager;
+use serde_json::json;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
+const MODULES: &[&str] = &[
+    "pages",
+    "page_builder",
+    "blog",
+    "forum",
+    "navigation",
+    "taxonomy",
+];
+
+// Explicitly admitted Content owners, identical for demo-on and demo-off.
+// The signed installer pilot independently proves real module admission.
+struct ContentPolicy(Uuid);
+
+#[async_trait::async_trait]
+impl ModuleEffectivePolicyReader for ContentPolicy {
+    async fn resolve(
+        &self,
+        tenant: Uuid,
+    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+        assert_eq!(tenant, self.0);
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "mounted-content-fixture".into(),
+            decisions: MODULES
+                .iter()
+                .map(|slug| ModuleEffectivePolicyDecisionView {
+                    module_slug: (*slug).into(),
+                    enabled: true,
+                    policy_revision: "mounted-content-fixture".into(),
+                    selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
+                    denial_reasons: vec![],
+                })
+                .collect(),
+        })
+    }
+}
+
+async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
+    let database_url = format!(
+        "sqlite:file:content_demo_storefront_mount_{}?mode=memory&cache=shared",
+        Uuid::new_v4()
+    );
+    let mut options = ConnectOptions::new(database_url);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let db = Database::connect(options).await?;
+
+    // 1. Core tenant tables expected by platform checks
+    db.execute_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "CREATE TABLE tenants (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            slug TEXT NOT NULL UNIQUE,
+            domain TEXT NULL UNIQUE,
+            settings TEXT NOT NULL DEFAULT '{}',
+            default_locale TEXT NOT NULL DEFAULT 'en',
+            is_active BOOLEAN NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )"
+        .to_string(),
+    ))
+    .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Demo', 'demo')",
+        [tenant_id.into()],
+    ))
+    .await?;
+
+    db.execute_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "CREATE TABLE users (id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (id), UNIQUE (tenant_id, id))".to_string(),
+    ))
+    .await?;
+
+    let now = Utc::now();
+    db.execute_raw(Statement::from_string(
+        DbBackend::Sqlite,
+        "CREATE TABLE tenant_modules (\
+            id TEXT PRIMARY KEY NOT NULL, \
+            tenant_id TEXT NOT NULL, \
+            module_slug TEXT NOT NULL, \
+            enabled INTEGER NOT NULL, \
+            settings TEXT NOT NULL, \
+            created_at TEXT NOT NULL, \
+            updated_at TEXT NOT NULL\
+        )"
+        .to_string(),
+    ))
+    .await?;
+
+    for &slug in MODULES {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                Uuid::new_v4().into(),
+                tenant_id.into(),
+                slug.into(),
+                1i32.into(),
+                "{\"builder\":{\"publish\":{\"enabled\":true}}}".into(),
+                now.to_rfc3339().into(),
+                now.to_rfc3339().into(),
+            ],
+        ))
+        .await?;
+    }
+
+    // 2. Run migrations for all affected domain modules
+    let manager = SchemaManager::new(&db);
+    db.execute_unprepared(
+        "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, UNIQUE (tenant_id, id))",
+    ).await?;
+    for migration in OutboxModule.migrations() {
+        migration.up(&manager).await?;
+    }
+
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
+    for migration in ChannelModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    for migration in TaxonomyModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    for migration in PagesModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    for migration in rustok_blog::BlogModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    for migration in rustok_forum::ForumModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    for migration in NavigationModule.migrations() {
+        migration.up(&manager).await?;
+    }
+
+    // Use the real initial channel slug ("default"), not a test-only "web".
+    let channels = ChannelService::new(db.clone());
+    channels.ensure_initial_default_channel(tenant_id).await?;
+    let channel_id = channels
+        .get_default_channel(tenant_id)
+        .await?
+        .expect("default channel")
+        .channel
+        .id;
+
+    Ok((db, channel_id))
+}
+
+struct MountedFixture {
+    app: Router,
+    tenant: TenantContext,
+    channel: ChannelContext,
+}
+
+impl MountedFixture {
+    async fn new(import_demo: bool) -> TestResult<Self> {
+        let tenant_id = Uuid::new_v4();
+        let (db, channel_id) = setup_db(tenant_id).await?;
+        let author_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+            [author_id.into(), tenant_id.into()],
+        ))
+        .await?;
+        let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let blog_taxonomy = rustok_content_orchestration::in_process_blog_taxonomy_port(db.clone());
+        let forum_taxonomy = rustok_distribution::in_process_forum_taxonomy_port(db.clone());
+        if import_demo {
+            let mut security = SecurityContext::system();
+            security.user_id = Some(author_id);
+            let enabled = MODULES
+                .iter()
+                .map(|slug| (*slug).to_owned())
+                .collect::<Vec<_>>();
+            let (_, report) = StarterEngine::new(db.clone(), events.clone())
+                .with_blog_taxonomy_port(blog_taxonomy.clone())
+                .with_forum_taxonomy_port(forum_taxonomy.clone())
+                .import_enabled_defaults(tenant_id, &security, &enabled)
+                .await?;
+            assert_eq!(report.pages_created, 1);
+            assert_eq!(report.blog_posts_created, 5);
+            assert_eq!(report.forum_topics_created, 4);
+            assert_eq!(report.menus_created, 1);
+        }
+
+        let owner_channel = ChannelService::new(db.clone())
+            .get_channel_for_tenant(tenant_id, channel_id)
+            .await?;
+        let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(ContentPolicy(
+                tenant_id,
+            ))))
+            .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
+                db.clone(),
+            ))
+            .with_shared_value(in_process_homepage_read_port(db.clone()))
+            .with_shared_value(rustok_channel::ports::in_process_locale_prefix_read_port(
+                db.clone(),
+            ))
+            .with_shared_value(rustok_channel::ports::in_process_section_routes_read_port(
+                db.clone(),
+            ))
+            .with_shared_value(rustok_channel::ports::in_process_public_options_read_port(
+                db.clone(),
+            ))
+            .with_shared_value(blog_taxonomy)
+            .with_shared_value(forum_taxonomy)
+            .with_shared_value(events);
+        let channel = ChannelContext {
+            id: owner_channel.id,
+            tenant_id,
+            slug: owner_channel.slug,
+            name: owner_channel.name,
+            is_active: owner_channel.is_active,
+            status: owner_channel.status.as_str().to_string(),
+            target_type: None,
+            target_value: None,
+            settings: owner_channel.settings,
+            resolution_source: ChannelResolutionSource::Default,
+            resolution_trace: Vec::new(),
+        };
+        Ok(Self {
+            app: rustok_storefront::router(host),
+            tenant: TenantContext {
+                id: tenant_id,
+                slug: "demo".to_string(),
+                name: "Demo".to_string(),
+                domain: None,
+                settings: json!({}),
+                default_locale: "en".to_string(),
+                is_active: true,
+            },
+            channel,
+        })
+    }
+
+    async fn document(&self, uri: &str, locale: &str) -> TestResult<String> {
+        // Inject the same trusted request facts as the outer server
+        // middleware. No browser-supplied tenant or user selector is honored.
+        let mut request = Request::builder()
+            .uri(uri)
+            .header(header::ACCEPT, "text/html")
+            .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .body(Body::empty())?;
+        request
+            .extensions_mut()
+            .insert(TenantContextExtension(self.tenant.clone()));
+        request
+            .extensions_mut()
+            .insert(ChannelContextExtension(self.channel.clone()));
+        request.extensions_mut().insert(SiteLocaleAdmission::new(
+            ["en", "ru"],
+            self.tenant.default_locale.clone(),
+        ));
+        request.extensions_mut().insert(ResolvedRequestLocale {
+            requested_locale: Some(locale.to_string()),
+            effective_locale: locale.to_string(),
+        });
+        request
+            .extensions_mut()
+            .insert(rustok_web::CspNonce::generate());
+
+        let response = self.app.clone().oneshot(request).await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 4 * 1024 * 1024).await?;
+        let body = String::from_utf8(bytes.to_vec())?;
+        assert_eq!(status, StatusCode::OK, "native document {uri}");
+        assert!(body.contains(&format!(r#"<html lang="{locale}">"#)));
+        assert!(body.contains("<header"));
+        assert!(body.contains("<footer"));
+        Ok(body)
+    }
+}
+
+#[tokio::test]
+async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> TestResult<()> {
+    let clean = MountedFixture::new(false).await?;
+    let demo = MountedFixture::new(true).await?;
+    assert_ne!(clean.tenant.id, demo.tenant.id);
+    let clean_root = clean.document("/", "en").await?;
+    let demo_root = demo.document("/", "en").await?;
+    assert!(!clean_root.contains(r#"data-fly-style-id="hero-section""#));
+    assert!(demo_root.contains("One platform. Many solutions."));
+
+    for (locale, expected) in [
+        ("en", "One platform. Many solutions."),
+        ("ru", "Одна платформа. Множество решений."),
+    ] {
+        let uri = format!("/{locale}");
+        let clean_home = clean.document(&uri, locale).await?;
+        assert!(!clean_home.contains(r#"data-fly-page-body="true""#));
+        let page = demo.document(&uri, locale).await?;
+        assert!(page.contains(expected), "published {locale} landing missing");
+        assert!(page.contains(r#"data-fly-style-id="hero-section""#));
+        assert_eq!(page.matches(r#"data-fly-page-body="true""#).count(), 1);
+        assert!(!page.contains("flyPageMeta"));
+        for section in ["blog", "forum"] {
+            assert!(page.contains(&format!(r#"href="/{locale}/modules/{section}""#)));
+        }
+    }
+
+    // Follow the actual authored entry route into owner-backed views, rather
+    // than using a mocked GraphQL response or injecting rendered article HTML.
+    let blog_path = "/en/modules/blog?view=archive";
+    let article = "Welcome to RusToK: a universal modular platform";
+    assert!(!clean.document(blog_path, "en").await?.contains(article));
+    assert!(demo.document(blog_path, "en").await?.contains(article));
+
+    let forum_path = "/ru/modules/forum";
+    let topic = "Добро пожаловать на форум RusToK! Правила и навигация";
+    assert!(!clean.document(forum_path, "ru").await?.contains(topic));
+    assert!(demo.document(forum_path, "ru").await?.contains(topic));
+    Ok(())
+}

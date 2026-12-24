@@ -1447,6 +1447,116 @@ owner scan. Continue D07.7 with the credential broker's joined pipe/exit
 deadline and Media upload's overall multipart deadline only if the
 evidence supports unique owner diagnostics.
 
+### D07.7: whole credential broker exchange and multipart read deadlines — 2026-12-24
+
+Two owner-local contracts extend resource-safety advisory coverage:
+
+- `P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE` recognizes the historical
+  credential broker's adjacent spawned bounded stdout reader,
+  child-wait-only timeout and subsequent reader join. A finite output
+  cap does not ensure EOF or progress; the reader can also detach when
+  its awaiting task is cancelled. The direct unbounded join of the
+  canonical write/read/wait futures in the current helper is also
+  recognized. Keep all three futures in one timeout and owner scope;
+  this is not generic process/cancellation analysis or termination proof.
+- `P-MEDIA-MULTIPART-READ-DEADLINE` recognizes raw awaited multipart
+  field/body operations in the Media upload, profile upload and
+  shared single-file reader. It also recognizes a relative constant
+  timeout in the canonical helper or explicit new deadline per read.
+  Use one original monotonic deadline across field/body/final envelope
+  reads, leaving persistence outside it. Alternate wrappers and
+  arbitrary deadline/control-flow proofs remain owner review.
+
+**Actual evidence:** `485e22a45c97a1aa0f571f1ef8bc46cbba3fefb2`
+corrected the broker's partial deadline; previous Doctor missed the
+historical wait/reader sequence, candidate finds it at parent line
+163, none on fixed/current source. `6e32679d0917a9e7fe97a4aa8693839fb25393c5`
+corrected Media's five raw read sites (parent lines 233/247/307/317/318);
+previous Doctor missed those sites, candidate reports all five before
+and none on fixed/current source. Its separate public-image allocation
+finding is unchanged. Five independent current-source copies yield
+nine appropriate findings: restored historical acquisition and
+unbounded canonical join (one each), raw or reset-deadline multipart
+reads (three each), and the relative helper timeout (one). No owner
+module code is altered.
+
+**Independent control:** actual Tokio 1.54.1, synthetic bounded duplex
+pipes and paused clock (no child process, credentials or real upload).
+A blocked request write exceeds the old child-only deadline; the
+joined exchange times out, and an old separately spawned stdout reader
+remains alive when its outer waiter is cancelled. The joined read
+instead drops its pipe on timeout. Two 60 ms synthetic multipart reads
+each pass a fresh 100 ms timeout (observed 122 ms including timer
+rounding); the original 100 ms shared deadline rejects the second.
+The local fixture passed strict Clippy. This confirms the resource
+ownership/temporal failure modes, not actual process termination or
+whole Media ingress behavior.
+
+**Verification:** eleven focused source and nine security CLI tests,
+scoped Clippy and fmt passed. Previous/candidate inclusive reports
+byte-match Build Publication (5 files / 2 findings), Media (41 / 7)
+and server (410 / 129), without AST parse failures. Security inventory
+now selects 46 IDs (45 source, one compiler); the two new advisories
+leave default gating unchanged. Full package, xtask, actual owner
+integration and standalone CodeQL scan remain unrun. Continue with
+witness-based cancellation ownership, e.g. the Storage probe waiter
+or shutdown/admission boundaries, and D07.8 error-security only where
+existing diagnostics do not already cover the behavior.
+
+### D07.7: Storage probe cancellation ownership and verified cleanup — 2026-12-24
+
+Promoted the existing `P-STORAGE-PROBE-WAITER-CANCELLATION` owner review
+and added `P-STORAGE-PROBE-CLEANUP-VERIFICATION` as resource-safety
+source advisories:
+
+- The former recognizes the historical caller-owned lock and direct
+  same-method put/delete awaits in `probe_storage_backend`, and the
+  canonical `run_owned_storage_probe` forms that await inline, spawn
+  without retaining the admitted guard, discard it with a wildcard or
+  explicitly drop it before the operation. Preserve the independently
+  bounded task's guard through operation, cleanup and result observation.
+  Arbitrary closure capture, shutdown composition and worker lifetime
+  are not inferred.
+- The latter recognizes the historical delete-only success guard of
+  `probe_storage_io` and the current cleanup shape if its HEAD
+  existing-object arm is changed to success. Only a NotFound observation
+  within the cleanup budget establishes absence; a successful delete
+  acknowledgement or an existing object must not be enough. Do not
+  claim this proves remote crash-safe deletion or eventual consistency.
+
+**Actual evidence:** `5fee481322fb5f51c89930d46cc8a1ea26b70282` corrected
+the caller-owned storage probe. Previous Doctor missed the parent
+defect, candidate reports line 69 and none on fixed/current owner.
+`35a44459990ba75b84f394c9af7aba8d5a1c73f9` corrected delete acknowledgement
+without absence verification. Previous Doctor missed it, candidate
+reports parent line 113 and zero on fixed/current. Six independent
+current-source copies (worker missing, early-drop or wildcard guard;
+inline awaiting; delete-only acknowledgment; existing-object HEAD
+treated as success) each yield one relevant new advisory.
+
+**Independent control:** actual Tokio 1.54.1 and object_store 0.14.2
+InMemory with a synthetic stable staging key and channel-controlled
+cleanup. Cancel the caller after a real in-memory write: the old inline
+guard becomes available while the object remains. When the guard is
+retained in an independently spawned task, cancellation leaves the slot
+held until cleanup removes the object; readmission follows that release.
+An explicitly injected no-op deletion acknowledgement reports success
+while actual HEAD still sees the object; a real InMemory delete then
+returns NotFound on HEAD. Strict Clippy and all controls passed.
+No actual remote backend, credential or owner integration was used.
+
+**Verification:** thirteen focused source and ten security CLI
+regressions, scoped Clippy and fmt passed. Inclusive previous/candidate
+reports byte-match server (410 files / 129 findings) and Storage
+(4 / 0), with no AST parse failures. Security coverage now selects 48
+IDs (47 source and one compiler); the cancellation promotion reduces
+unclassified owner-review inventory by one. Default gate unchanged.
+No full package, separately rebuilt xtask, owner integration or
+standalone CodeQL scan. D07.7 remains evidence-driven, not exhaustive;
+next D07.8 error-security should distinguish rejected authentication,
+authority/storage failures and proven fail-open decisions from ordinary
+error classification, using existing owner identifiers where appropriate.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

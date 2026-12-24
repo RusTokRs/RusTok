@@ -679,6 +679,25 @@ its owner service case. Heavy mounted browser runtime remains manual. The preexi
 parity source verifier currently rejects an unchanged catalog query marker;
 the Product refresh source verifier passes. No source evidence is falsified.
 
+Exact [Test utilities 51615844772](https://github.com/RusTokRs/RusTok/actions/runs/51615844772)
+on `9c2b3be913f9dc14d2bbf9aaafe52f256bce3262` passed all six jobs including
+the actual separate Product/Index federation case (one passed, zero ignored,
+106 filtered). The previously recorded Blog scheduler, Region, Pricing,
+Channel, Taxonomy and shared ownership checks all passed on that head.
+
+Installer signed-base and prepared-Core fixtures now use exclusive single or
+group database ownership. Archive, restore, direct controller and stock CLI
+processes are registered, with bounded capture and existing deadline/denial
+assertions. Native readiness/managed agent work has an explicit opaque
+completion obligation: if graceful owner drain or successful fixture
+settlement cannot be confirmed after failure, timeout or cancellation,
+the databases are retained rather than deleted. The controller's local
+gRPC task is abort-on-drop. The externally supplied managed Core pilot
+remains borrowed, never dropped by this fixture. Synthetic external
+completion and real group retention regressions extend the supervisor
+contract; the existing scoped workflow has a separate compile-only
+Installer target, not live native/TLS/backup/restore evidence.
+
 
 ## Verification
 

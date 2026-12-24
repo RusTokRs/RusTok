@@ -18,7 +18,7 @@ use tokio::{process::Command, sync::oneshot, task::JoinError};
 
 mod child;
 use child::ChildRegistry;
-pub use child::PostgresChild;
+pub use child::{PostgresChild, PostgresExternalCompletion};
 
 #[derive(Debug)]
 pub enum FixtureFailure<E> {
@@ -37,6 +37,8 @@ pub enum CleanupFailure {
     ReapChild(std::io::Error),
     /// A trusted process-tree owner did not provide successful completion evidence.
     UnconfirmedDescendantCompletion,
+    /// Opaque owner-managed runtime did not establish that all work settled.
+    UnconfirmedExternalCompletion,
     CloseDatabase(DbErr),
     DropDatabase(DbErr),
     CloseAdmin(DbErr),
@@ -54,7 +56,9 @@ fn child_reap_failed(cleanup: &[CleanupFailure]) -> bool {
     cleanup.iter().any(|failure| {
         matches!(
             failure,
-            CleanupFailure::ReapChild(_) | CleanupFailure::UnconfirmedDescendantCompletion
+            CleanupFailure::ReapChild(_)
+                | CleanupFailure::UnconfirmedDescendantCompletion
+                | CleanupFailure::UnconfirmedExternalCompletion
         )
     })
 }
@@ -143,7 +147,9 @@ impl<E> PostgresFixtureGroupError<E> {
         self.cleanup.iter().any(|entry| {
             matches!(
                 &entry.failure,
-                CleanupFailure::ReapChild(_) | CleanupFailure::UnconfirmedDescendantCompletion
+                CleanupFailure::ReapChild(_)
+                    | CleanupFailure::UnconfirmedDescendantCompletion
+                    | CleanupFailure::UnconfirmedExternalCompletion
             )
         })
     }
@@ -273,6 +279,14 @@ impl PostgresDatabase {
         command: &mut Command,
     ) -> std::io::Result<PostgresChild> {
         self.children.spawn_with_completion_contract(command)
+    }
+
+    /// Before entering opaque owner-managed runtime work, register a
+    /// completion obligation. Confirm only after its explicit shutdown/drain
+    /// evidence. Unconfirmed work retains all acquired databases on failure or
+    /// cancellation; no arbitrary external process is signalled by this guard.
+    pub fn require_external_completion(&self) -> PostgresExternalCompletion {
+        self.children.require_external_completion()
     }
 }
 

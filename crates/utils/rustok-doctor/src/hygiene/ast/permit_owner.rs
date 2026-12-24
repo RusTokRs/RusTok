@@ -11,6 +11,8 @@ use crate::catalog::rule::{AUTH_CREDENTIAL_WORK_ADMISSION, OCI_REQUEST_PERMIT_RE
 use crate::syntax::conditional_attributes;
 
 mod deadline_media;
+mod exchange_deadline;
+mod storage_probe;
 use deadline_media::{media_raw_delivery, media_unowned_bytes, queue_deadline};
 
 fn path_is(path: &syn::Path, names: &[&str]) -> bool {
@@ -345,7 +347,12 @@ pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding>
                 }
             }
         }
+    } else if path.ends_with("apps/server/src/services/storage_health_probe.rs") {
+        findings.extend(storage_probe::scan(file));
+    } else if path.ends_with("crates/utils/rustok-build-publication/src/credentials.rs") {
+        findings.extend(exchange_deadline::broker_scan(file));
     } else if path.ends_with("crates/modules/rustok-media/src/controllers/mod.rs") {
+        findings.extend(exchange_deadline::media_scan(file));
         for item in &file.items {
             if let Item::Fn(function) = item {
                 findings.extend(media_raw_delivery(function));

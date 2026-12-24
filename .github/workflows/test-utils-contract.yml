@@ -32,6 +32,8 @@ on:
       - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"
       - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres/federated*.rs"
       - "crates/utils/rustok-migrations/src/execution.rs"
+      - "crates/utils/rustok-installer-persistence/tests/postgres_base_distribution_import.rs"
+      - "crates/utils/rustok-installer-persistence/tests/support/native_handoff.rs"
       - "crates/libs/rustok-core/src/events/**"
       - "scripts/verify/verify-code-quality.sh"
   workflow_dispatch:
@@ -306,6 +308,24 @@ jobs:
 
       - name: Type-check separate Commerce and Index comparison with marketplace witnesses
         run: cargo check --locked -p rustok-distribution --features mod-inventory,mod-pricing,mod-region,mod-marketplace_listing --test product_linked_target_availability_equivalence_postgres
+
+  installer-persistence-typecheck:
+    name: Supervised Installer fixture type-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-installer-persistence-typecheck
+      - name: Compile signed and native prepared Core fixture without execution
+        run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features
 
   blog-postgres:
     name: Blog owner PostgreSQL contracts

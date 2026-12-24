@@ -295,10 +295,8 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
         ])
         .env(BACKEND_PORT, port.to_string())
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true);
-    let child = fence.spawn(&mut command).unwrap();
-    let mut child = OwnedNativeChild::from_spawned(child).unwrap();
+        .stdout(Stdio::piped());
+    let mut child = fence.spawn(&mut command).await.unwrap();
     let mut output = BufReader::new(child.take_stdout().unwrap());
     timeout(Duration::from_secs(10), async {
         loop {
