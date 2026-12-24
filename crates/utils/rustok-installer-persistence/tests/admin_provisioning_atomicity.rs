@@ -4,7 +4,7 @@ use rustok_installer::{
     InstallProfile, InstallTopology, InstallTopologyMode, ModuleSelection, SecretMode, SecretValue,
     SeedModulePort, SeedPrincipalPort, SeedProfile, SeedUserRequest, TenantBootstrap,
 };
-use rustok_installer_persistence::SeaOrmInstallerBootstrapPorts;
+use rustok_installer_persistence::{InstallerStaticModuleSettings, SeaOrmInstallerBootstrapPorts};
 use rustok_migrations::SqliteTestMigrator as Migrator;
 use rustok_test_utils::db::setup_test_db_with_migrations;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -512,5 +512,54 @@ async fn seed_module_retry_reuses_original_revision_and_detects_later_change() {
             .unwrap()
             .revision,
         2
+    );
+}
+
+
+#[tokio::test]
+async fn verified_static_settings_normalize_fresh_seed_module_and_reject_mismatched_composition() {
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    let registry = ModuleRegistry::new().register(SeedTestModule);
+    let plan = test_plan("admin@example.invalid");
+    let composition = plan.topology.composition.clone().unwrap();
+    let schema = std::collections::HashMap::from([(
+        "mode".to_owned(),
+        rustok_modules::ModuleSettingSpec {
+            value_type: "string".to_owned(),
+            default: Some(serde_json::json!("standard")),
+            ..Default::default()
+        },
+    )]);
+    let schemas = std::collections::BTreeMap::from([("seed_test".to_owned(), Ok(schema))]);
+
+    let mismatched = InstallerStaticModuleSettings::new(
+        rustok_installer::InstallComposition {
+            revision: composition.revision.clone(),
+            hash: "b".repeat(64),
+        },
+        schemas.clone(),
+    );
+    let ports = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new());
+    assert!(ports.with_static_settings_for_plan(&mismatched, &plan).is_err());
+
+    let verified = InstallerStaticModuleSettings::new(composition, schemas);
+    let ports = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new())
+        .with_static_settings_for_plan(&verified, &plan)
+        .unwrap();
+    ports.set_seed_module_enabled(tenant_id, "seed_test", true, "installer").await.unwrap();
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "SELECT settings FROM tenant_modules WHERE tenant_id = ?1 AND module_slug = 'seed_test'",
+        vec![tenant_id.into()],
+    )).await.unwrap().unwrap();
+    let settings: serde_json::Value = row.try_get("", "settings").unwrap();
+    assert_eq!(settings, serde_json::json!({"mode": "standard"}));
+    ports.set_seed_module_enabled(tenant_id, "seed_test", true, "installer").await.unwrap();
+    assert_eq!(
+        rustok_modules::StaticTenantLifecycleStore::snapshot(&db, tenant_id, "seed_test")
+            .await.unwrap().revision,
+        1
     );
 }

@@ -157,3 +157,15 @@ cutover admission token. The SQL fence, proposed ADR, missing durable
 pending-attempt recovery, all-writer/tenant cascade coverage, digest
 regeneration and owner-real verification still block production cutover.
 Source regression definitions are unrun.
+
+
+### Static installation settings authority
+
+`compiled_module_settings_schemas()` resolves the owner settings declared in
+package manifests embedded for the compiled distribution. Known empty schemas
+are distinct from missing or invalid evidence; promoted modules without an
+embedded package contract remain unavailable to this resolver. The composition
+hash uses snapshot version 2 and binds the canonical schema digests alongside
+module identity. Both server and CLI must be built from matching package
+contracts; a previous v1 signed composition must be reviewed and signed again,
+not silently accepted under the new settings authority.

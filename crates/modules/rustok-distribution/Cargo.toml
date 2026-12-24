@@ -42,7 +42,7 @@ mod-marketplace = ["dep:rustok-marketplace", "mod-marketplace_seller", "mod-mark
 mod-accounting = ["dep:rustok-accounting"]
 mod-moderation = ["dep:rustok-moderation"]
 mod-content = ["dep:rustok-content", "rustok-content/graphql"]
-mod-blog = ["dep:rustok-manifest", "dep:rustok-blog-ports", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy"]
+mod-blog = ["dep:rustok-blog-ports", "dep:rustok-blog", "dep:rustok-content", "mod-content", "mod-taxonomy"]
 mod-tasks = ["dep:rustok-tasks"]
 mod-calendar = ["dep:rustok-calendar"]
 mod-calls = ["dep:rustok-calls"]
@@ -92,7 +92,7 @@ rustok-core.workspace = true
 rustok-api = { workspace = true, features = ["runtime"] }
 rustok-runtime.workspace = true
 rustok-modules.workspace = true
-rustok-manifest = { workspace = true, optional = true }
+rustok-manifest.workspace = true
 rustok-auth.workspace = true
 rustok-cache.workspace = true
 rustok-channel.workspace = true
