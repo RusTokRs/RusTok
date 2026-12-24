@@ -930,7 +930,10 @@ mod tests {
             .expect("select active root");
         let before = controller.clone();
         assert!(apply_selection_hint(&mut controller, &stale, true).is_ok());
-        assert_eq!(controller, before, "ignored hint must not clear the selection");
+        assert_eq!(
+            controller, before,
+            "ignored hint must not clear the selection"
+        );
         assert!(apply_selection_hint(&mut controller, &stale, false).is_err());
         assert_eq!(controller, before);
 

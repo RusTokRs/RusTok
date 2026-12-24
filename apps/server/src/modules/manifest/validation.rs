@@ -1537,6 +1537,22 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
             ),
         ),
         (
+            "digiseller_connector",
+            ManifestModuleSpec {
+                // This is part of the reviewed local Digital Case build, not
+                // a public marketplace listing. Retain the package's trust.
+                trust_level: "private".to_owned(),
+                ..first_party_module(
+                    "rustok-digiseller-connector",
+                    "crates/modules/rustok-digiseller-connector",
+                    false,
+                    &[],
+                    &[],
+                    &[],
+                )
+            },
+        ),
+        (
             "accounting",
             first_party_module(
                 "rustok-accounting",
@@ -1607,6 +1623,17 @@ pub fn builtin_module_catalog() -> HashMap<&'static str, ManifestModuleSpec> {
             first_party_module(
                 "rustok-seo",
                 "crates/modules/rustok-seo",
+                false,
+                &[],
+                &[],
+                &[],
+            ),
+        ),
+        (
+            "automation",
+            first_party_module(
+                "rustok-automation",
+                "crates/modules/rustok-automation",
                 false,
                 &[],
                 &[],
