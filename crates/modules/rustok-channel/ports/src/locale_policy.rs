@@ -185,7 +185,18 @@ pub trait ChannelLocalePolicyPort: Send + Sync {
         context: PortContext,
         channel_id: Uuid,
     ) -> Result<ChannelLocaleProjection, PortError>;
-    async fn replace_locale_policy(
+    /// Ordinary HTTP delivery already holds an admitted Channel snapshot.
+    /// Only a provider owning that projection may reuse its settings.
+    /// Deferred or administrative reads always use read_locale_policy.
+    async fn read_resolved_locale_policy(
+        &self,
+        context: PortContext,
+        channel: &rustok_api::ChannelContext,
+    ) -> Result<ChannelLocaleProjection, PortError> {
+        self.read_locale_policy(context, channel.id).await
+    }
+
+    async fn replace_publication_locale_policy(
         &self,
         context: PortContext,
         channel_id: Uuid,

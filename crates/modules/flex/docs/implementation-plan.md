@@ -172,8 +172,22 @@ remain excluded. No donor is marked conformant solely because Cargo is green.
 | Accounting document | Generic definitions through selected Flex schema transaction authority; owner-local values and selected Accounting read/update/clear/editor port with exact scope, locale and attribution. | 37 native tests and 3 real PostgreSQL cases passed, including definition contention, rollback and immutable journal; locked Flex/Accounting/Digital Keys server profile compiled; shared definition command authority and selected Tenant locale remain follow-up. |
 | Shared definition control plane | Canonical command DTOs and active limit; one historical compatibility implementation; bounded active reads and shared generation fence. | Verify this checkpoint; portable selected definition/schema authority and end-to-end schema-race tests for every storage profile. |
 | Shared policy, Translation, Tenant | Existing policy read and neutral Translation target contracts. | Selected locale authority, mandatory dynamic language and locale lifecycle acceptance below, uniform policy/read/cleanup lifecycle; standalone remains separate. |
-| Scaffolding | Canonical guide is linked from generated owner docs. | Executable opt-in generic donor profile; replace static donor-to-module switch and hand-written host branches with the selected registered owner descriptor/extension point, then prove the reference scenario and source guards. No invented registrations. |
+| Scaffolding | Explicit headless native --with-flex <Resource> profile, generated owner transaction operations and selected registry/admission/value bindings; default remains Flex-free. | Verify generated reference SQLite/PostgreSQL and selected host; generic values GraphQL, Translation targets, FFA and standalone profile parity, historical donor switch retirement remain open. No invented registrations. |
 | Final conformity | CodeGraph/source/Cargo inventory baseline and documented standard. | All six actual donors plus appropriate indirect consumers through the second graph pass; refresh complete graph index, update table and source guards, confirm uniform tests. |
+
+### Registered native scaffold checkpoint
+
+The generator accepts an explicit permission resource with --with-flex, only
+for the native headless persisted owner profile. It emits no Flex dependency
+or registration in the default profile. FlexGenericDonors collects selected
+module declarations; the generated owner receives the selected generic
+value and transaction admission providers. The host admission uses the
+selected native Tenant locale policy transaction projection with the existing
+parent and lifecycle fence, not a separate cached read. Generic definition
+registration and schema admission use the same descriptor. Generic values
+GraphQL, independent RecordPort/FFA and Translation target extension parity
+are still open. Evidence must distinguish generated fixture admission from
+actual mounted host admission.
 
 ### Mandatory dynamic language and locale lifecycle acceptance
 

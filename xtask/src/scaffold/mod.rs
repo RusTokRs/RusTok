@@ -148,6 +148,7 @@ fn build_scaffold_plan(
         .admin_resource
         .as_ref()
         .or(options.fba_resource.as_ref())
+        .or(options.flex_resource.as_ref())
     {
         let permissions = crate::permission_policy::load_core_permission_contract(
             &root.join("crates/libs/rustok-core"),
@@ -465,6 +466,7 @@ mod tests {
             entity: None,
             local_records: false,
             fba_resource: None,
+            flex_resource: None,
             fba_embedded: false,
             admin_resource: None,
             with_public_cache: false,

@@ -734,7 +734,7 @@ pub(super) async fn channel_replace_locale_policy_native(
         .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
         .with_deadline(std::time::Duration::from_secs(5));
         let proof = provider
-            .replace_locale_policy(context, channel_id, request.clone())
+            .replace_publication_locale_policy(context, channel_id, request.clone())
             .await
             .map_err(ServerFnError::new)?;
         proof

@@ -24,7 +24,8 @@ pub(crate) fn tenant_route_scope(path: &str) -> TenantRouteScope {
 
     if matches!(
         normalized,
-        "/metrics"
+        rustok_api::context::LoginTenant::PATH
+            | "/metrics"
             | "/api/openapi.json"
             | "/api/openapi.yaml"
             | "/.well-known/openid-configuration"
@@ -53,6 +54,21 @@ fn registry_route_is_global(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_discovery_does_not_exempt_other_auth_routes() {
+        assert_eq!(
+            tenant_route_scope("/api/auth/login-options"),
+            TenantRouteScope::GlobalOperator
+        );
+        for path in [
+            "/api/auth/login-options/extra",
+            "/api/auth/login-options-extra",
+            "/api/auth/session/login",
+        ] {
+            assert_eq!(tenant_route_scope(path), TenantRouteScope::TenantBound);
+        }
+    }
 
     #[test]
     fn route_policy_distinguishes_global_and_self_resolving_surfaces() {

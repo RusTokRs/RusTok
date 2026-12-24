@@ -30,6 +30,11 @@ pub(crate) fn render_backend(
         };
         format!("{crate_name}-ports = {{ path = \"ports\" }}\n{events}serde_json.workspace = true\ntokio.workspace = true\nrustok-outbox-storage.workspace = true\n{transport}")
     });
+    let flex_dependency = if opts.flex_resource.is_some() {
+        "flex-ports.workspace = true\nserde_json.workspace = true\ntokio.workspace = true\n"
+    } else {
+        ""
+    };
     let fba_metadata = if opts.has_fba_service() {
         "autobins = false\n"
     } else {
@@ -43,12 +48,16 @@ pub(crate) fn render_backend(
         String::new()
     };
     let storage_dependencies = if entity.is_some() && !embedded_projections {
-        let api = if opts.has_publication() {
+        let api = if opts.flex_resource.is_some() {
+            "rustok-api = { workspace = true, features = [\"runtime\"] }"
+        } else if opts.has_publication() {
             "rustok-api = { workspace = true, features = [\"runtime\"] }\ntracing.workspace = true"
         } else {
             "rustok-api.workspace = true"
         };
-        let relay_test = if opts.local_records {
+        let relay_test = if opts.flex_resource.is_some() {
+            "flex = { workspace = true, features = [\"attached\"] }\nrustok-outbox-storage.workspace = true\n"
+        } else if opts.local_records {
             ""
         } else {
             "rustok-outbox.workspace = true\nrustok-test-utils.workspace = true\n"
@@ -151,7 +160,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 async-trait.workspace = true
 rustok-core.workspace = true
 sea-orm-migration.workspace = true
-{graphql_dependency}{fba_dependency}{storage_dependencies}
+{graphql_dependency}{fba_dependency}{flex_dependency}{storage_dependencies}
 [features]
 default = []
 {graphql_feature}{fba_service}"#
@@ -216,8 +225,21 @@ leptos_locales_path = "admin/locales"
     } else {
         String::new()
     };
-    let dependency_body = "// Declare required runtime modules when an owner operation consumes\n        // them. See docs/README.md for provider wiring and verification.\n        &[]";
-    let dependency_assertion = "assert!(module.dependencies().is_empty());";
+    let dependency_body = if opts.flex_resource.is_some() {
+        "&[\"flex\"]"
+    } else {
+        "// Declare required runtime modules when an owner operation consumes\n        // them. See docs/README.md for provider wiring and verification.\n        &[]"
+    };
+    let dependency_assertion = if opts.flex_resource.is_some() {
+        "assert_eq!(module.dependencies(), &[\"flex\"]);"
+    } else {
+        "assert!(module.dependencies().is_empty());"
+    };
+    let flex_manifest = if opts.flex_resource.is_some() {
+        "\n[dependencies]\nflex = { version_req = \">=0.1.0\" }\n"
+    } else {
+        ""
+    };
     let manifest = format!(
         r#"[module]
 slug = "{slug}"
@@ -235,7 +257,7 @@ tags = ["{slug}"]
 
 [crate]
 entry_type = "{module_type}"
-{record_settings}{graphql_manifest}{admin_manifest}{storefront_manifest}"#
+{flex_manifest}{record_settings}{graphql_manifest}{admin_manifest}{storefront_manifest}"#
     );
 
     let purpose = format!(
@@ -506,6 +528,11 @@ Native runtime owner identity for {title}. No business API is published yet.
             "assert!(module.migrations().is_empty());",
         ),
     };
+    let flex_export = if opts.flex_resource.is_some() {
+        "pub use services::{FlexRecordSnapshot, FLEX_ENTITY_TYPE};\n"
+    } else {
+        ""
+    };
     let port_export = if opts.has_fba_service() {
         "pub use services::EmbeddedRecords;\n#[cfg(feature = \"grpc-client\")]\npub use services::RecordDeployment;\n"
     } else if opts.fba_embedded {
@@ -541,14 +568,30 @@ Native runtime owner identity for {title}. No business API is published yet.
 
 {modules}mod module;
 
-{service_exports}{port_export}{graphql_module}pub use module::{module_type};
+{service_exports}{flex_export}{port_export}{graphql_module}pub use module::{module_type};
 
 #[cfg(test)]
 mod tests;
 "#
     );
 
-    let register_search = if embedded_projections {
+    let flex_registration;
+    let register_search = if let Some(resource) = &opts.flex_resource {
+        flex_registration = format!(
+            r#"
+    fn register_runtime_extensions(
+        &self,
+        extensions: &mut rustok_core::ModuleRuntimeExtensions,
+    ) -> rustok_core::Result<()> {{
+        let owner = extensions.registering_module_slug().ok_or_else(|| rustok_core::Error::Validation("Flex donor registration requires selected owner".into()))?;
+        extensions.get_or_insert_with(flex_ports::FlexGenericDonors::default)
+            .register(owner, crate::FLEX_ENTITY_TYPE, rustok_api::Resource::{resource})
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))
+    }}
+"#
+        );
+        flex_registration.as_str()
+    } else if embedded_projections {
         r#"
     fn register_runtime_extensions(
         &self,
@@ -586,8 +629,11 @@ mod tests;
         .admin_resource
         .as_ref()
         .or(opts.fba_resource.as_ref())
+        .or(opts.flex_resource.as_ref())
         .map_or_else(String::new, |resource| {
-            let actions: &[&str] = if opts.fba_resource.is_some() && opts.local_records {
+            let actions: &[&str] = if opts.flex_resource.is_some() {
+                &["Read", "Create", "Update", "Delete", "Manage"]
+            } else if opts.fba_resource.is_some() && opts.local_records {
                 &["Read", "Create", "Update"]
             } else {
                 &["List", "Read", "Create", "Update", "Publish"]
@@ -692,7 +738,9 @@ fn public_contract_does_not_claim_unimplemented_capabilities() {{
     );
 
     let (readme, docs, plan, api) = entity.map_or((readme, docs, plan, api), |entity| {
-        if !embedded_projections {
+        if opts.flex_resource.is_some() {
+            super::persistence::flex_documentation(opts, entity, &module_type)
+        } else if !embedded_projections {
             super::persistence::local_documentation(opts, entity, &module_type)
         } else {
             super::persistence::documentation(opts, entity, &module_type, ui_summary)
@@ -727,6 +775,108 @@ fn public_contract_does_not_claim_unimplemented_capabilities() {{
 mod tests {
     use super::render_backend;
     use crate::scaffold::options::{ScaffoldOptions, ScaffoldProfile, ScaffoldUi};
+
+    #[test]
+    fn opt_in_flex_is_a_real_native_donor_without_runtime_dependency() {
+        let args = [
+            "example",
+            "--with-db",
+            "--entity",
+            "article",
+            "--local-records",
+            "--with-flex",
+            "Posts",
+        ]
+        .map(str::to_owned);
+        let options = super::super::options::parse_options(&args)
+            .unwrap()
+            .unwrap();
+        let files = render_backend(&options, "Example", Some("m20261126_000001"));
+        let file = |name: &str| {
+            files
+                .iter()
+                .find(|(path, _)| path == std::path::Path::new(name))
+                .unwrap()
+                .1
+                .as_str()
+        };
+        let cargo: toml::Value = toml::from_str(file("Cargo.toml")).unwrap();
+        assert!(cargo["dependencies"].get("flex-ports").is_some());
+        assert!(cargo["dependencies"].get("flex").is_none());
+        assert!(cargo["dev-dependencies"].get("flex").is_some());
+        let manifest: toml::Value = toml::from_str(file("rustok-module.toml")).unwrap();
+        assert!(manifest["dependencies"].get("flex").is_some());
+        assert!(file("src/module.rs").contains("registering_module_slug"));
+        assert!(
+            file("src/services/record/mod.rs")
+                .contains(r#"FLEX_ENTITY_TYPE: &str = "example.article""#)
+        );
+        let commands = file("src/services/record/commands.rs");
+        for method in [
+            "lock_schema_in_tx",
+            "update_in_tx",
+            "clear_in_tx",
+            "delete_donor_in_tx",
+            "session.transaction.commit",
+        ] {
+            assert!(commands.contains(method), "missing {method}");
+        }
+        assert!(file("tests/record/main.rs").contains("generated_flex_owner_postgres"));
+        assert!(
+            !file("src/services/record/repository/mod.rs")
+                .contains("resolve_by_locale_with_fallback")
+        );
+        assert!(
+            !files
+                .iter()
+                .any(|(path, _)| path.starts_with("src/graphql"))
+        );
+        for (path, source) in &files {
+            assert!(
+                !source.contains("__FLEX_RESOURCE__"),
+                "unresolved marker in {path:?}"
+            );
+        }
+        for invalid in [
+            vec!["example", "--with-flex", "Posts"],
+            vec![
+                "example",
+                "--with-db",
+                "--entity",
+                "article",
+                "--with-flex",
+                "Posts",
+            ],
+            vec![
+                "example",
+                "--with-db",
+                "--entity",
+                "article",
+                "--local-records",
+                "--with-flex",
+                "Posts",
+                "--skip-server-wire",
+            ],
+            vec![
+                "example",
+                "--with-db",
+                "--entity",
+                "article",
+                "--local-records",
+                "--with-flex",
+                "Posts",
+                "--fba-resource",
+                "Posts",
+            ],
+        ] {
+            assert!(
+                super::super::options::parse_options(
+                    &invalid.into_iter().map(str::to_owned).collect::<Vec<_>>()
+                )
+                .is_err()
+            );
+        }
+    }
 
     #[test]
     fn local_record_profile_has_only_owner_storage_and_embedded_api() {
@@ -989,6 +1139,7 @@ mod tests {
             entity: None,
             local_records: false,
             fba_resource: None,
+            flex_resource: None,
             fba_embedded: false,
             admin_resource: None,
             with_public_cache: false,

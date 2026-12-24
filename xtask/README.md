@@ -169,6 +169,26 @@ cargo xtask scaffold warehouse_notes --with-db --entity note --local-records
 cargo test -p rustok-warehouse-notes --lib --test record
 ```
 
+#### Optional native Flex donor
+
+~~~bash
+cargo xtask scaffold warehouse_notes --with-db --entity note --local-records --with-flex Posts
+~~~
+
+The switch explicitly selects the platform permission Resource (Posts in
+this example). Without the switch, no Flex dependency, registration or
+storage integration is emitted. The selected headless profile registers
+warehouse_notes.note, uses only flex-ports in its normal dependencies,
+and receives the owner-selected transaction admission and value participant.
+Its owner revision, exact locale field edits, clear and hard-delete cleanup
+share the owner transaction. The generated record tests exercise both
+SQLite and disposable PostgreSQL. The targeted matrix selector is
+`cargo xtask module verify-scaffold --offline --flex-donor-only`; it also
+compiles the generated opt-in server profile. Native FFA/publication/standalone
+combinations are currently rejected rather than emitting a nonfunctional
+adapter. See the [Flex donor conformity queue](../crates/modules/flex/docs/implementation-plan.md#uniform-donor-conformity-queue).
+
+
 It generates the schema, a service with typed permissions, localized create,
 read and title edits, and a migrated test fixture. The owner uses revision
 checks and the platform locale fallback. The profile omits publication,

@@ -104,6 +104,7 @@ async fn graphql_handler(
     tenant_ctx: TenantContext,
     request_context: RequestContext,
     site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
+    site_metadata: Option<Extension<Arc<crate::middleware::locale::SiteLanguageMetadata>>>,
     admitted: Option<Extension<AdmittedHttpRbacScope>>,
     auth: Option<Extension<AuthContextExtension>>,
     principal: Option<Extension<AuthPrincipalContextExtension>>,
@@ -179,6 +180,9 @@ async fn graphql_handler(
         // terminal invalidation bit and original credential ceiling.
         schema.execute(request).await
     } else {
+        if let Some(Extension(metadata)) = site_metadata {
+            request = request.data(metadata);
+        }
         with_rbac_request_scope(None, schema.execute(request)).await
     };
     graphql_http_response(response)

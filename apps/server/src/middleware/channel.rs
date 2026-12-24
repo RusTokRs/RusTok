@@ -228,7 +228,7 @@ pub async fn resolve(
         peer_ip_from_extensions(req.extensions()),
         ctx.settings(),
     )?;
-    let Some(tenant) = req.extensions().tenant_context().cloned() else {
+    let Some(tenant_id) = req.extensions().tenant_context().map(|tenant| tenant.id) else {
         if required_web_host.is_some() {
             return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
         }
@@ -240,7 +240,7 @@ pub async fn resolve(
     };
 
     let (mut parts, body) = req.into_parts();
-    let facts = resolve_request_facts(&ctx, tenant.id, &parts).await?;
+    let facts = resolve_request_facts(&ctx, tenant_id, &parts).await?;
     let context = resolve_channel_context_for_facts(&ctx, facts.clone()).await?;
     if let Some(host) = required_web_host.as_deref()
         && !matches_required_web_target(host, context.as_ref())
@@ -254,33 +254,44 @@ pub async fn resolve(
         // locale, without running Channel predicates a second time.
         if let Some(input) = parts
             .extensions
-            .get::<crate::middleware::locale::DeliveryLocaleInput>()
-            .cloned()
+            .remove::<crate::middleware::locale::DeliveryLocaleInput>()
             && !authoring_locale_scope(&parts, &context, required_web_host.is_some())
         {
-            let (locale, admission) = input
+            if let Some((locale, admission)) = input
                 .narrow(&ctx, &context)
                 .await
-                .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)?;
-            let mut resolved = parts
+                .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)?
+            {
+                let resolved = parts
+                    .extensions
+                    .get_mut::<ResolvedRequestLocale>()
+                    .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+                resolved.effective_locale = locale.clone();
+                parts.extensions.insert(admission);
+                parts
+                    .extensions
+                    .insert(rustok_core::i18n::Locale::parse(&locale).unwrap_or_default());
+                delivery_locale = axum::http::HeaderValue::from_str(&locale).ok();
+            }
+            // Presentation fallback comes from the same locale snapshot as
+            // the response, including when the Channel inherits site policy.
+            let default_locale = parts
                 .extensions
-                .get::<ResolvedRequestLocale>()
-                .cloned()
+                .get::<rustok_api::SiteLocaleAdmission>()
+                .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+                .default_locale();
+            let current = parts
+                .extensions
+                .tenant_context()
                 .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
-            resolved.effective_locale = locale.clone();
-            parts.extensions.insert(resolved);
-            // This is the request's presentation fallback only. The selected
-            // Tenant owner remains authoritative for stored/default policy.
-            let mut presentation_tenant = tenant.clone();
-            presentation_tenant.default_locale = admission.default_locale().to_owned();
-            parts
-                .extensions
-                .insert(crate::context::TenantContextExtension(presentation_tenant));
-            parts.extensions.insert(admission);
-            parts
-                .extensions
-                .insert(rustok_core::i18n::Locale::parse(&locale).unwrap_or_default());
-            delivery_locale = axum::http::HeaderValue::from_str(&locale).ok();
+            if current.default_locale != default_locale {
+                let fallback = default_locale.to_owned();
+                let presentation = parts
+                    .extensions
+                    .get_mut::<crate::context::TenantContextExtension>()
+                    .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+                presentation.0.default_locale = fallback;
+            }
         }
         parts.extensions.insert(ChannelContextExtension(context));
     }

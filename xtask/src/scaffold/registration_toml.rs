@@ -19,6 +19,9 @@ pub(super) fn migration_feature(opts: &ScaffoldOptions) -> String {
 pub(super) fn module_feature_edges(opts: &ScaffoldOptions, relative: &str) -> Vec<String> {
     let name = opts.crate_name();
     let mut edges = vec![format!("dep:{name}")];
+    if opts.flex_resource.is_some() {
+        edges.push("mod-flex".to_owned());
+    }
     if relative == SERVER {
         edges.push(format!("rustok-distribution/mod-{}", opts.slug));
         if opts.has_graphql() {

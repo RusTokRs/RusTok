@@ -382,6 +382,7 @@ pub trait FieldDefinitionService: Send + Sync {
 #[derive(Clone)]
 pub struct FieldDefRegistry {
     services: HashMap<&'static str, Arc<dyn FieldDefinitionService>>,
+    generic_donors: HashMap<&'static str, flex_ports::FlexGenericDonorDescriptor>,
 }
 
 impl Default for FieldDefRegistry {
@@ -394,6 +395,7 @@ impl FieldDefRegistry {
     pub fn new() -> Self {
         Self {
             services: HashMap::new(),
+            generic_donors: HashMap::new(),
         }
     }
 
@@ -418,6 +420,37 @@ impl FieldDefRegistry {
                 format!("Flex field-definition donor `{entity_type}` is already registered"),
             )),
         }
+    }
+
+    pub fn register_generic(
+        &mut self,
+        descriptor: flex_ports::FlexGenericDonorDescriptor,
+        service: Arc<dyn FieldDefinitionService>,
+    ) -> rustok_core::Result<()> {
+        let mut verified = flex_ports::FlexGenericDonors::default();
+        verified
+            .register(
+                descriptor.owner,
+                descriptor.entity_type,
+                descriptor.resource,
+            )
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if service.entity_type() != descriptor.entity_type {
+            return Err(rustok_core::Error::Validation(
+                "Flex definition owner mismatch".into(),
+            ));
+        }
+        self.register(service)?;
+        self.generic_donors
+            .insert(descriptor.entity_type, descriptor);
+        Ok(())
+    }
+
+    pub fn generic_donor(
+        &self,
+        entity_type: &str,
+    ) -> Option<flex_ports::FlexGenericDonorDescriptor> {
+        self.generic_donors.get(entity_type).copied()
     }
 
     pub fn get(&self, entity_type: &str) -> Result<Arc<dyn FieldDefinitionService>, FlexError> {

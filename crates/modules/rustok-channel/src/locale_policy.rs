@@ -98,7 +98,30 @@ impl ChannelLocalePolicyPort for NativeLocalePolicies {
         Ok(result)
     }
 
-    async fn replace_locale_policy(
+    async fn read_resolved_locale_policy(
+        &self,
+        context: PortContext,
+        channel: &rustok_api::ChannelContext,
+    ) -> Result<ChannelLocaleProjection, PortError> {
+        let tenant_id = admit(&context, channel.id, false)?;
+        if !channel.is_active || channel.tenant_id != tenant_id {
+            return Err(PortError::forbidden(
+                "channel.locale_policy_unavailable",
+                "An active Channel in this tenant is required",
+            ));
+        }
+        let result = ChannelLocaleProjection {
+            tenant_id: channel.tenant_id,
+            channel_id: channel.id,
+            slug: channel.slug.clone(),
+            is_active: channel.is_active,
+            configuration: ChannelLocaleConfiguration::from_settings(&channel.settings)?,
+        };
+        result.verify_scope(tenant_id, channel.id, Some(&channel.slug))?;
+        Ok(result)
+    }
+
+    async fn replace_publication_locale_policy(
         &self,
         context: PortContext,
         channel_id: Uuid,

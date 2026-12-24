@@ -1434,6 +1434,8 @@ pub mod flex_attached_translation_owner;
 pub mod flex_attached_translation_progress_owner;
 pub mod flex_attached_values;
 #[cfg(feature = "mod-flex")]
+mod flex_registered_donor;
+#[cfg(feature = "mod-flex")]
 pub mod flex_schema_translation_owner;
 #[cfg(feature = "mod-flex")]
 pub mod flex_schema_translation_progress_owner;

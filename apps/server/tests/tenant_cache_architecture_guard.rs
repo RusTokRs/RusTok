@@ -148,7 +148,12 @@ fn outbox_keeps_transactional_transport_separate_from_delivery_effects() {
 #[test]
 fn tenant_generation_closes_subscribe_gap_and_rotates_before_delivery() {
     let generation = source("apps/server/src/services/tenant_cache_generation.rs");
-    assert!(generation.contains("consume_subscription_with_ready("));
+    let recovery = generation
+        .split_once(".consume_subscription_with_recovery(")
+        .expect("subscriber must recover after subscribing")
+        .1;
+    assert!(recovery.contains("RemoteGenerationRecovery::OnSubscribe"));
+    assert!(recovery.contains("return Err(\"tenant cache post-subscribe recovery failed"));
     assert!(generation.contains("redis_ready_recovery"));
 
     let bump = generation

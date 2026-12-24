@@ -102,3 +102,5 @@ execution in Workflow. Test revoked access with a second enabled tenant.
 ## Related Documentation
 
 See the [public contract](../CRATE_API.md), the [Workflow process contract](../../rustok-workflow/ports/README.md) and the [implementation plan](implementation-plan.md) for validation and rollout.
+The [use-case matrix](use-case-matrix.md) records product scope and pilot candidates.
+The [platform use-case catalog](platform-use-cases.md) records external examples and the scope of their public evidence.

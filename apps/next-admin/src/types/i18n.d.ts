@@ -268,6 +268,8 @@ export type AppMessageKey =
   | 'auth.heroTitle'
   | 'auth-languageLabel'
   | 'auth.languageLabel'
+  | 'auth-loginOptionsUnavailable'
+  | 'auth.loginOptionsUnavailable'
   | 'auth-passwordLabel'
   | 'auth.passwordLabel'
   | 'auth-registerLink'
@@ -4240,6 +4242,8 @@ export interface AppMessageArgs {
   'auth.heroTitle'?: Record<string, never>;
   'auth-languageLabel'?: Record<string, never>;
   'auth.languageLabel'?: Record<string, never>;
+  'auth-loginOptionsUnavailable'?: Record<string, never>;
+  'auth.loginOptionsUnavailable'?: Record<string, never>;
   'auth-passwordLabel'?: Record<string, never>;
   'auth.passwordLabel'?: Record<string, never>;
   'auth-registerLink'?: Record<string, never>;
@@ -8213,6 +8217,8 @@ export interface AppMessages {
   'auth.heroTitle': Record<string, never>;
   'auth-languageLabel': Record<string, never>;
   'auth.languageLabel': Record<string, never>;
+  'auth-loginOptionsUnavailable': Record<string, never>;
+  'auth.loginOptionsUnavailable': Record<string, never>;
   'auth-passwordLabel': Record<string, never>;
   'auth.passwordLabel': Record<string, never>;
   'auth-registerLink': Record<string, never>;

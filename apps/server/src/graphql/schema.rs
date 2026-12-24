@@ -282,6 +282,7 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
             build_governed_field_def_registry(
                 &transactional_event_bus,
                 graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+                graphql_runtime_inputs.shared_get::<flex_ports::FlexGenericDonors>(),
             )?,
             Arc::new(field_definition_cache),
             Arc::new(attached_values),

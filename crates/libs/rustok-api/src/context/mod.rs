@@ -35,6 +35,18 @@ pub use principal_kind::AuthPrincipalKind;
 #[cfg(feature = "server")]
 pub use tenant::{OptionalTenant, TenantContext, TenantContextExt, TenantContextExtension};
 
+/// Public login form binding. It is never proof of membership or authority.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LoginTenant {
+    Select,
+    Fixed { slug: String },
+}
+
+impl LoginTenant {
+    pub const PATH: &'static str = "/api/auth/login-options";
+}
+
 /// Trusted scope resolved by the host. Carrying these values does not grant
 /// authority; HTTP extraction still requires the server's trusted extensions.
 #[derive(Debug, Clone)]

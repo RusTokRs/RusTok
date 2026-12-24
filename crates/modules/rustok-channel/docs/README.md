@@ -44,3 +44,12 @@ channel context for delivery surfaces and channel-aware runtime resolution.
 - [README crate](../README.md)
 - [Implementation plan](./implementation-plan.md)
 - [Manifest layer contract](../../../../docs/modules/manifest.md)
+
+## Delivery language reads
+
+`ChannelLocalePolicyPort::read_resolved_locale_policy` takes a trusted Channel
+already resolved for this HTTP request. The native adapter checks the read
+claim and tenant scope, then projects the admitted settings. Other adapters
+default to an owner read. WebSocket leases and editing still read current
+owner state. `replace_publication_locale_policy` changes only publication
+settings within the site languages that Tenant allows.

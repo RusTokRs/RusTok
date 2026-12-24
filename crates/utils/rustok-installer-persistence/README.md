@@ -221,3 +221,10 @@ A signed first-install `install apply` cannot update an
 installed database: it stops before schema, session or rollout writes, even
 when the original evidence is still valid. The stock fixture exercises that
 refusal while the existing rollout remains Active and serving.
+
+## Fixed installation identity
+
+`installed_tenant_id` returns the unique non-nil UUID across completed
+sessions. Repeated completions for the same tenant agree. No completed
+session returns `None` so setup can finish. Null, nil or conflicting IDs
+are errors. The Tenant owner checks that this workspace is still active.

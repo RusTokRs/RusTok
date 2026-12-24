@@ -381,3 +381,27 @@ mod tests {
         );
     }
 }
+
+struct NativeTenantLocalePolicy;
+pub fn in_process_tenant_locale_policy_transaction_port()
+-> SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction> {
+    std::sync::Arc::new(NativeTenantLocalePolicy)
+}
+#[async_trait]
+impl TenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction> for NativeTenantLocalePolicy {
+    async fn read_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<TenantLocalePolicyProjection, PortError> {
+        crate::TenantService::read_locale_policy_on(tx, tenant_id)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "Tenant locale transaction projection unavailable");
+                PortError::unavailable(
+                    "tenant.locale_policy_unavailable",
+                    "Tenant locale policy unavailable",
+                )
+            })
+    }
+}

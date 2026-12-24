@@ -609,7 +609,7 @@ async fn postgres_live_tenant_language_policy_preserves_channel_subsets() -> Tes
             let channel=owner.create_channel(CreateChannelInput{tenant_id:tenant.id,slug:slug.into(),name:slug.into(),settings:None}).await?;
             let generation=rustok_channel::read_resolution_invalidation_generation(db).await?;
             let request=ReplaceChannelLocalePolicy{expected_revision:0,policy:Some(ChannelLocalePolicy{locales:locales.into_iter().map(tag).collect(),default_locale:tag(default)})};
-            let proof=channel_port.replace_locale_policy(write(),channel.id,request.clone()).await?;
+            let proof=channel_port.replace_publication_locale_policy(write(),channel.id,request.clone()).await?;
             proof.verify_replacement(tenant.id,channel.id,&request)?;
             assert!(rustok_channel::read_resolution_invalidation_generation(db).await?>generation);
             channels.push((channel.id,proof.configuration.clone()));
@@ -630,8 +630,8 @@ async fn postgres_live_tenant_language_policy_preserves_channel_subsets() -> Tes
         for entry in &mut initial {entry.is_enabled=true;}
         projection=tenant_owner.replace_locale_policy(locale_port_context(tenant.id,"channel-restore","tenant-operator"),ReplaceTenantLocalePolicyRequest{expected_revision:projection.revision,locales:initial}).await?;
         assert_eq!(channels[2].1.effective(&enabled(&projection),&projection.default_locale)?.default_locale,tag("sr-Latn-RS"));
-        assert!(channel_port.replace_locale_policy(write(),channels[0].0,ReplaceChannelLocalePolicy{expected_revision:0,policy:None}).await.is_err());
-        let inherited=channel_port.replace_locale_policy(write(),channels[0].0,ReplaceChannelLocalePolicy{expected_revision:1,policy:None}).await?;
+        assert!(channel_port.replace_publication_locale_policy(write(),channels[0].0,ReplaceChannelLocalePolicy{expected_revision:0,policy:None}).await.is_err());
+        let inherited=channel_port.replace_publication_locale_policy(write(),channels[0].0,ReplaceChannelLocalePolicy{expected_revision:1,policy:None}).await?;
         assert_eq!(inherited.configuration.effective(&enabled(&projection),&projection.default_locale)?.default_locale,tag("fr"));
         assert!(inherited.configuration.effective(&enabled(&projection),&projection.default_locale)?.locales.contains(&tag("ga-IE")));
         Ok::<_,Box<dyn Error+Send+Sync>>(())

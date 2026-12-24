@@ -2137,7 +2137,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
             .unwrap();
         assert_eq!(before.configuration, ChannelLocaleConfiguration::default());
         let after = port
-            .replace_locale_policy(
+            .replace_publication_locale_policy(
                 write(),
                 channel.id,
                 ReplaceChannelLocalePolicy {
@@ -2150,8 +2150,46 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
         after.verify_scope(tenant, channel.id, Some(slug)).unwrap();
         assert_eq!(after.configuration.revision, 1);
         assert_eq!(after.configuration.policy, Some(policy));
+        // The admitted pre-edit snapshot still contains inheritance. Reading
+        // the current row here would unexpectedly mix two resolution revisions.
+        let mut admitted = rustok_api::ChannelContext {
+            id: channel.id,
+            tenant_id: tenant,
+            slug: channel.slug.clone(),
+            name: channel.name.clone(),
+            is_active: true,
+            status: "active".into(),
+            target_type: None,
+            target_value: None,
+            settings: channel.settings.clone(),
+            resolution_source: rustok_api::ChannelResolutionSource::Default,
+            resolution_trace: vec![],
+        };
+        let snapshot = port
+            .read_resolved_locale_policy(read(tenant), &admitted)
+            .await
+            .unwrap();
+        assert_eq!(snapshot, before);
         assert!(
-            port.replace_locale_policy(
+            port.read_resolved_locale_policy(read(other), &admitted)
+                .await
+                .is_err()
+        );
+        admitted.is_active = false;
+        assert!(
+            port.read_resolved_locale_policy(read(tenant), &admitted)
+                .await
+                .is_err()
+        );
+        admitted.is_active = true;
+        admitted.settings[CHANNEL_LOCALE_POLICY_KEY] = serde_json::json!({"invalid":true});
+        assert!(
+            port.read_resolved_locale_policy(read(tenant), &admitted)
+                .await
+                .is_err()
+        );
+        assert!(
+            port.replace_publication_locale_policy(
                 write(),
                 channel.id,
                 ReplaceChannelLocalePolicy {
@@ -2259,7 +2297,7 @@ async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change
         vec![locale("en")]
     );
     let inherited = port
-        .replace_locale_policy(
+        .replace_publication_locale_policy(
             write(),
             channels[0].0,
             ReplaceChannelLocalePolicy {

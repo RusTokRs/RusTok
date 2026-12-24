@@ -59,11 +59,32 @@ async fn require_attached_access(
 ) -> Result<(TenantContext, AuthContext, String)> {
     let (tenant, auth) = require_authenticated_access(ctx, permission)?;
     let entity_type = resolve_entity_type(entity_type)?;
-    let owner = crate::entity_type::attached_donor_module_slug(&entity_type).ok_or_else(|| {
-        map_flex_error(rustok_core::field_schema::FlexError::UnknownEntityType(
-            entity_type.clone(),
-        ))
-    })?;
+    let field_registry = runtime::runtime(ctx)?.field_registry();
+    let registered = field_registry.generic_donor(&entity_type);
+    let owner = crate::entity_type::attached_donor_module_slug(&entity_type)
+        .or_else(|| registered.map(|donor| donor.owner))
+        .ok_or_else(|| {
+            map_flex_error(rustok_core::field_schema::FlexError::UnknownEntityType(
+                entity_type.clone(),
+            ))
+        })?;
+    if let Some(donor) = registered {
+        let owner_action = if matches!(permission.action, Action::Read | Action::List) {
+            Action::Read
+        } else if permission.resource == Resource::FlexEntries {
+            Action::Update
+        } else {
+            Action::Manage
+        };
+        let owner_permission = Permission::new(donor.resource, owner_action);
+        if !has_effective_permission(&auth.permissions, &owner_permission)
+            || (!matches!(owner_action, Action::Read) && auth.is_service_principal())
+        {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Flex donor owner permission required",
+            ));
+        }
+    }
     if entity_type == crate::ACCOUNTING_DOCUMENT_ENTITY_TYPE {
         let read = matches!(permission.action, Action::Read | Action::List);
         let owner_permission = if read {

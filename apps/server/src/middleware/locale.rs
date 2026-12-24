@@ -46,6 +46,17 @@ struct TenantLocaleRecord {
 struct TenantLocaleSnapshot {
     default_locale: String,
     locales: Vec<TenantLocaleRecord>,
+    publication: Option<Arc<SiteLanguageMetadata>>,
+}
+
+/// The language list and ordering come from the final request admission.
+/// These labels and the optional site-wide URL preference expire with the
+/// same Tenant snapshot, including after a module-settings TenantUpdated.
+#[derive(Debug)]
+pub(crate) struct SiteLanguageMetadata {
+    pub(crate) tenant_id: Uuid,
+    pub(crate) labels: HashMap<String, (String, String)>,
+    pub(crate) hide_locale_prefix: tokio::sync::OnceCell<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -260,6 +271,22 @@ fn tenant_locale_entry_weight(
             .saturating_add(locale.locale.len())
             .saturating_add(locale.fallback_locale.as_ref().map_or(0, String::len));
     }
+    if let Some(metadata) = &policy.publication {
+        weight = weight
+            .saturating_add(std::mem::size_of::<SiteLanguageMetadata>())
+            .saturating_add(
+                metadata
+                    .labels
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(String, (String, String))>()),
+            );
+        for (tag, (name, native)) in &metadata.labels {
+            weight = weight
+                .saturating_add(tag.len())
+                .saturating_add(name.len())
+                .saturating_add(native.len());
+        }
+    }
     weight.clamp(1, u32::MAX as usize) as u32
 }
 
@@ -283,19 +310,17 @@ pub async fn resolve_locale(
     next: Next,
 ) -> Result<Response, axum::http::StatusCode> {
     let (mut parts, body) = request.into_parts();
-    let tenant_context = parts.extensions.tenant_context().cloned();
+    let tenant_context = parts.extensions.tenant_context();
     let (mut resolved, preferences) = resolve_request_locale_with_preferences(
         &parts,
-        tenant_context
-            .as_ref()
-            .map(|tenant| tenant.default_locale.as_str()),
+        tenant_context.map(|tenant| tenant.default_locale.as_str()),
     );
 
     tracing::debug!(
         path_group = super::http_stack::trace_path_family(parts.uri.path()),
         "locale::resolve_locale entry"
     );
-    if let Some(tenant) = tenant_context.as_ref() {
+    if let Some(tenant) = tenant_context {
         let policy = match get_tenant_locales_cached(&ctx, tenant.id).await {
             Ok(snapshot) => snapshot,
             Err(_error) => {
@@ -311,6 +336,11 @@ pub async fn resolve_locale(
         };
         let (effective, admission) = locale_snapshot(&policy, &preferences);
         resolved.effective_locale = effective;
+        if let Some(metadata) = &policy.publication
+            && parts.uri.path() == crate::controllers::graphql::GRAPHQL_HTTP_PATH
+        {
+            parts.extensions.insert(metadata.clone());
+        }
         parts.extensions.insert(DeliveryLocaleInput {
             tenant_policy: policy,
             preferences,
@@ -360,6 +390,19 @@ pub(crate) async fn read_channel_locale_configuration(
     ctx: &ServerRuntimeContext,
     channel: &rustok_api::ChannelContext,
 ) -> Result<rustok_channel_ports::ChannelLocaleConfiguration, sea_orm::DbErr> {
+    channel_locale_configuration(ctx, channel, ChannelLocaleRead::Authoritative).await
+}
+
+enum ChannelLocaleRead {
+    AdmittedHttp,
+    Authoritative,
+}
+
+async fn channel_locale_configuration(
+    ctx: &ServerRuntimeContext,
+    channel: &rustok_api::ChannelContext,
+    source: ChannelLocaleRead,
+) -> Result<rustok_channel_ports::ChannelLocaleConfiguration, sea_orm::DbErr> {
     use rustok_channel_ports::{CHANNEL_LOCALE_POLICY_READ_CLAIM, SharedChannelLocalePolicyPort};
     let port = ctx
         .shared_get::<Option<SharedChannelLocalePolicyPort>>()
@@ -393,7 +436,10 @@ pub(crate) async fn read_channel_locale_configuration(
     .with_deadline(TENANT_LOCALE_PORT_TIMEOUT);
     let proof = tokio::time::timeout(
         TENANT_LOCALE_PORT_TIMEOUT,
-        port.read_locale_policy(context, channel.id),
+        match source {
+            ChannelLocaleRead::AdmittedHttp => port.read_resolved_locale_policy(context, channel),
+            ChannelLocaleRead::Authoritative => port.read_locale_policy(context, channel.id),
+        },
     )
     .await
     .map_err(|_| sea_orm::DbErr::Custom("Channel locale policy timed out".into()))?
@@ -416,11 +462,18 @@ impl DeliveryLocaleInput {
         &self,
         ctx: &ServerRuntimeContext,
         channel: &rustok_api::ChannelContext,
-    ) -> Result<(String, rustok_api::SiteLocaleAdmission), sea_orm::DbErr> {
-        let configuration = read_channel_locale_configuration(ctx, channel).await?;
-        narrow_locale_snapshot(&self.tenant_policy, &self.preferences, &configuration)
+    ) -> Result<Option<(String, rustok_api::SiteLocaleAdmission)>, sea_orm::DbErr> {
+        let configuration =
+            channel_locale_configuration(ctx, channel, ChannelLocaleRead::AdmittedHttp).await?;
+        // Inheritance preserves the admission and language negotiated before
+        // Channel resolution. Do not rebuild the locale list or negotiate twice.
+        if configuration.policy.is_none() {
+            return Ok(None);
+        }
+        narrow_locale_snapshot(&self.tenant_policy, &self.preferences, &configuration).map(Some)
     }
 }
+
 fn narrow_locale_snapshot(
     policy: &TenantLocaleSnapshot,
     preferences: &RuntimeLocalePreferences,
@@ -475,6 +528,7 @@ fn narrow_locale_snapshot(
         .collect();
     Ok(locale_snapshot(
         &TenantLocaleSnapshot {
+            publication: None,
             default_locale,
             locales,
         },
@@ -577,13 +631,37 @@ async fn load_tenant_locales(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
 ) -> Result<TenantLocaleSnapshot, sea_orm::DbErr> {
-    Ok(snapshot_from_owner(
-        read_tenant_locale_policy(ctx, tenant_id).await?,
-    ))
+    let mut policy = read_tenant_locale_policy(ctx, tenant_id).await?;
+    let publication = (ctx.settings().tenant.profile
+        == crate::common::settings::TenantRuntimeProfile::SingleTenant)
+        .then(|| {
+            Arc::new(SiteLanguageMetadata {
+                tenant_id,
+                labels: policy
+                    .locales
+                    .iter_mut()
+                    .filter(|entry| entry.is_enabled)
+                    .map(|entry| {
+                        (
+                            entry.locale.as_str().to_owned(),
+                            (
+                                std::mem::take(&mut entry.name),
+                                std::mem::take(&mut entry.native_name),
+                            ),
+                        )
+                    })
+                    .collect(),
+                hide_locale_prefix: tokio::sync::OnceCell::new(),
+            })
+        });
+    let mut snapshot = snapshot_from_owner(policy);
+    snapshot.publication = publication;
+    Ok(snapshot)
 }
 
 fn snapshot_from_owner(policy: TenantLocalePolicyProjection) -> TenantLocaleSnapshot {
     TenantLocaleSnapshot {
+        publication: None,
         default_locale: policy.default_locale.into_inner(),
         locales: policy
             .locales
@@ -803,6 +881,7 @@ mod tests {
     #[test]
     fn requested_locale_does_not_replace_the_site_default() {
         let policy = TenantLocaleSnapshot {
+            publication: None,
             default_locale: "en".into(),
             locales: vec![
                 TenantLocaleRecord {
@@ -825,6 +904,7 @@ mod tests {
         assert_eq!(admission.default_locale(), "en");
 
         let legacy = TenantLocaleSnapshot {
+            publication: None,
             default_locale: "en".into(),
             locales: vec![],
         };
@@ -842,6 +922,7 @@ mod tests {
             version: 1,
         };
         let short = Arc::new(TenantLocaleSnapshot {
+            publication: None,
             default_locale: "en".into(),
             locales: vec![TenantLocaleRecord {
                 locale: "en".to_string(),
@@ -851,6 +932,7 @@ mod tests {
             }],
         });
         let long = Arc::new(TenantLocaleSnapshot {
+            publication: None,
             default_locale: "en".into(),
             locales: vec![TenantLocaleRecord {
                 locale: "x".repeat(512),
@@ -878,6 +960,7 @@ mod tests {
             .insert(
                 cache.cache_key(tenant_id, version),
                 Arc::new(TenantLocaleSnapshot {
+                    publication: None,
                     default_locale: "en".into(),
                     locales: vec![TenantLocaleRecord {
                         locale: "en".to_string(),
@@ -914,6 +997,7 @@ mod tests {
             .insert(
                 key.clone(),
                 Arc::new(TenantLocaleSnapshot {
+                    publication: None,
                     default_locale: "en".into(),
                     locales: vec![TenantLocaleRecord {
                         locale: "en".to_string(),
@@ -975,6 +1059,7 @@ mod tests {
                         "fr"
                     };
                     Ok(TenantLocaleSnapshot {
+                        publication: None,
                         default_locale: default_locale.into(),
                         locales: vec![],
                     })
@@ -1006,6 +1091,7 @@ mod tests {
                 || async {
                     cache.invalidate_all().await;
                     Ok(TenantLocaleSnapshot {
+                        publication: None,
                         default_locale: "en".into(),
                         locales: vec![],
                     })
@@ -1030,6 +1116,7 @@ mod tests {
                 || true,
                 || async {
                     Ok(TenantLocaleSnapshot {
+                        publication: None,
                         default_locale: "en".into(),
                         locales: vec![],
                     })
@@ -1046,6 +1133,7 @@ mod tests {
                     || false,
                     || async {
                         Ok(TenantLocaleSnapshot {
+                            publication: None,
                             default_locale: expected.into(),
                             locales: vec![],
                         })
@@ -1071,6 +1159,7 @@ mod tests {
                 || async {
                     let was_ready = ready.swap(false, std::sync::atomic::Ordering::Relaxed);
                     Ok(TenantLocaleSnapshot {
+                        publication: None,
                         default_locale: if was_ready { "en" } else { "fr" }.into(),
                         locales: vec![],
                     })
@@ -1188,6 +1277,7 @@ mod tests {
     #[test]
     fn ranked_browser_preferences_are_admitted_before_site_default() {
         let policy = TenantLocaleSnapshot {
+            publication: None,
             default_locale: "en".into(),
             locales: ["en", "fr", "zh-Hant"]
                 .into_iter()
@@ -1238,6 +1328,7 @@ mod tests {
     #[test]
     fn tenant_negotiation_respects_exclusions_and_ranked_wildcards() {
         let policy = TenantLocaleSnapshot {
+            publication: None,
             default_locale: "en".into(),
             locales: ["en", "fr", "fr-CA", "ru"]
                 .into_iter()
@@ -1280,6 +1371,7 @@ mod tests {
             [("zh-Hant-TW", "zh-Hant", "zh"), ("es-MX", "es-419", "es")]
         {
             let policy = TenantLocaleSnapshot {
+                publication: None,
                 default_locale: "en".into(),
                 locales: ["en", generic, parent]
                     .into_iter()
@@ -1436,6 +1528,7 @@ fn explicit_channel_language_scope_narrows_ranked_preferences_and_fallback() {
     use rustok_channel_ports::{ChannelLocaleConfiguration, ChannelLocalePolicy};
     let tag = |value| TenantLocale::new(value).unwrap();
     let mut policy = TenantLocaleSnapshot {
+        publication: None,
         default_locale: "en".into(),
         locales: ["en", "ru", "de", "sr-Latn-RS", "ga-IE"]
             .into_iter()

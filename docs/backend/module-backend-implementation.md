@@ -127,6 +127,18 @@ The embedded profile emits no gRPC, protobuf build or service target.
 service and optional gRPC adapters using the same port.
 Use the [owner layout](#remote-fba-module-layout) for package boundaries.
 
+For an actual native custom-field entity, opt in explicitly with
+--with-db --entity <name> --local-records --with-flex <Resource>.
+The generated module registers a namespaced donor in its selected native
+registration hook; it does not import Flex runtime or implement another field
+definition engine. The host binds the selected transaction admission and
+Flex values participant; the owner supplies typed operations and cleanup.
+This is a headless native profile; other profile combinations fail validation
+until their adapters meet the same acceptance standard. Modules without
+custom fields use the unchanged baseline. See
+[uniform attached donor standard](../../crates/modules/flex/docs/README.md#uniform-attached-donor-standard).
+
+
 For a newly generated native module, only `src/lib.rs` (facade) and
 `src/module.rs` (metadata, migrations and runtime composition) are required
 runtime source files at the root. Crate-private contract tests belong in

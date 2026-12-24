@@ -14,6 +14,12 @@ Users, OAuth Connections, Profile and Security. The host mounts the pages
 at their existing routes and filters the links by module availability and
 shell audience. Route and transport authorization are unchanged.
 
+The login form waits for the host's tenant selection. It asks for a slug
+only in manual mode. Embedded rendering uses the admitted request. The
+standalone form handler resolves the selection again before sign-in and
+ignores submitted slugs for a fixed installation. If selection fails the
+form shows a localized retry message.
+
 ## Responsibilities
 
 - Exposes authentication and user-management admin pages used by `apps/admin`.

@@ -57,3 +57,9 @@ module transport adapters, but which should not live in `rustok-core`.
 - [README crate](../README.md)
 - [Implementation Plan](./implementation-plan.md)
 - [Platform documentation map](../../../../docs/index.md)
+
+## Admin sign-in
+
+`context::LoginTenant` describes whether the admin form must ask for a slug.
+`Select` carries no tenant list. `Fixed` carries the active installation slug.
+This public form hint grants no session or tenant authority.

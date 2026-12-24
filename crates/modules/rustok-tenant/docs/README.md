@@ -6,6 +6,12 @@ The host resolves a workspace; Channel selects a delivery surface within it.
 A tenant identifier selects a scope, not permission to access it. Auth/RBAC and
 each serving or background owner must enforce that scope independently.
 
+For [single-site deployments](../../../../docs/operations/tenant-runtime-profiles.md#production-single-tenant)
+the same owner enforces active status and stores the site language settings.
+The host pins the installation UUID, skips request-based routing and reuses
+a generation-checked snapshot. Changing the site language does not require a
+new installation or a login form field.
+
 ## Purpose
 
 - publish the canonical tenant identity, lifecycle and tenant-module read surfaces;

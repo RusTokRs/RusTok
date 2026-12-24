@@ -9,7 +9,7 @@
 | Profile | Tenant source | `tenant.enabled` if supplied | Production |
 | --- | --- | --- | --- |
 | `multi_tenant` | Request-derived through the configured resolution mode | `true` | Allowed |
-| `single_tenant` | `tenant.default_id` | `false` | Allowed |
+| `single_tenant` | Explicit `tenant.default_id` or the completed installation | `false` | Allowed |
 | `development` | Request-derived; optional default-tenant fallback | `true` | Forbidden |
 
 Omit `tenant.enabled` in new configurations. Older configurations may supply it as an assertion: startup rejects any disagreement with `tenant.profile`. The profile alone selects runtime behavior.
@@ -78,9 +78,34 @@ settings:
   rustok:
     tenant:
       profile: single_tenant
-      default_id: 00000000-0000-0000-0000-000000000001
-      fallback_mode: disabled
 ```
+
+The production example uses this profile. A host without a profile still
+requires request-based selection to preserve existing shared deployments.
+When switching, remove any conflicting `tenant.enabled`, development
+fallback and placeholder UUID. The old `features.multi_tenant` field had
+no routing effect and can be removed.
+
+On first use the host asks Installer for the one distinct, non-nil tenant
+UUID across completed sessions. Missing or ambiguous evidence blocks
+tenant-bound requests. The host retries after setup completes. For an
+externally provisioned database, set `tenant.default_id` to the actual UUID.
+Restart the host to rebind. A request header or hostname cannot override it.
+
+The identity stays fixed. The active Tenant record can change. A healthy
+host serves it from a process-local snapshot for at most five minutes.
+A cold read, expiry or generation change requires an owner read. Concurrent
+fills share that read. If invalidation loses trust, the host reads the
+owner directly until recovery. Shared Cache still owns cross-process
+invalidation. The login form and WebSocket handshake use the same record.
+Authentication, permissions and request language remain request-specific.
+
+Both admin sign-in forms use `GET /api/auth/login-options` or its embedded
+equivalent. The host returns `{"mode":"fixed","slug":"my-site"}` for an
+active single site and `{"mode":"select"}` for request-based profiles.
+Only selection renders a tenant input. A discovery error blocks submission
+and offers a reload. A sign-in still requires valid credentials for the
+admitted tenant.
 
 ### Local development fallback
 

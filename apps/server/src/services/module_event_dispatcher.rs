@@ -965,6 +965,49 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         }
     }
 
+    #[cfg(feature = "mod-flex")]
+    if let Some(donors) = extensions
+        .get::<flex_ports::FlexGenericDonors>()
+        .cloned()
+        .filter(|donors| registry.contains("flex") && donors.iter().next().is_some())
+    {
+        type Storage = flex_ports::SharedFlexGenericAttachedValuesTransactionPort<
+            sea_orm::DatabaseTransaction,
+        >;
+        type Admission =
+            flex_ports::SharedFlexGenericDonorAdmissionPort<sea_orm::DatabaseTransaction>;
+        type Locales =
+            rustok_tenant::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction>;
+        let storage = extensions
+            .get::<Storage>()
+            .cloned()
+            .or_else(|| runtime_ctx.shared_get::<Storage>())
+            .unwrap_or_else(|| {
+                flex::in_process_registered_generic_attached_values_transaction_port(donors.clone())
+            });
+        let locale = runtime_ctx
+            .shared_get::<Locales>()
+            .or_else(|| extensions.get::<Locales>().cloned())
+            .unwrap_or_else(rustok_tenant::in_process_tenant_locale_policy_transaction_port);
+        let admission = runtime_ctx
+            .shared_get::<Admission>()
+            .or_else(|| extensions.get::<Admission>().cloned())
+            .unwrap_or_else(|| {
+                super::flex_registered_donor::shared(
+                    db.clone(),
+                    registry.clone(),
+                    donors,
+                    locale.clone(),
+                )
+            });
+        runtime_ctx.shared_insert(storage.clone());
+        runtime_ctx.shared_insert(locale.clone());
+        runtime_ctx.shared_insert(admission.clone());
+        extensions.insert(storage);
+        extensions.insert(locale);
+        extensions.insert(admission);
+    }
+
     #[cfg(feature = "mod-taxonomy")]
     if registry.contains("taxonomy") {
         use flex_ports::SharedFlexGenericAttachedValuesTransactionPort;

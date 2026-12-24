@@ -12,7 +12,7 @@ use axum::{
     middleware::Next,
     routing::{delete, get, post},
 };
-use rustok_api::Permission;
+use rustok_api::{Permission, context::LoginTenant};
 use rustok_telemetry::metrics;
 use rustok_web::json_response;
 use std::net::SocketAddr;
@@ -86,6 +86,19 @@ fn ensure_registration_enabled(settings: &RustokSettings) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[utoipa::path(get, path = "/api/auth/login-options", tag = "auth",
+    responses((status = 200, description = "Tenant selection for the login form", body = LoginTenant),
+              (status = 403, description = "Fixed workspace disabled"),
+              (status = 404, description = "Fixed workspace not found"),
+              (status = 500, description = "Workspace unavailable")))]
+async fn login_options(State(ctx): State<ServerAuthRuntime>) -> Response {
+    use axum::response::IntoResponse;
+    match crate::middleware::tenant::login_options(ctx.runtime_ctx()).await {
+        Ok(binding) => Json(binding).into_response(),
+        Err(error) => error.to_response(),
+    }
 }
 
 #[utoipa::path(post, path = "/api/auth/register", tag = "auth", request_body = RegisterParams,
@@ -1180,6 +1193,7 @@ pub(crate) fn credential_route_paths() -> impl Iterator<Item = &'static str> {
 pub fn router() -> crate::routes::ServerRouter {
     // Keep the general API exceptions separate from credential registration.
     let general_api_routes = [
+        (LoginTenant::PATH, get(login_options)),
         ("/api/auth/me", get(me)),
         ("/api/auth/profile", post(update_profile)),
         ("/api/auth/history", get(login_history)),

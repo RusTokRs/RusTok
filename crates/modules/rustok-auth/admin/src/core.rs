@@ -446,6 +446,17 @@ pub fn prepare_update_user_input(
     })
 }
 
+pub(crate) fn login_tenant_slug(
+    binding: &rustok_api::context::LoginTenant,
+    entered: String,
+) -> String {
+    use rustok_api::context::LoginTenant;
+    match binding {
+        LoginTenant::Select => entered,
+        LoginTenant::Fixed { slug } => slug.clone(),
+    }
+}
+
 pub fn prepare_login_request(
     tenant: String,
     email: String,
@@ -1317,6 +1328,28 @@ mod tests {
         assert!(
             serde_json::from_value::<UpdateUserInput>(serde_json::json!({"role": "MANAGER"}))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn fixed_login_uses_the_admitted_slug_without_an_entered_value() {
+        use rustok_api::context::LoginTenant;
+        let fixed = LoginTenant::Fixed {
+            slug: "my-site".into(),
+        };
+        assert_eq!(login_tenant_slug(&fixed, String::new()), "my-site");
+        assert_eq!(login_tenant_slug(&fixed, "foreign".into()), "my-site");
+        assert_eq!(
+            login_tenant_slug(&LoginTenant::Select, "chosen".into()),
+            "chosen"
+        );
+        assert!(
+            prepare_login_request(
+                login_tenant_slug(&LoginTenant::Select, String::new()),
+                "user@example.org".into(),
+                "password".into()
+            )
+            .is_err()
         );
     }
 

@@ -1480,7 +1480,9 @@ pub(super) fn ChannelLanguageEditor(
         let tenant = tenant.clone();
         let locale = message_locale.clone();
         spawn_local(async move {
-            let result = transport::replace_locale_policy(token, tenant, &channel, &request).await;
+            let result =
+                transport::replace_publication_locale_policy(token, tenant, &channel, &request)
+                    .await;
             if !mutation.can_publish() {
                 return;
             }

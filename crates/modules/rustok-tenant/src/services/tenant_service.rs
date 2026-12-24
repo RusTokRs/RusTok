@@ -690,6 +690,13 @@ impl TenantService {
         &self,
         tenant_id: Uuid,
     ) -> TenantResult<TenantLocalePolicyProjection> {
+        Self::read_locale_policy_on(&self.db, tenant_id).await
+    }
+
+    pub(crate) async fn read_locale_policy_on(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+    ) -> TenantResult<TenantLocalePolicyProjection> {
         if tenant_id.is_nil() {
             return Err(TenantError::Validation(
                 "tenant id cannot be nil UUID".to_string(),
@@ -698,12 +705,12 @@ impl TenantService {
         tracing::debug!(tenant_id = %tenant_id, "reading tenant locale policy");
         // One statement: a concurrent replacement must not pair the old
         // tenant default with the new locale rows (or the reverse).
-        if self.db.get_database_backend() == DbBackend::Sqlite {
-            return read_sqlite_locale_policy(&self.db, tenant_id).await;
+        if db.get_database_backend() == DbBackend::Sqlite {
+            return read_sqlite_locale_policy(db, tenant_id).await;
         }
         let (tenant, locales) = tenant::Entity::find_by_id(tenant_id)
             .find_with_related(tenant_locale::Entity)
-            .all(&self.db)
+            .all(db)
             .await?
             .into_iter()
             .next()

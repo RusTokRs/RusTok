@@ -45,7 +45,8 @@ forbidMatch(facade, /default_tenant_fallback_will_be_used/, "facade must not pre
 forbidMatch(integration, /tenant\.resolution\s*=\s*"/, "integration tests must use typed tenant modes");
 requireMatch(runtime, /pub\(crate\) async fn load_tenant_context\(/, "HTTP tenant context loading must be canonical");
 requireMatch(runtime, /generation\.trusted[\s\S]*tenant_routing_cache_ready\(ctx\)/, "routing cache requires trusted generation and live invalidation");
-requireMatch(runtime, /let Some\(generation\) = ready_tenant_cache_generation\(ctx\)\?[\s\S]*load_tenant_from_owner\(ctx, identifier\)/, "unready cache state must use the Tenant owner directly");
+requireMatch(runtime, /let Some\(generation\) = ready_tenant_cache_generation\(ctx\)\?[\s\S]*read_active_tenant\(ctx, identifier\)/, "unready cache state must use the Tenant owner directly");
+requireMatch(runtime, /async fn read_active_tenant\([\s\S]*load_tenant_from_owner\(ctx, identifier\)/, "active tenant reads must reach the owner");
 requireMatch(integration, /tenant_resolver_bypasses_both_cache_polarities_when_listener_stops/, "stopped invalidation must have positive and negative cache regression coverage");
 requireMatch(runtime, /pub\(crate\) async fn resolve_tenant_context_by_slug\(/, "slug transports must use typed canonical resolution");
 requireMatch(runtime, /record_resolution_outcome/, "tenant resolution outcomes must use dedicated telemetry");

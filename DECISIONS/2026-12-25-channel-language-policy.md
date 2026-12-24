@@ -109,3 +109,23 @@ explicit in the Channel and Flex owner plans.
 Operators can configure monolingual and multilingual delivery independently
 without restricting tenant-wide authoring or deleting translations. Both
 owner policy changes affect the effective delivery projection.
+
+## HTTP resolution reuse
+
+For ordinary HTTP delivery, the selected native Channel reader may consume
+the already admitted Channel resolution, including its settings, instead of
+selecting the same row again. This is a publication projection subject to the
+existing Channel resolution lifetime and generation checks. The provider
+must verify scope and active state, validate the policy, and intersect with
+the current Tenant language set. Independent providers default to their own
+read. Management reads and deferred WebSocket checks retain their current
+authority reads. This introduces no separate cache or new event.
+
+For anonymous HTTP GraphQL delivery on a fixed installation,
+`siteLanguageSelection` projects the final request admission. The language
+labels and the lazily read site-wide Channel URL preference share the
+Tenant locale snapshot and its expiration. The Modules settings writer
+emits `TenantUpdated` on commit, which invalidates this snapshot. A failed
+preference read is retried. Target-specific URL overrides still require
+the selected Channel owner. No labels from disabled languages or other
+tenants may be served.

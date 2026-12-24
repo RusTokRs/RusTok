@@ -1,0 +1,106 @@
+//! Owner operations for a registered native Flex donor. Flex stores custom
+//! values; this owner retains tenant identity, permissions, revision and its
+//! transaction. No selected provider means no service.
+mod commands;
+mod queries;
+mod repository;
+
+use flex_ports::{
+    FlexGenericDonor, FlexGenericDonorTransaction, FlexGenericScope,
+    SharedFlexGenericAttachedValuesTransactionPort, SharedFlexGenericDonorAdmissionPort,
+};
+use rustok_api::{Action, HostRuntimeContext, PortActorKind, PortContext, PortError, Resource};
+use rustok_core::{PermissionScope, SecurityContext};
+use sea_orm::{DatabaseTransaction, EntityTrait, QuerySelect};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::{__ENTITY__View, RecordError, entities::record};
+
+pub const FLEX_ENTITY_TYPE: &str = "__SLUG__.__ENTITY_SLUG__";
+const RESOURCE: Resource = Resource::__FLEX_RESOURCE__;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlexRecordSnapshot {
+    pub record: __ENTITY__View,
+    pub custom_fields: Option<Value>,
+}
+
+pub struct __ENTITY__Service {
+    storage: SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction>,
+    admission: SharedFlexGenericDonorAdmissionPort<DatabaseTransaction>,
+}
+
+impl __ENTITY__Service {
+    pub fn from_host(host: &HostRuntimeContext) -> Result<Self, RecordError> {
+        Self::with_selected_ports(host.shared_get(), host.shared_get())
+    }
+
+    /// The embedding composition supplies both selected contracts.
+    pub fn with_selected_ports(
+        storage: Option<SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction>>,
+        admission: Option<SharedFlexGenericDonorAdmissionPort<DatabaseTransaction>>,
+    ) -> Result<Self, RecordError> {
+        let missing = || PortError::unavailable("flex.donor_provider_missing", "Selected Flex donor binding unavailable");
+        Ok(Self { storage: storage.ok_or_else(missing)?, admission: admission.ok_or_else(missing)? })
+    }
+
+    fn scope(context: &PortContext, id: Uuid, action: Action) -> Result<FlexGenericScope, RecordError> {
+        // This profile is tenant-wide authoring, not a delegated browser or
+        // public-storefront API. Trusted transports supply the PortContext.
+        let security = SecurityContext::try_from_port_context(context)?;
+        if context.actor.kind != PortActorKind::User
+            || security.user_id.is_none_or(|id| id.is_nil())
+            || !matches!(security.get_scope(RESOURCE, action), PermissionScope::All)
+        {
+            return Err(RecordError::Forbidden);
+        }
+        context.require_read_semantics()?;
+        if crate::domain::locale(&context.locale)?.as_str() != context.locale { return Err(RecordError::InvalidLocale); }
+        flex_ports::validate_exact_attached_locale(&context.locale)?;
+        let tenant_id = context.tenant_id.parse().map_err(|_| RecordError::InvalidTenant)?;
+        repository::validate_scope(tenant_id, id)?;
+        Ok(FlexGenericScope { tenant_id, donor: FlexGenericDonor::Registered(FLEX_ENTITY_TYPE.into()), entity_id: id })
+    }
+
+    async fn begin(&self, context: PortContext, scope: &FlexGenericScope)
+        -> Result<FlexGenericDonorTransaction<DatabaseTransaction>, RecordError> {
+        let locale = context.locale.clone();
+        let admitted = self.admission.begin(context, scope).await?;
+        admitted.verify(scope, &locale)?;
+        Ok(admitted)
+    }
+
+    async fn lock_owner(tx: &DatabaseTransaction, scope: &FlexGenericScope, revision: Option<i64>)
+        -> Result<record::Model, RecordError> {
+        use sea_orm::ConnectionTrait;
+        let query = record::Entity::find_by_id((scope.tenant_id, scope.entity_id));
+        let owner = if tx.get_database_backend() == sea_orm::DbBackend::Postgres {
+            query.lock_exclusive().one(tx).await?
+        } else {
+            query.one(tx).await?
+        }.ok_or(RecordError::NotFound)?;
+        if revision.is_some_and(|expected| expected != owner.revision) {
+            return Err(RecordError::Conflict);
+        }
+        Ok(owner)
+    }
+
+    async fn snapshot(&self, session: &FlexGenericDonorTransaction<DatabaseTransaction>, scope: &FlexGenericScope)
+        -> Result<FlexRecordSnapshot, RecordError> {
+        let record = repository::load(&session.transaction, scope.tenant_id, scope.entity_id,
+            &session.locale, Some(&session.fallback_locale)).await?;
+        let custom_fields = self.storage.read_on(&session.transaction, scope, &session.locale, &session.fallback_locale)
+            .await?.verify(scope, &session.locale, &session.fallback_locale)?;
+        Ok(FlexRecordSnapshot { record, custom_fields })
+    }
+
+    async fn within<T>(
+        context: &PortContext, operation: impl std::future::Future<Output = Result<T, RecordError>>,
+    ) -> Result<T, RecordError> {
+        context.require_read_semantics()?;
+        let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default());
+        tokio::time::timeout(budget, operation).await.map_err(|_| PortError::timeout(
+            "flex.donor_timeout", "Flex donor operation timed out"))?
+    }
+}

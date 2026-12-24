@@ -20,7 +20,6 @@ use crate::services::topic_field_service::TopicFieldService;
 use crate::services::user_field_service::UserFieldService;
 #[cfg(feature = "mod-accounting")]
 use flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
-#[cfg(any(feature = "mod-accounting", feature = "mod-taxonomy"))]
 use flex::GenericAttachedFieldDefinitionService;
 #[cfg(feature = "mod-taxonomy")]
 use flex::TAXONOMY_CATEGORY_ENTITY_TYPE;
@@ -49,7 +48,10 @@ struct TopicFieldDefinitionService(
     Arc<dyn FieldDefinitionWriteAdmission>,
 );
 
-struct ServerFieldDefinitionWriteAdmission(Option<rustok_core::ModuleRegistry>);
+struct ServerFieldDefinitionWriteAdmission(
+    Option<rustok_core::ModuleRegistry>,
+    flex_ports::FlexGenericDonors,
+);
 
 #[async_trait]
 impl FieldDefinitionWriteAdmission for ServerFieldDefinitionWriteAdmission {
@@ -63,6 +65,7 @@ impl FieldDefinitionWriteAdmission for ServerFieldDefinitionWriteAdmission {
             FlexError::Database("Flex definition write authority is unavailable".into())
         })?;
         let owner = flex::entity_type::attached_donor_module_slug(entity_type)
+            .or_else(|| self.1.get(entity_type).map(|donor| donor.owner))
             .ok_or_else(|| FlexError::UnknownEntityType(entity_type.to_string()))?;
         super::effective_module_policy::begin_governed_flex_write(
             db,
@@ -264,6 +267,7 @@ pub fn build_field_def_registry(
         events,
         Arc::new(DetachedFieldDefinitionWriteAdmission),
         None,
+        &Default::default(),
     )
 }
 
@@ -278,21 +282,32 @@ pub(crate) fn build_selected_field_def_registry(
         events,
         Arc::new(DetachedFieldDefinitionWriteAdmission),
         Some(registry),
+        &Default::default(),
     )
 }
 
 pub(crate) fn build_governed_field_def_registry(
     events: &TransactionalEventBus,
     registry: Option<rustok_core::ModuleRegistry>,
+    donors: Option<flex_ports::FlexGenericDonors>,
 ) -> rustok_core::Result<FieldDefRegistry> {
     let Some(registry) = registry else {
         // Missing serving authority must not expose even read-only adapters.
         return Ok(FieldDefRegistry::new());
     };
+    let donors = if registry.contains("flex") {
+        donors.unwrap_or_default()
+    } else {
+        Default::default()
+    };
     build_registry_with_admission(
         events,
-        Arc::new(ServerFieldDefinitionWriteAdmission(Some(registry.clone()))),
+        Arc::new(ServerFieldDefinitionWriteAdmission(
+            Some(registry.clone()),
+            donors.clone(),
+        )),
         Some(&registry),
+        &donors,
     )
 }
 
@@ -300,6 +315,7 @@ fn build_registry_with_admission(
     events: &TransactionalEventBus,
     admission: Arc<dyn FieldDefinitionWriteAdmission>,
     selection: Option<&rustok_core::ModuleRegistry>,
+    donors: &flex_ports::FlexGenericDonors,
 ) -> rustok_core::Result<FieldDefRegistry> {
     let selected = |slug: &str| selection.is_none_or(|registry| registry.contains(slug));
     let mut registry = FieldDefRegistry::new();
@@ -345,8 +361,27 @@ fn build_registry_with_admission(
                 TAXONOMY_CATEGORY_ENTITY_TYPE,
                 Arc::new(events.clone()),
             )
-            .with_write_admission(admission),
+            .with_write_admission(admission.clone()),
         ))?;
+    }
+    if let Some(selection) = selection {
+        for descriptor in donors.iter() {
+            if !selection.contains(descriptor.owner) {
+                return Err(rustok_core::Error::Validation(
+                    "Unselected Flex donor owner".into(),
+                ));
+            }
+            registry.register_generic(
+                descriptor,
+                Arc::new(
+                    GenericAttachedFieldDefinitionService::new(
+                        descriptor.entity_type,
+                        Arc::new(events.clone()),
+                    )
+                    .with_write_admission(admission.clone()),
+                ),
+            )?;
+        }
     }
     Ok(registry)
 }
@@ -373,8 +408,12 @@ mod tests {
         let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
         let registry = super::build_registry_with_admission(
             &events,
-            Arc::new(super::ServerFieldDefinitionWriteAdmission(None)),
+            Arc::new(super::ServerFieldDefinitionWriteAdmission(
+                None,
+                Default::default(),
+            )),
             None,
+            &Default::default(),
         )
         .unwrap();
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
@@ -443,10 +482,11 @@ mod tests {
     #[test]
     fn governed_registry_exposes_only_selected_donors_or_none_without_authority() {
         let events = TransactionalEventBus::new(Arc::new(MemoryTransport::new()));
-        let missing = super::build_governed_field_def_registry(&events, None).unwrap();
+        let missing = super::build_governed_field_def_registry(&events, None, None).unwrap();
         let selected = rustok_core::ModuleRegistry::new().register(rustok_auth::AuthModule);
         let governed =
-            super::build_governed_field_def_registry(&events, Some(selected.clone())).unwrap();
+            super::build_governed_field_def_registry(&events, Some(selected.clone()), None)
+                .unwrap();
         let read = super::build_selected_field_def_registry(&events, &selected).unwrap();
         for donor in [
             "user",
@@ -464,7 +504,7 @@ mod tests {
         {
             let selected = selected.register(rustok_taxonomy::TaxonomyModule);
             let governed =
-                super::build_governed_field_def_registry(&events, Some(selected)).unwrap();
+                super::build_governed_field_def_registry(&events, Some(selected), None).unwrap();
             assert!(governed.get(flex::TAXONOMY_CATEGORY_ENTITY_TYPE).is_ok());
             assert!(governed.get("topic").is_err());
         }

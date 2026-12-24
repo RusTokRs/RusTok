@@ -173,7 +173,7 @@ pub async fn update_channel(
     .await
 }
 
-pub async fn replace_locale_policy(
+pub async fn replace_publication_locale_policy(
     token: Option<String>,
     tenant: Option<String>,
     channel_id: &str,

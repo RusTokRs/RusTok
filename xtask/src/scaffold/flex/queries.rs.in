@@ -1,0 +1,19 @@
+use rustok_api::{Action, PortContext};
+use uuid::Uuid;
+
+use crate::RecordError;
+use super::{FlexRecordSnapshot, __ENTITY__Service};
+
+impl __ENTITY__Service {
+    /// The same admitted snapshot supplies the owner and Flex values.
+    pub async fn get(&self, context: PortContext, id: Uuid) -> Result<FlexRecordSnapshot, RecordError> {
+        let scope = Self::scope(&context, id, Action::Read)?;
+        Self::within(&context, async {
+            let session = self.begin(context.clone(), &scope).await?;
+            Self::lock_owner(&session.transaction, &scope, None).await?;
+            let result = self.snapshot(&session, &scope).await?;
+            session.transaction.commit().await?;
+            Ok(result)
+        }).await
+    }
+}

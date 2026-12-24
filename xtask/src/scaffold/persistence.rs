@@ -341,7 +341,28 @@ pub(super) fn render(
         "src/graphql/mutation.rs" | "tests/record/graphql.rs"
     )))
     .map(|(path, source)| {
+        let source = if options.flex_resource.is_some() {
+            match path {
+                "src/services/record/mod.rs" => include_str!("flex/service.rs.in"),
+                "src/services/record/commands.rs" => include_str!("flex/commands.rs.in"),
+                "src/services/record/queries.rs" => include_str!("flex/queries.rs.in"),
+                "tests/record/main.rs" => include_str!("flex/tests.rs.in"),
+                _ => source,
+            }
+        } else { source };
         let source = render(source);
+        let source = if let Some(resource) = &options.flex_resource {
+            let source = source.replace("__FLEX_RESOURCE__", resource);
+            match path {
+                "src/services/mod.rs" => source + "\npub use record::{FlexRecordSnapshot, FLEX_ENTITY_TYPE};\n",
+                "src/services/record/repository/mod.rs" => source
+                    .replace("available_locales_from, resolve_by_locale_with_fallback", "available_locales_from")
+                    .replace("    let resolved =\n        resolve_by_locale_with_fallback(&copies, requested_locale, tenant_default_locale, |copy| {\n            copy.locale.as_str()\n        });\n    let chosen = resolved.item.ok_or(RecordError::MissingCopy)?;",
+                        "    let chosen = copies.iter().find(|copy| copy.locale == requested_locale).or_else(|| tenant_default_locale.and_then(|fallback| copies.iter().find(|copy| copy.locale == fallback))).ok_or(RecordError::MissingCopy)?;"),
+                "src/error/mod.rs" => source.replace("pub enum RecordError {", "pub enum RecordError {\n    #[error(\"Flex contract failed\")]\n    Flex(#[from] rustok_api::PortError),"),
+                _ => source,
+            }
+        } else { source };
         let source = if path == "src/dto/mod.rs" && options.fba_resource.is_some() {
             let exports = format!(
                 "pub use {crate_path}_ports::{{RecordView as {entity_type}View, SaveTitle as Save{entity_type}Title}};\n"
@@ -706,4 +727,30 @@ mod migration_prefix_tests {
             "m20261204_000001"
         );
     }
+}
+
+pub(super) fn flex_documentation(
+    options: &ScaffoldOptions,
+    entity: &str,
+    module: &str,
+) -> (String, String, String, String) {
+    let name = crate::manifest_validation::to_pascal_case(entity);
+    let package = options.crate_name();
+    let donor = format!("{}.{}", options.slug, entity);
+    let resource = options.flex_resource.as_deref().unwrap_or_default();
+    let readme = format!(
+        "# {package}\n\n{}\n\n## Purpose\nOwn tenant-scoped {entity} records and their Flex lifecycle.\n\n## Entry points\n- `{module}` declares the native donor `{donor}`.\n- `{name}Service::from_host` requires the selected admission and storage contracts.\n\n## Known Limitations / Pending Implementation\nHeadless native owner only; no standalone, generic values GraphQL or Translation progress target is generated.\n\n## Documentation\n- [Owner contract](./CRATE_API.md)\n- [Architecture](./docs/README.md)\n- [Implementation plan](./docs/implementation-plan.md)\n",
+        options.description
+    );
+    let docs = format!(
+        "# {name} owner architecture\n\n## Purpose\nOwn record identity and localized titles; Flex owns shared/localized extension storage.\n\n## Integration\nRegister `{donor}` in the selected owner hook. Require Flex and selected native transaction admission, then acquire the schema fence before the owner row when patching fields. Check `Resource::{resource}` and exact tenant, locale, revision and returned proof. Never construct a local Flex owner or call GraphQL from a backend. Follow the [uniform Flex donor standard](../../flex/docs/README.md#uniform-attached-donor-standard).\n\n## Verification\nRun `cargo test -p {package} --test record`. Run the ignored PostgreSQL scenario with an empty disposable database.\n"
+    );
+    let plan = format!(
+        "# {package} implementation plan\n\n## Current state\nOptional registered native Flex donor with localized record and transactional value lifecycle.\n\n## FFA/FBA status\n- FFA status: `not_started` (headless).\n- FBA status: `in_progress` (consumes selected Flex contracts; no independent exported RecordPort).\n- Last verified at (UTC): not verified\n- Evidence: generated SQLite/PostgreSQL scenario; run against actual selected host before deployment.\n\n## Release and Data Rollback Readiness\n- Runtime kind: Optional\n- Rollback unit: Component\n- Data boundary owner: `{}`\n- Native migrations: owner record and title translations\n- Supported migration policy: additive baseline, production execution unverified\n- Predecessor standby strategy: none\n- Rollback eligibility: `DeniedMaintenanceOnly`\n- Recovery invariants: custom values, owner revision and deletion tombstone commit together.\n\n## Remaining\n- Actual mounted generic values GraphQL, Translation progress target and standalone profile are not generated.\n- Verify selected host and locale lifecycle acceptance, including disabled module retention.\n",
+        options.slug
+    );
+    let api = format!(
+        "# {package} / CRATE_API\n\n## Embedded owner service\n`{name}Service::from_host` requires selected Flex admission and storage.\n\n## Platform Capability Bindings\n`flex-ports` only in normal dependencies. `flex` is a required selected runtime module for this opt-in donor.\n\n## Domain Collaborations\nOnly Flex stores shared and localized custom values. Tenant admission and schema fence remain selected owner contracts.\n\n## Minimum Contract Set\n\n### Input DTOs/Commands\n`create` uses a caller-selected stable UUID; repeated create cannot allocate a second aggregate with that identity. `get`, `save_title` with optional atomic field patch, `save_fields`, `clear_fields` and `delete` require a trusted direct-user PortContext. Writes use exact expected owner revision; revision CAS is not a durable command receipt.\n\n### Domain Invariants\nNon-nil exact tenant/record, enabled exact locale, tenant-wide owner permission, selected provider proof and one atomic transaction.\n\n### Events / Outbox Side Effects\nFlex owns schema events and attached Translation deletion tombstone; this native headless owner has no publication/index side effects.\n\n### Errors / Failure Codes\n`RecordError` includes typed Flex port failures, denial, conflict, missing identity and database failures.\n"
+    );
+    (readme, docs, plan, api)
 }

@@ -13125,6 +13125,7 @@ dependencies = [
  "leptos_router",
  "rand_core 0.6.4",
  "reqwest 0.13.5",
+ "rustok-api",
  "rustok-graphql",
  "rustok-ui-auth",
  "rustok-ui-transport",

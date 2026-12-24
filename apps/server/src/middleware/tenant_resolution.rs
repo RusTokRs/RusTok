@@ -80,8 +80,14 @@ impl TenantResolutionSource {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) enum TenantSelection {
+    Fixed,
+    Request(ResolvedTenantIdentifier),
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub(crate) struct TenantResolution {
-    pub(crate) identifier: ResolvedTenantIdentifier,
+    pub(crate) selection: TenantSelection,
     pub(crate) source: TenantResolutionSource,
     pub(crate) asserted_slug: Option<String>,
 }
@@ -268,7 +274,7 @@ pub(crate) fn resolve_request(
 
     if settings.tenant.profile == TenantRuntimeProfile::SingleTenant {
         return Ok(TenantResolution {
-            identifier: ResolvedTenantIdentifier::Uuid(settings.tenant.default_id),
+            selection: TenantSelection::Fixed,
             source: TenantResolutionSource::SingleTenantDefault,
             asserted_slug: None,
         });
@@ -306,7 +312,7 @@ fn resolve_header(
             classify_identifier(identifier)?
         };
         return Ok(TenantResolution {
-            identifier,
+            selection: TenantSelection::Request(identifier),
             source: TenantResolutionSource::Header,
             asserted_slug,
         });
@@ -315,7 +321,7 @@ fn resolve_header(
     if let Some(slug) = compatibility_slug {
         let slug = validate_slug(slug)?;
         return Ok(TenantResolution {
-            identifier: ResolvedTenantIdentifier::Slug(slug),
+            selection: TenantSelection::Request(ResolvedTenantIdentifier::Slug(slug)),
             source: TenantResolutionSource::CompatibilitySlugHeader,
             asserted_slug: None,
         });
@@ -323,7 +329,9 @@ fn resolve_header(
 
     if settings.tenant.fallback_mode == TenantFallbackMode::DefaultTenant {
         return Ok(TenantResolution {
-            identifier: ResolvedTenantIdentifier::Uuid(settings.tenant.default_id),
+            selection: TenantSelection::Request(ResolvedTenantIdentifier::Uuid(
+                settings.tenant.development_default_id(),
+            )),
             source: TenantResolutionSource::DevelopmentFallback,
             asserted_slug: None,
         });
@@ -368,7 +376,7 @@ fn resolve_host(
 ) -> Result<TenantResolution, TenantResolutionError> {
     let host = effective_host(req, settings)?;
     Ok(TenantResolution {
-        identifier: ResolvedTenantIdentifier::Host(host),
+        selection: TenantSelection::Request(ResolvedTenantIdentifier::Host(host)),
         source: TenantResolutionSource::Host,
         asserted_slug: None,
     })
@@ -381,7 +389,9 @@ fn resolve_subdomain(
     let host = effective_host(req, settings)?;
     let identifier = subdomain_identifier(&host, &settings.tenant.base_domains)?;
     Ok(TenantResolution {
-        identifier: ResolvedTenantIdentifier::Slug(validate_slug(&identifier)?),
+        selection: TenantSelection::Request(ResolvedTenantIdentifier::Slug(validate_slug(
+            &identifier,
+        )?)),
         source: TenantResolutionSource::Subdomain,
         asserted_slug: None,
     })
@@ -495,13 +505,13 @@ pub(crate) fn resolve_explicit_slug(
     let slug = validate_slug(value)?;
     if settings.tenant.profile == TenantRuntimeProfile::SingleTenant {
         return Ok(TenantResolution {
-            identifier: ResolvedTenantIdentifier::Uuid(settings.tenant.default_id),
+            selection: TenantSelection::Fixed,
             source: TenantResolutionSource::SelfResolvingHandshake,
             asserted_slug: Some(slug),
         });
     }
     Ok(TenantResolution {
-        identifier: ResolvedTenantIdentifier::Slug(slug),
+        selection: TenantSelection::Request(ResolvedTenantIdentifier::Slug(slug)),
         source: TenantResolutionSource::SelfResolvingHandshake,
         asserted_slug: None,
     })
@@ -557,8 +567,8 @@ mod tests {
         let resolution = resolve_explicit_slug("demo", &RustokSettings::default())
             .expect("explicit slug resolution");
         assert_eq!(
-            resolution.identifier,
-            ResolvedTenantIdentifier::Slug("demo".to_string())
+            resolution.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Slug("demo".to_string()))
         );
         assert_eq!(
             resolution.source,
@@ -576,10 +586,7 @@ mod tests {
             resolution.source,
             TenantResolutionSource::SingleTenantDefault
         );
-        assert_eq!(
-            resolution.identifier,
-            ResolvedTenantIdentifier::Uuid(settings.tenant.default_id)
-        );
+        assert_eq!(resolution.selection, TenantSelection::Fixed);
     }
 
     #[test]
@@ -601,8 +608,10 @@ mod tests {
         );
         assert_eq!(resolution.asserted_slug, None);
         assert_eq!(
-            resolution.identifier,
-            ResolvedTenantIdentifier::Uuid(settings.tenant.default_id)
+            resolution.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Uuid(
+                settings.tenant.development_default_id()
+            ))
         );
     }
 
@@ -639,17 +648,14 @@ mod tests {
         let mut settings = RustokSettings::default();
         settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
         let resolved = resolve_explicit_slug("other", &settings).unwrap();
-        assert_eq!(
-            resolved.identifier,
-            ResolvedTenantIdentifier::Uuid(settings.tenant.default_id)
-        );
+        assert_eq!(resolved.selection, TenantSelection::Fixed);
         assert_eq!(resolved.asserted_slug.as_deref(), Some("other"));
         assert!(resolved.validate_resolved_slug("default").is_err());
         assert!(resolved.validate_resolved_slug("other").is_ok());
         let multi = resolve_explicit_slug("other", &RustokSettings::default()).unwrap();
         assert_eq!(
-            multi.identifier,
-            ResolvedTenantIdentifier::Slug("other".to_string())
+            multi.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Slug("other".to_string()))
         );
         assert_eq!(multi.asserted_slug, None);
     }
@@ -666,8 +672,8 @@ mod tests {
         assert_eq!(resolution.source, TenantResolutionSource::Header);
         assert_eq!(resolution.asserted_slug, None);
         assert_eq!(
-            resolution.identifier,
-            ResolvedTenantIdentifier::Slug("demo".to_string())
+            resolution.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Slug("demo".to_string()))
         );
     }
 
@@ -798,7 +804,7 @@ mod tests {
                 enabled: None,
                 resolution: TenantResolutionMode::Subdomain,
                 header_name: "X-Tenant-ID".to_string(),
-                default_id: Uuid::from_u128(1),
+                default_id: Some(Uuid::from_u128(1)),
                 fallback_mode: TenantFallbackMode::Disabled,
                 base_domains: domains,
             },
@@ -811,8 +817,10 @@ mod tests {
             .expect("request");
         let resolution = resolve_request(&request, &settings).expect("subdomain resolution");
         assert_eq!(
-            resolution.identifier,
-            ResolvedTenantIdentifier::Slug("550e8400-e29b-41d4-a716-446655440000".to_string())
+            resolution.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Slug(
+                "550e8400-e29b-41d4-a716-446655440000".to_string()
+            ))
         );
     }
 
@@ -824,7 +832,7 @@ mod tests {
                 enabled: None,
                 resolution: TenantResolutionMode::Subdomain,
                 header_name: "X-Tenant-ID".to_string(),
-                default_id: Uuid::from_u128(1),
+                default_id: Some(Uuid::from_u128(1)),
                 fallback_mode: TenantFallbackMode::Disabled,
                 base_domains: vec!["example.test".to_string()],
             },
@@ -838,8 +846,8 @@ mod tests {
         let resolution =
             resolve_request(&request, &settings).expect("trailing dot must canonicalize");
         assert_eq!(
-            resolution.identifier,
-            ResolvedTenantIdentifier::Slug("tenant".to_string())
+            resolution.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Slug("tenant".to_string()))
         );
     }
 
@@ -855,8 +863,8 @@ mod tests {
             .unwrap();
         let resolution = resolve_request(&request, &settings).unwrap();
         assert_eq!(
-            resolution.identifier,
-            ResolvedTenantIdentifier::Slug(slug.to_owned())
+            resolution.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Slug(slug.to_owned()))
         );
         assert_eq!(resolution.source, TenantResolutionSource::Header);
     }
@@ -983,7 +991,7 @@ mod tests {
                 enabled: None,
                 resolution: TenantResolutionMode::Host,
                 header_name: "X-Tenant-ID".to_string(),
-                default_id: Uuid::from_u128(1),
+                default_id: Some(Uuid::from_u128(1)),
                 fallback_mode: TenantFallbackMode::Disabled,
                 base_domains: vec![],
             },
@@ -1015,7 +1023,7 @@ mod tests {
                 enabled: None,
                 resolution: TenantResolutionMode::Host,
                 header_name: "X-Tenant-ID".to_string(),
-                default_id: Uuid::from_u128(1),
+                default_id: Some(Uuid::from_u128(1)),
                 fallback_mode: TenantFallbackMode::Disabled,
                 base_domains: vec![],
             },
@@ -1045,8 +1053,10 @@ mod tests {
         let resolution = resolve_request(&req, &settings)
             .expect("last host added by trusted proxy should determine tenant");
         assert_eq!(
-            resolution.identifier,
-            ResolvedTenantIdentifier::Host("tenant.example.test".to_string())
+            resolution.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Host(
+                "tenant.example.test".to_string()
+            ))
         );
 
         // A client outside the configured proxy network cannot supply a
@@ -1056,8 +1066,8 @@ mod tests {
         let untrusted =
             resolve_request(&req, &settings).expect("untrusted forwarding should be ignored");
         assert_eq!(
-            untrusted.identifier,
-            ResolvedTenantIdentifier::Host("internal.test".to_string())
+            untrusted.selection,
+            TenantSelection::Request(ResolvedTenantIdentifier::Host("internal.test".to_string()))
         );
     }
 

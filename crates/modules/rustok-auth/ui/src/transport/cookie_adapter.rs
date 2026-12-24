@@ -134,6 +134,25 @@ fn http_client() -> Result<&'static reqwest::Client, AuthError> {
     HTTP_CLIENT.as_ref().map_err(|_| AuthError::Network)
 }
 
+pub(super) async fn login_tenant() -> Result<rustok_api::context::LoginTenant, AuthError> {
+    let endpoint = checked_auth_endpoint(&get_api_url(), rustok_api::context::LoginTenant::PATH)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let request = http_client()?.get(endpoint.clone());
+    #[cfg(target_arch = "wasm32")]
+    let request = reqwest::Client::new()
+        .get(endpoint.clone())
+        .fetch_credentials_omit();
+    let response = request
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|_| AuthError::Network)?;
+    if response.status() != reqwest::StatusCode::OK || response.url() != &endpoint {
+        return Err(AuthError::Network);
+    }
+    response.json().await.map_err(|_| AuthError::Network)
+}
+
 async fn post_session(
     path: &str,
     tenant: &str,

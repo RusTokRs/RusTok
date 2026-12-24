@@ -152,10 +152,10 @@ verify the shared helpers, extend the current scaffold and integration profile.
 The generated owner integration guide now points to the
 [uniform attached donor standard](../../crates/modules/flex/docs/README.md#uniform-attached-donor-standard).
 Do not generate Flex dependency, registration, permissions or an endpoint for a
-module without an actual extension entity. A future explicit Flex profile must
-reuse generic definition CRUD, selected portable schema/value bindings and
-owner-native transaction/lifecycle operations, not a copied historical table.
-Before supporting a generator switch, prove a generated namespaced donor can
+module without an actual extension entity. The explicit native profile uses --with-flex <Resource> together with
+--local-records --with-db --entity <name>; it generates native owner operations
+and selected generic storage/admission bindings, not a copied historical table.
+The default remains Flex-free. The generated donor acceptance must prove it can
 register, create/read/edit exact localized and shared values, reject absent or
 foreign providers, roll back owner writes, clean up on delete, and drive
 GraphQL only as an FFA adapter. Verify generated source in the normal

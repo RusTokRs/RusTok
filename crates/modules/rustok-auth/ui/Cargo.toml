@@ -29,6 +29,7 @@ ssr = [
 
 [dependencies]
 rustok-ui-auth.workspace = true
+rustok-api.workspace = true
 leptos = { workspace = true }
 leptos_router = { workspace = true }
 rustok-graphql.workspace = true

@@ -74,11 +74,17 @@ async function browserAuthCookies(context: BrowserContext) {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
+async function selectTenantIfRequired(page: Page) {
+  await expect(page.locator('#email')).toBeVisible();
+  const selector = page.locator('#tenant');
+  if (await selector.isVisible())
+    await selector.fill(requiredEnvironment('RUSTOK_AUTH_E2E_TENANT'));
+}
+
 async function submitSignIn(page: Page) {
-  const tenant = requiredEnvironment('RUSTOK_AUTH_E2E_TENANT');
   const email = requiredEnvironment('RUSTOK_AUTH_E2E_EMAIL');
   const password = requiredEnvironment('RUSTOK_AUTH_E2E_PASSWORD');
-  await page.locator('#tenant').fill(tenant);
+  await selectTenantIfRequired(page);
   await page.locator('#email').fill(email);
   await page.locator('#password').fill(password);
   await page.locator('button[type="submit"]').click();
@@ -709,9 +715,7 @@ test('two rapid submissions of the sign-in form create one credential attempt', 
     }
   });
   await page.goto('/auth/sign-in?locale=en');
-  await page
-    .locator('#tenant')
-    .fill(requiredEnvironment('RUSTOK_AUTH_E2E_TENANT'));
+  await selectTenantIfRequired(page);
   await page.locator('#email').fill(email);
   await page
     .locator('#password')

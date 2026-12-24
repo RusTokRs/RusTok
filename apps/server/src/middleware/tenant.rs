@@ -5,6 +5,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use rustok_api::context::LoginTenant;
 use rustok_cache::{
     CacheBackendGenerationSnapshot, CacheEnvelope, CacheKeyBuilder as CanonicalCacheKeyBuilder,
     CacheLoadPolicy, CacheLoadSource, CacheService, CacheTtlPolicy, NegativeCachePolicy,
@@ -23,10 +24,11 @@ use std::{fmt, sync::Arc};
 use super::{
     tenant_resolution::{
         ResolvedTenantIdentifier, TenantIdentifierKind, TenantResolution, TenantResolutionSource,
-        resolve_explicit_slug, resolve_request,
+        TenantSelection, resolve_explicit_slug, resolve_request,
     },
     tenant_route_policy::{TenantRouteScope, tenant_route_scope},
 };
+use crate::common::settings::TenantRuntimeProfile;
 use crate::context::{TenantContext, TenantContextExtension};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
@@ -123,7 +125,7 @@ impl TenantResolutionTransport {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum TenantContextLoadError {
     InvalidIdentifier(String),
     InvalidAssertion(String),
@@ -614,6 +616,13 @@ pub async fn init_tenant_cache_infrastructure(
         crate::error::Error::Cache("tenant cache service is unavailable".to_string())
     })?;
 
+    if ctx.settings().tenant.profile == TenantRuntimeProfile::SingleTenant {
+        crate::services::tenant_cache_generation::bind_tenant_backend_generations()
+            .map_err(|error| crate::error::Error::Cache(error.to_string()))?;
+        ctx.shared_get_or_insert_with(|| Arc::new(FixedTenant::new()));
+        return Ok(());
+    }
+
     if ctx.shared_contains::<Arc<TenantCacheInfrastructure>>() {
         return Ok(());
     }
@@ -627,10 +636,114 @@ fn tenant_infra(ctx: &ServerRuntimeContext) -> Option<Arc<TenantCacheInfrastruct
     ctx.shared_get::<Arc<TenantCacheInfrastructure>>()
 }
 
-pub(crate) async fn load_tenant_context(
+/// The installation identity is immutable for this process. Only the active
+/// owner snapshot expires. No serialized keys or shared value backend here.
+struct FixedTenant {
+    installed: tokio::sync::OnceCell<uuid::Uuid>,
+    snapshots: rustok_cache::LocalCache<u64, Arc<TenantContext>>,
+    metrics: TenantCacheMetricsStore,
+}
+
+impl FixedTenant {
+    fn new() -> Self {
+        Self {
+            installed: tokio::sync::OnceCell::new(),
+            // A rotation can overlap a fill for the preceding generation.
+            snapshots: rustok_cache::LocalCache::weighted(TENANT_CACHE_TTL, 2, |_, _| 1),
+            metrics: TenantCacheMetricsStore::default(),
+        }
+    }
+
+    async fn identity(
+        &self,
+        ctx: &ServerRuntimeContext,
+    ) -> Result<uuid::Uuid, TenantContextLoadError> {
+        if let Some(id) = ctx.settings().tenant.default_id {
+            return Ok(id);
+        }
+        self.installed
+            .get_or_try_init(|| async {
+                let installer =
+                    rustok_installer_persistence::InstallerPersistenceService::new(ctx.db_clone());
+                tokio::time::timeout(TENANT_CACHE_LOADER_TIMEOUT, installer.installed_tenant_id())
+                    .await
+                    .map_err(|_| {
+                        TenantContextLoadError::BackendUnavailable(
+                            "installation lookup timed out".into(),
+                        )
+                    })?
+                    .map_err(|error| TenantContextLoadError::BackendUnavailable(error.to_string()))?
+                    .ok_or(TenantContextLoadError::InfrastructureUnavailable)
+            })
+            .await
+            .copied()
+    }
+
+    async fn load(
+        &self,
+        ctx: &ServerRuntimeContext,
+    ) -> Result<TenantContext, TenantContextLoadError> {
+        let identifier = ResolvedTenantIdentifier::Uuid(self.identity(ctx).await?);
+        for _ in 0..TENANT_CACHE_GENERATION_STABILITY_ATTEMPTS {
+            let Some(generation) = ready_tenant_cache_generation(ctx)? else {
+                return read_active_tenant(ctx, &identifier).await;
+            };
+            let key = generation.generation;
+            let result = if let Some(hit) = self.snapshots.get(&key).await {
+                self.metrics.local_hits.fetch_add(1, Ordering::Relaxed);
+                Ok(hit)
+            } else {
+                self.metrics.local_misses.fetch_add(1, Ordering::Relaxed);
+                self.snapshots
+                    .try_get_with(key, async {
+                        read_active_tenant(ctx, &identifier).await.map(Arc::new)
+                    })
+                    .await
+                    .map_err(|error| (*error).clone())
+            };
+            if ready_tenant_cache_generation(ctx)? == Some(generation) {
+                let context = result?;
+                validate_loaded_tenant_context(&context, &identifier)
+                    .map_err(core_error_to_load_error)?;
+                return Ok((*context).clone());
+            }
+        }
+        Err(TenantContextLoadError::BackendUnavailable(
+            "tenant cache generation changed continuously during resolution".into(),
+        ))
+    }
+}
+
+async fn read_active_tenant(
     ctx: &ServerRuntimeContext,
     identifier: &ResolvedTenantIdentifier,
 ) -> Result<TenantContext, TenantContextLoadError> {
+    tokio::time::timeout(
+        TENANT_CACHE_LOADER_TIMEOUT,
+        load_tenant_from_owner(ctx, identifier),
+    )
+    .await
+    .map_err(|_| {
+        TenantContextLoadError::BackendUnavailable("tenant owner lookup timed out".into())
+    })?
+    .map_err(core_error_to_load_error)?
+    .map_err(Into::into)
+}
+
+pub(crate) async fn load_tenant_context(
+    ctx: &ServerRuntimeContext,
+    selection: &TenantSelection,
+) -> Result<TenantContext, TenantContextLoadError> {
+    let identifier = match selection {
+        TenantSelection::Fixed => {
+            return ctx
+                .shared_get::<Arc<FixedTenant>>()
+                .ok_or(TenantContextLoadError::InfrastructureUnavailable)?
+                .load(ctx)
+                .await;
+        }
+        TenantSelection::Request(identifier) => identifier,
+    };
     let Some(infra) = tenant_infra(ctx) else {
         return Err(TenantContextLoadError::InfrastructureUnavailable);
     };
@@ -642,16 +755,7 @@ pub(crate) async fn load_tenant_context(
     // freshness, is not routing authority for either hits or misses.
     for _attempt in 0..TENANT_CACHE_GENERATION_STABILITY_ATTEMPTS {
         let Some(generation) = ready_tenant_cache_generation(ctx)? else {
-            return tokio::time::timeout(
-                TENANT_CACHE_LOADER_TIMEOUT,
-                load_tenant_from_owner(ctx, identifier),
-            )
-            .await
-            .map_err(|_| {
-                TenantContextLoadError::BackendUnavailable("tenant owner lookup timed out".into())
-            })?
-            .map_err(core_error_to_load_error)?
-            .map_err(Into::into);
+            return read_active_tenant(ctx, identifier).await;
         };
         let cache_key =
             infra
@@ -785,7 +889,7 @@ async fn load_resolved_tenant_context(
     transport: TenantResolutionTransport,
 ) -> Result<TenantContext, TenantContextLoadError> {
     let result: Result<TenantContext, TenantContextLoadError> = async {
-        let context = load_tenant_context(ctx, &resolution.identifier).await?;
+        let context = load_tenant_context(ctx, &resolution.selection).await?;
         resolution
             .validate_resolved_slug(&context.slug)
             .map_err(|error| TenantContextLoadError::InvalidAssertion(error.to_string()))?;
@@ -817,6 +921,17 @@ pub(crate) async fn resolve_tenant_context_by_slug(
         TenantResolutionTransport::GraphqlWebSocket,
     )
     .await
+}
+
+/// Discovery has no incoming tenant assertion. Never enumerate workspaces.
+pub(crate) async fn login_options(
+    ctx: &ServerRuntimeContext,
+) -> Result<LoginTenant, TenantContextLoadError> {
+    if ctx.settings().tenant.profile.derives_tenant_from_request() {
+        return Ok(LoginTenant::Select);
+    }
+    let tenant = load_tenant_context(ctx, &TenantSelection::Fixed).await?;
+    Ok(LoginTenant::Fixed { slug: tenant.slug })
 }
 
 pub async fn resolve(
@@ -856,7 +971,7 @@ pub async fn resolve(
         tracing::warn!(
             path_group = super::http_stack::trace_path_family(req.uri().path()),
             header_name = %settings.tenant.header_name,
-            tenant_id = %settings.tenant.default_id,
+            tenant_id = %settings.tenant.development_default_id(),
             "Using explicitly configured development default-tenant fallback"
         );
     }
@@ -884,6 +999,17 @@ pub async fn resolve(
         tenant_slug = %context.slug,
         "tenant::resolve successful, inserting context and calling next"
     );
+    // Embedded SSR already has the admitted request. Do not call our own
+    // public discovery route or expose the rest of the tenant to the form.
+    if req.uri().path().trim_end_matches('/') == "/admin/login" {
+        let binding = match resolution.selection {
+            TenantSelection::Fixed => LoginTenant::Fixed {
+                slug: context.slug.clone(),
+            },
+            TenantSelection::Request(_) => LoginTenant::Select,
+        };
+        req.extensions_mut().insert(binding);
+    }
     req.extensions_mut().insert(TenantContextExtension(context));
     next.run(req).await
 }
@@ -904,6 +1030,13 @@ pub struct TenantCacheStats {
 }
 
 pub async fn tenant_cache_stats(ctx: &ServerRuntimeContext) -> TenantCacheStats {
+    if let Some(fixed) = ctx.shared_get::<Arc<FixedTenant>>() {
+        let stats = rustok_cache_ports::CacheStats {
+            entries: fixed.snapshots.entry_count(),
+            ..Default::default()
+        };
+        return fixed.metrics.snapshot(stats, Default::default());
+    }
     let Some(infra) = tenant_infra(ctx) else {
         return TenantCacheStats {
             hits: 0,

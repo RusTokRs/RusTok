@@ -58,6 +58,16 @@ not allowed merely because a donor needs a new field type or storage shape; reus
 in Flex.
 
 Flex remains opt-in. A `metadata`/JSON column does not automatically make an entity a donor.
+For new native shared-storage donors, the optional --with-flex <Resource>
+scaffold profile contributes a bounded namespaced descriptor from its selected
+module registration, never from a client request or existing database row.
+The host selects the generic storage and admission provider. Admission holds
+the Tenant parent and Modules policy fence and reads the selected native
+Tenant locale projection within that transaction. Owner writes lock the schema
+before the aggregate and verify the returned scope evidence. The headless
+native profile is the first executable onboarding route; separate deployment,
+mounted values/FFA and Translation target parity remain explicit follow-ups.
+
 Built-in business invariants remain normalized owner fields.
 
 **Uniform donor integration (maintainer clarification, 2026-12-24).** All attached

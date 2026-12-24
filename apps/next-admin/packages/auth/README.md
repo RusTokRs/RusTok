@@ -6,6 +6,11 @@ injects the shared session scope and GraphQL executor, and imports
 `@rustok/auth-admin/register` for navigation. The app retains session
 infrastructure, shell composition and route-level admission.
 
+The sign-in page loads the public login options on the server without
+session cookies. It renders the tenant field only for manual selection.
+Fixed sites submit the host-provided slug with the credentials. If lookup
+fails, reload to retry before entering credentials.
+
 On **App Connections**, the host-only signing panel shows the observed access
 signer and lets an operator check one verification key. The server must
 confirm readiness for the same generation and key before the panel displays

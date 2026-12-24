@@ -17,7 +17,10 @@ pub use attached_values_port::{
     in_process_attached_values_read_port, in_process_attached_values_transaction_port,
 };
 #[cfg(feature = "attached")]
-pub use generic_attached_port::in_process_generic_attached_values_transaction_port;
+pub use generic_attached_port::{
+    in_process_generic_attached_values_transaction_port,
+    in_process_registered_generic_attached_values_transaction_port,
+};
 #[cfg(feature = "attached")]
 pub mod attached_definitions;
 #[cfg(feature = "attached")]
