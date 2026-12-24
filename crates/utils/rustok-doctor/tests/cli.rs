@@ -9373,3 +9373,41 @@ impl std::fmt::Debug for CookieSessionResponse {
         "information_exposure"
     );
 }
+
+#[test]
+fn secret_debug_siem_security_projection_redacts_header_evidence() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"struct SiemWebhookConfig { extra_headers: std::collections::HashMap<String, String> }
+impl std::fmt::Debug for SiemWebhookConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiemWebhookConfig").field("SYNTHETIC_SIEM_KEY", &self.extra_headers).finish()
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_SIEM_KEY"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_SIEM_KEY"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-DEBUG-CONFIG-SECRET-REDACTION";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}

@@ -4890,7 +4890,9 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
   subset recognizes top-level unconditional raw fields only at canonical
   owner files. Supported raw shapes are `String`, `Option<String>`,
   `serde_json::Value`, `Vec<String>`, `BTreeMap<String, String>`, and the
-  exact acknowledgement nonce type in the connector enum.
+  exact acknowledgement nonce type in the connector enum. For the core
+  SIEM webhook extra_headers field only, also recognize
+  `HashMap<String, String>` (including its std-qualified form).
   - Host/Cache: `RegistryRemoteExecutorSettings.shared_token`, historical
     `CacheSettings.redis_url` and current `CacheDeploymentSettings.redis_url`,
     `EmailSettings.{from,reset_base_url}`, `SmtpSettings.{username,password}`,
@@ -4932,6 +4934,12 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
     that field at those three exact owner paths, not the intentionally public
     CAPTCHA site key or other same-named ORM models. This does not classify
     wire serialization or establish a reachable log sink.
+  - Core SIEM: [SiemWebhookConfig](../../crates/libs/rustok-core/src/security/audit.rs)
+    retains raw URL, optional authorization header and static extra headers
+    (e.g. provider API keys). Its nested SecurityConfig/SiemConfig wrappers
+    are not separately flagged. Review only that owner field for the raw
+    HashMap shape, not other maps or wrapped/redacting values. This does not
+    establish that the exporter is wired by a host or that Debug is logged.
   - Installer: the [SecretValue](../../crates/utils/rustok-installer/src/secrets.rs)
     Plaintext named variant's raw String value carries the database URL or
     administrator password nested in the installer plan. Review the

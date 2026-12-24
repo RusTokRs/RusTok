@@ -3207,6 +3207,48 @@ Full package/runtime tests remain with the maintainer. D07.5 is
 open for additional demonstrated owner contracts; D08 remains
 conditional on managed Rust CodeQL.
 
+### D07.5: core SIEM webhook Debug confidentiality — 2026-12-25
+
+Input main `ca26fb6871542827d91376999857c94e6d017fab`.
+Core's SIEM webhook configuration derives Debug at
+`crates/libs/rustok-core/src/security/audit.rs:44`. Its destination
+URL, optional Authorization value and additional static HTTP headers
+(e.g. DD-API-KEY) are actual fields used by the webhook exporter to
+construct its request. The outer SiemConfig and SecurityConfig also
+derive Debug. The default disables SIEM; this review did not establish
+active host wiring or a reachable log sink for the derived Debug
+output. No real credential or endpoint was accessed.
+
+Reuse `P-DEBUG-CONFIG-SECRET-REDACTION` at the exact SiemWebhookConfig
+owner and its url, auth_header and extra_headers fields. Extend the
+recognized raw collection shape to HashMap<String, String> only
+for extra_headers (short and std-qualified paths), rather than all
+HashMap fields. Derived Debug and direct raw custom formatter fields
+are reported, but the enclosing types are not duplicate findings.
+Existing configured-state/length controls, unrelated types and paths,
+wrapped secrets, conditional declarations and other map types remain
+excluded. No inference about arbitrary header propagation, wire
+serialization, network redirects or generalized secret taint.
+
+**Independent evidence:** Rust 1.100.1 synthetic representative
+configuration reproduces the three independent URL/auth/header markers
+in compact and pretty nested and direct Debug output; explicit
+configured-state and header-count formatting excludes every marker.
+The isolated fixture passes rustc and Clippy with warnings denied;
+Clippy alone emits no diagnostic for this derived exposure. No
+requests were sent.
+
+**Verification:** six targeted secret Debug hygiene tests, 37 security
+CLI tests and the independent fixture (44 distinct tests) pass.
+Scoped strict Clippy and formatting pass. Across 42 selected owner
+scopes, 4,772 Rust files, all 1,793 previous complete findings are
+preserved; exactly one new SIEM candidate, zero AST parse failures.
+Security coverage JSON is unchanged (56 executable IDs). Strict
+new-hygiene delta and documentation verification pass. No owner
+runtime code, dependency or gate changes. Full package/runtime tests
+remain with the maintainer; D07.5 remains open for demonstrated
+remaining gaps, and D08 is conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

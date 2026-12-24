@@ -10521,3 +10521,93 @@ impl std::fmt::Debug for AuthSession {
         [4]
     );
 }
+
+#[test]
+fn secret_debug_siem_webhook_credentials_are_owner_bound() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    let derived = r#"use std::collections::HashMap;
+#[derive(Debug)] struct SiemWebhookConfig { url: String, auth_header: Option<String>, extra_headers: HashMap<String, String>, timeout_secs: u64 }
+#[derive(Debug)] enum SiemConfig { Webhook(SiemWebhookConfig) }
+#[derive(Debug)] struct OtherWebhook { extra_headers: HashMap<String, String> }
+"#;
+    assert_eq!(selected(path, derived), [2]);
+    assert!(selected("src/security/audit.rs", derived).is_empty());
+    for field in [
+        "url: String",
+        "auth_header: Option<String>",
+        "extra_headers: HashMap<String, String>",
+        "extra_headers: std::collections::HashMap<String, String>",
+    ] {
+        assert_eq!(
+            selected(
+                path,
+                &format!("#[derive(Debug)] struct SiemWebhookConfig {{ {field} }}")
+            ),
+            [1]
+        );
+    }
+    for field in [
+        "url: SecretUrl",
+        "auth_header: Option<SecretString>",
+        "extra_headers: HashMap<String, SecretString>",
+        "extra_headers: HashMap<String, String, CustomHasher>",
+        "extra_headers: RedactedHeaders",
+        "metadata: HashMap<String, String>",
+        "batch_size: usize",
+    ] {
+        assert!(
+            selected(
+                path,
+                &format!("#[derive(Debug)] struct SiemWebhookConfig {{ {field} }}")
+            )
+            .is_empty()
+        );
+    }
+    assert!(
+        selected(
+            "crates/modules/rustok-iggy/src/config.rs",
+            "#[derive(Debug)] struct BundledConfig { environment: HashMap<String, String> }"
+        )
+        .is_empty()
+    );
+    let custom = r#"struct SiemWebhookConfig { url: String, auth_header: Option<String>, extra_headers: std::collections::HashMap<String, String>, batch_size: usize }
+impl std::fmt::Debug for SiemWebhookConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiemWebhookConfig")
+            .field("url_configured", &!self.url.is_empty())
+            .field("auth_configured", &self.auth_header.is_some())
+            .field("extra_header_count", &self.extra_headers.len())
+            .field("batch_size", &self.batch_size)
+            .finish()
+    }
+}
+"#;
+    assert!(selected(path, custom).is_empty());
+    assert_eq!(
+        selected(
+            path,
+            &custom
+                .replace("&!self.url.is_empty()", "&self.url")
+                .replace("&self.auth_header.is_some()", "&self.auth_header")
+                .replace("&self.extra_headers.len()", "&self.extra_headers")
+        ),
+        [5, 6, 7]
+    );
+    assert!(
+        selected(
+            path,
+            &derived.replace(
+                "#[derive(Debug)] struct SiemWebhookConfig",
+                "#[cfg(test)] #[derive(Debug)] struct SiemWebhookConfig"
+            )
+        )
+        .is_empty()
+    );
+}

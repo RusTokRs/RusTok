@@ -250,6 +250,10 @@ direct Debug derives on recognized raw fields and direct raw forwarding in
 the single-expression formatter builder chain. The connector's opaque
 acknowledgement enum also checks its historical consumer ID/current
 delivery nonce, including direct forwarding from a recognized match arm.
+The core SIEM webhook configuration is reviewed at its exact owner for
+raw destination URL, authorization header and static extra headers
+(including `HashMap<String, String>` for that field only). Outer
+SecurityConfig/SiemConfig wrappers are not separate findings.
 Installer's `SecretValue::Plaintext.value` is now reviewed at the
 direct enum owner, including direct custom match-arm forwarding.
 It carries database URL or administrator password material nested in
