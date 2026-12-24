@@ -45,6 +45,9 @@ for (const marker of [
   "std::env::current_exe()",
   "let observer = spawn_child(",
   "let mutator = spawn_child(",
+  "with_postgres_database(&admin_url, &name",
+  "fixture.spawn_child(&mut command)",
+  "tokio::time::timeout(timeout, child.wait())",
   'const CHILD_TEST_NAME: &str = "rbac_multi_replica_child"',
   "RbacRoleAssignmentDbWriter::new(db.clone())",
   "UserRole::Admin",
@@ -62,6 +65,9 @@ for (const marker of [
 ]) requireText(sources.harness, marker, `${files.harness}: two-process harness`);
 
 for (const forbidden of [
+  "drop_postgres_database_if_exists",
+  "create_postgres_database",
+  "command.spawn()",
   "settings.cache.redis_url",
   "RUSTOK_CACHE_REAL_REDIS_URL",
   "invalidate_all_user_permissions_cache",

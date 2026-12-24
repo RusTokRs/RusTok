@@ -1,6 +1,5 @@
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -17,12 +16,14 @@ use rustok_server::services::rbac_invalidation_generation::start_rbac_invalidati
 use rustok_server::services::rbac_service::RbacService;
 use rustok_server::services::server_runtime_context::ServerRuntimeContext;
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    connect_postgres,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{DatabaseConnection, EntityTrait, Set};
 use sea_orm_migration::MigratorTrait;
 use serde::{Deserialize, Serialize};
+use tokio::process::Command;
 use uuid::Uuid;
 
 const ADMIN_URL_ENV: &str = "RUSTOK_MIGRATION_SMOKE_ADMIN_URL";
@@ -66,7 +67,12 @@ struct MutatorResult {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires PostgreSQL admin access and subprocess execution"]
 async fn separate_process_replica_recovers_missed_local_publication_from_durable_generation() {
-    with_rbac_postgres_database("rustok_rbac_two_process", |db, target_url| async move {
+    let admin_url =
+        required_env(ADMIN_URL_ENV).expect("set explicit disposable PostgreSQL admin URL");
+    let name = unique_postgres_database_name("rustok_rbac_two_process");
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
+        Migrator::up(&db, None).await?;
         let tenant_id = insert_tenant(&db).await?;
         let user_id = insert_user(&db, tenant_id).await?;
         RbacRoleAssignmentDbWriter::new(db.clone())
@@ -80,7 +86,7 @@ async fn separate_process_replica_recovers_missed_local_publication_from_durable
 
         let observer = spawn_child(
             "observer",
-            &target_url,
+            &fixture,
             tenant_id,
             user_id,
             Some(&observer_ready_path),
@@ -97,7 +103,7 @@ async fn separate_process_replica_recovers_missed_local_publication_from_durable
 
         let mutator = spawn_child(
             "mutator",
-            &target_url,
+            &fixture,
             tenant_id,
             user_id,
             None,
@@ -143,7 +149,7 @@ async fn separate_process_replica_recovers_missed_local_publication_from_durable
             return Err(test_error("observer did not record both stale and recovered decisions"));
         }
 
-        Ok(())
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     })
     .await
     .unwrap_or_else(|error| panic!("RBAC two-process durable recovery evidence failed: {error}"));
@@ -316,12 +322,12 @@ async fn run_mutator(
 
 fn spawn_child(
     role: &str,
-    database_url: &str,
+    fixture: &PostgresDatabase,
     tenant_id: Uuid,
     user_id: Uuid,
     ready_path: Option<&Path>,
     result_path: &Path,
-) -> TestResult<Child> {
+) -> TestResult<PostgresChild> {
     let executable = std::env::current_exe()?;
     let mut command = Command::new(executable);
     command
@@ -331,7 +337,7 @@ fn spawn_child(
         .arg("--nocapture")
         .arg("--test-threads=1")
         .env(CHILD_ROLE_ENV, role)
-        .env(CHILD_DATABASE_URL_ENV, database_url)
+        .env(CHILD_DATABASE_URL_ENV, fixture.url())
         .env(CHILD_TENANT_ID_ENV, tenant_id.to_string())
         .env(CHILD_USER_ID_ENV, user_id.to_string())
         .env(CHILD_RESULT_PATH_ENV, result_path)
@@ -340,25 +346,17 @@ fn spawn_child(
     if let Some(ready_path) = ready_path {
         command.env(CHILD_READY_PATH_ENV, ready_path);
     }
-    Ok(command.spawn()?)
+    Ok(fixture.spawn_child(&mut command)?)
 }
 
-async fn wait_for_child(mut child: Child, timeout: Duration, label: &str) -> TestResult<()> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            if status.success() {
-                return Ok(());
-            }
-            return Err(test_error(format!("{label} child exited with {status}")));
-        }
-        if Instant::now() >= deadline {
-            drop(child.kill());
-            drop(child.wait());
-            return Err(test_error(format!("{label} child exceeded {timeout:?}")));
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+async fn wait_for_child(child: PostgresChild, timeout: Duration, label: &str) -> TestResult<()> {
+    let status = tokio::time::timeout(timeout, child.wait())
+        .await
+        .map_err(|_| test_error(format!("{label} child exceeded {timeout:?}")))??;
+    if !status.success() {
+        return Err(test_error(format!("{label} child exited with {status}")));
     }
+    Ok(())
 }
 
 async fn wait_for_file(path: &Path, timeout: Duration) -> TestResult<()> {
@@ -389,34 +387,6 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> TestResult<()> {
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> TestResult<T> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
-}
-
-async fn with_rbac_postgres_database<T, F, Fut>(prefix: &str, test: F) -> TestResult<T>
-where
-    F: FnOnce(DatabaseConnection, String) -> Fut,
-    Fut: Future<Output = TestResult<T>>,
-{
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
-    assert_postgres_url(&admin_url);
-    let database_name = unique_postgres_database_name(prefix);
-    let target_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url).await?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let result = async {
-        let db = connect_postgres(&target_url).await?;
-        Migrator::up(&db, None).await?;
-        let result = test(db.clone(), target_url.clone()).await;
-        db.close().await?;
-        result
-    }
-    .await;
-
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    result
 }
 
 async fn insert_tenant(db: &DatabaseConnection) -> TestResult<Uuid> {

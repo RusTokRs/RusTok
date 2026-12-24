@@ -75,7 +75,13 @@ node scripts/verify/verify-rbac-two-process-durable-recovery-source.mjs
 ```
 
 `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` must provide PostgreSQL database-creation
-permissions. The test creates and drops a unique isolated database.
+permissions on an explicitly disposable server (no localhost fallback). The
+test exclusively creates a unique isolated database through
+`with_postgres_database`; both direct children are registered at spawn and
+reaped before pool/database cleanup, including timeout, panic and cancellation.
+Unconfirmed reaping retains the database rather than racing a live child.
+The original runtime evidence below predates this fixture migration; same-head
+execution of the migrated harness is pending.
 
 ## Retained execution
 

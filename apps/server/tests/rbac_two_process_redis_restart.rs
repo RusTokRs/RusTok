@@ -18,13 +18,14 @@ use rustok_server::services::rbac_cache_invalidation::{
 use rustok_server::services::rbac_service::RbacService;
 use rustok_server::services::server_runtime_context::ServerRuntimeContext;
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    connect_postgres,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{DatabaseConnection, EntityTrait, Set};
 use sea_orm_migration::MigratorTrait;
 use serde::{Deserialize, Serialize};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use uuid::Uuid;
 
 const ADMIN_URL_ENV: &str = "RUSTOK_MIGRATION_SMOKE_ADMIN_URL";
@@ -84,20 +85,12 @@ async fn run_two_process_redis_scenario() -> TestResult<()> {
     let redis_binary = required_env(REDIS_SERVER_BIN_ENV)?;
     let redis_port = reserve_loopback_port()?;
     let redis_url = format!("redis://127.0.0.1:{redis_port}/");
-    let mut redis_process = spawn_redis(redis_binary.as_str(), redis_port).await?;
-
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
-    assert_postgres_url(&admin_url);
+    let admin_url = required_env(ADMIN_URL_ENV)?;
     let database_name = unique_postgres_database_name("rustok_rbac_two_process_redis");
-    let target_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url).await?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let scenario_result = async {
-        let db = connect_postgres(&target_url).await?;
+    with_postgres_database(&admin_url, &database_name, move |fixture| async move {
+        let db = fixture.connection();
         Migrator::up(&db, None).await?;
+        let redis_process = spawn_redis(&fixture, redis_binary.as_str(), redis_port).await?;
         let tenant_id = insert_tenant(&db).await?;
         let fast_user_id = insert_user(&db, tenant_id, "fast").await?;
         let restart_user_id = insert_user(&db, tenant_id, "restart").await?;
@@ -120,8 +113,8 @@ async fn run_two_process_redis_scenario() -> TestResult<()> {
         let second_mutation_path = workspace.path().join("second-mutation.json");
         let replica_sequence_started = Instant::now();
 
-        let mut observer = spawn_observer(
-            &target_url,
+        let observer = spawn_observer(
+            &fixture,
             &redis_url,
             tenant_id,
             fast_user_id,
@@ -144,14 +137,14 @@ async fn run_two_process_redis_scenario() -> TestResult<()> {
         wait_for_redis_subscribers(&redis_url, 1, "parent initial observer subscription").await?;
 
         let fast_started = Instant::now();
-        let mut first_mutator = spawn_mutator(
-            &target_url,
+        let first_mutator = spawn_mutator(
+            &fixture,
             &redis_url,
             tenant_id,
             fast_user_id,
             &first_mutation_path,
         )?;
-        wait_for_child(&mut first_mutator, Duration::from_secs(10), "first mutator").await?;
+        wait_for_child(&first_mutator, Duration::from_secs(10), "first mutator").await?;
         wait_for_file(&fast_result_path, FAST_PATH_BOUND).await?;
         if fast_started.elapsed() > FAST_PATH_BOUND {
             return Err(test_error("Redis fast-path decision exceeded the three-second bound"));
@@ -187,16 +180,16 @@ async fn run_two_process_redis_scenario() -> TestResult<()> {
             ));
         }
 
-        stop_redis(&mut redis_process).await?;
+        redis_process.terminate().await?;
 
-        let mut second_mutator = spawn_mutator(
-            &target_url,
+        let second_mutator = spawn_mutator(
+            &fixture,
             &redis_url,
             tenant_id,
             restart_user_id,
             &second_mutation_path,
         )?;
-        wait_for_child(&mut second_mutator, Duration::from_secs(10), "outage mutator").await?;
+        wait_for_child(&second_mutator, Duration::from_secs(10), "outage mutator").await?;
         let second_mutation: MutationResult = read_json(&second_mutation_path)?;
         if second_mutation.committed_generation < first_mutation.committed_generation + 2 || !second_mutation.redis_configured {
             return Err(test_error(format!(
@@ -217,7 +210,7 @@ async fn run_two_process_redis_scenario() -> TestResult<()> {
         }
 
         let restart_started = Instant::now();
-        redis_process = spawn_redis(redis_binary.as_str(), redis_port).await?;
+        let _restarted_redis = spawn_redis(&fixture, redis_binary.as_str(), redis_port).await?;
         wait_for_redis_subscribers(&redis_url, 1, "observer resubscription after Redis restart")
             .await?;
         wait_for_file(&restart_result_path, RESTART_RECOVERY_BOUND).await?;
@@ -240,16 +233,11 @@ async fn run_two_process_redis_scenario() -> TestResult<()> {
         }
 
         std::fs::write(&restart_ack_path, b"release-observer")?;
-        wait_for_child(&mut observer, CHILD_LIFETIME_BOUND, "observer").await?;
-        db.close().await?;
-        Ok(())
-    }
-    .await;
-
-    drop(stop_redis(&mut redis_process).await);
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    scenario_result
+        wait_for_child(&observer, CHILD_LIFETIME_BOUND, "observer").await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await?;
+    Ok(())
 }
 
 #[test]
@@ -469,7 +457,7 @@ async fn wait_for_permission(
 
 #[allow(clippy::too_many_arguments)]
 fn spawn_observer(
-    database_url: &str,
+    fixture: &PostgresDatabase,
     redis_url: &str,
     tenant_id: Uuid,
     fast_user_id: Uuid,
@@ -480,8 +468,8 @@ fn spawn_observer(
     outage_result_path: &Path,
     restart_result_path: &Path,
     restart_ack_path: &Path,
-) -> TestResult<Child> {
-    let mut command = child_command("observer", database_url, redis_url, tenant_id)?;
+) -> TestResult<PostgresChild> {
+    let mut command = child_command("observer", fixture.url(), redis_url, tenant_id)?;
     command
         .env(CHILD_FAST_USER_ID_ENV, fast_user_id.to_string())
         .env(CHILD_RESTART_USER_ID_ENV, restart_user_id.to_string())
@@ -491,21 +479,21 @@ fn spawn_observer(
         .env(CHILD_OUTAGE_RESULT_PATH_ENV, outage_result_path)
         .env(CHILD_RESTART_RESULT_PATH_ENV, restart_result_path)
         .env(CHILD_RESTART_ACK_PATH_ENV, restart_ack_path);
-    Ok(command.spawn()?)
+    Ok(fixture.spawn_child(&mut command)?)
 }
 
 fn spawn_mutator(
-    database_url: &str,
+    fixture: &PostgresDatabase,
     redis_url: &str,
     tenant_id: Uuid,
     user_id: Uuid,
     result_path: &Path,
-) -> TestResult<Child> {
-    let mut command = child_command("mutator", database_url, redis_url, tenant_id)?;
+) -> TestResult<PostgresChild> {
+    let mut command = child_command("mutator", fixture.url(), redis_url, tenant_id)?;
     command
         .env(CHILD_USER_ID_ENV, user_id.to_string())
         .env(CHILD_MUTATION_RESULT_PATH_ENV, result_path);
-    Ok(command.spawn()?)
+    Ok(fixture.spawn_child(&mut command)?)
 }
 
 fn child_command(
@@ -526,8 +514,7 @@ fn child_command(
         .env(CHILD_REDIS_URL_ENV, redis_url)
         .env(CHILD_TENANT_ID_ENV, tenant_id.to_string())
         .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .kill_on_drop(true);
+        .stderr(Stdio::inherit());
     Ok(command)
 }
 
@@ -541,8 +528,13 @@ fn reserve_loopback_port() -> TestResult<u16> {
     Ok(TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
 }
 
-async fn spawn_redis(binary: &str, port: u16) -> TestResult<Child> {
-    let child = Command::new(binary)
+async fn spawn_redis(
+    fixture: &PostgresDatabase,
+    binary: &str,
+    port: u16,
+) -> TestResult<PostgresChild> {
+    let mut command = Command::new(binary);
+    command
         .arg("--bind")
         .arg("127.0.0.1")
         .arg("--port")
@@ -552,19 +544,10 @@ async fn spawn_redis(binary: &str, port: u16) -> TestResult<Child> {
         .arg("--appendonly")
         .arg("no")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
+        .stderr(Stdio::null());
+    let child = fixture.spawn_child(&mut command)?;
     wait_for_redis(format!("redis://127.0.0.1:{port}/").as_str()).await?;
     Ok(child)
-}
-
-async fn stop_redis(child: &mut Child) -> TestResult<()> {
-    if child.try_wait()?.is_none() {
-        child.kill().await?;
-    }
-    let _ = child.wait().await?;
-    Ok(())
 }
 
 async fn wait_for_redis(url: &str) -> TestResult<()> {
@@ -619,7 +602,7 @@ async fn wait_for_redis_subscribers(url: &str, expected: usize, stage: &str) -> 
     Ok(())
 }
 
-async fn wait_for_child(child: &mut Child, timeout: Duration, label: &str) -> TestResult<()> {
+async fn wait_for_child(child: &PostgresChild, timeout: Duration, label: &str) -> TestResult<()> {
     tokio::time::timeout(timeout, async {
         let status = child.wait().await?;
         if status.success() {
