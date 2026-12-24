@@ -3028,6 +3028,28 @@ the frame path and uses the frame CSP, `X-Frame-Options: SAMEORIGIN`,
 `no-referrer`, and disabled browser capabilities. It does not create a second
 editor bundle or pass auth, tenant, locale, or document data to the frame URL.
 
+## Concurrent PostgreSQL fixture ownership (2026-12-24)
+
+The ignored Blog Comments schedule audit and RBAC concurrency server
+targets use the shared owned PostgreSQL fixture. They require explicit
+disposable RUSTOK_MIGRATION_SMOKE_ADMIN_URL, service migrations run on the
+owned primary, and the independent second pool is registered before
+the owner test starts. The schedule CAS races still use two real blocking
+workers with a barrier, now joined in a synchronous thread scope before
+the fixture can clean up. RBAC races poll all independent transaction
+futures together (including eight generation reservations), preserving the
+barriers, lock waits and timeouts without detached tasks. The ordered role
+lock test polls the writer and observation together and retains early
+completion as a failure, then rolls back the holder before awaiting the
+writer completion.
+
+Source migration only: PostgreSQL runtime evidence is pending. The
+existing RBAC runtime evidence workflow includes the RBAC concurrency
+target; Blog schedule audit can be selected separately with the explicit
+database configuration. The subprocess fault, durable recovery and Redis
+restart harnesses are separate remaining migrations; their external
+process/proxy cleanup requires additional ownership treatment.
+
 ## Health and runtime guardrails
 
 - [health.md](./health.md) is the canonical document for readiness, runtime guardrails, `registry_only` smoke, and rollout evidence.

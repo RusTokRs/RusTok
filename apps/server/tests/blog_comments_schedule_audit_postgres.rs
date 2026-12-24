@@ -22,8 +22,7 @@ use rustok_server::services::comments_provider_runtime::{
     SharedCommentsTcpDelegationScheduleTriggerAuthorizer,
 };
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url, postgres_fixture::with_postgres_database, unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;
@@ -78,7 +77,7 @@ impl CommentsTcpDelegationScheduleTriggerAuthorizer for AllowAuthorizer {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn audited_schedule_success_resume_and_conflicts_are_atomic() {
     with_blog_postgres_database(
         "rustok_blog_comments_audit_atomic",
@@ -196,7 +195,7 @@ async fn audited_schedule_success_resume_and_conflicts_are_atomic() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn concurrent_audited_schedule_cas_commits_one_state_and_one_outbox() {
     with_blog_postgres_database(
         "rustok_blog_comments_audit_concurrent",
@@ -223,27 +222,31 @@ async fn concurrent_audited_schedule_cas_commits_one_state_and_one_outbox() {
             let barrier_b = Arc::clone(&barrier);
             let replacement_a = replacement.clone();
             let replacement_b = replacement;
-            let first = tokio::task::spawn_blocking(move || {
-                barrier_a.wait();
-                let result = trigger_a.replace_host_schedule(
-                    trigger_context(request_a, Uuid::new_v4())?,
-                    replacement_a,
-                );
-                let generation = trigger_a.current_selection()?.generation;
-                Ok::<_, Box<dyn std::error::Error + Send + Sync>>((request_a, result, generation))
+            let (first, second) = tokio::task::block_in_place(|| {
+                std::thread::scope(|scope| {
+                    let first = scope.spawn(move || {
+                        barrier_a.wait();
+                        let result = trigger_a.replace_host_schedule(
+                            trigger_context(request_a, Uuid::new_v4())?,
+                            replacement_a,
+                        );
+                        let generation = trigger_a.current_selection()?.generation;
+                        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((request_a, result, generation))
+                    });
+                    let second = scope.spawn(move || {
+                        barrier_b.wait();
+                        let result = trigger_b.replace_host_schedule(
+                            trigger_context(request_b, Uuid::new_v4())?,
+                            replacement_b,
+                        );
+                        let generation = trigger_b.current_selection()?.generation;
+                        Ok::<_, Box<dyn std::error::Error + Send + Sync>>((request_b, result, generation))
+                    });
+                    (first.join(), second.join())
+                })
             });
-            let second = tokio::task::spawn_blocking(move || {
-                barrier_b.wait();
-                let result = trigger_b.replace_host_schedule(
-                    trigger_context(request_b, Uuid::new_v4())?,
-                    replacement_b,
-                );
-                let generation = trigger_b.current_selection()?.generation;
-                Ok::<_, Box<dyn std::error::Error + Send + Sync>>((request_b, result, generation))
-            });
-
-            let first = first.await??;
-            let second = second.await??;
+            let first = first.map_err(|_| "first audited CAS worker panicked")??;
+            let second = second.map_err(|_| "second audited CAS worker panicked")??;
             let outcomes = [&first, &second];
             let successes = outcomes.iter().filter(|(_, result, _)| result.is_ok()).count();
             let conflicts = outcomes.iter().filter(|(_, result, _)| result.is_err()).count();
@@ -539,36 +542,27 @@ async fn seed_generation_conflict(
 
 async fn with_blog_postgres_database<T, F, Fut>(prefix: &str, test: F) -> TestResult<T>
 where
-    F: FnOnce(DatabaseConnection, DatabaseConnection) -> Fut,
-    Fut: Future<Output = TestResult<T>>,
+    F: FnOnce(DatabaseConnection, DatabaseConnection) -> Fut + Send + 'static,
+    Fut: Future<Output = TestResult<T>> + Send + 'static,
+    T: Send + 'static,
 {
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
+    let admin_url = std::env::var(ADMIN_URL_ENV).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("set {ADMIN_URL_ENV} explicitly to a disposable PostgreSQL admin URL"),
+        )
+    })?;
     assert_postgres_url(&admin_url);
-
     let database_name = unique_postgres_database_name(prefix);
-    let target_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url)
-        .await
-        .map_err(|error| format!("PostgreSQL admin database must be reachable: {error}"))?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let test_result = async {
-        let db_a = connect_postgres(&target_url).await?;
-        Migrator::up(&db_a, None).await?;
-        let db_b = connect_postgres(&target_url).await?;
-        let result = test(db_a.clone(), db_b.clone()).await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        db_a.close().await?;
-        db_b.close().await?;
-        result
-    }
-    .await;
-
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    test_result
+    Ok(
+        with_postgres_database(&admin_url, &database_name, move |database| async move {
+            let db_a = database.connection();
+            Migrator::up(&db_a, None).await?;
+            let db_b = database.connect().await?;
+            test(db_a, db_b).await
+        })
+        .await?,
+    )
 }
 
 fn unix_ms() -> TestResult<u64> {
