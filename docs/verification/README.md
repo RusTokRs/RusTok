@@ -240,10 +240,10 @@ repository-specific checks rather than replacing their analyses. The central
 Clippy, compile, documentation, test/coverage, dependency, workflow and
 Doctor jobs. The full aggregate `CI Success` still requires every job,
 including formatting and workflow quality through reusable workflows; a
-successful quick run is not full CI evidence. Full CI runs on pull requests,
-by manual dispatch, and twice daily on the current default-branch snapshot
-(04:37 and 16:37 UTC), not on every direct push. Independent quick workflows
-run on relevant main-branch file changes or manual dispatch:
+successful quick run is not full CI evidence. Full CI runs by manual
+dispatch and twice daily on the current default-branch snapshot (04:37 and
+16:37 UTC), not automatically on direct push or PR. Independent quick
+workflows run on relevant main-branch and PR file changes or manual dispatch:
 
 - [Rust Formatting](../../.github/workflows/rust-format.yml): workspace
   manifest parsing and rustfmt for Rust, Cargo and toolchain/format config changes.
@@ -253,24 +253,33 @@ run on relevant main-branch file changes or manual dispatch:
 
 The same jobs run within full CI through `workflow_call`, without duplicating
 their commands. Doctor's observation-only selected repository corpus runs on
-scheduled or manually dispatched main CI, and its PR diff gate remains on PRs.
+scheduled or manually dispatched main CI. Its focused
+[Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate is separate
+from full CI and only evaluates new findings on relevant Rust/manifest PRs;
+the full Doctor test suite is not repeated on the PR gate.
 [Repository Hardening](../../.github/workflows/hardening-gates.yml),
 [Ecommerce Hardening](../../.github/workflows/ecommerce-hardening.yml),
 [Browser E2E](../../.github/workflows/browser-e2e.yml) and
 [Rust-hosted Browser Smoke](../../.github/workflows/rust-host-browser-smoke.yml)
-keep their existing PR and manual entry points and run daily at staggered UTC
-times (04:57, 05:07, 05:17 and 05:37 respectively). Rust-host's reusable
-tenant-isolation entry point is unchanged. The required repository ruleset
-and migration-approval evaluators, dependency-specific triggers and the
-remaining owner-specific workflows retain their existing triggers. A direct
-push therefore does not guarantee full test/SAST evidence for that exact
-revision; manually dispatch against the intended revision for release evidence.
+run only by manual dispatch or on staggered daily UTC schedules (04:57,
+05:07, 05:17 and 05:37 respectively). [Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
+uses the existing Rust-host reusable suite manually or at 06:07 UTC. Required
+repository ruleset and migration-approval evaluators are unchanged.
+Dependency-specific and remaining owner-specific path-triggered evidence
+workflows retain their triggers; they are not uniformly light and require
+an owner-by-owner review before changing exact-revision evidence. A direct
+push or PR therefore does not guarantee full test/SAST evidence for that
+exact revision; manually dispatch against the intended revision for release
+evidence.
 
 These are reproducible local commands with the pinned workspace toolchain:
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
+# Additional diagnostic review; not an additional blanket lint gate.
+bash scripts/ci/clippy-review.sh
 cargo check --locked --workspace --all-targets --all-features
 cargo doc --locked --workspace --all-features --no-deps
 cargo audit
@@ -282,8 +291,42 @@ npm run verify:workflow-action-pins
 actionlint -shellcheck='' -pyflakes=''
 ```
 
-Use cargo-audit 0.22.2, cargo-deny 0.22.2, cargo-udeps 0.1.61 and
-actionlint 1.7.12 for matching CI tool versions. The pinned GitHub action
+Use cargo-audit 0.22.2, cargo-deny 0.22.2, cargo-udeps 0.1.61,
+actionlint 1.7.12, Typos 1.53.0, cargo-nextest 0.9.154 and cargo-llvm-cov
+0.9.4 for matching CI tool versions. Rustfmt uses the workspace Rust 1.100.1
+toolchain and standard formatting; it has no custom formatting config.
+Nextest runs all workspace targets with all features, no fail-fast, and
+PostgreSQL; rustdoc tests are separate. LLVM line coverage is checked against
+the existing 75% minimum in `scripts/ci/coverage-threshold.env`.
+The spell checker uses only the canonical `typos.toml` config.
+
+### Clippy strict baseline and extended review
+
+Clippy's default `all` set (correctness, suspicious, complexity, performance
+and style) remains strict through `-D warnings`. The workspace adds nine deny
+lints for debugging, incomplete implementation, output, float handling and
+discarded must-use results. Locked workspace metadata confirms all 273 root
+members inherit this policy at the configuration checkpoint. Strict CI
+independently checks default and all features; neither profile proves the entire feature powerset or standalone
+excluded/vendored packages. Existing owner-level minimal-feature and WASM
+checks are not replaced.
+
+The [extended review workflow](../../.github/workflows/clippy-review.yml) runs
+daily at 06:37 UTC and on manual dispatch. The distinct
+[review configuration](../../scripts/ci/clippy-review/clippy.toml) exercises
+12 arguments, a 512-byte error, 5 enum names, type complexity 500 and a
+1024-byte enum variant size (strict compatibility thresholds are 32, 4096,
+16, 1000 and 4096 respectively). It also requests targeted diagnostics for
+potentially lossy casts, fallible `From`, oversized futures, forgotten
+destructors and undocumented unsafe blocks. These selected warnings are
+visible in the uploaded compiler log; unrelated compiler/strict lint failures
+still fail the review run. There is no broad lint cap, auto-fix or
+`continue-on-error`. The strict profile is not weakened. Promote diagnostics
+to errors individually after triaging representative results; do not enable
+all of pedantic, nursery or restriction. See the official
+[Clippy lint groups](https://doc.rust-lang.org/clippy/lints.html).
+
+ The pinned GitHub action
 references remain checked even for subdirectory actions. The structural
 actionlint gate does not yet imply complete shell/Python script lint
 coverage. The scheduled [dependency workflow](../../.github/workflows/dependencies.yml)

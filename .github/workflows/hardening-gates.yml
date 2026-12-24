@@ -3,20 +3,6 @@ name: Hardening Gates
 on:
   schedule:
     - cron: "57 4 * * *"
-  pull_request:
-    branches:
-      - "**"
-    # Dependency-only PRs use the main CI; Rust advisory reachability remains separate.
-    paths-ignore:
-      - "**/Cargo.toml"
-      - "**/Cargo.lock"
-      - "**/package.json"
-      - "**/package-lock.json"
-      - "**/npm-shrinkwrap.json"
-      - "**/pnpm-lock.yaml"
-      - "**/yarn.lock"
-      - "**/bun.lock"
-      - "**/bun.lockb"
   workflow_dispatch:
 
 permissions:

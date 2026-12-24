@@ -13,6 +13,17 @@ on:
       - '**/rust-toolchain.toml'
       - '.cargo/**'
       - '.github/workflows/rust-format.yml'
+  pull_request:
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '**/rustfmt.toml'
+      - '**/.rustfmt.toml'
+      - '**/rust-toolchain'
+      - '**/rust-toolchain.toml'
+      - '.cargo/**'
+      - '.github/workflows/rust-format.yml'
   workflow_call:
   workflow_dispatch:
 

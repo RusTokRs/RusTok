@@ -1,3 +1,5 @@
+# Strict compatibility baseline; the narrower thresholds in
+# scripts/ci/clippy-review/clippy.toml are reviewed separately before promotion.
 too-many-arguments-threshold = 32
 large-error-threshold = 4096
 enum-variant-name-threshold = 16

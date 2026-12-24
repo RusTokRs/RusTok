@@ -2,11 +2,8 @@ name: CI
 
 on:
   schedule:
-    # Full platform evidence is sampled twice per day; PRs remain fully checked.
+    # Full platform evidence is sampled twice per day or manually requested.
     - cron: "37 4,16 * * *"
-  pull_request:
-    branches:
-      - "**"
   workflow_dispatch:
 
 permissions:
@@ -34,9 +31,17 @@ jobs:
     uses: ./.github/workflows/rust-format.yml
 
   clippy:
-    name: Clippy
+    name: Clippy (${{ matrix.profile }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+            features: ""
+          - profile: all
+            features: "--all-features"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
@@ -44,7 +49,21 @@ jobs:
           toolchain: "1.100.1"
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+        with:
+          key: clippy-${{ matrix.profile }}
+      - name: Lint workspace target and feature profile
+        env:
+          FEATURES: ${{ matrix.features }}
+        shell: bash
+        run: |
+          feature_args=()
+          if [[ "$FEATURES" == "--all-features" ]]; then
+            feature_args+=(--all-features)
+          elif [[ -n "$FEATURES" ]]; then
+            echo "Unexpected Clippy feature profile: $FEATURES" >&2
+            exit 1
+          fi
+          cargo clippy --locked --workspace --all-targets "${feature_args[@]}" --no-deps -- -D warnings
 
   check:
     name: Cargo Check (${{ matrix.rust }})
@@ -96,29 +115,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # A pull request checkout needs its merge commit and base parent.
-          fetch-depth: 2
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked -p rustok-doctor
-      # Observation-only acceptance run; keep it off ordinary pull-request CI.
+      # Observation-only acceptance run on the main revision.
       - name: Compare selected repository corpus
         if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: cargo test --locked -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture
       - name: Verify Doctor PR base selection
         run: python scripts/ci/test_doctor_pr_base.py
-      - name: Check new hygiene findings
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          DOCTOR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          DOCTOR_BASE_SHA="$(bash scripts/ci/doctor-pr-base.sh "$GITHUB_SHA" "$DOCTOR_HEAD_SHA")"
-          cargo run --quiet --locked -p rustok-doctor -- hygiene \
-            --diff "$DOCTOR_BASE_SHA" --only-new --strict --suggest-fixes --github-annotations
 
   workflow-quality:
     uses: ./.github/workflows/workflow-quality.yml
@@ -166,7 +174,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: crate-ci/typos@b41eb62e9a8096c9ba6636e2365d3f56018a203c
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+        with:
+          config: typos.toml
+          isolated: true
 
   doc:
     name: Documentation
@@ -238,8 +249,28 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Install lld
         run: sudo apt-get update && sudo apt-get install -y lld
-      - uses: taiki-e/install-action@6db3a280da9eee4283c045c7431ab5116f1a0089
-      - uses: taiki-e/install-action@23d41aa71228a2692ee31bb433f070fd4bdc6661
+      - name: Install checksum-pinned Nextest and LLVM coverage tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/rustok-test-tools"
+          mkdir -p "$tool_dir/bin"
+          cd "$tool_dir"
+          curl -fsSL --retry 3 \
+            https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz \
+            -o nextest.tar.gz
+          curl -fsSL --retry 3 \
+            https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz \
+            -o llvm-cov.tar.gz
+          echo "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31  nextest.tar.gz" | sha256sum --check
+          echo "d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482  llvm-cov.tar.gz" | sha256sum --check
+          tar -xzf nextest.tar.gz -C bin cargo-nextest
+          tar -xzf llvm-cov.tar.gz -C bin cargo-llvm-cov
+          echo "$tool_dir/bin" >> "$GITHUB_PATH"
+      - name: Verify coverage tool versions
+        run: |
+          cargo llvm-cov --version
+          cargo nextest --version
       - name: Run nextest with coverage and collect logs
         run: |
           set -o pipefail

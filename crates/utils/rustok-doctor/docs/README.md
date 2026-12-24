@@ -282,7 +282,7 @@ omitted before severity and ignore filters. Ordinary diff mode lists the full
 findings for the selected files.
 
 Strict mode gates newly reported high-confidence findings. Heuristic findings
-remain visible for review. The CI job verifies its default synthetic merge checkout
+remain visible for review. The focused [Doctor PR Hygiene workflow](../../../../.github/workflows/doctor-pr.yml) verifies its default synthetic merge checkout
 and the event PR head, then compares against the actual first parent of that
 merge, not the potentially stale webhook base SHA. Both parents must be
 available; unexpected or insufficient checkouts fail closed. Cargo diagnostic

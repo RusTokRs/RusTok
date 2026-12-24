@@ -1,0 +1,7 @@
+# Deliberately more sensitive than the strict compatibility baseline.
+# These thresholds produce review diagnostics, not new blanket errors.
+too-many-arguments-threshold = 12
+large-error-threshold = 512
+enum-variant-name-threshold = 5
+type-complexity-threshold = 500
+enum-variant-size-threshold = 1024

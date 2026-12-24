@@ -140,18 +140,32 @@ Configuration/evidence checkpoint, 2026-12-24:
 - [ ] Verify actual CodeQL evidence for all four languages: successful
   individual analysis jobs, SARIF uploads, and scanned-file coverage in
   Tool status. Configuration alone does not establish success.
-- [x] Separate full CI (PR, scheduled twice daily, manual) from quick
-  Rust format/manifest and workflow checks (appropriate main push paths,
-  reusable full CI and manual). Retain every existing job in CI Success and
-  preserve Doctor PR diff and main corpus evidence. Move four formerly
-  unfiltered hardening/browser suites to daily schedules, maintaining their
-  PR, manual and applicable reusable entry points. Preserve required
-  approval evaluators and owner-specific workflows. Individual direct-push
-  revisions no longer automatically receive full aggregate CI evidence.
-- [ ] Verify the new schedule/call entry points on real runs: quick checks
-  execute for relevant push changes, no full CI starts on direct push,
-  PR/manual/scheduled full runs retain all aggregate jobs. Check any
-  required release-specific evidence against its intended revision.
+- [x] Separate full CI (scheduled twice daily, manual only) from quick
+  Rust format/manifest and workflow checks (appropriate main push and PR
+  paths, reusable full CI and manual). Retain every existing aggregate job
+  and scheduled main corpus evidence. Move four previously unfiltered
+  hardening/browser suites plus Tenant Isolation Smoke to daily schedules,
+  preserving manual and applicable reusable entry points. Keep focused
+  Doctor PR hygiene, required approval evaluators and owner-specific paths
+  separate. A push/PR is not full aggregate evidence.
+- [x] Expand strict Clippy to independently compile default/all-feature
+  workspace targets. Add a scheduled/manual extended review profile with
+  selected risk-focused opt-in lints and moderate complexity/size thresholds.
+  Use force-warn only for selected review diagnostics; unrelated strict
+  lint failures stay errors. In a pinned Rust 1.100.1 micro-fixture,
+  truncation, undocumented unsafe and a 13-argument function generate
+  review warnings while `clippy::eq_op` still fails. Full workspace lint
+  results are not yet established.
+- [x] Pin Nextest 0.9.154 and LLVM-cov 0.9.4, maintain 75% line coverage
+  and separate doc tests; consolidate Typos 1.53.0 to one existing superset
+  configuration. Confirm pinned tool versions with locally downloaded
+  checksummed binaries, and run the actual Nextest/LLVM-cov command and
+  coverage gate on a one-test fixture (100% line coverage, not platform evidence).
+- [ ] Verify real quick workflow, scheduled and manual full CI and
+  extended Clippy runs; triage review findings before promoting selected
+  diagnostics to strict policy. Verify minimal/optional feature profiles
+  and target-specific builds with owning crates. Owner-specific heavy
+  path-triggered evidence workflows still need contract-aware review.
 - [ ] Remediate the reported Cargo Deny advisories with owner evidence;
   review feature-specific Clippy scope,
   cargo-udeps evidence, actual Nextest/coverage and npm high findings on
