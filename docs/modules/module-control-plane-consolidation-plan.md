@@ -3712,7 +3712,12 @@ multi-node reconciliation path consumed by those transports.
   browser DTOs in `rustok-api`. The server transfers the owner-issued complete
   validation-stage snapshot through its REST adapter, and native Admin aliases
   the strict shared types rather than defining local status/mutation models or
-  response fallbacks.
+  response fallbacks. Status GET/HEAD now checks live direct-user scope and
+  exact request management authority in the handler, with non-cacheable
+  responses. Registry status, lifecycle, release and detail projections
+  combine their owner facts within one committed read snapshot. PostgreSQL
+  uses the existing read-only repeatable-read transaction; SQLite uses a
+  transaction. This does not establish a cross-owner host/provider snapshot.
 - [x] Reuse canonical framework-neutral build/release snapshots across
   `SharedBuildControl`, GraphQL, and native admin. `rustok-api` owns the typed
   status/stage/profile contract, `rustok-build` alone maps SeaORM persistence,

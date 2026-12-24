@@ -35,7 +35,7 @@ impl RegistryGovernanceService {
             .await
             .map_err(anyhow::Error::new)?;
         let status = self
-            .publish_request_status_snapshot_for_authority(&result.request_id, Some(authority))
+            .publish_request_status_snapshot_for_authority(&result.request_id, authority)
             .await?
             .ok_or_else(|| anyhow!("owner-enqueued registry publish request disappeared"))?;
         Ok(RegistryValidationQueueResult {

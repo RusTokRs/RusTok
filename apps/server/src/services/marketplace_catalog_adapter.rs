@@ -175,23 +175,16 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
             return Ok(None);
         };
         let entry = map_catalog_entry(module, &self.registry, &installed)?;
-        let mut entry = rustok_modules::ModuleControlPlane::new(self.db.clone())
-            .publication()
-            .apply_marketplace_projection(
-                vec![entry],
-                preferred_locale.as_deref(),
-                fallback_locale.as_deref(),
-            )
-            .await
-            .map_err(|_| ModuleMarketplaceError::Unavailable)?
-            .pop()
-            .ok_or(ModuleMarketplaceError::InvalidContract)?;
         if entry.kind != "optional" {
             return Ok(None);
         }
-        entry.registry_lifecycle = rustok_modules::ModuleControlPlane::new(self.db.clone())
+        let entry = rustok_modules::ModuleControlPlane::new(self.db.clone())
             .publication()
-            .lifecycle_snapshot(&entry.slug)
+            .apply_marketplace_detail_projection(
+                entry,
+                preferred_locale.as_deref(),
+                fallback_locale.as_deref(),
+            )
             .await
             .map_err(|_| ModuleMarketplaceError::Unavailable)?;
         map_marketplace_entry(entry).map(Some)

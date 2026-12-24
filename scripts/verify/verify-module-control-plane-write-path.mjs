@@ -1939,6 +1939,32 @@ try {
   ) {
     fail("private registry downloads must bind current direct-user authority and exact upload receipt before and after verified storage IO, never a generic runner secret or signed redirect");
   }
+  const statusHandlerStart = registryPublishStatusControllerSource.indexOf("async fn publish_status(");
+  const statusHandlerEnd = registryPublishStatusControllerSource.indexOf("/// PUT /v2/catalog/publish/", statusHandlerStart);
+  const statusHandler = registryPublishStatusControllerSource.slice(statusHandlerStart, statusHandlerEnd);
+  const catalogAdapterSource = read("apps/server/src/services/marketplace_catalog_adapter.rs");
+  const statusProjectionStart = registryOwnerProjectionSource.indexOf("pub async fn publish_request_status_snapshot(");
+  const statusProjection = registryOwnerProjectionSource.slice(statusProjectionStart);
+  const lifecycleProjectionStart = registryOwnerProjectionSource.indexOf("pub async fn lifecycle_snapshot(");
+  const lifecycleProjectionEnd = registryOwnerProjectionSource.indexOf("pub async fn owner_binding_snapshot(", lifecycleProjectionStart);
+  const lifecycleProjection = registryOwnerProjectionSource.slice(lifecycleProjectionStart, lifecycleProjectionEnd);
+  if (
+    !statusHandler.includes("authority_from_auth(") ||
+    !statusHandler.includes("require_registry_read_scope(") ||
+    !statusHandler.includes("authorized_publish_request_status_snapshot(") ||
+    !statusHandler.includes("RegistryPublishRequestPermission::Manage") ||
+    !statusHandler.includes("private, no-store") ||
+    /optional_authority_from_auth|publish_request_status_snapshot_for_authority/.test(statusHandler) ||
+    !statusProjection.includes("begin_snapshot_transaction(") ||
+    !statusProjection.includes("rejected_request_retry_allowed(connection,") ||
+    !lifecycleProjection.includes("begin_snapshot_transaction(") ||
+    !registryOwnerProjectionSource.includes("Self::published_artifact_contracts_for(connection, None)") ||
+    !registryOwnerProjectionSource.includes("Self::lifecycle_snapshot_on(&tx, &entry.slug)") ||
+    !catalogAdapterSource.includes(".apply_marketplace_detail_projection(") ||
+    catalogAdapterSource.includes(".lifecycle_snapshot(")
+  ) {
+    fail("registry status and catalog detail must use a coherent owner snapshot; private status requires live direct user and exact management authority");
+  }
   if (
     !registryGovernanceOwnerSource.includes(
       "pub struct ModuleGovernanceAutomatedCheck",

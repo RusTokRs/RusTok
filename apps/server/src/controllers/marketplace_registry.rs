@@ -351,12 +351,16 @@ async fn publish(
     params(
         ("request_id" = String, Path, description = "Registry publish request identifier")
     ),
+    security(("bearer_auth" = [])),
     responses(
         (
             status = 200,
             description = "Current lifecycle state of a registry publish request",
             body = RegistryPublishStatusResponse
         ),
+        (status = 400, description = "Invalid registry request"),
+        (status = 401, description = "Direct user authentication required"),
+        (status = 403, description = "Current request management authority required"),
         (
             status = 404,
             description = "Registry publish request was not found"
@@ -368,16 +372,32 @@ async fn publish_status(
     Path(request_id): Path<String>,
     headers: HeaderMap,
     auth_ext: Option<axum::Extension<AuthContextExtension>>,
-) -> Result<Json<RegistryPublishStatusResponse>, Error> {
+) -> Result<Response<Body>, Error> {
     tracing::debug!(%request_id, "Handling marketplace registry publish status request");
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = optional_authority_from_auth(&headers, auth)?;
+    let authority = authority_from_auth(&headers, auth, "Registry publish status")?;
+    let auth = auth.ok_or_else(|| {
+        Error::Unauthorized("Registry publish status requires authentication".into())
+    })?;
+    require_registry_read_scope(&ctx, auth, "Registry publish status").await?;
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, authority.as_ref())
+        .authorized_publish_request_status_snapshot(
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Manage,
+            "read status",
+        )
         .await
-        .map_err(map_registry_governance_error)?
-        .ok_or(Error::NotFound)?;
+        .map_err(map_registry_governance_error)?;
+    if crate::services::rbac_request_scope::current_direct_user_identity()
+        != Some((auth.0.tenant_id, auth.0.user_id))
+    {
+        return Err(http_error(HttpError::forbidden(
+            "forbidden",
+            "Registry publish status requires live direct user authority",
+        )));
+    }
     let next_step = publish_status_next_step(&snapshot.request.id, snapshot.next_action.as_ref());
     let mut warnings = snapshot.request.warnings;
     if let Some(warning) = snapshot.approval_override_warning {
@@ -416,7 +436,11 @@ async fn publish_status(
         next_step,
     };
 
-    Ok(Json(RegistryPublishStatusResponse::from(status)))
+    Ok((
+        [(CACHE_CONTROL, "private, no-store")],
+        Json(RegistryPublishStatusResponse::from(status)),
+    )
+        .into_response())
 }
 
 /// PUT /v2/catalog/publish/{request_id}/artifact - Upload a registry publish artifact
@@ -579,7 +603,7 @@ async fn stage_external_prebuilt(
         })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+        .publish_request_status_snapshot_for_authority(&request_id, &authority)
         .await
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
@@ -706,7 +730,7 @@ async fn stage_platform_build(
         })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+        .publish_request_status_snapshot_for_authority(&request_id, &authority)
         .await
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
@@ -937,7 +961,7 @@ async fn download_publish_artifact(
         Error::Unauthorized("Registry artifact download requires authentication".to_string())
     })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
-    require_registry_download_scope(&ctx, auth).await?;
+    require_registry_read_scope(&ctx, auth, "Registry artifact download").await?;
     let artifact = governance
         .publish_artifact_download_snapshot(&request_id, &authority)
         .await
@@ -962,7 +986,7 @@ async fn download_publish_artifact(
     })?;
     // Storage IO may outlive a credential, owner binding or exact attachment.
     // Reauthorize and compare the same owner delivery witness before disclosure.
-    require_registry_download_scope(&ctx, auth).await?;
+    require_registry_read_scope(&ctx, auth, "Registry artifact download").await?;
     let current = governance
         .publish_artifact_download_snapshot(&request_id, &authority)
         .await
@@ -984,9 +1008,10 @@ async fn download_publish_artifact(
     verified_registry_artifact_response(bytes)
 }
 
-async fn require_registry_download_scope(
+async fn require_registry_read_scope(
     ctx: &ServerRuntimeContext,
     auth: &AuthContextExtension,
+    action: &str,
 ) -> Result<(), Error> {
     use crate::services::rbac_request_scope::{
         checked_permissions_for, credential_for, current_direct_user_identity,
@@ -1019,7 +1044,7 @@ async fn require_registry_download_scope(
     {
         return Err(http_error(HttpError::forbidden(
             "forbidden",
-            "Registry artifact download requires live direct user authority",
+            format!("{action} requires live direct user authority"),
         )));
     }
     Ok(())
@@ -1101,7 +1126,7 @@ async fn validate_publish_request_step(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1223,7 +1248,7 @@ async fn report_validation_stage(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1373,7 +1398,7 @@ async fn approve_publish_request(
 
     if request.dry_run {
         let snapshot = governance
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1511,7 +1536,7 @@ async fn reject_publish_request(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1653,7 +1678,7 @@ async fn request_changes_publish_request(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1796,7 +1821,7 @@ async fn hold_publish_request(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1937,7 +1962,7 @@ async fn resume_publish_request(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -3305,7 +3330,7 @@ fn reject_legacy_registry_headers(headers: &HeaderMap) -> Result<(), Error> {
     Ok(())
 }
 
-/// Derive registry authority for a mutating operation from verified
+/// Derive registry authority for a private registry operation from verified
 /// authentication context.
 ///
 /// Missing auth maps to HTTP 401. Non-direct or invalid grants map to HTTP
@@ -3332,14 +3357,6 @@ fn authority_from_auth(
             ))
         }),
     }
-}
-
-fn optional_authority_from_auth(
-    headers: &HeaderMap,
-    auth: Option<&AuthContextExtension>,
-) -> Result<Option<RegistryAuthority>, Error> {
-    reject_legacy_registry_headers(headers)?;
-    Ok(auth.and_then(|extension| RegistryAuthority::from_session(&extension.0)))
 }
 
 /// Builds the sole command-evidence representation accepted by tenant-scoped
@@ -3752,6 +3769,38 @@ mod marketplace_registry_tests {
     }
 
     #[tokio::test]
+    async fn publish_status_requires_live_direct_user_even_without_middleware() {
+        use axum::response::IntoResponse;
+        use rustok_api::context::{AuthContext, AuthContextExtension};
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let auth = AuthContextExtension(AuthContext {
+            tenant_id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            client_id: None,
+            permissions: vec![rustok_api::Permission::MODULES_MANAGE],
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        });
+        for (credential, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(axum::Extension(auth)), StatusCode::FORBIDDEN),
+        ] {
+            let result = super::publish_status(
+                axum::extract::State(ctx.clone()),
+                axum::extract::Path("rpr_1".to_string()),
+                HeaderMap::new(),
+                credential,
+            )
+            .await;
+            assert_eq!(result.unwrap_err().into_response().status(), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn artifact_download_rejects_unbound_direct_user_context() {
         use axum::response::IntoResponse;
         use rustok_api::context::{AuthContext, AuthContextExtension};
@@ -3957,7 +4006,7 @@ mod marketplace_registry_tests {
     }
 
     #[test]
-    fn required_and_optional_registry_authority_share_direct_session_policy() {
+    fn registry_authority_requires_direct_session() {
         use axum::response::IntoResponse;
         use rustok_api::context::{AuthContext, AuthContextExtension};
         use uuid::Uuid;
@@ -3980,11 +4029,6 @@ mod marketplace_registry_tests {
             grant_type: "direct".to_string(),
         });
         assert!(super::authority_from_auth(&headers, Some(&auth), "Publish").is_ok());
-        assert!(
-            super::optional_authority_from_auth(&headers, Some(&auth))
-                .unwrap()
-                .is_some()
-        );
         auth.0.session_id = Uuid::nil();
         assert_eq!(
             super::authority_from_auth(&headers, Some(&auth), "Publish")
@@ -3992,11 +4036,6 @@ mod marketplace_registry_tests {
                 .into_response()
                 .status(),
             StatusCode::FORBIDDEN
-        );
-        assert!(
-            super::optional_authority_from_auth(&headers, Some(&auth))
-                .unwrap()
-                .is_none()
         );
     }
 

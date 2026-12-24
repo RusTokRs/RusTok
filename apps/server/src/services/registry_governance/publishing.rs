@@ -76,7 +76,7 @@ impl RegistryGovernanceService {
             .publication_service()
             .create_publish_request(command)
             .await?;
-        self.publish_request_status_snapshot_for_authority(&request_id, Some(authority))
+        self.publish_request_status_snapshot_for_authority(&request_id, authority)
             .await?
             .map(|snapshot| snapshot.request)
             .ok_or_else(|| anyhow!("owner-created registry publish request disappeared"))
@@ -250,7 +250,7 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(request_id, Some(authority))
+        self.publish_request_status_snapshot_for_authority(request_id, authority)
             .await?
             .ok_or_else(|| anyhow!("published registry publish request disappeared"))
     }
@@ -291,7 +291,7 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, Some(authority))
+        self.publish_request_status_snapshot_for_authority(&request.request.id, authority)
             .await?
             .ok_or_else(|| anyhow!("rejected registry publish request disappeared"))
     }
@@ -332,7 +332,7 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, Some(authority))
+        self.publish_request_status_snapshot_for_authority(&request.request.id, authority)
             .await?
             .ok_or_else(|| anyhow!("changed registry publish request disappeared"))
     }
@@ -372,7 +372,7 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, Some(authority))
+        self.publish_request_status_snapshot_for_authority(&request.request.id, authority)
             .await?
             .ok_or_else(|| anyhow!("held registry publish request disappeared"))
     }
@@ -412,7 +412,7 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, Some(authority))
+        self.publish_request_status_snapshot_for_authority(&request.request.id, authority)
             .await?
             .ok_or_else(|| anyhow!("resumed registry publish request disappeared"))
     }

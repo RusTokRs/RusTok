@@ -1904,7 +1904,14 @@ the projection. Registry-release projection also belongs to
 durable localized active metadata, canonical artifact references, yanked
 versions, and publisher identity. GraphQL and the public registry adapter consume
 those owner projections without reading registry tables.
-The same owner exposes one request-scoped publish-status snapshot for public
+Catalog list reads release rows, exact artifact contracts and localized
+metadata in one owner snapshot; detail uses that same transaction for its
+lifecycle projection. Standalone lifecycle and exact request status also
+combine their owner, request, stage, retry and event facts in one committed
+snapshot. PostgreSQL uses read-only repeatable read; SQLite uses a transaction.
+No provider/storage IO is performed inside those transactions. Snapshot reads
+are not mutation authority or a substitute for reviewed CAS revisions.
+The same owner exposes one request-scoped publish-status snapshot for authorized
 status and approval-preview paths. The status projection loads only the
 addressed immutable request, includes its identity,
 warnings, errors, acceptance fact, override guidance, and semantic next action,
@@ -1912,7 +1919,11 @@ and derives validation stages, gates, override requirements, and actor-visible
 actions from durable facts. It never substitutes a newer request for the same
 slug. The server supplies only authenticated principal/permission facts and
 maps a semantic next action to its own route and response text; it does not
-read a publish-request persistence model or recreate lifecycle policy.
+read a publish-request persistence model or recreate lifecycle policy. The
+REST GET/HEAD status handler requires the live direct user scope and the
+snapshot's management authorization before returning private, non-cacheable
+status. Actor-less owner status is an internal projection, never anonymous
+HTTP authority.
 The browser-visible status and generic governance mutation envelopes are the
 strict shared `rustok_api::RegistryPublishStatus` and `RegistryMutationResult`
 contracts. The server carries the owner-issued gate, action, and complete

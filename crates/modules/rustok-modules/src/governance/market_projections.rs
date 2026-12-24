@@ -224,12 +224,12 @@ impl SeaOrmModuleGovernanceService {
         })
     }
 
-    pub(crate) async fn marketplace_release_projections(
-        &self,
+    pub(crate) async fn marketplace_release_projections<C: ConnectionTrait>(
+        connection: &C,
     ) -> Result<Vec<RegistryMarketplaceReleaseProjection>, ModuleGovernanceError> {
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
-        let rows = self
-            .db
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
+        let rows = connection
             .query_all_raw(Statement::from_string(
                 backend.db_backend(),
                 "SELECT id, slug, version, status, \
@@ -263,16 +263,16 @@ impl SeaOrmModuleGovernanceService {
             .collect()
     }
 
-    pub(crate) async fn marketplace_release_metadata(
-        &self,
+    pub(crate) async fn marketplace_release_metadata<C: ConnectionTrait>(
+        connection: &C,
         release_id: &str,
         preferred_locale: Option<&str>,
         fallback_locale: Option<&str>,
     ) -> Result<RegistryMarketplaceTranslationProjection, ModuleGovernanceError> {
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
         let mark = |position| backend.placeholder(position);
-        let rows = self
-            .db
+        let rows = connection
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(

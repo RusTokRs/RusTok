@@ -78,12 +78,20 @@ pub async fn enforce(
 
     match operation {
         RegistryOperation::PublishStatus => {
-            if let Err(response) =
-                authorize_user_access(&ctx, auth.as_ref(), request_id, PublishAccess::Manage).await
-            {
-                return response;
+            let Some(auth) = auth.as_ref() else {
+                return unauthorized("Registry publish status requires authentication");
+            };
+            if !is_registry_session(&auth.0) {
+                return forbidden("Registry publish status requires a user session");
             }
-            next.run(request).await
+            // The handler checks the live request scope and owner authority
+            // against the same committed snapshot it returns to the caller.
+            let mut response = next.run(request).await;
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            );
+            response
         }
         RegistryOperation::ArtifactUpload => {
             if let Err(response) =
@@ -200,7 +208,7 @@ async fn authorize_user_access(
     let authority = RegistryAuthority::from_session(auth)
         .ok_or_else(|| forbidden("Registry publish request access requires a user session"))?;
     let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-        .publish_request_status_snapshot_for_authority(request_id, Some(&authority))
+        .publish_request_status_snapshot_for_authority(request_id, &authority)
         .await
         .map_err(|_error| {
             tracing::error!(
@@ -471,7 +479,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn artifact_download_denies_host_runner_token_without_user_session() {
+    async fn private_registry_reads_deny_host_runner_token_without_user_session() {
         use crate::common::settings::RustokSettings;
         use crate::services::server_runtime_context::ServerRuntimeContext;
         use axum::{
@@ -485,7 +493,7 @@ mod tests {
         use tower::ServiceExt;
 
         async fn must_not_dispatch() -> StatusCode {
-            panic!("runner secret cannot authorize artifact delivery");
+            panic!("runner secret cannot authorize private registry reads");
         }
         let mut settings = RustokSettings::default();
         settings.registry.remote_executor.enabled = true;
@@ -496,11 +504,17 @@ mod tests {
                 "/v2/catalog/publish/rpr_1/artifact/download",
                 get(must_not_dispatch),
             )
+            .route("/v2/catalog/publish/rpr_1", get(must_not_dispatch))
             .layer(from_fn_with_state(ctx, enforce));
-        for method in ["GET", "HEAD"] {
+        for (method, path) in [
+            ("GET", "/v2/catalog/publish/rpr_1/artifact/download"),
+            ("HEAD", "/v2/catalog/publish/rpr_1/artifact/download"),
+            ("GET", "/v2/catalog/publish/rpr_1"),
+            ("HEAD", "/v2/catalog/publish/rpr_1"),
+        ] {
             let request = Request::builder()
                 .method(method)
-                .uri("/v2/catalog/publish/rpr_1/artifact/download")
+                .uri(path)
                 .header("x-rustok-runner-token", "runner-secret")
                 .body(Body::empty())
                 .expect("runner download request");

@@ -1,6 +1,8 @@
 #![allow(unused_imports)]
 
-use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait, Value};
+use sea_orm::{
+    ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait, Value,
+};
 use semver::Version;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -177,12 +179,7 @@ async fn unowned_slug_publish_request_creation_requires_module_manager() {
     );
 }
 
-#[tokio::test]
-async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
-    let database = Database::connect("sqlite::memory:")
-        .await
-        .expect("database");
-    let owner_id = Uuid::new_v4();
+async fn seed_status_projection_fixture(database: &DatabaseConnection, owner_id: Uuid) -> String {
     let owner = serde_json::json!({
         "kind": "user",
         "user_id": owner_id,
@@ -292,12 +289,118 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
             .await
             .expect("stage fixture");
 
+    ensure_publication_stage_witness_fixture_schema(database).await;
+    owner
+}
+
+#[tokio::test]
+async fn registry_projections_keep_owner_request_and_stage_on_one_committed_snapshot() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", file.path().display());
+    let connect = |url: String| async move {
+        let mut options = sea_orm::ConnectOptions::new(url);
+        options.max_connections(1);
+        Database::connect(options).await.unwrap()
+    };
+    let reader = connect(url.clone()).await;
+    reader
+        .execute_unprepared("PRAGMA journal_mode=WAL")
+        .await
+        .unwrap();
+    let writer = connect(url).await;
+    let owner_id = Uuid::new_v4();
+    let owner = seed_status_projection_fixture(&writer, owner_id).await;
+    // The lifecycle reader queries these release tables even with no release.
+    writer.execute_unprepared("CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL, status TEXT NOT NULL, publisher_principal TEXT NOT NULL, checksum_sha256 TEXT, published_at TEXT NOT NULL, yanked_reason TEXT, yanked_by_principal TEXT, yanked_at TEXT); CREATE TABLE registry_release_authority_revisions (slug TEXT NOT NULL, version TEXT NOT NULL, revision INTEGER NOT NULL)").await.unwrap();
+    let actor = ModuleGovernanceActorContext {
+        principal: serde_json::from_str(&owner).unwrap(),
+        can_manage_modules: false,
+    };
+    let tx = crate::backend::begin_snapshot_transaction(&reader)
+        .await
+        .unwrap();
+    let old = SeaOrmModuleGovernanceService::publish_request_status_snapshot_on(
+        &tx,
+        "request-1",
+        Some(&actor),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(old.request.revision, 1);
+    assert!(old.authorization.can_manage);
+    assert_eq!(old.validation_stages[0].status, "failed");
+
+    let mutation = writer.begin().await.unwrap();
+    let new_owner_id = Uuid::new_v4();
+    let new_owner = serde_json::json!({"kind": "user", "user_id": new_owner_id, "subject": format!("user:{new_owner_id}"), "display_label": format!("user:{new_owner_id}")}).to_string();
+    mutation.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "UPDATE registry_module_owners SET revision=2, owner_principal=? WHERE slug='sample_module'",
+        [new_owner.into()]
+    )).await.unwrap();
+    mutation.execute_unprepared("UPDATE registry_publish_requests SET revision=2 WHERE id='request-1'; UPDATE registry_validation_stages SET status='passed' WHERE id='stage-1'").await.unwrap();
+    mutation.commit().await.unwrap();
+
+    let same = SeaOrmModuleGovernanceService::publish_request_status_snapshot_on(
+        &tx,
+        "request-1",
+        Some(&actor),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(same, old);
+    let lifecycle = SeaOrmModuleGovernanceService::lifecycle_snapshot_on(&tx, "sample_module")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(lifecycle.owner_binding.unwrap().revision, 1);
+    assert_eq!(lifecycle.latest_request.unwrap().revision, 1);
+    assert_eq!(lifecycle.validation_stages[0].status, "failed");
+    tx.commit().await.unwrap();
+
+    let service = SeaOrmModuleGovernanceService::new(reader);
+    let fresh = service
+        .publish_request_status_snapshot("request-1", Some(&actor))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fresh.request.revision, 2);
+    assert!(!fresh.authorization.can_manage);
+    assert_eq!(
+        fresh.validation_stages[0].status, "blocked",
+        "unproven pass cannot authorize approval"
+    );
+    let lifecycle = service
+        .lifecycle_snapshot("sample_module")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(lifecycle.owner_binding.unwrap().revision, 2);
+    assert_eq!(lifecycle.latest_request.unwrap().revision, 2);
+    assert_eq!(lifecycle.validation_stages[0].status, "blocked");
+    for invalid in ["", " request-1", "request-1 "] {
+        assert!(matches!(
+            service
+                .publish_request_status_snapshot(invalid, Some(&actor))
+                .await,
+            Err(ModuleGovernanceError::InvalidPublishRequestStatusQuery)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
+    let database = Database::connect("sqlite::memory:")
+        .await
+        .expect("database");
+    let owner_id = Uuid::new_v4();
+    let owner = seed_status_projection_fixture(&database, owner_id).await;
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     let owner_actor = ModuleGovernanceActorContext {
         principal: serde_json::from_str(&owner).expect("owner principal"),
         can_manage_modules: false,
     };
-    ensure_publication_stage_witness_fixture_schema(&database).await;
     let status = service
         .publish_request_status_snapshot("request-1", Some(&owner_actor))
         .await

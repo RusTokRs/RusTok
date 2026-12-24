@@ -163,17 +163,17 @@ impl RegistryGovernanceService {
     /// registry persistence, deriving lifecycle policy, or copying it into a
     /// server-local snapshot.
     #[tracing::instrument(skip(self, authority), fields(request_id = %request_id), err)]
-    pub async fn publish_request_status_snapshot_for_authority(
+    pub(crate) async fn publish_request_status_snapshot_for_authority(
         &self,
         request_id: &str,
-        authority: Option<&RegistryAuthority>,
+        authority: &RegistryAuthority,
     ) -> anyhow::Result<Option<ModuleGovernancePublishRequestStatusSnapshot>> {
-        let actor = authority.map(|authority| ModuleGovernanceActorContext {
+        let actor = ModuleGovernanceActorContext {
             principal: authority.principal().to_json_value(),
             can_manage_modules: authority.can_manage_modules(),
-        });
+        };
         self.release_service()
-            .publish_request_status_snapshot(request_id, actor.as_ref())
+            .publish_request_status_snapshot(request_id, Some(&actor))
             .await
             .map_err(anyhow::Error::new)
     }
@@ -204,7 +204,7 @@ impl RegistryGovernanceService {
         action: &str,
     ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
         let snapshot = self
-            .publish_request_status_snapshot_for_authority(request_id, Some(authority))
+            .publish_request_status_snapshot_for_authority(request_id, authority)
             .await?
             .ok_or_else(|| {
                 not_found_error(format!(
