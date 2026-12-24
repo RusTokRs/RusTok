@@ -4915,6 +4915,16 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
     redirect, state and code challenge (and consent CSRF), and revocation
     token/client secret. Public metadata that these explicit formatter
     contracts intentionally expose is not treated as a secret by name.
+  - Auth clients: the [admin form owner](../../crates/modules/rustok-auth/admin/src/core.rs)
+    LoginRequest/RegisterRequest/PasswordResetRequest and ChangePasswordRequest
+    raw credentials/identity input fields, confirmation and email-change
+    credential fields, plus [cookie session response](../../crates/modules/rustok-auth/ui/src/transport/cookie_adapter.rs)
+    access_token. The canonical [admin DTOs](../../crates/modules/rustok-auth/admin/src/model.rs)
+    CreateUserInput/password, IssuedUserInvite/token, [request context](../../crates/modules/rustok-auth/admin/src/transport/mod.rs)
+    token and [shared UI session](../../crates/ui/rustok-ui-auth/src/lib.rs)
+    token are explicitly redacted current controls. This does not classify
+    their intentionally displayed metadata or change client transport/wire
+    serialization.
   - Security: the tenant policy [domain](../../crates/modules/rustok-security/src/domain/mod.rs)
     `SecurityPolicy`, [update input](../../crates/modules/rustok-security/src/dto/mod.rs)
     `UpdateSecurityPolicyInput`, and [persistence model](../../crates/modules/rustok-security/src/entities/policy.rs)

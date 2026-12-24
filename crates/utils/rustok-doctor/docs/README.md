@@ -239,7 +239,13 @@ settings/database/JWT, Cache deployment settings, Iggy runtime and connector
 settings, Storage configuration, Auth GraphQL/bootstrap/REST credential
 types, and Security policy domain, update input and persistence model
 CAPTCHA secret fields (including historical owner shapes for baseline scans).
-The public CAPTCHA site key is not selected. It detects
+The public CAPTCHA site key is not selected. Auth's client-side form
+request DTOs and the cookie session response are also selected at their
+explicit source owners. The client session, admin API request context,
+create-user password and issued invite token have existing redacted
+formatter controls; the rule checks those fields without warning on
+their intentionally visible non-secret metadata. No browser logging or
+wire serialization is inferred. It detects
 direct Debug derives on recognized raw fields and direct raw forwarding in
 the single-expression formatter builder chain. The connector's opaque
 acknowledgement enum also checks its historical consumer ID/current

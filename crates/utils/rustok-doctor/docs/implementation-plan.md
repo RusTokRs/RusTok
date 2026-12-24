@@ -3154,6 +3154,59 @@ change; full package/runtime tests remain with the maintainer.
 D07.5 remains open for additional demonstrated owner contracts;
 D08 remains conditional on managed Rust CodeQL.
 
+### D07.5: Auth client request and cookie response Debug — 2026-12-25
+
+Input main `524d43b73b8add619e6683da6e66edcc9e479e1f`.
+The canonical Auth admin Leptos-free form owner prepares LoginRequest,
+RegisterRequest, PasswordResetRequest and ChangePasswordRequest
+for real login, register, reset and security UI/transport paths.
+Its documented credential helpers trim identifiers/tokens but pass
+passwords through unchanged. All four request types derive Debug
+while carrying raw credential or identity fields, at core.rs lines
+188, 195, 203 and 226. The Auth UI cookie adapter's
+CookieSessionResponse (cookie_adapter.rs:21) derives Debug with
+the access_token field used to construct the short-lived browser
+session. The refresh token remains HttpOnly by owner contract.
+The previous Doctor did not recognize these five source sites.
+This is diagnostic exposure potential, not evidence of a reachable
+client or server log containing real credentials.
+
+Reuse `P-DEBUG-CONFIG-SECRET-REDACTION` at those explicit owner
+files. Cover the same login/register/reset identity boundaries as
+existing Auth GraphQL checks and exact token/password fields.
+PasswordConfirmationInput and EmailChangeRequest currently do
+not derive Debug; they are clean same-owner controls. Separately
+check the existing redacted CreateUserInput.password,
+IssuedUserInvite.token, ApiRequestContext.token, and the shared
+AuthSession.token, preserving their intentionally visible
+non-secret metadata. All use the existing source shape rules:
+unconditional top-level type, raw field, derive or direct raw
+custom Debug builder. Unrelated types, safe explicit redaction,
+wrappers, and other paths remain excluded. No browser storage,
+serialization, cookie policy or real transport change.
+
+**Independent evidence:** Rust 1.100.1 compile-only and compact/
+pretty Debug fixture with representative actual request and cookie
+response shapes, unique synthetic password, old/new password and
+access token markers. Derived output includes them; a direct
+redacted formatter keeps the token absent. Fixture and Clippy
+with warnings denied pass. Clippy does not independently identify
+that derived diagnostic exposure; this owner check is complementary,
+not a replacement for sensitive-data analysis. No real session,
+login, account or logging sink was accessed.
+
+**Verification:** five focused secret Debug hygiene tests, 36
+security CLI tests and one independent fixture (42 distinct tests),
+scoped strict Clippy and formatter passed. Across 41 selected
+scopes at input main, 4,703 Rust files, all 1,780 previous
+complete findings preserved and exactly five new Auth client
+candidates, zero AST parse failures. Security coverage JSON
+identical (56 executable IDs). Documentation and strict new-hygiene
+delta passed. Owner source, dependencies, CI/gate policy unchanged.
+Full package/runtime tests remain with the maintainer. D07.5 is
+open for additional demonstrated owner contracts; D08 remains
+conditional on managed Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

@@ -87,6 +87,25 @@ const INSTALLER_SEED: Owners = &[
     ("SeedUserRequest", &["password"]),
     ("SeedExecutionRequest", &["demo_customer_password"]),
 ];
+const AUTH_ADMIN_CORE: Owners = &[
+    ("LoginRequest", &["email", "password"]),
+    ("RegisterRequest", &["email", "password", "name"]),
+    ("PasswordResetRequest", &["email"]),
+    ("PasswordConfirmationInput", &["token", "password"]),
+    ("EmailChangeRequest", &["current_password"]),
+    (
+        "ChangePasswordRequest",
+        &["token", "current_password", "new_password"],
+    ),
+];
+const AUTH_ADMIN_MODEL: Owners = &[
+    ("CreateUserInput", &["password"]),
+    ("IssuedUserInvite", &["token"]),
+];
+const AUTH_ADMIN_TRANSPORT: Owners = &[("ApiRequestContext", &["token"])];
+const AUTH_COOKIE_RESPONSE: Owners = &[("CookieSessionResponse", &["access_token"])];
+const AUTH_UI_SESSION: Owners = &[("AuthSession", &["token"])];
+
 const AUTH_BOOTSTRAP: Owners = &[("AuthUserBootstrapRequest", &["email", "name", "password"])];
 const AUTH_REST: Owners = &[
     ("AuthResponse", &["access_token", "refresh_token"]),
@@ -441,6 +460,16 @@ pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding>
         AUTH_GRAPHQL
     } else if path.ends_with("crates/modules/rustok-auth/src/bootstrap.rs") {
         AUTH_BOOTSTRAP
+    } else if path.ends_with("crates/modules/rustok-auth/admin/src/core.rs") {
+        AUTH_ADMIN_CORE
+    } else if path.ends_with("crates/modules/rustok-auth/admin/src/model.rs") {
+        AUTH_ADMIN_MODEL
+    } else if path.ends_with("crates/modules/rustok-auth/admin/src/transport/mod.rs") {
+        AUTH_ADMIN_TRANSPORT
+    } else if path.ends_with("crates/modules/rustok-auth/ui/src/transport/cookie_adapter.rs") {
+        AUTH_COOKIE_RESPONSE
+    } else if path.ends_with("crates/ui/rustok-ui-auth/src/lib.rs") {
+        AUTH_UI_SESSION
     } else if path.ends_with("crates/modules/rustok-auth/src/rest.rs") {
         AUTH_REST
     } else if path.ends_with("crates/modules/rustok-security/src/domain/mod.rs") {

@@ -10402,3 +10402,122 @@ impl std::fmt::Debug for SeedExecutionRequest {
         [1, 2]
     );
 }
+
+#[test]
+fn secret_debug_auth_client_credential_boundaries_preserve_redaction_controls() {
+    let admin = "crates/modules/rustok-auth/admin/src/core.rs";
+    let cookie = "crates/modules/rustok-auth/ui/src/transport/cookie_adapter.rs";
+    let models = "crates/modules/rustok-auth/admin/src/model.rs";
+    let transport = "crates/modules/rustok-auth/admin/src/transport/mod.rs";
+    let session = "crates/ui/rustok-ui-auth/src/lib.rs";
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    let requests = r#"#[derive(Debug)] struct LoginRequest { email: String, password: String }
+#[derive(Debug)] struct RegisterRequest { password: String, name: Option<String> }
+#[derive(Debug)] struct PasswordResetRequest { email: String }
+#[derive(Debug)] struct ChangePasswordRequest { token: String, current_password: String, new_password: String }
+struct PasswordConfirmationInput { token: String, password: String }
+struct EmailChangeRequest { current_password: String }
+#[derive(Debug)] struct OtherRequest { password: String }
+#[derive(Debug)] struct LoginRequestWrapped { password: SecretString }
+"#;
+    assert_eq!(selected(admin, requests), [1, 2, 3, 4]);
+    assert!(selected("src/core.rs", requests).is_empty());
+    assert_eq!(
+        selected(
+            admin,
+            &requests
+                .replace(
+                    "struct PasswordConfirmationInput",
+                    "#[derive(Debug)] struct PasswordConfirmationInput"
+                )
+                .replace(
+                    "struct EmailChangeRequest",
+                    "#[derive(Debug)] struct EmailChangeRequest"
+                )
+        ),
+        [1, 2, 3, 4, 5, 6]
+    );
+
+    let raw_cookie = r#"#[derive(Debug)] struct CookieSessionResponse { access_token: String, expires_in: u64 }
+#[derive(Debug)] struct CookieUserInfo { email: String }
+"#;
+    assert_eq!(selected(cookie, raw_cookie), [1]);
+    assert!(selected(admin, raw_cookie).is_empty());
+    let custom_cookie = r#"struct CookieSessionResponse { access_token: String, expires_in: u64 }
+impl std::fmt::Debug for CookieSessionResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CookieSessionResponse").field("token_available", &self.access_token).finish()
+    }
+}
+"#;
+    assert_eq!(selected(cookie, custom_cookie), [4]);
+    assert!(
+        selected(
+            cookie,
+            &custom_cookie.replace("&self.access_token", "&!self.access_token.is_empty()")
+        )
+        .is_empty()
+    );
+
+    let auth_models = r#"struct CreateUserInput { password: String }
+struct IssuedUserInvite { token: String }
+impl std::fmt::Debug for CreateUserInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateUserInput").field("password", &"<redacted>").finish()
+    }
+}
+impl std::fmt::Debug for IssuedUserInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedUserInvite").field("token", &"<redacted>").finish()
+    }
+}
+"#;
+    assert!(selected(models, auth_models).is_empty());
+    assert_eq!(
+        selected(
+            models,
+            &auth_models
+                .replace(
+                    "field(\"password\", &\"<redacted>\")",
+                    "field(\"password\", &self.password)"
+                )
+                .replace(
+                    "field(\"token\", &\"<redacted>\")",
+                    "field(\"token\", &self.token)"
+                )
+        ),
+        [5, 10]
+    );
+    let safe_session = r#"struct AuthSession { token: String }
+impl std::fmt::Debug for AuthSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthSession").field("token", &"<redacted>").finish()
+    }
+}
+"#;
+    assert!(selected(session, safe_session).is_empty());
+    assert_eq!(
+        selected(
+            session,
+            &safe_session.replace("&\"<redacted>\"", "&self.token")
+        ),
+        [4]
+    );
+    let safe_context = safe_session
+        .replace("AuthSession", "ApiRequestContext")
+        .replace("token: String", "token: Option<String>");
+    assert!(selected(transport, &safe_context).is_empty());
+    assert_eq!(
+        selected(
+            transport,
+            &safe_context.replace("&\"<redacted>\"", "&self.token")
+        ),
+        [4]
+    );
+}
