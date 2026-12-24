@@ -7243,6 +7243,14 @@ fn admission(scope: PermissionScope) -> bool {
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["scope"], "security_review");
+    assert!(inclusive.get("security_rules").is_none());
+    let rules = report["security_rules"].as_object().unwrap();
+    assert_eq!(rules.len(), 2);
+    for id in ["P-TLS-DANGER-BYPASS", "P-FAIL-CLOSED"] {
+        let profile = rustok_doctor::security_profile(id).unwrap();
+        assert_eq!(rules[id], serde_json::to_value(profile).unwrap());
+        assert_eq!(rules[id]["evidence_level"], "potential_vulnerability");
+    }
     let expected = inclusive["findings"]
         .as_array()
         .unwrap()
@@ -7292,6 +7300,19 @@ fn admission(scope: PermissionScope) -> bool {
             "{output}"
         );
         assert!(output.contains("P-TLS-DANGER-BYPASS"), "{output}");
+        assert!(
+            output.contains("potential_vulnerability")
+                || output.contains(r"potential\_vulnerability"),
+            "{output}"
+        );
+        assert!(
+            output.contains("Verify actual client configuration"),
+            "{output}"
+        );
+        assert!(
+            output.contains("Inspect the caller decision contract"),
+            "{output}"
+        );
     }
     // Source heuristic/advisory findings do not become blocking by
     // choosing security strict.
@@ -7316,6 +7337,12 @@ fn admission(scope: PermissionScope) -> bool {
     let selected: Value = serde_json::from_slice(&selected.stdout).unwrap();
     assert_eq!(selected["total_findings"], 1);
     assert_eq!(selected["findings"][0]["pattern_id"], "P-FAIL-CLOSED");
+    assert_eq!(selected["security_rules"].as_object().unwrap().len(), 1);
+    assert!(
+        selected["security_rules"]
+            .get("P-TLS-DANGER-BYPASS")
+            .is_none()
+    );
     let ignored = doctor(
         root,
         &[
@@ -7330,6 +7357,7 @@ fn admission(scope: PermissionScope) -> bool {
     assert!(ignored.status.success(), "{ignored:?}");
     let ignored: Value = serde_json::from_slice(&ignored.stdout).unwrap();
     assert_eq!(ignored["total_findings"], 1);
+    assert!(ignored["security_rules"].get("P-FAIL-CLOSED").is_none());
     for args in [
         vec![
             "security",
@@ -7368,6 +7396,7 @@ fn admission(scope: PermissionScope) -> bool {
     assert!(clean.status.success(), "{clean:?}");
     let clean: Value = serde_json::from_slice(&clean.stdout).unwrap();
     assert_eq!(clean["total_findings"], 0);
+    assert_eq!(clean["security_rules"], serde_json::json!({}));
     // An incomplete scan cannot be made green by filtering its findings.
     fs::write(
         root.join("incomplete.rs"),
@@ -7425,6 +7454,9 @@ fn security_projection_compiler_and_baseline_identity() {
         "P-RUST-STATIC-MUT-REFERENCE"
     );
     assert_eq!(report["findings"][0]["evidence"]["code"], "static_mut_refs");
+    let profile = &report["security_rules"]["P-RUST-STATIC-MUT-REFERENCE"];
+    assert_eq!(profile["evidence_level"], "review_candidate");
+    assert!(profile["review"].as_str().unwrap().contains("aliasing"));
 
     git(root, &["init", "-q"]);
     let source = |token: &str| {
@@ -7458,6 +7490,7 @@ fn security_projection_compiler_and_baseline_identity() {
     assert!(unchanged.status.success(), "{unchanged:?}");
     let unchanged: Value = serde_json::from_slice(&unchanged.stdout).unwrap();
     assert_eq!(unchanged["total_findings"], 0);
+    assert_eq!(unchanged["security_rules"], serde_json::json!({}));
     assert_eq!(unchanged["baseline"]["existing_findings"], 1);
     fs::write(root.join("owner.rs"), source("SYNTHETIC_CHANGED_SECRET")).unwrap();
     let changed = doctor(
@@ -7524,6 +7557,29 @@ fn security_coverage_lists_only_explicit_executable_categories() {
         "memory_safety"
     );
     assert!(report["patterns"]["P-ZERO-INCLUDE"].is_null());
+    assert!(rustok_doctor::security_profile("P-ZERO-INCLUDE").is_none());
+    let mut levels = std::collections::BTreeSet::new();
+    let mut observations = std::collections::BTreeSet::new();
+    for (id, entry) in report["patterns"].as_object().unwrap() {
+        let profile = rustok_doctor::security_profile(id).unwrap();
+        for field in ["family", "evidence_level", "observation", "review"] {
+            assert_eq!(
+                entry[field],
+                serde_json::to_value(profile).unwrap()[field],
+                "{id}"
+            );
+        }
+        assert!(
+            !profile.observation.is_empty() && !profile.review.is_empty(),
+            "{id}"
+        );
+        assert!(observations.insert(profile.observation), "{id}");
+        levels.insert(profile.evidence_level.label());
+    }
+    assert_eq!(
+        levels,
+        std::collections::BTreeSet::from(["potential_vulnerability", "review_candidate"])
+    );
     assert_eq!(
         report["patterns"].as_object().unwrap().len() as u64,
         report["source_rules"].as_u64().unwrap() + report["compiler_rules"].as_u64().unwrap()

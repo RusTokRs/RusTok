@@ -771,14 +771,17 @@ fn security_display_path(path: &str) -> String {
 }
 
 fn security_redact(finding: &mut Finding) {
-    let Some(family) = crate::catalog::security_family(finding.pattern_id) else {
+    let Some(profile) = crate::catalog::security_profile(finding.pattern_id) else {
         return;
     };
     finding.file = security_display_path(&finding.file);
     finding.content = "[source evidence omitted in security review]".to_owned();
     finding.message = format!(
-        "Security review candidate ({}). Consult the canonical catalog entry and inspect the source locally; severity/confidence do not establish exploitability.",
-        family.label(),
+        "Security {} ({}). Observed pattern: {} Review: {} Severity/confidence do not establish exploitability.",
+        profile.evidence_level.label(),
+        profile.family.label(),
+        profile.observation,
+        profile.review,
     );
     finding.suggested_fix = None;
 }
@@ -808,6 +811,8 @@ struct JsonReport<'a> {
     target: &'a str,
     total_findings: usize,
     scope: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    security_rules: Option<BTreeMap<&'static str, crate::SecurityProfile>>,
 }
 
 // A requested thread count is an upper bound, not a mandate to create
@@ -1600,6 +1605,7 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         );
     }
     if options.security {
+        description = security_display_path(&description);
         description.push_str(
             " (security review; contract advisories nonblocking; source evidence omitted)",
         );
@@ -1747,6 +1753,15 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             scanned_files: count,
             target: &description,
             total_findings: findings.len(),
+            security_rules: options.security.then(|| {
+                findings
+                    .iter()
+                    .filter_map(|finding| {
+                        crate::security_profile(finding.pattern_id)
+                            .map(|profile| (finding.pattern_id, profile))
+                    })
+                    .collect()
+            }),
             scope: if options.security {
                 "security_review"
             } else if options.include_contract_review {

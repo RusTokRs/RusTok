@@ -58,8 +58,13 @@ not a new analyzer, vulnerability proof, or aggregator of CodeQL and other
 external reports. The ordinary hygiene command, reports and gate policy
 are unchanged. The security report retains stable IDs, rule names, impact,
 confidence, evidence kind, displayed path and line; source snippets,
-dynamic messages and suggestions are omitted deliberately. A family label
-and catalog reference guide local inspection. Use a local ordinary hygiene
+dynamic messages and suggestions are omitted deliberately. Each classified
+rule supplies a fixed, reviewed description of the detected pattern and
+specific verification/remediation guidance. A conservative evidence level
+distinguishes a potential vulnerability from a hazardous-operation or
+contract review candidate; neither confirms exploitability. Security JSON
+includes a `security_rules` object keyed by reported rule ID, with the same
+profile as security coverage. Use a local ordinary hygiene
 report if full source evidence is needed and handle it as sensitive data.
 
 The existing selectors and JSON, CSV, Markdown and text reports work in

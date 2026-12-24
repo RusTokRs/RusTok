@@ -939,6 +939,46 @@ remain open. Do not reintroduce raw source into security outputs to
 complete a checklist. D07–D08 remain evidence-driven; no blanket rule
 count or new static-analysis engine is approved.
 
+### D06: conservative evidence profiles and redacted review guidance — 2026-12-24
+
+The initial 33 selected IDs now carry one static profile in their existing
+executable registry declarations: primary family, conservative evidence
+level, supported-pattern observation and owner verification/remediation
+guidance. Eighteen are `potential_vulnerability` and fifteen are
+`review_candidate`. None is a confirmed vulnerability verdict. This
+classification is intentionally rule-level: multiple variants can share an
+ID, and the original rule name, evidence producer and location remain the
+finding-specific metadata. Confidence and impact retain their existing
+meaning, independent of evidence level and contract-review scope.
+
+Security text/CSV/Markdown/JSON messages use only these static observations
+and recommendations; raw captured text, dynamic messages and suggested
+fixes remain omitted. Security JSON adds a deterministic `security_rules`
+map keyed only by IDs in the final filtered findings (empty if none).
+Coverage security JSON and the library `security_profile` expose the same
+profiles; ordinary hygiene/coverage serialization and detection are unchanged.
+No new analyzer, new detector, gate, or CI trigger is introduced.
+
+**Verification:** the three security CLI tests and legacy catalog test
+passed with additional assertions for both evidence levels, per-ID profile
+parity, source/credential redaction across existing formats, filtering,
+empty results, compiler evidence and baseline identity. Scoped Clippy and
+formatting passed. Exact previous and candidate binaries on 410 real
+server Rust files produced byte-identical inclusive hygiene and ordinary
+coverage JSON (129 inclusive findings), and identical security report
+metadata and count (16 findings spanning five IDs, no parse failures).
+Only the intentionally revised messages and new profile map differ;
+candidate security JSON is identical at one and four workers. Eleven
+observations have potential-vulnerability profiles, five have review
+profiles; these are investigation leads, not verified vulnerabilities.
+The full suite and separately rebuilt xtask remain maintainer verification.
+
+D06.2 now has conservative classifications and review guidance for the
+initial executable security subset. A confirmed-defect evidence level
+requires individual proof and is deliberately not emitted. D06.1 broader
+inventory, D06.4 further safe adapters, and D06.5 broader acceptance remain
+open; do not infer security coverage or defect status from the labels.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
