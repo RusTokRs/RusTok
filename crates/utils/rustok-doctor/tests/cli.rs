@@ -7923,3 +7923,74 @@ fn http_owner_whole_body_security_projection_uses_existing_rule() {
     assert_eq!(report["findings"][0]["pattern_id"], id);
     assert_eq!(report["security_rules"][id]["family"], "resource_safety");
 }
+
+#[test]
+fn permit_owner_security_projection_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pairs = [
+        (
+            "apps/server/src/auth.rs",
+            "P-AUTH-CREDENTIAL-WORK-ADMISSION",
+            r#"pub async fn hash_password_async(password: String) -> Result<String> {
+    tokio::task::spawn_blocking(move || hash_password(&SYNTHETIC_PERMIT_SENTINEL)).await.map_err(error)?
+}"#,
+        ),
+        (
+            "crates/modules/rustok-modules/src/oci_transport.rs",
+            "P-OCI-REQUEST-PERMIT-REENTRY",
+            r#"struct OciResponse { response: reqwest::Response, _permit: tokio::sync::OwnedSemaphorePermit }
+impl OciRegistryTransport {
+    async fn push_blob(&self) -> Result<()> {
+        let response = self.request(OciRequest { method: Method::HEAD }).await?;
+        match response.response.status() {
+            StatusCode::OK => return Ok(()),
+            StatusCode::NOT_FOUND => {}, // SYNTHETIC_PERMIT_SENTINEL
+            _ => return Err(error()),
+        }
+        let response = self.request(OciRequest { method: Method::POST }).await?;
+        Ok(())
+    }
+}"#,
+        ),
+    ];
+    for (path, id, source) in pairs {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), source).unwrap();
+        let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+        assert!(normal.status.success(), "{normal:?}");
+        let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+        assert_eq!(report["total_findings"], 0);
+        let inclusive = doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                path,
+                "--include-contract-review",
+                "--json",
+            ],
+        );
+        assert!(inclusive.status.success(), "{inclusive:?}");
+        if id == "P-AUTH-CREDENTIAL-WORK-ADMISSION" {
+            assert!(
+                String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_PERMIT_SENTINEL")
+            );
+        }
+        let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+        assert!(security.status.success(), "{security:?}");
+        assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PERMIT_SENTINEL"));
+        let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], id);
+        assert_eq!(
+            report["findings"][0]["content"],
+            "[source evidence omitted in security review]"
+        );
+        assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}

@@ -18,6 +18,7 @@ pub(super) mod auth_crypto;
 pub(super) mod channel_auth;
 pub(super) mod http_body_owner;
 pub(super) mod mounted_secret;
+pub(super) mod permit_owner;
 pub(super) mod rbac_scope;
 pub(super) mod secret_debug;
 mod suppressions;
