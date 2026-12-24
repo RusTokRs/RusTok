@@ -24,7 +24,7 @@ Key responsibilities:
 3. **Execution Plan Composition**:
    - Server plan specifies `cargo_package`, `cargo_profile`, `cargo_target`, and `cargo_features`.
    - Frontend plans specify Trunk/Cargo toolchains, workspace paths, and output artifact paths (`FrontendBuildPlan`).
-   - `BuildCommandSpec` translates plan data into sandboxed OS command executions (`run_build_command`) passing `RUSTOK_MODULES_MANIFEST` environments.
+   - `BuildCommandSpec` translates plan data into trusted local OS command executions (`run_build_command`) passing the `RUSTOK_MODULES_MANIFEST` environment variable. Standalone and queued execution share the workspace lock, launch marker, exact native child owner and per-command deadline; interruption is not successful settlement.
 
 ## 3. Event Publishing & Scopes
 
@@ -54,7 +54,7 @@ Key responsibilities:
    - Observed execution errors and start-notification failure after a claim trigger a failure-recording attempt. Database or event publication errors are returned and can leave an ambiguous outcome; crash-safe recovery is not implemented.
 3. **State Transition Integrity**:
    - A status compare-and-swap (`update_many` with `Status.eq(Queued)`) permits at most one claim of a given queued build; it is not a global execution lock or crash-recovery lease.
-   - Status updates reject missing, terminal, invalid or concurrently changed states and compare the observed status at write time; same-status updates are not version-fenced, and no worker lease or global execution lock is provided.
+   - Status updates reject missing, terminal, invalid or concurrently changed states and compare the observed status at write time; same-status updates are not version-fenced, and no worker lease or global execution lock is provided. The workspace-local lock and unresolved launch marker are separate from DB status.
 4. **Side-Effect Completeness**:
    - Materializes temporary manifest snapshots to isolated build-specific directory paths (`build_manifest_snapshot_path(build_id)`).
    - Cleans null values from manifest snapshots prior to TOML serialization.

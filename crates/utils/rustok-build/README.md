@@ -15,7 +15,7 @@ head, deployment, activation, or rollback authority.
 - Deduplicate successful builds by the complete immutable execution identity, including selected artifact identity, compiled profile, and runtime mode, rather than module manifest alone.
 - Reuse queued, running or completed native candidates by the same immutable
   candidate identity, independently of the operator command receipt.
-- Build and execute Cargo/Trunk command specifications independently of the server host.
+- Build and execute trusted local Cargo/Trunk commands under the shared runtime child owner, bounded command deadline and workspace launch fence.
 - Execute queued build plans through explicit build-event ports.
 - Carry explicit Cargo feature selections into Cargo and Trunk invocations.
   Build managed embedded admin assets before compiling the server that embeds them.
@@ -58,6 +58,10 @@ hash, and returns only the TOML bytes. The CLI uses the validated durable
 candidate to reconstruct the expected binding when exporting from CAS.
 
 ### Known Limitations / Pending Implementation
+
+The local command fence blocks automatic reuse of a workspace after interrupted
+execution; see [operator recovery](docs/README.md). It is not a security
+sandbox, cross-host lock, whole-tree containment or DB crash-recovery lease.
 
 The overlay and its CAS receipt grant no release authority. The signing worker
 still lacks a trusted admission path that pins the reviewed code and exact

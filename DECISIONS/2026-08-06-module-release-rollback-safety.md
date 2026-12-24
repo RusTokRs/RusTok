@@ -271,7 +271,13 @@ the deployment agent retain their own admission and response contracts.
 Local Cargo authoring uses the same process owner with explicitly adapted
 stderr and a non-reaping exit observation joined to both bounded output
 streams under the original stage deadline. This is developer feedback, not
-trusted release or worker-drain evidence. Unix failure signaling keeps the
+trusted release or worker-drain evidence. Queued local Cargo/Trunk execution
+shares the same owner and a monotonic per-command deadline. Its cooperating
+workspace lock records a launch marker before spawn and retains it after
+interruption or unconfirmed settlement, even when the OS lock is released.
+Forced termination is not clean evidence; operators reconcile processes and
+shared outputs before clearing the marker under the existing exclusive lock.
+This is not a global DB lease, security sandbox or release authority. Unix failure signaling keeps the
 original leader pinned; Linux additionally checks cooperative membership.
 Other Unix and Windows do not establish full tree quiescence. Force intent is sticky before signaling and invalidates clean
 evidence even if the original leader returned zero. The watchdog never

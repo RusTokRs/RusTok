@@ -12,7 +12,9 @@ use uuid::Uuid;
 use crate::{
     BuildCommandSpec, BuildEventPublisher, BuildExecutionReport, BuildService,
     build::{BuildStage, BuildStatus},
-    build_manifest_snapshot_path, parse_execution_plan, run_build_command,
+    build_manifest_snapshot_path,
+    execution::{BUILD_COMMAND_TIMEOUT, WorkspaceBuildLock},
+    parse_execution_plan,
 };
 
 pub struct BuildExecutionService {
@@ -178,7 +180,7 @@ impl BuildExecutionService {
 
         // A per-build database claim is not a workspace lease. Cargo and Trunk
         // write shared output paths here; hold the OS lock across all steps.
-        let _workspace_lock = lock_build_workspace(&self.workspace_root)?;
+        let mut workspace_lock = WorkspaceBuildLock::acquire(&self.workspace_root)?;
         self.build_service
             .update_build_status(
                 build.id,
@@ -202,12 +204,15 @@ impl BuildExecutionService {
                     Some(progress),
                 )
                 .await?;
-            run_build_command(spec).await.with_context(|| {
-                format!(
-                    "failed to execute {label} build command for build {}",
-                    build.id
-                )
-            })?;
+            workspace_lock
+                .run(spec, BUILD_COMMAND_TIMEOUT)
+                .await
+                .with_context(|| {
+                    format!(
+                        "failed to execute {label} build command for build {}",
+                        build.id
+                    )
+                })?;
         }
         self.build_service
             .update_build_status(
@@ -244,22 +249,6 @@ fn ordered_build_steps<'a>(
     .into_iter()
     .filter_map(|(label, spec)| spec.map(|spec| (label, spec)))
     .collect()
-}
-
-fn lock_build_workspace(workspace_root: &Path) -> anyhow::Result<std::fs::File> {
-    let root = std::fs::canonicalize(workspace_root).context("build workspace does not exist")?;
-    let target = root.join("target");
-    std::fs::create_dir_all(&target).context("failed to prepare build workspace lock directory")?;
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(target.join(".rustok-build-execution.lock"))
-        .context("failed to open build workspace lock")?;
-    file.try_lock()
-        .context("build workspace lock is unavailable")?;
-    Ok(file)
 }
 
 fn report_for(
@@ -404,11 +393,39 @@ mod tests {
         let workspace =
             std::env::temp_dir().join(format!("rustok-workspace-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&workspace).unwrap();
-        let first = super::lock_build_workspace(&workspace).unwrap();
-        assert!(super::lock_build_workspace(&workspace).is_err());
+        let first = super::WorkspaceBuildLock::acquire(&workspace).unwrap();
+        assert!(super::WorkspaceBuildLock::acquire(&workspace).is_err());
         drop(first);
-        assert!(super::lock_build_workspace(&workspace).is_ok());
+        assert!(super::WorkspaceBuildLock::acquire(&workspace).is_ok());
         std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[tokio::test]
+    async fn unsettled_workspace_fails_claimed_build_before_materializing_plan() {
+        let db = database().await;
+        let build = queued_build(&db, true).await;
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::create_dir(workspace.path().join("target")).unwrap();
+        // An interrupted predecessor leaves the lock inode nonempty even
+        // though the ordinary OS lock has already been released.
+        std::fs::write(
+            workspace.path().join("target/.rustok-build-execution.lock"),
+            [0],
+        )
+        .unwrap();
+        let publisher = Arc::new(CountingPublisher::default());
+        let executor =
+            BuildExecutionService::new(db.clone(), publisher.clone(), workspace.path().to_owned());
+        let error = executor.execute_build(build.id, false).await.unwrap_err();
+        assert!(format!("{error:#}").contains("unsettled command"));
+        assert!(!crate::build_manifest_snapshot_path(build.id).exists());
+        let saved = build::Entity::find_by_id(build.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.status, BuildStatus::Failed);
+        assert_eq!(publisher.0.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

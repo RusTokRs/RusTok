@@ -13488,6 +13488,7 @@ dependencies = [
  "rustok-build-source",
  "rustok-core",
  "rustok-events",
+ "rustok-runtime",
  "sea-orm",
  "serde",
  "serde_json",

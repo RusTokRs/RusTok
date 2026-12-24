@@ -47,7 +47,8 @@ Current entry points:
 - `native_process::OwnedNativeChild` for the shared local execution
   lifecycle of trusted deployment roles, Modules' pinned storage tools, and
   local Cargo authoring stages (explicit stderr capture and non-reaping
-  observation through bounded pipe completion);
+  observation through bounded pipe completion), and local queued Cargo/Trunk
+  commands (inherited logs, original deadline and owner-local workspace fence);
   each caller retains the reviewed executable, command, deadline and
   authority. The primitive cannot attest remote effects.
 - `db_clone` for explicit DB handle cloning from host runtime context.

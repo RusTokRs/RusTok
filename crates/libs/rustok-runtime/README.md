@@ -55,7 +55,8 @@ adapters away from framework-specific runtime contexts.
   ownership, asynchronous pipe adaptation, non-reaping exit observation
   and bounded force settlement. Local Cargo authoring explicitly opts into
   stderr capture and retains the original child until both output streams
-  complete.
+  complete. Queued local Cargo/Trunk uses ordinary inherited logs and the
+  same exact child owner under its workspace-local launch fence.
 - `db_clone`
 - `require_shared`
 - `RuntimeHandleError`

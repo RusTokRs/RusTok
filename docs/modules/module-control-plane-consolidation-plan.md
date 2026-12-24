@@ -218,7 +218,13 @@ below wherever they differ.
   control. One stage deadline covers non-reaping exit observation, both
   output streams and final reap; timeout or overflow causes bounded failure
   settlement, not a new execution window. Escaped descendants and Windows
-  blocking pipe teardown are separate host containment work. The R3-24 PostgreSQL caveat is resolved by inspection:
+  blocking pipe teardown are separate host containment work. Local queued
+  Cargo/Trunk now uses the same child owner and an original two-hour
+  per-command deadline with inherited logs. The workspace lock records an
+  unresolved launch before spawn; interruption keeps the marker across
+  OS-lock release and blocks reuse until operator process/output reconciliation.
+  This does not grant release authority, a global lease or DB crash recovery.
+  The R3-24 PostgreSQL caveat is resolved by inspection:
   `module_transition_checkpoints` has no RLS by design (documented in the
   crate operations docs), so the fence is sound on both backends. Deliberately
   deferred with rationale: executor-readiness evaluation stays unwired
