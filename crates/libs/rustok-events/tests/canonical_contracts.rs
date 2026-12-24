@@ -1001,3 +1001,43 @@ mod brand_lifecycle_contract {
         );
     }
 }
+
+#[test]
+fn price_list_policy_events_are_typed_owner_facts_not_base_price_refreshes() {
+    use rustok_events::{
+        ContractEventEnvelope, ContractEventPayload, PriceListPolicyEvent, ValidateEvent,
+    };
+    let tenant = uuid::Uuid::new_v4();
+    let list = uuid::Uuid::new_v4();
+    for (event, name) in [
+        (
+            PriceListPolicyEvent::ScopeChanged {
+                price_list_id: list,
+            },
+            "pricing.price_list.scope_changed",
+        ),
+        (
+            PriceListPolicyEvent::RuleChanged {
+                price_list_id: list,
+            },
+            "pricing.price_list.rule_changed",
+        ),
+    ] {
+        assert!(event.validate().is_ok());
+        assert!(rustok_events::event_schema(name).is_some());
+        let envelope = ContractEventEnvelope::new(tenant, None, event.clone()).unwrap();
+        assert_eq!(envelope.event_type(), name);
+        assert_eq!(
+            envelope.payload().unwrap(),
+            &ContractEventPayload::PriceListPolicy(event)
+        );
+        assert!(!envelope.payload().unwrap().requires_module_delivery());
+    }
+    assert!(
+        PriceListPolicyEvent::RuleChanged {
+            price_list_id: uuid::Uuid::nil()
+        }
+        .validate()
+        .is_err()
+    );
+}

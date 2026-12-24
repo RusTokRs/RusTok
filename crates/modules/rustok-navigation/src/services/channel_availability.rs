@@ -72,7 +72,9 @@ pub async fn public_menu_available_from_host(
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> Result<bool, PortError> {
-    let channels = host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>();
+    let channels = host
+        .shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+        .unwrap_or_else(|| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>());
     let policy = host.shared_get::<SharedModuleEffectivePolicyReader>();
     public_menu_available(policy.as_ref(), channels.as_deref(), tenant_id, request).await
 }

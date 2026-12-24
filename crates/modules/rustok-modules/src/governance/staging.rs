@@ -1,10 +1,15 @@
 //! Platform build staging and publication sources.
 
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, Statement, Value};
 use uuid::Uuid;
 
 use super::helpers::*;
 use super::mapping::*;
+use super::receipts::{
+    current_attachment_revision_sql, current_publication_stage_sql,
+    require_current_attachment_for_stage, require_current_publication_stage,
+};
+use super::receipts_reviews::lock_publish_request;
 use super::staging_alloy::*;
 use super::validation_evidence::*;
 use super::*;
@@ -66,27 +71,29 @@ impl SeaOrmModuleGovernanceService {
             return Err(ModuleGovernanceError::InvalidPlatformBuildStageCommand);
         }
 
-        let tx = self.db.begin().await.map_err(store_error)?;
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(store_error)?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
-        let request_lock = if backend == SupportedBackend::Postgres {
-            " FOR UPDATE"
-        } else {
-            ""
-        };
+        // Acquire the aggregate lock in its own statement. On PostgreSQL a
+        // SELECT ... FOR UPDATE that waits can see the updated row but an
+        // older snapshot of correlated receipt rows in the same statement.
+        lock_publish_request(&tx, backend, &command.request_id).await?;
+
         let request = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
                     "SELECT slug, version, revision, status, artifact_origin, artifact_checksum_sha256, \
                             CAST(requested_by_principal AS TEXT) AS requested_by_principal, \
-                            CAST(publisher_principal AS TEXT) AS publisher_principal \
-                     FROM registry_publish_requests WHERE id = {}{request_lock}",
-                    mark(1),
+                            CAST(publisher_principal AS TEXT) AS publisher_principal, {attachment} AS attachment_revision \
+                     FROM registry_publish_requests r WHERE r.id = {}",
+                    mark(1), attachment = current_attachment_revision_sql("r"),
                 ),
                 vec![command.request_id.clone().into()],
             ))
@@ -134,6 +141,12 @@ impl SeaOrmModuleGovernanceService {
         {
             return Err(ModuleGovernanceError::InvalidPlatformBuildStageCommand);
         }
+
+        let attachment_revision = require_current_attachment_for_stage(
+            &request,
+            command.expected_revision,
+            request_revision,
+        )?;
 
         let staging_id = self.infrastructure.prefixed_id("rpbs");
         let inserted = tx
@@ -253,10 +266,21 @@ impl SeaOrmModuleGovernanceService {
             // The original staging transaction already applied its stage
             // effects. Reconciliation after later state changes belongs to
             // new owner commands, not a duplicate receipt with no revision CAS.
+            require_current_publication_stage(
+                &tx,
+                backend,
+                ModulePublicationArtifactOrigin::PlatformBuilt,
+                &existing_id,
+                command.expected_revision,
+                request_revision,
+            )
+            .await?;
             tx.commit().await.map_err(store_error)?;
             return Ok(ModulePublishPlatformBuildStageResult {
                 staging_id: existing_id,
                 created: false,
+                attachment_revision,
+                stage_revision: command.expected_revision + 1,
                 request_revision,
             });
         }
@@ -285,6 +309,16 @@ impl SeaOrmModuleGovernanceService {
             )
             .await?);
         }
+        require_current_publication_stage(
+            &tx,
+            backend,
+            ModulePublicationArtifactOrigin::PlatformBuilt,
+            &staging_id,
+            command.expected_revision,
+            request_revision + 1,
+        )
+        .await?;
+
         for stage in PLATFORM_BUILT_FOLLOW_UP_STAGES {
             pass_owner_evidence_validation_stage(
                 &self.infrastructure,
@@ -300,7 +334,8 @@ impl SeaOrmModuleGovernanceService {
                         "Platform build evidence satisfied validation stage '{}'.",
                         stage.key
                     ),
-                    reason_code: "platform_build_evidence_passed",
+                    reason_code: ModulePublicationArtifactOrigin::PlatformBuilt
+                        .owner_evidence_pass_reason_code(),
                 },
             )
             .await?;
@@ -324,6 +359,9 @@ impl SeaOrmModuleGovernanceService {
                 command.request_id.into(),
                 Value::Json(Some(Box::new(command.actor_principal))),
                 Value::Json(Some(Box::new(serde_json::json!({
+                     "staging_id": staging_id,
+                    "attachment_revision": attachment_revision,
+                    "stage_revision": command.expected_revision + 1,
                     "build_request_id": command.build_request_id,
                     "source_reference": completed.request.source.reference,
                     "source_digest": completed.request.source.digest,
@@ -347,6 +385,8 @@ impl SeaOrmModuleGovernanceService {
         Ok(ModulePublishPlatformBuildStageResult {
             staging_id,
             created: true,
+            attachment_revision,
+            stage_revision: command.expected_revision + 1,
             request_revision: request_revision + 1,
         })
     }
@@ -373,13 +413,13 @@ impl SeaOrmModuleGovernanceService {
                      CAST(stage.tenant_id AS TEXT) AS tenant_id, \
                      CAST(stage.build_request_id AS TEXT) AS build_request_id, \
                      stage.source_reference, stage.source_digest, stage.component_digest, \
-                     stage.artifact_manifest_digest, stage.signature_manifest_digest \
+                     stage.artifact_manifest_digest, stage.signature_manifest_digest, stage.expected_revision + 1 AS stage_revision \
                      FROM registry_publish_requests AS request \
                      INNER JOIN registry_publish_build_staging AS stage \
-                       ON stage.request_id = request.id AND stage.staged_at >= request.submitted_at \
+                       ON stage.request_id = request.id AND ({current_stage}) \
                      WHERE request.id = {} \
-                     ORDER BY stage.staged_at DESC, stage.id DESC LIMIT 1",
-                    mark(1),
+                     ORDER BY stage.expected_revision DESC, stage.id DESC LIMIT 1",
+                    mark(1), current_stage = current_publication_stage_sql(ModulePublicationArtifactOrigin::PlatformBuilt, "stage", "request"),
                 ),
                 vec![request_id.to_string().into()],
             ))
@@ -445,6 +485,7 @@ impl SeaOrmModuleGovernanceService {
         }
         Ok(ModulePlatformPublicationSource {
             request_id: request_id.to_string(),
+            stage_revision: row.try_get("", "stage_revision").map_err(store_error)?,
             request_revision,
             tenant_id,
             build_request_id,
@@ -479,13 +520,18 @@ impl SeaOrmModuleGovernanceService {
                      CAST(stage.alloy_script_id AS TEXT) AS alloy_script_id, \
                      stage.artifact_digest, stage.source_digest, stage.source_revision, \
                      CAST(stage.descriptor AS TEXT) AS descriptor, stage.descriptor_digest, \
-                     stage.review_digest \
+                     stage.review_digest, stage.expected_revision + 1 AS stage_revision \
                      FROM registry_publish_requests AS request \
                      INNER JOIN registry_publish_alloy_staging AS stage \
-                       ON stage.request_id = request.id AND stage.staged_at >= request.submitted_at \
+                       ON stage.request_id = request.id AND ({current_stage}) \
                      WHERE request.id = {} \
-                     ORDER BY stage.staged_at DESC, stage.id DESC LIMIT 1",
+                     ORDER BY stage.expected_revision DESC, stage.id DESC LIMIT 1",
                     mark(1),
+                    current_stage = current_publication_stage_sql(
+                        ModulePublicationArtifactOrigin::AlloyAuthored,
+                        "stage",
+                        "request"
+                    ),
                 ),
                 vec![request_id.to_string().into()],
             ))
@@ -553,6 +599,7 @@ impl SeaOrmModuleGovernanceService {
         }
         Ok(ModuleAlloyPublicationSource {
             request_id: request_id.to_string(),
+            stage_revision: row.try_get("", "stage_revision").map_err(store_error)?,
             request_revision,
             slug,
             version,

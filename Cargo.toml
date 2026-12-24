@@ -66,6 +66,7 @@ members = [
     "crates/modules/rustok-pricing/storefront",
     "crates/modules/rustok-channel/admin",
     "crates/modules/rustok-channel/ports",
+    "crates/modules/rustok-channel/embedded",
     "crates/modules/rustok-index/admin",
     "crates/modules/rustok-index/ports",
     "crates/modules/rustok-blog/cli",
@@ -105,6 +106,7 @@ members = [
     "crates/modules/rustok-search/admin",
     "crates/modules/rustok-search/storefront",
     "crates/modules/rustok-tenant/admin",
+    "crates/modules/rustok-tenant/ports",
     "crates/modules/rustok-translation/admin",
     "crates/modules/rustok-auth/admin",
     "crates/modules/rustok-auth/ui",
@@ -523,6 +525,7 @@ rustok-cache-admin = { path = "crates/modules/rustok-cache/admin" }
 rustok-cache-ports = { path = "crates/modules/rustok-cache/ports" }
 rustok-channel = { path = "crates/modules/rustok-channel" }
 rustok-channel-ports = { path = "crates/modules/rustok-channel/ports" }
+rustok-channel-embedded = { path = "crates/modules/rustok-channel/embedded" }
 rustok-email = { path = "crates/modules/rustok-email" }
 rustok-email-ports = { path = "crates/modules/rustok-email/ports" }
 rustok-outbox = { path = "crates/modules/rustok-outbox" }
@@ -535,6 +538,7 @@ rustok-iggy-connector = { path = "crates/modules/rustok-iggy-connector" }
 rustok-forum = { path = "crates/modules/rustok-forum" }
 rustok-groups = { path = "crates/modules/rustok-groups" }
 rustok-tenant = { path = "crates/modules/rustok-tenant" }
+rustok-tenant-ports = { path = "crates/modules/rustok-tenant/ports" }
 rustok-rbac = { path = "crates/modules/rustok-rbac" }
 rustok-rbac-ports = { path = "crates/modules/rustok-rbac/ports" }
 rustok-mcp = { path = "crates/modules/rustok-mcp" }

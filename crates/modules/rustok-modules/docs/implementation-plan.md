@@ -1116,9 +1116,16 @@ Still outside the owner boundary:
   publication gate (whose schema rejects an author-signature row without that
   digest), and records a durable receipt containing the actor, trace,
   correlation, signature digest, signer, policy revision, and resulting
-  evidence. The platform
-  evidence producer carries the source revision into the build-service fact and
-  then carries that result revision into platform admission.
+  evidence. Migration 000346 binds the signature fingerprint to the current
+  attachment receipt revision; exact replay reauthorizes and requires the same
+  generation. Legacy unbound facts are historical only. Fresh commands must
+  carry the reviewed request revision even for duplicate facts. The platform
+  evidence producer carries the source revision and exact committed stage into
+  the build-service fact and then carries the result revision and original
+  stage into platform admission. Migration 000347 adds an exact stage witness
+  to the immutable ledger; admission history is keyed by request and evidence
+  digest with one contract per committed stage. Published release reads bind
+  to the admission evidence digest recorded in the immutable artifact contract.
   marketplace approval cannot enter through a transport evidence command: the
   owner emits it only in the atomic final-publication transaction for the
   canonical staged artifact SHA-256. A build-service attestation also bypasses
@@ -1142,17 +1149,45 @@ Still outside the owner boundary:
   owner exposes it through status snapshots and advances it in the same
   transaction as every current request-state transition. Reject,
   request-changes, hold, resume, final-publication, artifact-attach, and
-  validation-enqueue commands carry the revision observed by the authorized
-  host snapshot; their SQL updates compare it before mutating state and return
-  a typed current-versus-expected conflict on staleness. A validation-worker
+  validation-enqueue commands carry an expected revision; their SQL updates
+  compare it before mutating state and return a typed current-versus-expected
+  conflict on staleness. For reject, request-changes, hold, resume, validation enqueue and final publication, the
+  REST caller supplies its reviewed revision and the host forwards it unchanged.
+  The owner rechecks the current owner binding or authenticated platform
+  capability under the request lock before replay and CAS. Validation enqueue also binds explicit retry intent to its receipt and checks durable failure/no manual rejection facts. Final approval requires an independent platform manager, and derives the effective publisher and stage override evidence under the request and owner-binding locks; marketplace approval and the release commit together. Other host adapters
+  still derive their revisions from an authorized host snapshot. A validation-worker
   lease carries that same revision, so its result cannot overwrite a later
   request transition, while an exact terminal redelivery remains idempotent.
   Platform-build, external-prebuilt, and Alloy-authored staging use the same
   request CAS and return the resulting owner revision for the next command.
+  A passed stage now requires the exact immutable owner pass event, including
+  origin-specific reason, stage ID and attempt. The same proof predicate governs
+  projections, approval override and reconciliation, not historical event-only
+  fallback. Generic remote claim/heartbeat/terminal admission verifies origin
+  policy, and the reaper retires obsolete work without duplicating a newer
+  attempt. Historical unproven passes remain audit history; current evidence
+  can create a new attempt. Exact duplicate evidence is read-only. The remaining
+  freshness boundary is now defined by the unique latest exact attachment
+  receipt: its expected revision plus one identifies a generation. Migration
+  000345 protects the immutable witness; the upload endpoint requires a
+  caller-reviewed revision, rechecks live ownership under lock, and returns
+  exact byte/generation settlement. Status and CLI carry the witness.
+  All stage writers and readers now select the unique latest committed
+  origin stage of the exact attachment generation, not a digest-matched older
+  receipt or wall-clock timestamp. The stage command expected revision and
+  its successor are reused as immutable stage identity; the REST stage paths
+  require the reviewed revision without substitution. Source loading,
+  validation, release admission and static promotion share the owner predicate.
+  Publication evidence/platform-admission receipts still need the same
+  generation and stage binding, including same-digest resubmissions.
+  All current origin-selected stages project `owner_evidence` rather than
+  runnable manual/remote work. The manual report boundary rejects new reports
+  for these stages, and the host does not replace the caller-reviewed revision.
+  Live review authority is checked before historical receipt replay.
   Manual validation-stage reports and requeues use the same CAS and one
   platform-scoped `ModuleCommandContext`; an immutable receipt rejects an
-  idempotency reuse with changed actor, trace, correlation, stage, status,
-  reason, or requeue evidence. Remote claim and expired-lease requeue advance
+  idempotency reuse with changed actor, reviewed revision, stage, status,
+  reason, or requeue evidence; original trace and correlation remain audit facts. Remote claim and expired-lease requeue advance
   the request revision inside their owner
   transactions; the claim returns that revision and a terminal runner result
   must present it before its stage transition can commit. Lease heartbeat only

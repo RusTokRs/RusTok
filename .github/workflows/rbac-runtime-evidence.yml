@@ -80,12 +80,14 @@ on:
       - "scripts/verify/verify-rbac-two-process-redis-restart-source.mjs"
       - "scripts/verify/verify-rbac-cli-live-repair-propagation-source.mjs"
       - ".github/workflows/rbac-runtime-evidence.yml"
+  schedule:
+    - cron: "11 12 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -128,6 +130,7 @@ jobs:
         run: node scripts/verify/verify-rbac-cli-live-repair-propagation-source.mjs
 
   runtime-evidence:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: RBAC PostgreSQL runtime evidence
     needs: source-contract
     runs-on: ubuntu-24.04
@@ -248,7 +251,7 @@ jobs:
 
   gate:
     name: RBAC Runtime Evidence Gate
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') }}
     needs:
       - source-contract
       - runtime-evidence

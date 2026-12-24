@@ -33,8 +33,9 @@ use crate::error::{Error, http_error};
 use crate::middleware::registry_artifact_access::VerifiedRegistryRunnerAccess;
 use crate::modules::{CatalogManifestModule, ManifestManager};
 use crate::services::marketplace_catalog::{
-    MarketplaceCatalogQuery, RegistryAuthorSignatureEvidenceRequest, RegistryCatalogModule,
-    RegistryCatalogResponse, RegistryExternalPrebuiltStageRequest,
+    MarketplaceCatalogQuery, RegistryArtifactUploadResponse,
+    RegistryAuthorSignatureEvidenceRequest, RegistryAuthorSignatureEvidenceResponse,
+    RegistryCatalogModule, RegistryCatalogResponse, RegistryExternalPrebuiltStageRequest,
     RegistryExternalPrebuiltStageResponse, RegistryMutationResponse, RegistryOwnerTransferRequest,
     RegistryPlatformBuildStageRequest, RegistryPlatformBuildStageResponse,
     RegistryPublishDecisionRequest, RegistryPublishRequest, RegistryPublishStatusResponse,
@@ -387,6 +388,7 @@ async fn publish_status(
     let status = rustok_api::RegistryPublishStatus {
         request_id: snapshot.request.id,
         revision: snapshot.request.revision,
+        attachment_revision: snapshot.attachment_revision,
         slug: snapshot.request.slug,
         version: snapshot.request.version,
         status: snapshot.request.status,
@@ -405,6 +407,7 @@ async fn publish_status(
             .map(map_registry_validation_stage)
             .collect(),
         approval_override_required: snapshot.approval_override_required,
+        approval_publisher_id: snapshot.approval_publisher_id,
         approval_override_reason_codes: snapshot.approval_override_reason_codes,
         governance_actions: snapshot
             .governance_actions
@@ -424,7 +427,9 @@ async fn publish_status(
     tag = "marketplace",
     security(("bearer_auth" = [])),
     params(
-        ("request_id" = String, Path, description = "Registry publish request identifier")
+        ("request_id" = String, Path, description = "Registry publish request identifier"),
+        ("X-RusTok-Expected-Request-Revision" = i64, Header, description = "Positive revision observed by the caller before upload"),
+        ("Idempotency-Key" = String, Header, description = "Non-nil UUID for exact current attachment replay")
     ),
     request_body(
         content = String,
@@ -446,8 +451,8 @@ async fn publish_status(
         ),
         (
             status = 202,
-            description = "Artifact uploaded and queued for validation",
-            body = RegistryMutationResponse
+            description = "Exact attachment confirmed; validation is a separate operation",
+            body = RegistryArtifactUploadResponse
         ),
         (
             status = 400,
@@ -482,6 +487,7 @@ async fn upload_publish_artifact(
         .to_string();
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
+    let expected_revision = required_upload_revision_header(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
         .ok_or_else(|| {
@@ -492,7 +498,7 @@ async fn upload_publish_artifact(
         .shared_get::<rustok_storage::StorageRuntime>()
         .ok_or_else(|| Error::Message("StorageRuntime not initialized".to_string()))?;
 
-    let snapshot = RegistryGovernanceService::new(ctx.db_clone())
+    let receipt = RegistryGovernanceService::new(ctx.db_clone())
         .with_storage(storage)
         .upload_publish_artifact(
             &request_id,
@@ -502,25 +508,12 @@ async fn upload_publish_artifact(
                 content_type,
                 bytes: body,
             },
+            expected_revision,
         )
         .await
         .map_err(map_registry_governance_error)?;
 
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(RegistryMutationResponse {
-            action: "publish".to_string(),
-            dry_run: false,
-            accepted: snapshot.accepted,
-            request_id: Some(snapshot.request.id.clone()),
-            status: Some(snapshot.request.status),
-            slug: snapshot.request.slug,
-            version: snapshot.request.version,
-            warnings: snapshot.request.warnings,
-            errors: snapshot.request.errors,
-            next_step: publish_status_next_step(&request_id, snapshot.next_action.as_ref()),
-        }),
-    ))
+    Ok((StatusCode::ACCEPTED, Json(receipt)))
 }
 
 /// POST /v2/catalog/publish/{request_id}/external-prebuilt-stage - Record an operator-approved external prebuilt stage
@@ -592,7 +585,11 @@ async fn stage_external_prebuilt(
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
     if request.dry_run {
+        validate_registry_stage_preview(&snapshot)?;
         return Ok(Json(RegistryExternalPrebuiltStageResponse {
+            attachment_revision: snapshot.attachment_revision,
+            stage_revision: None,
+            request_revision: snapshot.request.revision,
             schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
             request_id,
             slug: snapshot.request.slug,
@@ -602,7 +599,7 @@ async fn stage_external_prebuilt(
             created: false,
             dry_run: true,
             next_step: Some(
-                "Re-run with dry_run=false to persist the external provenance and quarantine stage."
+                "Re-run with dry_run=false and expectedRequestRevision from this preview to persist the external provenance and quarantine stage."
                     .to_string(),
             ),
         }));
@@ -613,6 +610,9 @@ async fn stage_external_prebuilt(
             &request_id,
             &authority,
             RegistryExternalPrebuiltStageInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 artifact_digest: request.artifact_digest,
                 source_evidence,
@@ -626,11 +626,14 @@ async fn stage_external_prebuilt(
         .await
         .map_err(map_registry_governance_error)?;
     Ok(Json(RegistryExternalPrebuiltStageResponse {
+        attachment_revision: Some(staged.attachment_revision),
+        stage_revision: Some(staged.stage_revision),
+        request_revision: staged.request_revision,
         schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
         request_id,
         slug: snapshot.request.slug,
         version: snapshot.request.version,
-        status: snapshot.request.status,
+        status: "staged".to_string(),
         staging_id: Some(staged.staging_id),
         created: staged.created,
         dry_run: false,
@@ -709,7 +712,11 @@ async fn stage_platform_build(
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
     if request.dry_run {
+        validate_registry_stage_preview(&snapshot)?;
         return Ok(Json(RegistryPlatformBuildStageResponse {
+            attachment_revision: snapshot.attachment_revision,
+            stage_revision: None,
+            request_revision: snapshot.request.revision,
             schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
             request_id,
             slug: snapshot.request.slug,
@@ -719,7 +726,7 @@ async fn stage_platform_build(
             created: false,
             dry_run: true,
             next_step: Some(
-                "Re-run with dry_run=false to bind the completed tenant-scoped platform build."
+                "Re-run with dry_run=false and expectedRequestRevision from this preview to bind the completed tenant-scoped platform build."
                     .to_string(),
             ),
         }));
@@ -730,6 +737,9 @@ async fn stage_platform_build(
             &request_id,
             &authority,
             RegistryPlatformBuildStageInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 build_request_id: request.build_request_id,
             },
@@ -737,11 +747,14 @@ async fn stage_platform_build(
         .await
         .map_err(map_registry_governance_error)?;
     Ok(Json(RegistryPlatformBuildStageResponse {
+        attachment_revision: Some(staged.attachment_revision),
+        stage_revision: Some(staged.stage_revision),
+        request_revision: staged.request_revision,
         schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
         request_id,
         slug: snapshot.request.slug,
         version: snapshot.request.version,
-        status: snapshot.request.status,
+        status: "staged".to_string(),
         staging_id: Some(staged.staging_id),
         created: staged.created,
         dry_run: false,
@@ -770,7 +783,7 @@ async fn stage_platform_build(
         (
             status = 200,
             description = "Author signature evidence recorded or idempotently replayed for the current staged artifact",
-            body = RegistryMutationResponse
+            body = RegistryAuthorSignatureEvidenceResponse
         ),
         (
             status = 400,
@@ -796,7 +809,7 @@ async fn record_author_signature_evidence(
     headers: HeaderMap,
     auth_ext: Option<axum::Extension<AuthContextExtension>>,
     Json(request): Json<RegistryAuthorSignatureEvidenceRequest>,
-) -> Result<impl IntoResponse, Error> {
+) -> Result<Json<RegistryAuthorSignatureEvidenceResponse>, Error> {
     tracing::debug!(%request_id, "Handling marketplace registry author signature evidence request");
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
@@ -818,30 +831,34 @@ async fn record_author_signature_evidence(
             .preview_author_signature_evidence(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?;
-        return Ok((
-        StatusCode::OK,
-        Json(RegistryMutationResponse {
-                action: "author_signature".to_string(),
-                dry_run: true,
-                accepted: true,
-                request_id: Some(snapshot.request.id.clone()),
-                status: Some("dry_run".to_string()),
-                slug: snapshot.request.slug,
-                version: snapshot.request.version,
-                warnings: Vec::new(),
-                errors: Vec::new(),
-                next_step: Some(
-                    "Re-run with dry_run=false to bind the signature to the current staged artifact."
-                        .to_string(),
-                ),
-            }),
-        ));
+        if snapshot.attachment_revision.is_none()
+            || !matches!(
+                snapshot.request.status.as_str(),
+                "submitted" | "validating" | "approved"
+            )
+        {
+            return Err(Error::BadRequest(
+                "Author signature requires a current proven attachment in a signable request"
+                    .into(),
+            ));
+        }
+        return Ok(Json(RegistryAuthorSignatureEvidenceResponse {
+            request_id,
+            attachment_revision: snapshot.attachment_revision,
+            request_revision: snapshot.request.revision,
+            evidence_id: None,
+            recorded: false,
+            dry_run: true,
+        }));
     }
-    let snapshot = governance
+    let evidence = governance
         .record_author_signature_evidence(
             &request_id,
             &authority,
             RegistryAuthorSignatureEvidenceInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 evidence_reference: request.evidence_reference,
                 signature_digest_sha256: request.signature_digest_sha256,
@@ -851,21 +868,14 @@ async fn record_author_signature_evidence(
         )
         .await
         .map_err(map_registry_governance_error)?;
-    Ok((
-        StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "author_signature".to_string(),
-            dry_run: false,
-            accepted: true,
-            request_id: Some(snapshot.request.id.clone()),
-            status: Some(snapshot.request.status),
-            slug: snapshot.request.slug,
-            version: snapshot.request.version,
-            warnings: snapshot.request.warnings,
-            errors: snapshot.request.errors,
-            next_step: publish_status_next_step(&request_id, snapshot.next_action.as_ref()),
-        }),
-    ))
+    Ok(Json(RegistryAuthorSignatureEvidenceResponse {
+        request_id,
+        attachment_revision: evidence.attachment_revision,
+        request_revision: evidence.request_revision,
+        evidence_id: Some(evidence.evidence_id),
+        recorded: evidence.recorded,
+        dry_run: false,
+    }))
 }
 
 fn external_prebuilt_source_evidence(
@@ -1103,11 +1113,12 @@ async fn validate_publish_request_step(
                 version: snapshot.request.version,
                 warnings: vec!["Dry-run preview only. Re-run with dry_run=false to execute publish validation outside the upload path.".to_string()],
                 errors: Vec::new(),
-                next_step: Some("Use the same endpoint with dry_run=false after artifact upload completes.".to_string()),
+                next_step: Some("Use the same endpoint with dry_run=false and expectedRequestRevision from the reviewed status after artifact upload completes.".to_string()),
             }),
         ));
     }
 
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1116,7 +1127,13 @@ async fn validate_publish_request_step(
         })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let validation = governance
-        .validate_publish_request(&request_id, &authority, command_context)
+        .validate_publish_request(
+            &request_id,
+            &authority,
+            command_context,
+            expected_revision,
+            request.retry_rejected,
+        )
         .await
         .map_err(map_registry_governance_error)?;
     let validated = validation.status;
@@ -1206,6 +1223,21 @@ async fn report_validation_stage(
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
+        if !snapshot.authorization.can_review {
+            return Err(Error::Forbidden(
+                "Registry validation stage reporting requires review authority".into(),
+            ));
+        }
+        let stage = snapshot
+            .validation_stages
+            .iter()
+            .find(|stage| stage.key.eq_ignore_ascii_case(request.stage.trim()))
+            .ok_or_else(|| {
+                Error::BadRequest("Unknown validation stage for this publish request".into())
+            })?;
+        if !stage.runnable {
+            return Err(Error::BadRequest("Validation stage requires origin-specific owner evidence; manual reports are not supported".into()));
+        }
         let mut warnings = Vec::new();
         let normalized_status = request.status.trim().to_ascii_lowercase();
         if matches!(normalized_status.as_str(), "passed" | "failed" | "blocked")
@@ -1249,15 +1281,14 @@ async fn report_validation_stage(
                 "Registry validation stage reporting requires authentication".into(),
             )
         })?;
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let result = RegistryGovernanceService::new(ctx.db_clone())
         .report_validation_stage(
             &request_id,
             &authority,
-            &request.stage,
-            &request.status,
-            request.reason_code.as_deref(),
-            request.requeue,
+            request,
             command_context,
+            expected_revision,
         )
         .await
         .map_err(map_registry_governance_error)?;
@@ -1269,7 +1300,7 @@ async fn report_validation_stage(
             dry_run: false,
             accepted: true,
             request_id: Some(result.status.request.id.clone()),
-            status: Some(result.stage.status),
+            status: Some(result.stage_status),
             slug: result.status.request.slug,
             version: result.status.request.version,
             warnings: Vec::new(),
@@ -1355,7 +1386,7 @@ async fn approve_publish_request(
             ))
         } else {
             Some(
-                "Use the same endpoint with dry_run=false after artifact validation succeeds."
+                "Use the same endpoint with dry_run=false and expectedRequestRevision from the reviewed status after artifact validation succeeds."
                     .to_string(),
             )
         };
@@ -1376,6 +1407,17 @@ async fn approve_publish_request(
         ));
     }
 
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
+    let expected_publisher_id = request
+        .expected_publisher_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| {
+            Error::BadRequest(
+                "Live approval requires expectedPublisherId from the reviewed status".into(),
+            )
+        })?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1387,8 +1429,9 @@ async fn approve_publish_request(
             &request_id,
             &authority,
             command_context,
-            request.reason.as_deref(),
-            request.reason_code.as_deref(),
+            expected_revision,
+            expected_publisher_id,
+            (request.reason.as_deref(), request.reason_code.as_deref()),
         )
         .await
         .map_err(map_registry_governance_error)?;
@@ -1487,7 +1530,7 @@ async fn reject_publish_request(
                     .collect(),
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Use the same endpoint with dry_run=false, a non-empty reason, and a supported reason_code ({}) to reject the publish request.",
+                    "Use the same endpoint with dry_run=false, expectedRequestRevision from the reviewed status, a non-empty reason, and a supported reason_code ({}) to reject the publish request.",
                     REGISTRY_REJECT_REASON_CODES.join(", ")
                 )),
             }),
@@ -1516,6 +1559,7 @@ async fn reject_publish_request(
             )
         })?;
 
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1527,6 +1571,7 @@ async fn reject_publish_request(
             &request_id,
             &authority,
             command_context,
+            expected_revision,
             reason,
             reason_code,
         )
@@ -1627,7 +1672,7 @@ async fn request_changes_publish_request(
                     .collect(),
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Use the same endpoint with dry_run=false, a non-empty reason, and a supported reason_code ({}) to move the request into changes_requested.",
+                    "Use the same endpoint with dry_run=false, expectedRequestRevision from the reviewed status, a non-empty reason, and a supported reason_code ({}) to move the request into changes_requested.",
                     REGISTRY_REQUEST_CHANGES_REASON_CODES.join(", ")
                 )),
             }),
@@ -1657,6 +1702,7 @@ async fn request_changes_publish_request(
             )
         })?;
 
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1668,6 +1714,7 @@ async fn request_changes_publish_request(
             &request_id,
             &authority,
             command_context,
+            expected_revision,
             reason,
             reason_code,
         )
@@ -1768,7 +1815,7 @@ async fn hold_publish_request(
                     .collect(),
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Use the same endpoint with dry_run=false, a non-empty reason, and a supported reason_code ({}) to move the request into on_hold.",
+                    "Use the same endpoint with dry_run=false, expectedRequestRevision from the reviewed status, a non-empty reason, and a supported reason_code ({}) to move the request into on_hold.",
                     REGISTRY_HOLD_REASON_CODES.join(", ")
                 )),
             }),
@@ -1796,6 +1843,7 @@ async fn hold_publish_request(
             )
         })?;
 
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1807,6 +1855,7 @@ async fn hold_publish_request(
             &request_id,
             &authority,
             command_context,
+            expected_revision,
             reason,
             reason_code,
         )
@@ -1907,7 +1956,7 @@ async fn resume_publish_request(
                     .collect(),
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Use the same endpoint with dry_run=false, a non-empty reason, and a supported reason_code ({}) to resume the held request.",
+                    "Use the same endpoint with dry_run=false, expectedRequestRevision from the reviewed status, a non-empty reason, and a supported reason_code ({}) to resume the held request.",
                     REGISTRY_RESUME_REASON_CODES.join(", ")
                 )),
             }),
@@ -1937,6 +1986,7 @@ async fn resume_publish_request(
             )
         })?;
 
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1948,6 +1998,7 @@ async fn resume_publish_request(
             &request_id,
             &authority,
             command_context,
+            expected_revision,
             reason,
             reason_code,
         )
@@ -2313,6 +2364,7 @@ async fn yank(
                 )
             })?;
         let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+        let expected_revision = request.expected_revision.filter(|revision| (1..i64::MAX).contains(revision)).ok_or_else(|| Error::BadRequest("Live registry action requires positive expectedRevision from the reviewed lifecycle".into()))?;
         let idempotency_key = required_non_nil_idempotency_key(&headers)?;
         let command_context = auth
             .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -2324,8 +2376,8 @@ async fn yank(
             .yank_release(
                 &request.slug,
                 &request.version,
-                reason,
-                reason_code,
+                expected_revision,
+                (reason, reason_code),
                 &authority,
                 command_context,
             )
@@ -2443,6 +2495,7 @@ async fn unyank(
                 )
             })?;
         let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+        let expected_revision = request.expected_revision.filter(|revision| (1..i64::MAX).contains(revision)).ok_or_else(|| Error::BadRequest("Live registry action requires positive expectedRevision from the reviewed lifecycle".into()))?;
         let idempotency_key = required_non_nil_idempotency_key(&headers)?;
         let command_context = auth
             .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -2454,8 +2507,8 @@ async fn unyank(
             .unyank_release(
                 &request.slug,
                 &request.version,
-                reason,
-                reason_code,
+                expected_revision,
+                (reason, reason_code),
                 &authority,
                 command_context,
             )
@@ -2572,6 +2625,7 @@ async fn transfer_owner(
                 )
         })?;
         let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+        let expected_revision = request.expected_revision.filter(|revision| (1..i64::MAX).contains(revision)).ok_or_else(|| Error::BadRequest("Live registry action requires positive expectedRevision from the reviewed lifecycle".into()))?;
         let idempotency_key = required_non_nil_idempotency_key(&headers)?;
         let command_context = auth
             .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -2591,8 +2645,8 @@ async fn transfer_owner(
             .transfer_registry_slug_owner(
                 &request.slug,
                 &new_owner,
-                reason,
-                reason_code,
+                expected_revision,
+                (reason, reason_code),
                 &authority,
                 command_context,
             )
@@ -2973,6 +3027,47 @@ fn validate_yank_request(request: &RegistryYankRequest) -> Result<Vec<String>, E
     Ok(warnings)
 }
 
+/// Review decisions must be bound to the revision supplied by the reviewer.
+/// The owner performs the actual CAS under lock, after replay lookup.
+fn validate_registry_stage_preview(
+    snapshot: &rustok_modules::ModuleGovernancePublishRequestStatusSnapshot,
+) -> Result<(), Error> {
+    if snapshot.attachment_revision.is_none()
+        || !matches!(
+            snapshot.request.status.as_str(),
+            "submitted" | "validating" | "approved"
+        )
+    {
+        return Err(Error::BadRequest(
+            "Registry staging requires a current proven attachment in a stageable request".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn required_upload_revision_header(headers: &HeaderMap) -> Result<i64, Error> {
+    let all = headers.get_all("x-rustok-expected-request-revision");
+    let mut values = all.iter();
+    let revision = values
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<i64>().ok());
+    if values.next().is_some() {
+        return Err(Error::BadRequest(
+            "Exactly one X-RusTok-Expected-Request-Revision header is required".into(),
+        ));
+    }
+    required_registry_expected_revision(revision)
+}
+
+fn required_registry_expected_revision(expected_revision: Option<i64>) -> Result<i64, Error> {
+    expected_revision
+        .filter(|revision| (1..i64::MAX).contains(revision))
+        .ok_or_else(|| Error::BadRequest(
+            "Live registry command requires a positive expectedRequestRevision from the reviewed status".to_string()
+        ))
+}
+
 fn validate_publish_reject_request(
     request: &RegistryPublishDecisionRequest,
 ) -> Result<Vec<String>, Error> {
@@ -3113,7 +3208,7 @@ fn validate_validation_stage_report_request(
         )));
     }
 
-    if request.requeue && status != "queued" {
+    if request.requeue != (status == "queued") {
         return Err(Error::BadRequest(
             "Registry validation stage requeue requires status='queued'".to_string(),
         ));
@@ -3609,6 +3704,132 @@ mod marketplace_registry_tests {
     use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header::IF_NONE_MATCH};
     use rustok_modules::{ModuleGovernanceError, ModuleGovernanceErrorCategory};
 
+    #[test]
+    fn platform_stage_live_request_requires_reviewed_revision() {
+        let key = uuid::Uuid::new_v4();
+        let build_id = uuid::Uuid::new_v4();
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!(0),
+            serde_json::json!(i64::MAX),
+        ] {
+            let request: super::RegistryPlatformBuildStageRequest = serde_json::from_value(serde_json::json!({
+                "buildRequestId": build_id, "idempotencyKey": key, "expectedRequestRevision": invalid
+            })).unwrap();
+            assert!(
+                super::required_registry_expected_revision(request.expected_request_revision)
+                    .is_err()
+            );
+        }
+        let request: super::RegistryPlatformBuildStageRequest =
+            serde_json::from_value(serde_json::json!({
+                "buildRequestId": build_id, "idempotencyKey": key, "expectedRequestRevision": 5
+            }))
+            .unwrap();
+        assert_eq!(
+            super::required_registry_expected_revision(request.expected_request_revision).unwrap(),
+            5
+        );
+    }
+
+    #[test]
+    fn raw_artifact_upload_requires_one_reviewed_revision_header() {
+        let mut headers = HeaderMap::new();
+        assert!(super::required_upload_revision_header(&headers).is_err());
+        for value in ["0", "-1", "bogus", "9223372036854775807"] {
+            headers.insert(
+                "x-rustok-expected-request-revision",
+                HeaderValue::from_str(value).unwrap(),
+            );
+            assert!(super::required_upload_revision_header(&headers).is_err());
+        }
+        headers.insert(
+            "x-rustok-expected-request-revision",
+            HeaderValue::from_static("7"),
+        );
+        assert_eq!(super::required_upload_revision_header(&headers).unwrap(), 7);
+        headers.append(
+            "x-rustok-expected-request-revision",
+            HeaderValue::from_static("8"),
+        );
+        assert!(super::required_upload_revision_header(&headers).is_err());
+    }
+
+    #[test]
+    fn live_review_requires_the_explicit_reviewed_revision() {
+        for value in [
+            serde_json::json!({}),
+            serde_json::json!({"expectedRequestRevision": null}),
+            serde_json::json!({"expectedRequestRevision": 0}),
+            serde_json::json!({"expectedRequestRevision": -1}),
+            serde_json::json!({"expectedRequestRevision": i64::MAX}),
+        ] {
+            let request: super::RegistryPublishDecisionRequest =
+                serde_json::from_value(value).expect("review payload");
+            assert!(
+                super::required_registry_expected_revision(request.expected_request_revision)
+                    .is_err()
+            );
+        }
+        let request: super::RegistryPublishDecisionRequest =
+            serde_json::from_value(serde_json::json!({
+                "expectedRequestRevision": 7, "reason": "reviewed", "reason_code": "release_window"
+            }))
+            .expect("review payload");
+        assert_eq!(
+            super::required_registry_expected_revision(request.expected_request_revision)
+                .expect("reviewed revision"),
+            7
+        );
+    }
+
+    #[test]
+    fn manual_stage_report_decodes_reviewed_revision_and_rejects_ambiguous_queue() {
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!(0),
+            serde_json::json!(i64::MAX),
+        ] {
+            let request: super::RegistryValidationStageReportRequest = serde_json::from_value(serde_json::json!({
+                "stage": "compile_smoke", "status": "running", "expectedRequestRevision": invalid
+            })).expect("report payload");
+            assert!(
+                super::required_registry_expected_revision(request.expected_request_revision)
+                    .is_err()
+            );
+        }
+        let request: super::RegistryValidationStageReportRequest =
+            serde_json::from_value(serde_json::json!({
+                "stage": "compile_smoke", "status": "queued", "expectedRequestRevision": 7
+            }))
+            .expect("report payload");
+        assert!(super::validate_validation_stage_report_request(&request).is_err());
+        assert_eq!(
+            super::required_registry_expected_revision(request.expected_request_revision).unwrap(),
+            7
+        );
+    }
+
+    #[test]
+    fn validation_admission_decodes_explicit_retry_and_reviewed_revision() {
+        let request: super::RegistryPublishValidationRequest = serde_json::from_value(
+            serde_json::json!({"expectedRequestRevision": 9, "retryRejected": true}),
+        )
+        .expect("validation payload");
+        assert!(request.retry_rejected);
+        assert_eq!(
+            super::required_registry_expected_revision(request.expected_request_revision)
+                .expect("reviewed revision"),
+            9
+        );
+        let omitted: super::RegistryPublishValidationRequest =
+            serde_json::from_value(serde_json::json!({})).expect("validation payload");
+        assert!(!omitted.retry_rejected);
+        assert!(
+            super::required_registry_expected_revision(omitted.expected_request_revision).is_err()
+        );
+    }
+
     fn module(slug: &str) -> CatalogManifestModule {
         CatalogManifestModule {
             slug: slug.to_string(),
@@ -3647,6 +3868,7 @@ mod marketplace_registry_tests {
     #[test]
     fn owner_transfer_rejects_nil_new_owner_before_dry_run_or_live_mutation() {
         let request = super::RegistryOwnerTransferRequest {
+            expected_revision: None,
             schema_version: 1,
             dry_run: true,
             slug: "valid-module".to_string(),

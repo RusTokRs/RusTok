@@ -503,3 +503,23 @@ or relations. Mounted browser verification for both transport profiles is pendin
 - Evidence: `PR #2671 exact two-file patch and source-contract test prove tenant equality precedes permission admission at every authenticated Channel Admin endpoint; owner service, REST/native adapters, ChannelReadPort, navigation consumer, resolution pipeline, all channel migrations, durable invalidation tests, SeaORM migration transaction behavior, cache workflow, migration workflow and multilingual database audit were inspected; draft PR #2469 remains source evidence only`
 - Next action: `reconcile PR #2469 onto current main without weakening its fail-closed migrations, run channel-admin tenant-scope compile/test plus channel migration/cache gates on one SHA, fix every channel-specific failure, then implement channel translation ownership before closing-gate completion`
 - Resume command: `cargo test -p rustok-channel-admin --test tenant_scope_contract && cargo check -p rustok-channel-admin --features ssr && cargo xtask module validate channel && cargo xtask module test channel && cargo test -p rustok-channel --lib`
+
+
+## Co-located active identity adapter — 2026-12-24
+
+The portable `ActiveChannelSelectionPort` has one
+[owner-native reader](../embedded/README.md) for selected co-located
+composition. The Channel runtime reuses it, and the read-only Pricing
+standalone process selects it directly without Channel writes, migrations,
+Events or the full Channel service. PostgreSQL uses the existing guarded
+active-selector relation; SQLite supports the equivalent exact identity lookup.
+The service claim, tenant, expiry budget, active status and normalized pair
+are enforced; ambiguous stored identities are refused, never arbitrarily
+selected. No new transport, schema or public contract was introduced.
+ Verification: 106 owner library tests and two direct adapter tests (SQLite
+and real PostgreSQL 16.13) passed. The PostgreSQL fixture also rejects a
+temporary table shadow and verifies recovery after its removal. The standalone
+Pricing process exercised the exact selected adapter before its Product RPC.
+The existing Channel service test fixture had a missing selector import;
+that pre-existing test-only compile error was repaired. Channel's other
+owner-runtime and embedded transaction-contract layout blockers remain.

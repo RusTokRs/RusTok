@@ -169,25 +169,18 @@ async fn graphql_creation_contract((db, bus, tenant, auth): Fixture) {
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn postgres_graphql_creation_contract() {
-    use rustok_test_utils::db::{
-        connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-        postgres_database_url, unique_postgres_database_name,
+    use rustok_test_utils::{
+        postgres_fixture::with_postgres_database, unique_postgres_database_name,
     };
-    let control_url = postgres_support::postgres_database_url().unwrap();
-    let control = connect_postgres(&control_url).await.unwrap();
+
+    let admin_url = postgres_support::postgres_database_url().unwrap();
     let name = unique_postgres_database_name("blog_creation_transport");
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&control_url, &name);
-    let result = tokio::spawn(async move {
-        graphql_creation_contract(fixture_on(connect_postgres(&url).await.unwrap()).await).await;
+    with_postgres_database(&admin_url, &name, |database| async move {
+        graphql_creation_contract(fixture_on(database.connection()).await).await;
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

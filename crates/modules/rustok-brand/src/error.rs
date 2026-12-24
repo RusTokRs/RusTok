@@ -25,6 +25,9 @@ pub enum BrandError {
     #[error("Database error: {0}")]
     Database(#[from] DbErr),
 
+    #[error("Brand command receipt failed")]
+    Receipt(rustok_api::PortError),
+
     #[error("Outbox error: {0}")]
     Outbox(String),
 }

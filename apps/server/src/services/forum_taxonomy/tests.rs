@@ -1,9 +1,13 @@
 use super::*;
 use rustok_core::{MigrationSource, ModuleRegistry, ModuleRuntimeExtensions};
+use rustok_forum::{ForumError, ForumTaxonomyConnection, ForumTaxonomySyncCategoryInput};
+use rustok_taxonomy::TaxonomyError;
 use rustok_taxonomy::{TaxonomyModule, sync_module_category_in_tx};
 use rustok_test_utils::db::setup_test_db;
 use sea_orm::TransactionTrait;
 use sea_orm_migration::prelude::SchemaManager;
+use std::collections::HashMap;
+use uuid::Uuid;
 
 async fn setup() -> (DatabaseConnection, Arc<dyn ForumTaxonomyPort>) {
     let db = setup_test_db().await;

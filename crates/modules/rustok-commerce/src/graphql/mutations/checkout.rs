@@ -132,7 +132,6 @@ impl CommerceCheckoutMutation {
 
         let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request_context = ctx.data::<RequestContext>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let tenant_id =
             current_tenant_scope(ctx, tenant_id, "Storefront payment collection creation")?;
         let cart_storefront_port = crate::graphql_runtime::selected_cart_storefront_port(ctx)?;
@@ -157,7 +156,7 @@ impl CommerceCheckoutMutation {
                 .await?;
         ensure_storefront_cart_access(&cart, customer_id)?;
         let cart = reprice_storefront_cart_line_items(
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone()),
+            crate::graphql_runtime::selected_pricing_read_port(ctx),
             tenant_id,
             request_context,
             cart_storefront_port.as_ref(),
@@ -190,22 +189,17 @@ impl CommerceCheckoutMutation {
             return Ok(existing.into());
         }
 
-        let region_read_port = ctx
-            .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-            .and_then(|inputs| {
-                inputs
-                    .host()
-                    .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>()
-            });
-        let store_context = crate::StoreContextService::with_optional_region_read_port(
-            db.clone(),
+        let region_read_port = crate::graphql_runtime::selected_region_read_port(ctx);
+        let store_context = crate::StoreContextService::with_selected_ports(
+            crate::graphql_runtime::selected_tenant_read_port(ctx),
             region_read_port,
         )
         .resolve_cart_context(tenant_id, &cart, &request_context.locale)
         .await
         .map_err(|error| {
             let retryable = match error {
-                crate::StoreContextError::RegionBoundary { retryable, .. } => retryable,
+                crate::StoreContextError::TenantBoundary { retryable, .. }
+                | crate::StoreContextError::RegionBoundary { retryable, .. } => retryable,
                 _ => true,
             };
             tracing::error!(
@@ -302,14 +296,10 @@ impl CommerceCheckoutMutation {
         .with_product_catalog_read_port(
             crate::graphql_runtime::selected_product_catalog_read_port(ctx),
         )
-        .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone()))
+        .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx))
+        .with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_port(ctx))
         .with_region_read_port(
-            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .and_then(|inputs| {
-                    inputs
-                        .host()
-                        .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>()
-                }),
+            crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .with_checkout_inventory(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
@@ -327,10 +317,7 @@ impl CommerceCheckoutMutation {
                     inputs.shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>()
                 }),
         )
-        .with_host_stored_channel_admission(
-            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .map(|inputs| inputs.host()),
-        );
+        .with_stored_channel_admission(crate::graphql_runtime::selected_channel_admission_port(ctx));
         let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input(
             &runtime,
             crate::graphql_runtime::payment_provider_registry_from_context(ctx),

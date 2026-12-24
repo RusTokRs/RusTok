@@ -91,12 +91,17 @@ export interface MarketplaceModule {
   registryLifecycle?: {
     latestRequest?: { id: string; revision: number; status: string } | null;
     latestRelease?: {
+      revision: number;
       version: string;
       status: string;
       publishedAt?: string;
       yankedAt?: string | null;
     } | null;
-    ownerBinding?: { owner: string; updatedAt: string } | null;
+    ownerBinding?: {
+      revision: number;
+      owner: string;
+      updatedAt: string;
+    } | null;
     governanceActions: RegistryGovernanceAction[];
   } | null;
 }
@@ -240,6 +245,7 @@ export interface RegistryGovernanceAction {
 export interface RegistryPublishStatusContract {
   request_id: string;
   revision: number;
+  attachmentRevision: number | null;
   slug: string;
   version: string;
   artifactOrigin: string;
@@ -250,6 +256,7 @@ export interface RegistryPublishStatusContract {
   followUpGates: RegistryFollowUpGate[];
   validationStages: RegistryValidationStage[];
   approvalOverrideRequired: boolean;
+  approvalPublisherId: string | null;
   approvalOverrideReasonCodes: string[];
   governanceActions: RegistryGovernanceAction[];
   next_step?: string | null;
@@ -452,7 +459,7 @@ query Marketplace(
     updateAvailable
     registryLifecycle {
       latestRequest { id revision status }
-      latestRelease { version status }
+      latestRelease { revision version status }
       governanceActions { key reasonRequired reasonCodeRequired reasonCodes destructive }
     }
   }
@@ -494,8 +501,8 @@ query MarketplaceModule($slug: String!) {
     updateAvailable
     registryLifecycle {
       latestRequest { id revision status }
-      latestRelease { version status publishedAt yankedAt }
-      ownerBinding { owner updatedAt }
+      latestRelease { revision version status publishedAt yankedAt }
+      ownerBinding { revision owner updatedAt }
       governanceActions { key reasonRequired reasonCodeRequired reasonCodes destructive }
     }
   }
@@ -1679,6 +1686,8 @@ export async function fetchRegistryPublishRequestStatus(
 
 export async function validateRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
+  retryRejected: boolean,
   dryRun = false,
   opts: GqlOpts = {},
   idempotencyKey?: string
@@ -1686,7 +1695,12 @@ export async function validateRegistryPublishRequest(
   return governanceRestRequest(
     'POST',
     `publish/${encodeURIComponent(requestId)}/validate`,
-    { schema_version: 1, dry_run: dryRun },
+    {
+      schema_version: 1,
+      dry_run: dryRun,
+      expectedRequestRevision,
+      retryRejected
+    },
     opts,
     idempotencyKey
   );
@@ -1694,6 +1708,8 @@ export async function validateRegistryPublishRequest(
 
 export async function approveRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
+  expectedPublisherId: string,
   reason?: string,
   reasonCode?: string,
   dryRun = false,
@@ -1706,6 +1722,8 @@ export async function approveRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
+      expectedPublisherId,
       reason: reason || undefined,
       reason_code: reasonCode || undefined
     },
@@ -1716,6 +1734,7 @@ export async function approveRegistryPublishRequest(
 
 export async function rejectRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
   reason: string,
   reasonCode: string,
   dryRun = false,
@@ -1728,6 +1747,7 @@ export async function rejectRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
       reason,
       reason_code: reasonCode
     },
@@ -1738,6 +1758,7 @@ export async function rejectRegistryPublishRequest(
 
 export async function requestChangesRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
   reason: string,
   reasonCode: string,
   dryRun = false,
@@ -1750,6 +1771,7 @@ export async function requestChangesRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
       reason,
       reason_code: reasonCode
     },
@@ -1760,6 +1782,7 @@ export async function requestChangesRegistryPublishRequest(
 
 export async function holdRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
   reason: string,
   reasonCode: string,
   dryRun = false,
@@ -1772,6 +1795,7 @@ export async function holdRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
       reason,
       reason_code: reasonCode
     },
@@ -1782,6 +1806,7 @@ export async function holdRegistryPublishRequest(
 
 export async function resumeRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
   reason: string,
   reasonCode: string,
   dryRun = false,
@@ -1794,6 +1819,7 @@ export async function resumeRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
       reason,
       reason_code: reasonCode
     },
@@ -1804,6 +1830,7 @@ export async function resumeRegistryPublishRequest(
 
 export async function transferRegistryOwner(
   slug: string,
+  expectedRevision: number,
   newOwnerUserId: string,
   reason: string,
   reasonCode: string,
@@ -1817,6 +1844,7 @@ export async function transferRegistryOwner(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRevision,
       slug,
       new_owner_user_id: newOwnerUserId,
       reason,
@@ -1829,6 +1857,7 @@ export async function transferRegistryOwner(
 
 export async function yankRegistryRelease(
   slug: string,
+  expectedRevision: number,
   version: string,
   reason: string,
   reasonCode: string,
@@ -1842,6 +1871,7 @@ export async function yankRegistryRelease(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRevision,
       slug,
       version,
       reason,
@@ -1854,6 +1884,7 @@ export async function yankRegistryRelease(
 
 export async function unyankRegistryRelease(
   slug: string,
+  expectedRevision: number,
   version: string,
   reason: string,
   reasonCode: string,
@@ -1867,6 +1898,7 @@ export async function unyankRegistryRelease(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRevision,
       slug,
       version,
       reason,

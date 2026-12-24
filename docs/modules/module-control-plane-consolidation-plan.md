@@ -586,10 +586,42 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   evidence commands now use the same CAS: a newly recorded immutable fact
   advances the aggregate, while an exact replay returns the locked revision.
   The platform evidence producer chains the source, build-evidence, and
-  admission revisions. Manual validation-stage reports/requeues use the same
+  admission revisions. Exact request, stage ID/key/attempt, terminal status, owner runner kind and
+  origin-specific pass reason must match in a durable stage pass event. Owner
+  projection, approval override and evidence reconciliation share the same
+  proof predicate; historical event-only fallbacks cannot mark stages passed.
+  Obsolete generic remote work cannot claim, renew or settle current gates,
+  and the reaper retires queued/running obsolete attempts and opens only a
+  latest required successor in the canonical origin-selected mode. Fresh
+  evidence can repair unproven terminal history; exact replays do not repair
+  mutable stage state off-revision. All three stage owners and their validation, admission, source-loading,
+  publication and promotion consumers now use the unique latest committed
+  stage of the exact attachment generation. A current stage expected revision
+  is at least the current attachment revision and below the request revision.
+  Timestamp/digest fallback to earlier stages is forbidden. The request lock
+  precedes sampling the correlated receipt proof, including upload settlement.
+  Author-signature facts now require the exact attachment generation (migration
+  000346); validation, final publication and artifact-contract assembly share
+  that proof; same-byte reupload invalidates previous signatures and receipts.
+  Build-service attestation and platform admission now share the exact stage
+  and attachment witness; workers carry their selected stage through verify,
+  record and replay. The worker finalizes the validation job using the actual
+  settled owner revision; a partial build-fact commit carries its original
+  settlement revision on admission failure. No latest-status substitution.
+  Migration 000347 preserves historical decisions and
+  admits one immutable contract per stage. Published releases select the
+  recorded admission digest, never the latest decision. Remaining: bind
+  marketplace approval and stage-pass outcomes to exact source identities.
+  The origin-selected validation-stage projection now exposes
+  `owner_evidence` and non-runnable status for every current publication profile;
+  no current gate can be completed by an operator report or local Cargo run.
+  The manual report boundary rejects owner-evidence previews and fresh writes,
+  requires the caller-reviewed revision and live review authority before receipt
+  replay, and returns the committed report status rather than a newer attempt.
+  Manual validation-stage reports/requeues use the same
   CAS and one platform-scoped `ModuleCommandContext`; their durable receipt
-  rejects any idempotency reuse with changed actor, trace, correlation, stage,
-  status, reason, or requeue evidence. Remote claim and expired-lease requeue
+  rejects any idempotency reuse with changed actor, reviewed revision, stage,
+  status, reason, or requeue evidence; original trace and correlation remain audit facts. Remote claim and expired-lease requeue
   advance the aggregate, and the
   claim carries the resulting revision which a terminal result must present.
   Heartbeat only renews an existing operational lease. All current
@@ -1225,11 +1257,14 @@ and must not be used as artifact identity or durable artifact policy state.
   idempotency, and approval facts with the resulting release. Only an exact
   retry replays a published request, while a changed context, a missing receipt,
   or conflicting key reuse fails closed. Live review transitions (reject,
-  request-changes, hold, and resume) require the same non-nil header and
-  platform-scoped context. One immutable owner receipt ledger binds their
-  operation kind, revision, actor, trace, correlation, reason, and reason code;
-  exact retry succeeds after the request state has changed, while every changed
-  fact fails closed. Static-promotion request and approval reserve a global
+  request-changes, hold, and resume) require the same non-nil header,
+  platform-scoped context, and caller-reviewed `expectedRequestRevision`.
+  Under the request lock, the owner checks authenticated platform authority
+  or the current locked owner binding before replay. One immutable owner receipt
+  ledger binds operation kind, reviewed revision, actor and reason code; trace,
+  correlation and free-text reason are audit evidence. A matching authorized
+  retry succeeds after the request state has changed; a changed semantic
+  identity conflicts. Validation enqueue now uses caller-reviewed revision/explicit retry intent and rechecks owner authority and rejection origin under the request lock. Final approval now binds the caller-reviewed revision, independent platform principal, normalized override inputs and exact transaction-local approval evidence to the release receipt; it no longer records a separate approval transaction. Release yank/unyank use the existing permanent release authority revision and require its exact successor under the platform/release fence. Owner transfer uses the monotonic binding revision; migration 000344 fences reviewed receipt identities and owner-binding ABA, leaving old receipt revisions unknown. Static-promotion request and approval reserve a global
   operation key with the complete command digest and actor, persist the original
   status/revision receipt, replay only an exact retry, and reject any conflicting
   reuse. Future distribution-selection commands must use the same operation
@@ -2742,8 +2777,11 @@ identity.
   build-service attestation plus platform-admission
   evidence share one exact OCI manifest subject; marketplace approval is added
   only inside that same final-release transaction. A reupload invalidates prior
-  evidence for promotion: the owner accepts only facts recorded after the
-  current staged-artifact timestamp.
+  author signatures and all prior staging, even for identical bytes. Signature
+  evidence is selected by the exact attachment witness, never by time.
+  Build and platform evidence now require exact stage and attachment revisions;
+  re-staging identical bytes requires new evidence. Historical admissions
+  remain available only through already-published evidence digests.
 - [x] Do not equate a valid signature with a trusted module; policy must verify
   who signed what under which build/provenance conditions. Admission accepts a
   decision only when its exact policy revisions match and signature, SLSA
@@ -3437,19 +3475,28 @@ multi-node reconciliation path consumed by those transports.
   committed response identity/status, rather than a server-local
   publish-request existence or post-command model read; the canonical owner
   `not_found` error reaches the HTTP mapper.
-  Creation and artifact upload also return the canonical exact status
-  projection. Creation carries only authenticated principal and privilege
-  facts; the owner checks the current binding before its write or idempotent
-  replay. Upload derives its destination through an owner-authorized,
-  SHA-256 content-addressed slot; the host conditionally creates the object,
-  rehashes an existing collision, and may never select a storage key or delete
-  a prior artifact inline. A live attach receives the same authenticated command
-  context and records its revision, metadata, storage result, actor, trace,
-  correlation, principal, and privilege facts in the transition transaction.
-  Exact replay returns that committed result; changed input or an attachment
-  without a receipt fails closed. The platform-authoring producer uses the same
-  slot contract, leaving retention-aware owner policy as the only
-  historical-object cleanup authority.
+  Creation returns the canonical status projection; artifact upload returns the
+  exact committed attachment receipt. Creation carries authenticated principal
+  and privilege facts; the owner checks the current binding before replay.
+  The raw upload requires a caller-reviewed request revision header and
+  idempotency UUID. The canonical owner byte-upload entrypoint derives the
+  SHA-256 slot, conditionally creates and verifies the object, then rechecks
+  request revision and current owner binding in the settlement transaction.
+  An attachment generation is the existing immutable upload receipt's
+  expected revision plus one, not an independent counter. A unique latest
+  receipt must match every attached metadata fact; missing, inconsistent or
+  ambiguous history yields no generation. Migration 000345 fences new
+  receipts against the settled request and prevents mutation or replacement.
+  Exact current attachment retries are read-only; even same-byte reupload
+  advances generation and invalidates the prior receipt for current delivery.
+  The API returns attachment revision and byte identity; status exposes the
+  same witness and CLI validates it before enqueue. The platform-authoring
+  producer uses the same owner byte-upload boundary and retains tenant scope
+  only for the completed build stage, with exact stage successor for enqueue
+  replay. All staging and current author-signature reads now use the exact
+  attachment witness, including identical signature facts across generations.
+  Build/admission evidence and immutable admission contracts now require exact
+  stage and attachment binding. Approval and stage-pass events remain open.
   Release yanking also dispatches directly to the owner. The command carries
   only authenticated principal/privilege facts; the owner locks the exact
   release, derives authorization from `modules.manage`, the current owner

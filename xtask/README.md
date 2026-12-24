@@ -51,7 +51,35 @@ cargo xtask module owner-transfer <slug> <new-owner-user-id> --dry-run --auth-to
 cargo xtask module yank <slug> <version> --dry-run --auth-token <token> --reason <text> --reason-code <code>
 ```
 
-Use `--dry-run` first for commands that would contact the registry or mutate publish lifecycle state.
+`module stage-run` is a local diagnostic: it does not contact the registry or report publication evidence. Current origin-selected validation gates require owner evidence; `module publish --auto-approve` cannot mark those gates passed using a local review. A historical manual report retry uses `module stage` with the original `--expected-revision` and `--idempotency-key` and structured reason code, not free-text detail.
+
+Use `--dry-run` first for commands that would contact the registry or mutate publish lifecycle state. For live `request-changes`, `hold` and `resume`, inspect the exact request status with `GET /v2/catalog/publish/{request_id}`, then supply `--expected-revision <reviewed-revision>` and `--idempotency-key <non-nil-uuid>`. Retain both values for an uncertain retry of the same decision; a new review must use a new key. The CLI does not substitute a newly fetched revision.
+The live publish orchestration supplies distinct idempotency UUIDs to creation,
+artifact upload, validation and approval. The CLI reads the exact authorized
+draft, submits its revision in the raw upload header, checks the attachment
+receipt against the byte digest, length, media type and reviewed revision,
+and requires the same attachment generation in the subsequent validation
+status. An uncertain upload reports the request, reviewed revision and key.
+To upload a revision to an existing changes-requested request, use the raw
+PUT endpoint with the binary body and `X-RusTok-Expected-Request-Revision`,
+`Idempotency-Key` and bearer headers; invoking `module publish` creates a
+new request rather than changing the existing one. Validation forwards the
+reviewed request revision; it does not retry a
+rejected request implicitly. By default live publish stops at review-ready,
+even when the publisher cannot approve. Live `--auto-approve` requires a
+separate independent reviewer credential via `--approve-auth-token` or
+`RUSTOK_MODULE_APPROVE_AUTH_TOKEN`; the owner verifies principal independence.
+The CLI forwards the revision and effective publisher ID observed by that reviewer and includes override
+inputs only for the owner-advertised incomplete-stage policy. On an ambiguous HTTP result, the CLI reports the
+operation key and available request identity for manual reconciliation.
+
+For live `module yank` and `module owner-transfer`, obtain the current
+reviewed `revision` from the exact registry lifecycle, then supply
+`--expected-revision <reviewed-revision>` and `--idempotency-key <non-nil-uuid>`.
+Retain both on an uncertain retry; a new review requires a new key. The
+operator detail exposes the latest release witness and owner-binding revision.
+The CLI does not silently fetch a replacement revision.
+
 The live remote runner consumes the canonical camelCase claim contract and
 reconstructs the local publish bundle before every executable stage. It refuses
 the claim unless the bundle SHA-256 and crate identity match the owner-issued

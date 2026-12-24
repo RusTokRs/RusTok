@@ -12,6 +12,13 @@ readme = "README.md"
 async-trait.workspace = true
 rustok-api.workspace = true
 uuid.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rustok-media-ports.workspace = true
+url.workspace = true
+sha2.workspace = true
+hex.workspace = true
 
 [lints]
 workspace = true

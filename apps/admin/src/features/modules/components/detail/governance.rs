@@ -7,7 +7,47 @@ use crate::entities::module::model::{
     RegistryGovernanceEventPayloadLifecycle, RegistryOwnerLifecycle,
     RegistryPublishRequestLifecycle, RegistryReleaseLifecycle, RegistryValidationStageLifecycle,
 };
-use crate::features::modules::transport::RegistryMutationResult;
+use crate::features::modules::transport::{RegistryMutationResult, RegistryPublishStatus};
+
+/// The request status, rather than a newly fetched server revision, is the
+/// operator's reviewed witness. Never dispatch against an unavailable or stale
+/// observation or a policy belonging to another aggregate.
+pub fn is_reviewed_request_status(
+    status: &RegistryPublishStatus,
+    request_id: &str,
+    slug: &str,
+    minimum_revision: i64,
+    action: &str,
+) -> bool {
+    status.request_id == request_id
+        && status.slug == slug
+        && !status.version.is_empty()
+        && (1..i64::MAX).contains(&status.revision)
+        && status.revision >= minimum_revision
+        && status
+            .governance_actions
+            .iter()
+            .filter(|item| item.key == action)
+            .count()
+            == 1
+}
+
+pub fn is_registry_review_receipt(
+    result: &RegistryMutationResult,
+    action: &str,
+    status: &RegistryPublishStatus,
+    dry_run: bool,
+) -> bool {
+    result.action == action
+        && result.dry_run == dry_run
+        && result.request_id.as_deref() == Some(status.request_id.as_str())
+        && result.slug == status.slug
+        && result.version == status.version
+        && result
+            .status
+            .as_ref()
+            .is_some_and(|value| !value.is_empty())
+}
 
 #[derive(Clone)]
 pub struct RegistryLiveApiActionHint {
@@ -27,6 +67,32 @@ pub const REGISTRY_APPROVE_OVERRIDE_REASON_CODES: &[&str] = &[
     "governance_override",
     "other",
 ];
+
+pub fn is_registry_lifecycle_receipt(
+    result: &RegistryMutationResult,
+    action: &str,
+    slug: &str,
+    version: &str,
+    dry_run: bool,
+) -> bool {
+    let expected_status = if dry_run {
+        "dry_run"
+    } else {
+        match action {
+            "owner_transfer" => "owner_transferred",
+            "yank" => "yanked",
+            "unyank" => "active",
+            _ => return false,
+        }
+    };
+    result.action == action
+        && result.slug == slug
+        && result.version == version
+        && result.dry_run == dry_run
+        && (action != "owner_transfer" || result.request_id.is_none())
+        && result.status.as_deref() == Some(expected_status)
+        && result.accepted
+}
 
 pub fn registry_governance_hint(module: &MarketplaceModule, locale: Locale) -> String {
     match (
@@ -367,8 +433,8 @@ pub fn approval_override_warning_lines(
             "{}: {}.",
             tr(
                 locale,
-                "Fill both Reason and Reason code before approving, or mark the remaining stages as passed first",
-                "Перед approve заполните и Reason, и Reason code, либо сначала переведите оставшиеся stages в passed"
+                "Fill both Reason and Reason code before approving, or complete the remaining origin-specific owner evidence first",
+                "Перед approve заполните Reason и Reason code либо завершите необходимые проверки владельца"
             ),
             REGISTRY_APPROVE_OVERRIDE_REASON_CODES.join(", ")
         ),
@@ -387,17 +453,7 @@ pub fn validation_stage_runner_xtask_hint(
     request_id: &str,
     stage_key: &str,
 ) -> String {
-    if stage_key.eq_ignore_ascii_case("security_policy_review") {
-        format!(
-            "cargo xtask module stage-run {} {} {} --confirm-manual-review --detail \"Manual security/policy review completed.\" --registry-url <registry-url> --auth-token <token>",
-            module_slug, request_id, stage_key
-        )
-    } else {
-        format!(
-            "cargo xtask module stage-run {} {} {} --registry-url <registry-url> --auth-token <token>",
-            module_slug, request_id, stage_key
-        )
-    }
+    format!("cargo xtask module stage-run {module_slug} {request_id} {stage_key} --dry-run")
 }
 
 pub fn registry_mutation_result_summary(result: &RegistryMutationResult, locale: Locale) -> String {
@@ -1302,14 +1358,10 @@ pub fn registry_operator_command_lines(
     {
         for stage in validation_stages {
             if validation_stage_has_local_xtask_runner(&stage.key) {
-                let mut command =
-                    validation_stage_runner_xtask_hint(&module.slug, &request.id, &stage.key);
-                command.push_str(" --dry-run");
-                lines.push(command);
-            } else {
-                lines.push(format!(
-                    "cargo xtask module stage {} {} <queued|running|passed|failed|blocked> --dry-run",
-                    request.id, stage.key
+                lines.push(validation_stage_runner_xtask_hint(
+                    &module.slug,
+                    &request.id,
+                    &stage.key,
                 ));
             }
         }
@@ -1335,6 +1387,8 @@ pub fn registry_live_api_action_lines(
     let manage_publish_authority =
         registry_manage_publish_authority_label(request, owner_binding, locale);
     let bearer_header_hint = || "Authorization: Bearer <session-user-jwt>".to_string();
+    let review_header_hint =
+        || format!("{}\nIdempotency-Key: <non-nil-uuid>", bearer_header_hint());
 
     let mut lines = vec![RegistryLiveApiActionHint {
         endpoint: format!("GET /v2/catalog/publish/{}", request.id),
@@ -1358,6 +1412,32 @@ pub fn registry_live_api_action_lines(
         write_path: false,
     }];
 
+    if matches!(request.status.as_str(), "draft" | "changes_requested") {
+        lines.push(RegistryLiveApiActionHint {
+            endpoint: format!("PUT /v2/catalog/publish/{}/artifact", request.id),
+            authority: manage_publish_authority.clone(),
+            note: Some(
+                tr(
+                    locale,
+                    "Upload the artifact to this exact reviewed request; reupload creates a new attachment revision.",
+                    "Загрузите артефакт в этот publish request с просмотренной ревизией; повторная загрузка создаёт новую ревизию вложения.",
+                )
+                .to_string(),
+            ),
+            body_hint: Some(
+                tr(
+                    locale,
+                    "<binary publish artifact body>",
+                    "<binary publish artifact body>",
+                )
+                .to_string(),
+            ),
+            header_hint: Some(format!("{}\nX-RusTok-Expected-Request-Revision: {}", review_header_hint(), request.revision)),
+            xtask_hint: None,
+            write_path: true,
+        });
+    }
+
     if status_eq(&request.status, "artifact_uploaded") || status_eq(&request.status, "submitted") {
         lines.push(RegistryLiveApiActionHint {
             endpoint: format!("POST /v2/catalog/publish/{}/validate", request.id),
@@ -1370,19 +1450,9 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false }",
-                    "{ \"schema_version\": 1, \"dry_run\": false }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
-            xtask_hint: Some(format!(
-                "cargo xtask module publish {} --registry-url <registry-url> --auth-token <token>",
-                module.slug
-            )),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"retryRejected\": false }}", request.revision)),
+            header_hint: Some(review_header_hint()),
+            xtask_hint: None,
             write_path: true,
         });
         lines.push(RegistryLiveApiActionHint {
@@ -1396,15 +1466,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1414,7 +1477,7 @@ pub fn registry_live_api_action_lines(
         let review_authority = registry_review_authority_label(owner_binding, locale);
         lines.push(RegistryLiveApiActionHint {
             endpoint: format!("POST /v2/catalog/publish/{}/approve", request.id),
-            authority: review_authority.clone(),
+            authority: tr(locale, "Independent platform module manager", "Независимый оператор управления модулями").to_string(),
             note: Some(
                 tr(
                     locale,
@@ -1423,19 +1486,13 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<override-reason-when-follow-up-stages-are-not-passed>\", \"reason_code\": \"manual_review_complete\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<override-reason-when-follow-up-stages-are-not-passed>\", \"reason_code\": \"manual_review_complete\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
-            xtask_hint: Some(format!(
-                "cargo xtask module publish {} --registry-url <registry-url> --auth-token <token>",
-                module.slug
-            )),
+            body_hint: Some(if validation_stages.iter().any(|stage| !status_eq(&stage.status, "passed")) {
+                format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"expectedPublisherId\": \"<approvalPublisherId from status>\", \"reason\": \"<override-reason>\", \"reason_code\": \"manual_review_complete\" }}", request.revision)
+            } else {
+                format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"expectedPublisherId\": \"<approvalPublisherId from status>\" }}", request.revision)
+            }),
+            header_hint: Some(review_header_hint()),
+            xtask_hint: None,
             write_path: true,
         });
         lines.push(RegistryLiveApiActionHint {
@@ -1449,15 +1506,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<governance-reason>\", \"reason_code\": \"policy_mismatch\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<governance-reason>\", \"reason_code\": \"policy_mismatch\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<governance-reason>\", \"reason_code\": \"policy_mismatch\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1472,15 +1522,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<change-request-reason>\", \"reason_code\": \"quality_gap\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<change-request-reason>\", \"reason_code\": \"quality_gap\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<change-request-reason>\", \"reason_code\": \"quality_gap\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1495,51 +1538,11 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
-        for stage in validation_stages {
-            lines.push(RegistryLiveApiActionHint {
-                endpoint: format!("POST /v2/catalog/publish/{}/stages", request.id),
-                authority: registry_review_authority_label(owner_binding, locale),
-                note: Some(
-                    tr(
-                        locale,
-                        "Persist external follow-up validation stage state without changing publish approval semantics.",
-                        "Сохранить состояние внешнего follow-up validation stage без изменения publish approval semantics.",
-                    )
-                    .to_string(),
-                ),
-                body_hint: Some(format!(
-                    "{{ \"schema_version\": 1, \"dry_run\": false, \"stage\": \"{}\", \"status\": \"passed\", \"detail\": \"External validation recorded by operator.\", \"reason_code\": \"{}\", \"requeue\": false }}",
-                    stage.key,
-                    if stage.key.eq_ignore_ascii_case("security_policy_review") {
-                        "manual_review_complete"
-                    } else {
-                        "local_runner_passed"
-                    }
-                )),
-                header_hint: Some(bearer_header_hint()),
-                xtask_hint: Some(if validation_stage_has_local_xtask_runner(&stage.key) {
-                    validation_stage_runner_xtask_hint(&module.slug, &request.id, &stage.key)
-                } else {
-                    format!(
-                        "cargo xtask module stage {} {} passed --detail \"External validation recorded by operator.\" --registry-url <registry-url> --auth-token <token>",
-                        request.id, stage.key
-                    )
-                }),
-                write_path: true,
-            });
-        }
     } else if status_eq(&request.status, "validating") {
         lines.push(RegistryLiveApiActionHint {
             endpoint: format!("GET /v2/catalog/publish/{}", request.id),
@@ -1564,32 +1567,6 @@ pub fn registry_live_api_action_lines(
         });
     } else if status_eq(&request.status, "changes_requested") {
         lines.push(RegistryLiveApiActionHint {
-            endpoint: format!("PUT /v2/catalog/publish/{}/artifact", request.id),
-            authority: manage_publish_authority.clone(),
-            note: Some(
-                tr(
-                    locale,
-                    "Upload a fresh artifact revision to continue the same publish request after request-changes.",
-                    "Загрузите новый artifact revision, чтобы продолжить тот же publish request после request-changes.",
-                )
-                .to_string(),
-            ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "<binary publish artifact body>",
-                    "<binary publish artifact body>",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
-            xtask_hint: Some(format!(
-                "cargo xtask module publish {} --registry-url <registry-url> --auth-token <token>",
-                module.slug
-            )),
-            write_path: true,
-        });
-        lines.push(RegistryLiveApiActionHint {
             endpoint: format!("POST /v2/catalog/publish/{}/hold", request.id),
             authority: registry_review_authority_label(owner_binding, locale),
             note: Some(
@@ -1600,15 +1577,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<hold-reason>\", \"reason_code\": \"release_window\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
@@ -1624,48 +1594,36 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<resume-reason>\", \"reason_code\": \"review_complete\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<resume-reason>\", \"reason_code\": \"review_complete\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"reason\": \"<resume-reason>\", \"reason_code\": \"review_complete\" }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: None,
             write_path: true,
         });
-    } else if status_eq(&request.status, "published") {
-        lines.push(RegistryLiveApiActionHint {
-            endpoint: "POST /v2/catalog/yank".to_string(),
-            authority: registry_yank_authority_label(owner_binding, release, Some(request), locale),
-            note: Some(
-                tr(
-                    locale,
-                    "Yank acts on the published release trail, not on the request.",
-                    "Yank работает по опубликованному release trail, а не по самому request.",
-                )
-                .to_string(),
-            ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"slug\": \"<module-slug>\", \"version\": \"<version>\", \"reason\": \"<yank-reason>\", \"reason_code\": \"rollback\", \"dry_run\": false }",
-                    "{ \"schema_version\": 1, \"slug\": \"<module-slug>\", \"version\": \"<version>\", \"reason\": \"<yank-reason>\", \"reason_code\": \"rollback\", \"dry_run\": false }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
-            xtask_hint: Some(format!(
-                "cargo xtask module yank {} {} --reason <yank-reason> --reason-code <security|legal|malware|critical_regression|rollback|other> --registry-url <registry-url> --auth-token <token>",
-                module.slug,
-                release
-                    .map(|value| value.version.as_str())
-                    .unwrap_or(module.latest_version.as_str())
-            )),
-            write_path: true,
-        });
+    } else if status_eq(&request.status, "published")
+        && let Some(release) = release
+    {
+        let (action, reason_code) = if status_eq(&release.status, "yanked") {
+            ("unyank", "incident_resolved")
+        } else {
+            ("yank", "rollback")
+        };
+        if matches!(release.status.as_str(), "active" | "yanked") {
+            lines.push(RegistryLiveApiActionHint {
+                endpoint: format!("POST /v2/catalog/{action}"),
+                authority: registry_yank_authority_label(owner_binding, Some(release), Some(request), locale),
+                note: Some(tr(locale, "Review the exact release authority revision before changing availability.", "Проверьте точную ревизию релиза до изменения его доступности.").into()),
+                body_hint: Some(serde_json::json!({
+                    "schema_version": 1, "slug": module.slug, "version": release.version,
+                    "expectedRevision": release.revision, "reason": "<reason>", "reason_code": reason_code, "dry_run": false
+                }).to_string()),
+                header_hint: Some(review_header_hint()),
+                xtask_hint: (action == "yank").then(|| format!(
+                    "cargo xtask module yank {} {} --expected-revision {} --idempotency-key <uuid> --reason <reason> --reason-code <code> --registry-url <registry-url> --auth-token <token>",
+                    module.slug, release.version, release.revision
+                )),
+                write_path: true,
+            });
+        }
     } else if status_eq(&request.status, "rejected") {
         lines.push(RegistryLiveApiActionHint {
             endpoint: "POST /v2/catalog/publish".to_string(),
@@ -1695,36 +1653,19 @@ pub fn registry_live_api_action_lines(
         });
     }
 
-    if owner_binding.is_some()
-        && request
-            .publisher
-            .as_ref()
-            .zip(owner_binding.map(|owner| owner.owner.as_str()))
-            .is_some_and(|(publisher, owner)| publisher != owner)
-    {
+    if let Some(owner) = owner_binding {
         lines.push(RegistryLiveApiActionHint {
             endpoint: "POST /v2/catalog/owner-transfer".to_string(),
-            authority: registry_owner_transfer_authority_label(owner_binding, locale),
-            note: Some(
-                tr(
-                    locale,
-                    "Use this before treating a new requested publisher as the canonical owner; live owner transfer also requires a structured reason_code.",
-                    "Используйте это до того, как считать нового requested publisher каноническим владельцем.",
-                )
-                .to_string(),
-            ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"slug\": \"<module-slug>\", \"new_owner_user_id\": \"<uuid>\", \"reason\": \"<transfer-reason>\", \"reason_code\": \"maintenance_handoff\", \"dry_run\": false }",
-                    "{ \"schema_version\": 1, \"slug\": \"<module-slug>\", \"new_owner_user_id\": \"<uuid>\", \"reason\": \"<transfer-reason>\", \"reason_code\": \"maintenance_handoff\", \"dry_run\": false }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            authority: registry_owner_transfer_authority_label(Some(owner), locale),
+            note: Some(tr(locale, "Review the current owner binding revision before transferring ownership.", "Проверьте ревизию текущего владельца перед передачей.").into()),
+            body_hint: Some(serde_json::json!({
+                "schema_version": 1, "slug": module.slug, "new_owner_user_id": "<uuid>",
+                "expectedRevision": owner.revision, "reason": "<transfer-reason>", "reason_code": "maintenance_handoff", "dry_run": false
+            }).to_string()),
+            header_hint: Some(review_header_hint()),
             xtask_hint: Some(format!(
-                "cargo xtask module owner-transfer {} <new-owner-user-id> --reason <transfer-reason> --reason-code <maintenance_handoff|team_restructure|publisher_rotation|security_emergency|governance_override|other> --registry-url <registry-url> --auth-token <token>",
-                module.slug
+                "cargo xtask module owner-transfer {} <new-owner-user-id> --expected-revision {} --idempotency-key <uuid> --reason <reason> --reason-code <code> --registry-url <registry-url> --auth-token <token>",
+                module.slug, owner.revision
             )),
             write_path: true,
         });
@@ -2532,8 +2473,93 @@ mod tests {
     use super::*;
     use crate::entities::module::model::RegistryOwnerLifecycle;
 
+    #[test]
+    fn review_dispatch_and_receipt_use_the_exact_observation() {
+        let mut status = RegistryPublishStatus {
+            request_id: "req_123".into(),
+            revision: 7,
+            attachment_revision: None,
+            slug: "sample-module".into(),
+            version: "1.0.0".into(),
+            status: "approved".into(),
+            artifact_origin: "platform_built".into(),
+            accepted: true,
+            warnings: Vec::new(),
+            errors: Vec::new(),
+            follow_up_gates: Vec::new(),
+            validation_stages: Vec::new(),
+            approval_override_required: false,
+            approval_publisher_id: None,
+            approval_override_reason_codes: Vec::new(),
+            governance_actions: vec![RegistryGovernanceActionLifecycle {
+                key: "hold".into(),
+                reason_required: true,
+                reason_code_required: true,
+                reason_codes: vec!["release_window".into()],
+                destructive: false,
+            }],
+            next_step: None,
+        };
+        assert!(is_reviewed_request_status(
+            &status,
+            "req_123",
+            "sample-module",
+            7,
+            "hold"
+        ));
+        assert!(!is_reviewed_request_status(
+            &status,
+            "req_123",
+            "sample-module",
+            8,
+            "hold"
+        ));
+        assert!(!is_reviewed_request_status(
+            &status,
+            "other",
+            "sample-module",
+            7,
+            "hold"
+        ));
+        assert!(!is_reviewed_request_status(
+            &status,
+            "req_123",
+            "sample-module",
+            7,
+            "resume"
+        ));
+        status
+            .governance_actions
+            .push(status.governance_actions[0].clone());
+        assert!(!is_reviewed_request_status(
+            &status,
+            "req_123",
+            "sample-module",
+            7,
+            "hold"
+        ));
+        let mut receipt = RegistryMutationResult {
+            action: "hold".into(),
+            dry_run: false,
+            accepted: true,
+            request_id: Some("req_123".into()),
+            status: Some("on_hold".into()),
+            slug: "sample-module".into(),
+            version: "1.0.0".into(),
+            warnings: Vec::new(),
+            errors: Vec::new(),
+            next_step: None,
+        };
+        assert!(is_registry_review_receipt(&receipt, "hold", &status, false));
+        receipt.version = "2.0.0".into();
+        assert!(!is_registry_review_receipt(
+            &receipt, "hold", &status, false
+        ));
+    }
+
     fn sample_owner(owner: &str) -> RegistryOwnerLifecycle {
         RegistryOwnerLifecycle {
+            revision: 1,
             owner: owner.to_string(),
             bound_by: "user:00000000-0000-0000-0000-000000000001".to_string(),
             bound_at: "2026-04-05T10:00:00Z".to_string(),
@@ -2746,11 +2772,78 @@ mod tests {
     }
 
     #[test]
-    fn validation_stage_runner_hint_requires_auth_token() {
+    fn validation_stage_runner_hint_is_local_diagnostic_only() {
         let hint = validation_stage_runner_xtask_hint("example-module", "req_123", "compile_smoke");
 
-        assert!(hint.contains("--registry-url <registry-url>"));
-        assert!(hint.contains("--auth-token <token>"));
+        assert!(hint.contains("--dry-run"));
+        assert!(!hint.contains("--registry-url"));
+        assert!(!hint.contains("--auth-token"));
+    }
+
+    #[test]
+    fn owner_evidence_gate_never_advertises_manual_stage_writer() {
+        let module = sample_module();
+        let request = sample_request("approved", Some("user:publisher"));
+        let stages = [RegistryValidationStageLifecycle {
+            key: "security_policy_review".into(),
+            status: "queued".into(),
+            detail: "Awaiting exact owner evidence".into(),
+            attempt_number: 1,
+            updated_at: String::new(),
+            started_at: None,
+            finished_at: None,
+            execution_mode: "owner_evidence".into(),
+            runnable: false,
+            requires_manual_confirmation: false,
+            allowed_terminal_reason_codes: Vec::new(),
+            suggested_pass_reason_code: None,
+            suggested_failure_reason_code: None,
+            suggested_blocked_reason_code: None,
+        }];
+        let hints = registry_live_api_action_lines(
+            &module,
+            Some(&request),
+            None,
+            None,
+            &stages,
+            Locale::En,
+        );
+        assert!(!hints.iter().any(|hint| hint.endpoint.ends_with("/stages")));
+        let commands =
+            registry_operator_command_lines(&module, Some(&request), None, None, &stages);
+        assert!(
+            commands
+                .iter()
+                .any(|hint| hint.contains("stage-run") && hint.ends_with("--dry-run"))
+        );
+        assert!(!commands.iter().any(|hint| hint.contains("module stage ")));
+    }
+
+    #[test]
+    fn upload_hints_bind_reviewed_request_and_do_not_create_another_request() {
+        let module = sample_module();
+        for state in ["draft", "changes_requested"] {
+            let request = sample_request(state, Some("user:publisher"));
+            let hints = registry_live_api_action_lines(
+                &module,
+                Some(&request),
+                None,
+                None,
+                &[],
+                Locale::En,
+            );
+            let upload = hints
+                .iter()
+                .find(|hint| hint.endpoint.ends_with("/artifact"))
+                .expect("exact request upload hint");
+            let headers = upload.header_hint.as_ref().unwrap();
+            assert!(headers.contains("Idempotency-Key:"));
+            assert!(headers.contains(&format!(
+                "X-RusTok-Expected-Request-Revision: {}",
+                request.revision
+            )));
+            assert!(upload.xtask_hint.is_none());
+        }
     }
 
     #[test]
@@ -2778,7 +2871,7 @@ mod tests {
 
         assert_eq!(
             approve_hint.header_hint.as_deref(),
-            Some("Authorization: Bearer <session-user-jwt>")
+            Some("Authorization: Bearer <session-user-jwt>\nIdempotency-Key: <non-nil-uuid>")
         );
     }
 

@@ -13,6 +13,7 @@ const failures = [];
 
 const paths = {
   query: 'crates/modules/rustok-commerce/src/graphql/query.rs',
+  composition: 'crates/modules/rustok-commerce/src/graphql_runtime.rs',
   safeSource: 'crates/modules/rustok-commerce/src/graphql/safe_query/source.rs',
   boundary: 'crates/modules/rustok-commerce/src/graphql/safe_query/query_error_boundary.rs',
   regionPorts: 'crates/modules/rustok-region/src/services/region/read_port.rs',
@@ -22,6 +23,7 @@ const paths = {
 };
 
 const query = read(paths.query);
+const composition = read(paths.composition);
 const safeSource = read(paths.safeSource);
 const boundary = read(paths.boundary);
 const regionPorts = read(paths.regionPorts);
@@ -58,7 +60,9 @@ const regionMapper = between(
 );
 
 for (const [source, value, label] of [
-  [resolver, 'inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>()', 'host-selected Region port'],
+  [resolver, 'selected_region_read_port(ctx)', 'host-selected Region port'],
+  [resolver, 'bounded_region_read(', 'consumer-side Region wait budget'],
+  [composition, 'host.shared_get::<Option<RegionRead>>()', 'authoritative Region selection slot'],
   [resolver, '.list_regions_for_tenant(', 'region owner list operation'],
   [resolver, 'RegionListRequest {', 'typed region request'],
   [resolver, '.with_deadline(std::time::Duration::from_secs(3))', 'region deadline'],

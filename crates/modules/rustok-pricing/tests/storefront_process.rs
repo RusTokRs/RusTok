@@ -5,6 +5,9 @@ use std::{process::Stdio, sync::Arc, time::Duration};
 use anyhow::{Context, Result, ensure};
 use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext, PortErrorKind};
+use rustok_pricing_ports::{
+    StorefrontCardPriceReadPort, StorefrontCardPriceRequest, grpc::GrpcStorefrontCardPriceProvider,
+};
 use rustok_product::entities::product::ProductStatus;
 use rustok_product_ports::{
     FilteredPublishedProductsRequest, ProductCatalogReadPort, StorefrontPriceFilter,
@@ -42,6 +45,132 @@ async fn standalone_product_reads_owned_prices_over_grpc_and_fails_closed() -> R
     let result = exercise_processes(&url, &product_binary).await;
     drop_postgres_database_if_exists(&root, &name).await?;
     result
+}
+
+/// Exercises the real Pricing process with only its schema and the narrow
+/// Channel projection. An invalid/inactive/foreign Channel must be rejected
+/// before a connection to the selected Product service is even attempted.
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL"]
+async fn standalone_pricing_admits_only_active_tenant_channel_before_product_rpc() -> Result<()> {
+    let source = std::env::var("RUSTOK_PRICING_EVIDENCE_DATABASE_URL")
+        .context("set a disposable PostgreSQL URL")?;
+    let root = connect_postgres(&source).await?;
+    let name = unique_postgres_database_name("pricing_channel");
+    create_postgres_database(&root, &name).await?;
+    let url = postgres_database_url(&source, &name);
+    let result = exercise_standalone_channel(&url).await;
+    drop_postgres_database_if_exists(&root, &name).await?;
+    result
+}
+
+async fn exercise_standalone_channel(url: &str) -> Result<()> {
+    use sea_orm::Statement;
+    let db = connect_postgres(url).await?;
+    let backend = db.get_database_backend();
+    db.execute_raw(backend.build(
+        &Schema::new(backend).create_table_from_entity(rustok_pricing::entities::price::Entity),
+    ))
+    .await?;
+    db.execute_unprepared(
+        "CREATE TABLE channels (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, slug text NOT NULL, is_active boolean NOT NULL)",
+    ).await?;
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    for (owner, slug, active) in [
+        (tenant, "web", true),
+        (tenant, "hidden", false),
+        (foreign, "foreign", true),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "INSERT INTO channels VALUES ($1, $2, $3, $4)",
+            [
+                Uuid::new_v4().into(),
+                owner.into(),
+                slug.into(),
+                active.into(),
+            ],
+        ))
+        .await?;
+    }
+    let product_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let product_url = format!("http://{}", product_listener.local_addr()?);
+    let pricing_address = reserve_address().await?;
+    let mut pricing = Command::new(env!("CARGO_BIN_EXE_rustok-pricing-service"));
+    pricing
+        .kill_on_drop(true)
+        .env("RUSTOK_PRICING_DATABASE_URL", url)
+        .env("RUSTOK_PRICING_SERVICE_BIND", &pricing_address)
+        .env("RUSTOK_PRICING_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
+        .env("RUSTOK_PRICING_STOREFRONT_GRPC_BEARER_TOKEN", PRICING_TOKEN)
+        .env(
+            "RUSTOK_PRICING_STOREFRONT_GRPC_TENANTS",
+            format!("{tenant},{foreign}"),
+        )
+        .env("RUSTOK_PRICING_PRODUCT_GRPC_ENDPOINT", &product_url)
+        .env(
+            "RUSTOK_PRICING_PRODUCT_GRPC_ALLOW_INSECURE_LOOPBACK",
+            "true",
+        )
+        .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", PRODUCT_TOKEN);
+    let mut pricing = pricing.spawn()?;
+    await_listener(&mut pricing, &pricing_address).await?;
+    let reader = GrpcStorefrontCardPriceProvider::new(
+        &format!("http://{pricing_address}"),
+        PRICING_TOKEN,
+        true,
+        None,
+    )?;
+    let request = StorefrontCardPriceRequest {
+        product_ids: vec![Uuid::new_v4()],
+        currency_code: Some("USD".into()),
+    };
+    for (owner, slug) in [
+        (tenant, "missing"),
+        (tenant, "hidden"),
+        (tenant, "foreign"),
+        (foreign, "web"),
+    ] {
+        let error = reader
+            .read_storefront_card_prices(context(owner, 2000).with_channel(slug), request.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert!(!error.retryable);
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), product_listener.accept())
+            .await
+            .is_err(),
+        "invalid Channel attempted a Product connection"
+    );
+    // An active tenant Channel reaches Product. The selected Product endpoint
+    // is deliberately not serving gRPC, so a price must not be fabricated locally.
+    let accepted = tokio::spawn(async move {
+        let (socket, _) =
+            tokio::time::timeout(Duration::from_secs(3), product_listener.accept()).await??;
+        // Keep the accepted socket open but never answer HTTP/2. The caller
+        // deadline, not a malformed protocol/reset, must end this request.
+        Ok::<_, anyhow::Error>(socket)
+    });
+    let error = reader
+        .read_storefront_card_prices(context(tenant, 750), request.clone())
+        .await
+        .unwrap_err();
+    drop(accepted.await??);
+    assert_eq!(error.kind, PortErrorKind::Timeout, "{error:?}");
+    assert!(error.retryable);
+    db.execute_unprepared("UPDATE channels SET is_active = FALSE WHERE slug = 'web'")
+        .await?;
+    let revoked = reader
+        .read_storefront_card_prices(context(tenant, 2000), request)
+        .await
+        .unwrap_err();
+    assert_eq!(revoked.kind, PortErrorKind::Validation);
+    pricing.kill().await?;
+    db.close().await?;
+    Ok(())
 }
 
 async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {

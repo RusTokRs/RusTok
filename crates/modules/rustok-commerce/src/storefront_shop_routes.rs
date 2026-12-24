@@ -14,14 +14,13 @@ use rustok_api::{
     ChannelContext, HostRuntimeContext, PortActor, PortContext, PortError, RequestContext,
     TenantLocale,
 };
-pub use rustok_channel::homepage_web_routing::{
-    DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING,
-};
-use rustok_channel::homepage_web_routing::{MAX_ROUTE_LOCALES, normalize_shop_segment};
 use rustok_channel_ports::{
     CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopRoutes, ChannelShopRoutesReadPort,
 };
-use rustok_tenant::{TenantError, TenantService};
+pub use rustok_channel_ports::{
+    DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING,
+};
+use rustok_channel_ports::{MAX_ROUTE_LOCALES, normalize_shop_segment};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -102,11 +101,28 @@ pub async fn read_shop_routes(
     tenant_id: Uuid,
     locales: &[String],
     selected: Option<&ChannelContext>,
-) -> Result<Vec<ShopLocaleRoute>, TenantError> {
-    let unavailable = || TenantError::Validation("Channel Shop addresses are unavailable".into());
+) -> Result<Vec<ShopLocaleRoute>, PortError> {
+    let unavailable = || {
+        PortError::unavailable(
+            "commerce.shop_routes_unavailable",
+            "Channel Shop addresses are unavailable",
+        )
+    };
+    if tenant_id.is_nil()
+        || selected.is_some_and(|channel| {
+            channel.tenant_id != tenant_id
+                || channel.id.is_nil()
+                || !channel.is_active
+                || channel.status != "active"
+        })
+    {
+        return Err(unavailable());
+    }
     let host = host.ok_or_else(unavailable)?;
+    type ShopRoutesRead = Arc<dyn ChannelShopRoutesReadPort>;
     let port = host
-        .shared_get::<Arc<dyn ChannelShopRoutesReadPort>>()
+        .shared_get::<Option<ShopRoutesRead>>()
+        .unwrap_or_else(|| host.shared_get::<ShopRoutesRead>())
         .ok_or_else(unavailable)?;
     let context = PortContext::new(
         tenant_id.to_string(),
@@ -116,12 +132,33 @@ pub async fn read_shop_routes(
     )
     .with_claim(CHANNEL_SHOP_ROUTES_READ_CLAIM)
     .with_deadline(Duration::from_secs(2));
-    match port
-        .read_shop_routes(context, selected, locales)
-        .await
-        .map_err(|_| unavailable())?
+    match tokio::time::timeout(
+        Duration::from_secs(2),
+        port.read_shop_routes(context, selected, locales),
+    )
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?
     {
         ChannelShopRoutes::Resolved(rows) => {
+            // Owner returns the canonical, deduplicated locales in request order.
+            // A selected adapter cannot inject an unsafe route or omit/replace a language.
+            let mut seen = HashSet::new();
+            let expected: Vec<_> = locales
+                .iter()
+                .filter_map(|raw| TenantLocale::new(raw).ok())
+                .map(TenantLocale::into_inner)
+                .filter(|locale| seen.insert(locale.clone()))
+                .collect();
+            if rows.len() != expected.len()
+                || rows.iter().zip(&expected).any(|(row, locale)| {
+                    &row.locale != locale
+                        || normalize_shop_segment(&row.segment, locales).as_deref()
+                            != Some(row.segment.as_str())
+                })
+            {
+                return Err(unavailable());
+            }
             return Ok(rows
                 .into_iter()
                 .map(|row| ShopLocaleRoute {
@@ -134,9 +171,21 @@ pub async fn read_shop_routes(
         ChannelShopRoutes::TenantWithoutChannels => return Err(unavailable()),
     }
     // Compatibility for old installations confirmed by Channel to have no records.
-    let module = TenantService::new(host.db_clone())
-        .find_tenant_module(tenant_id, "commerce")
-        .await?;
+    // Static module settings belong to the platform control-plane, not Tenant
+    // storage or Channel. An unavailable selected settings reader is not a
+    // declaration of default settings.
+    type Settings = rustok_api::SharedStaticModuleSettingsReader;
+    let settings = host
+        .shared_get::<Option<Settings>>()
+        .unwrap_or_else(|| host.shared_get::<Settings>())
+        .ok_or_else(unavailable)?;
+    let module = tokio::time::timeout(
+        Duration::from_secs(2),
+        settings.settings(tenant_id, "commerce"),
+    )
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?;
     if module
         .as_ref()
         .is_some_and(|record| record.enabled == Some(false))
@@ -229,6 +278,25 @@ mod tests {
         }
     }
 
+    struct SelectedSettings {
+        tenant: Uuid,
+        snapshot: Option<rustok_api::StaticModuleSettingsSnapshot>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl rustok_api::StaticModuleSettingsReader for SelectedSettings {
+        async fn settings(
+            &self,
+            tenant_id: Uuid,
+            slug: &str,
+        ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, PortError> {
+            assert_eq!(tenant_id, self.tenant);
+            assert_eq!(slug, "commerce");
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(self.snapshot.clone())
+        }
+    }
+
     #[tokio::test]
     async fn shop_route_legacy_settings_require_owner_confirmation() {
         use rustok_api::ChannelResolutionSource;
@@ -238,11 +306,20 @@ mod tests {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let tenant = Uuid::new_v4();
         db.execute_unprepared(
-            "CREATE TABLE tenant_modules (
+            "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL);
+             CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
+             CREATE TABLE tenant_modules (
                 id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, module_slug TEXT NOT NULL,
                 enabled BOOLEAN, settings TEXT, created_at TEXT, updated_at TEXT
             )",
         )
+        .await
+        .unwrap();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants(id) VALUES (?)",
+            [tenant.to_string().into()],
+        ))
         .await
         .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
@@ -256,7 +333,11 @@ mod tests {
         )).await.unwrap();
         let host = |projection| {
             let port: Arc<dyn ChannelShopRoutesReadPort> = Arc::new(ShopRoutes(projection));
-            HostRuntimeContext::new(db.clone()).with_shared_value(port)
+            HostRuntimeContext::new(db.clone())
+                .with_shared_value(port)
+                .with_shared_value(rustok_api::SharedStaticModuleSettingsReader(Arc::new(
+                    rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
+                )))
         };
         let absent = HostRuntimeContext::new(db.clone());
         let locales = ["en".to_string()];
@@ -277,7 +358,59 @@ mod tests {
             "shop",
         );
 
+        let explicitly_absent = configured
+            .clone()
+            .with_shared_value::<Option<Arc<dyn ChannelShopRoutesReadPort>>>(None);
+        assert!(
+            read_shop_routes(Some(&explicitly_absent), tenant, &locales, None)
+                .await
+                .is_err()
+        );
+        for rows in [
+            vec![],
+            vec![ChannelShopLocaleRoute {
+                locale: "fr".into(),
+                segment: "shop".into(),
+            }],
+            vec![ChannelShopLocaleRoute {
+                locale: "en".into(),
+                segment: "/admin".into(),
+            }],
+            vec![ChannelShopLocaleRoute {
+                locale: "en".into(),
+                segment: "SHOP".into(),
+            }],
+        ] {
+            assert!(
+                read_shop_routes(
+                    Some(&host(ChannelShopRoutes::Resolved(rows))),
+                    tenant,
+                    &locales,
+                    None
+                )
+                .await
+                .is_err()
+            );
+        }
+
         let no_channels = host(ChannelShopRoutes::TenantWithoutChannels);
+        let withheld = no_channels
+            .clone()
+            .with_shared_value::<Option<rustok_api::SharedStaticModuleSettingsReader>>(None);
+        assert!(
+            read_shop_routes(Some(&withheld), tenant, &locales, None)
+                .await
+                .is_err()
+        );
+        let unbound_settings = HostRuntimeContext::new(db.clone()).with_shared_value(Arc::new(
+            ShopRoutes(ChannelShopRoutes::TenantWithoutChannels),
+        )
+            as Arc<dyn ChannelShopRoutesReadPort>);
+        assert!(
+            read_shop_routes(Some(&unbound_settings), tenant, &locales, None)
+                .await
+                .is_err()
+        );
         assert_eq!(
             read_shop_routes(Some(&no_channels), tenant, &locales, None)
                 .await
@@ -285,6 +418,42 @@ mod tests {
                 .segment,
             "legacy-store",
         );
+        for (snapshot, expected) in [
+            (
+                Some(rustok_api::StaticModuleSettingsSnapshot {
+                    enabled: Some(true),
+                    settings: json!({"storefront_shop_urls":{"en":"selected-store"}}),
+                }),
+                Some("selected-store"),
+            ),
+            (
+                Some(rustok_api::StaticModuleSettingsSnapshot {
+                    enabled: Some(false),
+                    settings: json!({"storefront_shop_urls":{"en":"hidden-store"}}),
+                }),
+                None,
+            ),
+            (None, Some(DEFAULT_SHOP_SEGMENT)),
+        ] {
+            let selected_reader = Arc::new(SelectedSettings {
+                tenant,
+                snapshot,
+                calls: Default::default(),
+            });
+            let selected_host = no_channels.clone().with_shared_value(Some(
+                rustok_api::SharedStaticModuleSettingsReader(selected_reader.clone()),
+            ));
+            let routes = read_shop_routes(Some(&selected_host), tenant, &locales, None)
+                .await
+                .unwrap();
+            assert_eq!(routes.first().map(|row| row.segment.as_str()), expected);
+            assert_eq!(
+                selected_reader
+                    .calls
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                1
+            );
+        }
         let selected = ChannelContext {
             id: Uuid::new_v4(),
             tenant_id: tenant,

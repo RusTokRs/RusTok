@@ -91,6 +91,7 @@ fn sample_plan() -> InstallPlan {
         topology: InstallTopology::for_mode(InstallTopologyMode::Monolith)
             .bind_composition("test-rev".to_string(), "0".repeat(64)),
         seed_profile: rustok_installer::SeedProfile::Minimal,
+        import_demo_data: false,
         secrets_mode: SecretMode::Env,
     }
 }

@@ -599,12 +599,34 @@ pub struct RegistryMutationResponse {
     pub next_step: Option<String>,
 }
 
+/// Exact confirmed attachment, not a projection of a newer request state.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RegistryArtifactUploadResponse {
+    pub request_id: String,
+    pub slug: String,
+    pub version: String,
+    pub status: String,
+    pub accepted: bool,
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: i64,
+    #[serde(rename = "checksumSha256")]
+    pub checksum_sha256: String,
+    #[serde(rename = "artifactSize")]
+    pub artifact_size: i64,
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+    #[serde(rename = "reuploadedAfterChangesRequested")]
+    pub reuploaded_after_changes_requested: bool,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct RegistryPublishStatusResponse {
     pub request_id: String,
     /// Monotonically increasing publish-request aggregate revision for a
     /// subsequent compare-and-swap mutation.
     pub revision: i64,
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: Option<i64>,
     pub slug: String,
     pub version: String,
     pub status: String,
@@ -619,6 +641,8 @@ pub struct RegistryPublishStatusResponse {
     pub validation_stages: Vec<RegistryPublishStatusValidationStage>,
     #[serde(rename = "approvalOverrideRequired")]
     pub approval_override_required: bool,
+    #[serde(rename = "approvalPublisherId")]
+    pub approval_publisher_id: Option<String>,
     #[serde(rename = "approvalOverrideReasonCodes")]
     pub approval_override_reason_codes: Vec<String>,
     #[serde(rename = "governanceActions")]
@@ -680,6 +704,7 @@ impl From<RegistryPublishStatus> for RegistryPublishStatusResponse {
         Self {
             request_id: status.request_id,
             revision: status.revision,
+            attachment_revision: status.attachment_revision,
             slug: status.slug,
             version: status.version,
             status: status.status,
@@ -694,6 +719,7 @@ impl From<RegistryPublishStatus> for RegistryPublishStatusResponse {
                 .map(Into::into)
                 .collect(),
             approval_override_required: status.approval_override_required,
+            approval_publisher_id: status.approval_publisher_id,
             approval_override_reason_codes: status.approval_override_reason_codes,
             governance_actions: status
                 .governance_actions
@@ -751,6 +777,13 @@ impl From<RegistryValidationStageLifecycle> for RegistryPublishStatusValidationS
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPublishValidationRequest {
+    /// Required on live validation admission; must be the reviewed status.
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
+    /// Explicit retry of a reviewed rejected request. The owner checks the
+    /// durable rejection origin and never trusts this flag as authority.
+    #[serde(default, rename = "retryRejected")]
+    pub retry_rejected: bool,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -762,6 +795,8 @@ pub struct RegistryPublishValidationRequest {
 /// explicit source-absence reason.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryExternalPrebuiltStageRequest {
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -790,6 +825,12 @@ pub struct RegistryExternalPrebuiltStageRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryExternalPrebuiltStageResponse {
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: Option<i64>,
+    #[serde(rename = "stageRevision")]
+    pub stage_revision: Option<i64>,
+    #[serde(rename = "requestRevision")]
+    pub request_revision: i64,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(rename = "requestId")]
@@ -810,6 +851,8 @@ pub struct RegistryExternalPrebuiltStageResponse {
 /// the authenticated session rather than accepted from this payload.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPlatformBuildStageRequest {
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -822,6 +865,12 @@ pub struct RegistryPlatformBuildStageRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPlatformBuildStageResponse {
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: Option<i64>,
+    #[serde(rename = "stageRevision")]
+    pub stage_revision: Option<i64>,
+    #[serde(rename = "requestRevision")]
+    pub request_revision: i64,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(rename = "requestId")]
@@ -843,6 +892,8 @@ pub struct RegistryPlatformBuildStageResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegistryAuthorSignatureEvidenceRequest {
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -859,9 +910,23 @@ pub struct RegistryAuthorSignatureEvidenceRequest {
     pub idempotency_key: Uuid,
 }
 
+/// Exact author-evidence operation receipt; preview publishes no evidence ID.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryAuthorSignatureEvidenceResponse {
+    pub request_id: String,
+    pub attachment_revision: Option<i64>,
+    pub request_revision: i64,
+    pub evidence_id: Option<String>,
+    pub recorded: bool,
+    pub dry_run: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegistryValidationStageReportRequest {
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -875,6 +940,13 @@ pub struct RegistryValidationStageReportRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPublishDecisionRequest {
+    /// Stable publisher identity from the reviewed approval status; required on live approval.
+    #[serde(default, rename = "expectedPublisherId")]
+    pub expected_publisher_id: Option<String>,
+    /// Required for all live publish-request decisions, including approval. The
+    /// caller must supply the revision it reviewed, not a fresh server read.
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -961,6 +1033,8 @@ pub struct RegistryRunnerMutationResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryOwnerTransferRequest {
+    #[serde(default, rename = "expectedRevision")]
+    pub expected_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -1031,6 +1105,8 @@ pub struct RegistryPublishUiPackageRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryYankRequest {
+    #[serde(default, rename = "expectedRevision")]
+    pub expected_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -1043,6 +1119,8 @@ pub struct RegistryYankRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryUnyankRequest {
+    #[serde(default, rename = "expectedRevision")]
+    pub expected_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -1579,6 +1657,7 @@ mod tests {
         let response = RegistryPublishStatusResponse::from(RegistryPublishStatus {
             request_id: "request-1".to_string(),
             revision: 4,
+            attachment_revision: Some(2),
             slug: "forum".to_string(),
             version: "1.2.3".to_string(),
             status: "validating".to_string(),
@@ -1609,6 +1688,7 @@ mod tests {
                 suggested_blocked_reason_code: None,
             }],
             approval_override_required: false,
+            approval_publisher_id: None,
             approval_override_reason_codes: Vec::new(),
             governance_actions: vec![RegistryGovernanceActionLifecycle {
                 key: "hold".to_string(),
@@ -1620,6 +1700,7 @@ mod tests {
             next_step: None,
         });
 
+        assert_eq!(response.attachment_revision, Some(2));
         let stage = response
             .validation_stages
             .first()

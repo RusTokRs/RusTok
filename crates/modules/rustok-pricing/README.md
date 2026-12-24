@@ -25,7 +25,7 @@ tables, install migrations at service startup or implement transaction-bound
 remote price writes. Product and Pricing are separate processes; the two RPCs do
 not share a storage snapshot. Configure:
 
-- `RUSTOK_PRICING_DATABASE_URL`: migrated PostgreSQL database for Pricing and Channel.
+- `RUSTOK_PRICING_DATABASE_URL`: migrated co-located PostgreSQL database for Pricing and Channel. Standalone composition selects only the Channel-owned active identity reader from `rustok-channel-embedded`; no Channel runtime or write participant is installed.
 - `RUSTOK_PRICING_SERVICE_BIND`: listener address, default `127.0.0.1:7447`.
 - `RUSTOK_PRICING_SERVICE_TLS_CERT_PATH` and `RUSTOK_PRICING_SERVICE_TLS_KEY_PATH`.
   IP loopback plaintext is test-only and must explicitly enable

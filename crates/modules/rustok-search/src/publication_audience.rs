@@ -49,9 +49,11 @@ impl SearchAudienceRegistry {
                 )
             })?;
         let mut registry = self.clone();
+        type Active = Arc<dyn ActiveChannelSelectionPort>;
         let channel = extensions
-            .get::<Arc<dyn ActiveChannelSelectionPort>>()
-            .cloned();
+            .get::<Option<Active>>()
+            .cloned()
+            .unwrap_or_else(|| extensions.get::<Active>().cloned());
         for source in sources {
             if !is_valid_module_slug(source.module_slug)
                 || !is_valid_module_slug(source.entity_type)

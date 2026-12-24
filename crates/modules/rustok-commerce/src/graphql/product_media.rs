@@ -3,11 +3,11 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use async_graphql::{ComplexObject, Context};
 use rustok_api::{PortActor, PortContext, RequestContext, TenantContext};
 use rustok_core::ModuleRuntimeExtensions;
-use rustok_product::{
+use rustok_product_ports::{
+    StorefrontCategoryOption,
     media_presentation::{
         MediaPublicImageProvider, resolve_product_image_url, resolve_shop_category_image_urls,
     },
-    services::StorefrontCategoryOption,
 };
 use uuid::Uuid;
 

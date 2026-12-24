@@ -15,7 +15,10 @@ pub struct ForumChannelAvailability(Option<Arc<dyn ActiveChannelSelectionPort>>)
 
 impl ForumChannelAvailability {
     pub fn from_host(host: &HostRuntimeContext) -> Self {
-        Self(host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
+        Self(
+            host.shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+                .unwrap_or_else(|| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()),
+        )
     }
 
     /// A trusted request without a channel needs no Channel decision. A scoped

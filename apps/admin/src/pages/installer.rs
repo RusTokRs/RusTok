@@ -31,7 +31,7 @@ where
 pub fn InstallerPage() -> impl IntoView {
     let (setup_token, set_setup_token) = signal(String::new());
     let (instance_root, set_instance_root) = signal("rustok-instance".to_string());
-    let (environment, set_environment) = signal("local".to_string());
+    let (environment, set_environment) = signal("demo".to_string());
     let (profile, set_profile) = signal("dev_local".to_string());
     let (database_engine, set_database_engine) = signal("postgres".to_string());
     let (database_url, set_database_url) = signal(String::new());
@@ -45,15 +45,28 @@ pub fn InstallerPage() -> impl IntoView {
     let (admin_secret_key, set_admin_secret_key) = signal("SUPERADMIN_PASSWORD".to_string());
     let (tenant_slug, set_tenant_slug) = signal("demo".to_string());
     let (tenant_name, set_tenant_name) = signal("Demo Workspace".to_string());
-    let (seed_profile, set_seed_profile) = signal("dev".to_string());
+    let (import_demo_data, set_import_demo_data) = signal(true);
     let (secrets_mode, set_secrets_mode) = signal("dotenv_file".to_string());
     let (enable_modules, set_enable_modules) = signal(String::new());
     let (disable_modules, set_disable_modules) = signal(String::new());
     let (lock_owner, set_lock_owner) = signal("web".to_string());
     let (lock_ttl_secs, set_lock_ttl_secs) = signal("900".to_string());
 
+    let (composition_catalog, set_composition_catalog) =
+        signal(None::<Result<transport::InstallerCompositionCatalog, String>>);
+    let (selected_distribution_profiles, set_selected_distribution_profiles) = signal(Vec::<String>::new());
+    let (selected_presets, set_selected_presets) = signal(Vec::<String>::new());
+    let (selected_options, set_selected_options) = signal(Vec::<String>::new());
+    // The default Content composition must be reviewed; an empty unreviewed
+    // module list must not accidentally install only Core.
+    let (preset_mode, set_preset_mode) = signal(true);
+    let (composition_preview, set_composition_preview) =
+        signal(None::<Result<transport::InstallerCompositionPreview, String>>);
+    let (preset_review, set_preset_review) = signal(None::<transport::InstallerPresetReview>);
+
     let (busy, set_busy) = signal(false);
     let (status_refresh, set_status_refresh) = signal(0_u64);
+    let (reviewed_plan, set_reviewed_plan) = signal(None::<InstallPlan>);
     let (preflight_result, set_preflight_result) =
         signal(None::<Result<transport::InstallPreflightResponse, String>>);
     let (apply_result, set_apply_result) =
@@ -63,6 +76,26 @@ pub fn InstallerPage() -> impl IntoView {
         signal(None::<Result<transport::InstallJobStatusResponse, String>>);
     let (receipts, set_receipts) =
         signal(None::<Result<transport::InstallReceiptsResponse, String>>);
+
+    // The fresh interactive setup suggests a demo. Production remains an
+    // explicit opt-in: entering Production clears the suggested demo choice.
+    // Other preset changes never turn content import on or off.
+    #[cfg(target_arch = "wasm32")]
+    Effect::new(move |_| {
+        if environment.get() == "production" {
+            set_import_demo_data.set(false);
+        }
+        set_reviewed_plan.set(None);
+        set_preflight_result.set(None);
+    });
+
+    // A changed checkbox invalidates the exact plan the operator reviewed.
+    #[cfg(target_arch = "wasm32")]
+    Effect::new(move |_| {
+        let _ = import_demo_data.get();
+        set_reviewed_plan.set(None);
+        set_preflight_result.set(None);
+    });
 
     let status_resource = local_resource(
         move || status_refresh.get(),
@@ -142,11 +175,93 @@ pub fn InstallerPage() -> impl IntoView {
             admin_secret_key: admin_secret_key.get_untracked(),
             tenant_slug: tenant_slug.get_untracked(),
             tenant_name: tenant_name.get_untracked(),
-            seed_profile: seed_profile.get_untracked(),
+            import_demo_data: import_demo_data.get_untracked(),
             secrets_mode: secrets_mode.get_untracked(),
             enable_modules: enable_modules.get_untracked(),
             disable_modules: disable_modules.get_untracked(),
         })
+    };
+
+    let load_composition_catalog = move |_| {
+        let token = setup_token.get_untracked();
+        set_busy.set(true);
+        spawn_local(async move {
+            let result = transport::composition_catalog(token).await;
+            if let Ok(response) = &result {
+                // Named build selection has explicit roots: Core is mandatory,
+                // Content is the standard site, and functional presets are opt-in.
+                if response.distribution_profiles.is_empty() {
+                    set_selected_distribution_profiles.set(Vec::new());
+                    set_selected_presets.set(response.catalog.presets.iter()
+                        .filter(|preset| preset.default_selected)
+                        .map(|preset| preset.id.clone()).collect());
+                    set_selected_options.set(response.catalog.options.iter()
+                        .filter(|option| option.default_selected)
+                        .map(|option| option.slug.clone()).collect());
+                } else {
+                    set_selected_distribution_profiles.set(vec!["content".to_owned()]);
+                    set_selected_presets.set(Vec::new());
+                    set_selected_options.set(Vec::new());
+                }
+                set_preset_mode.set(true);
+                set_composition_preview.set(None);
+                set_preset_review.set(None);
+                set_reviewed_plan.set(None);
+            }
+            set_composition_catalog.set(Some(result));
+            set_busy.set(false);
+        });
+    };
+
+    let use_admitted_build = move |_| {
+        if let Some(Ok(catalog)) = composition_catalog.get_untracked() {
+            set_enable_modules.set(catalog.optional_modules.join(","));
+            set_disable_modules.set(String::new());
+            set_preset_mode.set(false);
+            set_preset_review.set(None);
+            set_composition_preview.set(None);
+            set_reviewed_plan.set(None);
+        }
+    };
+
+    let preview_selection = move |_| {
+        // The policy endpoint receives an explicit deduplicated root set, not
+        // an unverified profile label or a second dependency graph.
+        let mut include = selected_options.get_untracked();
+        if let Some(Ok(catalog)) = composition_catalog.get_untracked() {
+            let selected = selected_distribution_profiles.get_untracked();
+            include.extend(catalog.distribution_profiles.into_iter()
+                .filter(|profile| selected.contains(&profile.id))
+                .flat_map(|profile| profile.optional_roots));
+        }
+        include.sort();
+        include.dedup();
+        let selection = transport::InstallerPresetSelection {
+            presets: selected_presets.get_untracked(),
+            include,
+            exclude: Vec::new(),
+        };
+        let token = setup_token.get_untracked();
+        set_preset_mode.set(true);
+        set_preset_review.set(None);
+        set_composition_preview.set(None);
+        set_reviewed_plan.set(None);
+        set_busy.set(true);
+        spawn_local(async move {
+            let result = transport::composition_preview(selection.clone(), token).await;
+            if let Ok(preview) = &result {
+                if !preview.build_blocked {
+                    set_enable_modules.set(preview.optional_modules.join(","));
+                    set_disable_modules.set(String::new());
+                    set_preset_review.set(Some(transport::InstallerPresetReview {
+                        selection,
+                        review_hash: preview.review_hash.clone(),
+                    }));
+                }
+            }
+            set_composition_preview.set(Some(result));
+            set_busy.set(false);
+        });
     };
 
     let run_preflight = move |_| {
@@ -157,13 +272,46 @@ pub fn InstallerPage() -> impl IntoView {
                 return;
             }
         };
+        let review_mode = preset_mode.get_untracked();
+        let selection_review = preset_review.get_untracked();
+        if review_mode {
+            let accepted = selection_review.is_some()
+                && composition_preview
+                    .get_untracked()
+                    .and_then(Result::ok)
+                    .is_some_and(|preview| {
+                        let mut enabled = plan.modules.enable.clone();
+                        enabled.sort();
+                        !preview.build_blocked
+                            && enabled == preview.optional_modules
+                            && plan.modules.disable.is_empty()
+                    });
+            if !accepted {
+                set_preflight_result.set(Some(Err(
+                    "Review the selected composition against the admitted build first.".into(),
+                )));
+                return;
+            }
+        }
         let token = setup_token.get_untracked();
 
         set_busy.set(true);
         set_preflight_result.set(None);
+        set_reviewed_plan.set(None);
         spawn_local(async move {
-            let result = transport::preflight(plan, token).await;
-            set_preflight_result.set(Some(result));
+            let result = transport::preflight(plan.clone(), token.clone()).await;
+            // The operator can edit fields while a network request is pending.
+            // An old preflight response must not restore a stale reviewed plan.
+            if build_plan().as_ref() == Ok(&plan)
+                && preset_mode.get_untracked() == review_mode
+                && preset_review.get_untracked() == selection_review
+                && setup_token.get_untracked() == token
+            {
+                if result.as_ref().is_ok_and(|response| response.passed) {
+                    set_reviewed_plan.set(Some(plan));
+                }
+                set_preflight_result.set(Some(result));
+            }
             set_busy.set(false);
         });
     };
@@ -176,6 +324,14 @@ pub fn InstallerPage() -> impl IntoView {
                 return;
             }
         };
+        if reviewed_plan.get_untracked().as_ref() != Some(&plan)
+            || (preset_mode.get_untracked() && preset_review.get_untracked().is_none())
+        {
+            set_apply_result.set(Some(Err(
+                "Run Preflight again for the current module and demo selection.".into(),
+            )));
+            return;
+        }
         let lock_ttl_secs_value = match lock_ttl_secs.get_untracked().trim().parse::<i64>() {
             Ok(value) if value > 0 => value,
             _ => {
@@ -202,6 +358,7 @@ pub fn InstallerPage() -> impl IntoView {
         };
         let request = transport::InstallApplyRequest {
             plan,
+            preset_review: preset_review.get_untracked(),
             lock_owner: optional_text(lock_owner.get_untracked()),
             lock_ttl_secs: Some(lock_ttl_secs_value),
             pg_admin_url,
@@ -263,6 +420,7 @@ pub fn InstallerPage() -> impl IntoView {
 
     let apply_disabled = Signal::derive(move || {
         busy.get()
+            || reviewed_plan.get().is_none()
             || status_resource
                 .get()
                 .and_then(Result::ok)
@@ -320,16 +478,6 @@ pub fn InstallerPage() -> impl IntoView {
                                     ("monolith".to_string(), "Monolith".to_string()),
                                     ("hybrid_admin".to_string(), "Hybrid admin".to_string()),
                                     ("headless_leptos".to_string(), "Headless Leptos".to_string()),
-                                ]
-                            />
-                            <SelectField
-                                label="Seed"
-                                value=seed_profile
-                                set_value=set_seed_profile
-                                options=vec![
-                                    ("none".to_string(), "None".to_string()),
-                                    ("minimal".to_string(), "Minimal".to_string()),
-                                    ("dev".to_string(), "Dev".to_string()),
                                 ]
                             />
                             <SelectField
@@ -410,7 +558,146 @@ pub fn InstallerPage() -> impl IntoView {
                     </section>
 
                     <section class="rounded-lg border border-border bg-card p-5 shadow-sm">
-                        <h2 class="mb-4 text-base font-semibold text-card-foreground">"Modules and lock"</h2>
+                        <h2 class="mb-4 text-base font-semibold text-card-foreground">"Build and module selection"</h2>
+                        <div class="mb-4 space-y-3">
+                            <p class="text-sm text-muted-foreground">"Core is mandatory. Select Content, Digital Case, or both, optionally extending them with functional presets. A different build must be prepared and admitted before installation."</p>
+                            <div class="space-y-1">
+                                <CheckboxField
+                                    label="Import demo data"
+                                    checked=import_demo_data
+                                    set_checked=set_import_demo_data
+                                />
+                                <p class="text-xs text-muted-foreground">
+                                    "Selected for a new demo site; uncheck for an empty installation. In Production it is off until explicitly selected. Changing builds never changes this choice. Only enabled owners receive demo content; no demo accounts are created."
+                                </p>
+                            </div>
+                            <button type="button" class="rounded border px-3 py-1 text-sm" disabled=busy on:click=load_composition_catalog>
+                                "Load build and presets"
+                            </button>
+                            {move || match composition_catalog.get() {
+                                Some(Ok(response)) => {
+                                    let admitted = response.admitted_modules.join(", ");
+                                    let profiles = response.distribution_profiles.into_iter().map(|profile| {
+                                        let id = profile.id;
+                                        let mandatory = id == "core";
+                                        let checked_id = id.clone();
+                                        let toggle_id = id;
+                                        view! {
+                                            <label class="flex items-center gap-2 text-sm">
+                                                <input type="checkbox" disabled=move || mandatory || busy.get()
+                                                    prop:checked=move || mandatory || selected_distribution_profiles.get().contains(&checked_id)
+                                                    on:change=move |event| {
+                                                        if mandatory { return; }
+                                                        set_selected_distribution_profiles.update(|ids| {
+                                                            ids.retain(|id| id != &toggle_id);
+                                                            if event_target_checked(&event) { ids.push(toggle_id.clone()); }
+                                                        });
+                                                        set_preset_mode.set(true);
+                                                        set_preset_review.set(None);
+                                                        set_composition_preview.set(None);
+                                                        set_reviewed_plan.set(None);
+                                                    } />
+                                                {profile.label}
+                                            </label>
+                                        }
+                                    }).collect_view();
+                                    let presets = response.catalog.presets.into_iter().map(|preset| {
+                                        let checked_id = preset.id.clone();
+                                        let toggle_id = preset.id;
+                                        view! {
+                                            <label class="flex items-center gap-2 text-sm">
+                                                <input type="checkbox" disabled=busy prop:checked=move || selected_presets.get().contains(&checked_id)
+                                                    on:change=move |event| {
+                                                        set_selected_presets.update(|ids| {
+                                                            ids.retain(|id| id != &toggle_id);
+                                                            if event_target_checked(&event) { ids.push(toggle_id.clone()); }
+                                                        });
+                                                        set_preset_mode.set(true);
+                                                        set_preset_review.set(None);
+                                                        set_composition_preview.set(None);
+                                                        set_reviewed_plan.set(None);
+                                                    } />
+                                                {preset.label}
+                                            </label>
+                                        }
+                                    }).collect_view();
+                                    let options = response.catalog.options.into_iter().map(|option| {
+                                        let checked_slug = option.slug.clone();
+                                        let toggle_slug = option.slug.clone();
+                                        let label = if option.advanced { format!("{} (advanced)", option.slug) } else { option.slug };
+                                        view! {
+                                            <label class="flex items-center gap-2 text-sm">
+                                                <input type="checkbox" disabled=busy prop:checked=move || selected_options.get().contains(&checked_slug)
+                                                    on:change=move |event| {
+                                                        set_selected_options.update(|ids| {
+                                                            ids.retain(|slug| slug != &toggle_slug);
+                                                            if event_target_checked(&event) { ids.push(toggle_slug.clone()); }
+                                                        });
+                                                        set_preset_mode.set(true);
+                                                        set_preset_review.set(None);
+                                                        set_composition_preview.set(None);
+                                                        set_reviewed_plan.set(None);
+                                                    } />
+                                                {label}
+                                            </label>
+                                        }
+                                    }).collect_view();
+                                    view! {
+                                        <div class="space-y-3 rounded border border-border p-3">
+                                            <p class="text-sm font-medium">"Admitted native build"</p>
+                                            <p class="break-words text-xs text-muted-foreground">{admitted}</p>
+                                            <button type="button" class="rounded border px-3 py-1 text-sm" disabled=busy on:click=use_admitted_build>
+                                                "Use this build"
+                                            </button>
+                                            <p class="text-sm font-medium">"Distribution builds"</p>
+                                            <div class="grid gap-2 md:grid-cols-2">{profiles}</div>
+                                            <p class="text-sm font-medium">"Additional functional presets"</p>
+                                            <div class="grid gap-2 md:grid-cols-2">{presets}</div>
+                                            <div class="grid gap-2 md:grid-cols-2">{options}</div>
+                                            <button type="button" class="rounded border px-3 py-1 text-sm" disabled=busy on:click=preview_selection>
+                                                "Review composition"
+                                            </button>
+                                        </div>
+                                    }.into_any()
+                                }
+                                Some(Err(error)) => view! { <p class="text-sm text-destructive">{error}</p> }.into_any(),
+                                None => ().into_any(),
+                            }}
+                            {move || match composition_preview.get() {
+                                Some(Ok(preview)) => {
+                                    let message = if preview.build_blocked {
+                                        format!("Exact build not admitted. Missing: [{}]; additional: [{}]. Prepare the required distribution before Apply.",
+                                            preview.missing_from_admitted_build.join(", "),
+                                            preview.additional_in_admitted_build.join(", "))
+                                    } else {
+                                        "Composition matches the admitted native build.".to_string()
+                                    };
+                                    view! {
+                                        <div class="rounded border border-border p-3 text-sm">
+                                            <p>{message}</p>
+                                            <p class="break-words text-xs">{preview.modules.join(", ")}</p>
+                                            {preview.candidate_build_error.map(|error| view! {
+                                                <p class="text-sm text-destructive">{error}</p>
+                                            })}
+                                            {preview.candidate_manifest_toml.map(|manifest| view! {
+                                                <details class="mt-3">
+                                                    <summary class="cursor-pointer font-medium">"Reviewed native build input (TOML)"</summary>
+                                                    <p class="mt-2 text-xs text-muted-foreground">
+                                                        "Save as a separate modules.toml. On the authorized build host, use scripts/build/prepare-installer-build.py with this manifest and SHA-256. The prepared binaries must still pass the signed release admission process."
+                                                    </p>
+                                                    {preview.candidate_manifest_sha256.map(|digest| view! {
+                                                        <p class="mt-2 break-all font-mono text-xs">"SHA-256: " {digest}</p>
+                                                    })}
+                                                    <textarea readonly rows="10" class="mt-2 w-full rounded border border-border bg-background p-2 font-mono text-xs" prop:value=manifest />
+                                                </details>
+                                            })}
+                                        </div>
+                                    }.into_any()
+                                }
+                                Some(Err(error)) => view! { <p class="text-sm text-destructive">{error}</p> }.into_any(),
+                                None => ().into_any(),
+                            }}
+                        </div>
                         <div class="grid gap-4 md:grid-cols-2">
                             <TextField label="Enable modules" value=enable_modules set_value=set_enable_modules type_="text" placeholder="commerce,pages,blog" />
                             <TextField label="Disable modules" value=disable_modules set_value=set_disable_modules type_="text" placeholder="comma-separated slugs" />
@@ -424,6 +711,13 @@ pub fn InstallerPage() -> impl IntoView {
                 <aside class="space-y-6">
                     <section class="rounded-lg border border-border bg-card p-5 shadow-sm">
                         <h2 class="text-base font-semibold text-card-foreground">"Run"</h2>
+                        <p class="mt-2 text-sm text-muted-foreground">
+                            {move || if import_demo_data.get() {
+                                "Demo content: import for verified enabled modules"
+                            } else {
+                                "Demo content: do not import"
+                            }}
+                        </p>
                         <div class="mt-4 flex flex-wrap gap-3">
                             <button
                                 type="button"
@@ -754,7 +1048,7 @@ struct BuildInstallPlanParams {
     admin_secret_key: String,
     tenant_slug: String,
     tenant_name: String,
-    seed_profile: String,
+    import_demo_data: bool,
     secrets_mode: String,
     enable_modules: String,
     disable_modules: String,
@@ -806,7 +1100,8 @@ fn build_install_plan(params: BuildInstallPlanParams) -> Result<InstallPlan, Str
             disable: parse_module_list(&params.disable_modules),
         },
         topology: InstallTopology::for_mode(InstallTopologyMode::Monolith),
-        seed_profile: parse_seed_profile(&params.seed_profile)?,
+        seed_profile: SeedProfile::Minimal,
+        import_demo_data: params.import_demo_data,
         secrets_mode: parse_secret_mode(&params.secrets_mode)?,
     })
 }
@@ -903,15 +1198,6 @@ fn parse_database_engine(value: &str) -> Result<DatabaseEngine, String> {
         "postgres" => Ok(DatabaseEngine::Postgres),
         "sqlite" => Ok(DatabaseEngine::Sqlite),
         _ => Err(format!("Unknown database engine `{value}`.")),
-    }
-}
-
-fn parse_seed_profile(value: &str) -> Result<SeedProfile, String> {
-    match value {
-        "none" => Ok(SeedProfile::None),
-        "minimal" => Ok(SeedProfile::Minimal),
-        "dev" => Ok(SeedProfile::Dev),
-        _ => Err(format!("Unknown seed profile `{value}`.")),
     }
 }
 

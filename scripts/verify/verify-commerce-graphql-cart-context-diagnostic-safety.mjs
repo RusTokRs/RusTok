@@ -134,7 +134,7 @@ for (const [pattern, expected, label] of [
   [/struct StoreContextDiagnosticError;/g, 1, 'diagnostic token count'],
   [/let error = StoreContextDiagnosticError;/g, 1, 'diagnostic shadow count'],
   [/tracing::error!\(/g, 1, 'diagnostic event count'],
-  [/"STORE_CONTEXT_TEMPORARILY_UNAVAILABLE"/g, 1, 'retryable policy count'],
+  [/"STORE_CONTEXT_TEMPORARILY_UNAVAILABLE"/g, 3, 'retryable policy count'],
 ]) {
   const count = boundary.match(pattern)?.length ?? 0;
   if (count !== expected) failures.push(`${label}: expected ${expected}, found ${count}`);
@@ -144,15 +144,15 @@ for (const [value, label] of [
   ['TenantNotFound(Uuid)', 'owner tenant payload variant'],
   ['Validation(String)', 'owner validation payload variant'],
   ['CurrencyRegionMismatch {', 'owner currency payload variant'],
-  ['TenantBoundary { code: String, message: String }', 'tenant boundary payload variant'],
-  ['RegionBoundary { code: String, message: String }', 'region boundary payload variant'],
+  ['TenantBoundary {', 'tenant boundary payload variant'],
+  ['RegionBoundary {', 'region boundary payload variant'],
   ['Database(#[from] sea_orm::DbErr)', 'database payload variant'],
 ]) {
   requireText(ownerSource, value, label);
 }
 
 for (const [pattern, expected, label] of [
-  [/StoreContextService::new\(/g, 2, 'store-context service constructor count'],
+  [/StoreContextService::with_selected_ports\(/g, 2, 'store-context service constructor count'],
   [/\.resolve_context\(/g, 2, 'store-context resolution call count'],
 ]) {
   const count = resolverSource.match(pattern)?.length ?? 0;

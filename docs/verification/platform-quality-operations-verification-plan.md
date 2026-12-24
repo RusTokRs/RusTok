@@ -88,6 +88,109 @@ The check covers:
 - [ ] Manifest hygiene does not duplicate the scoped module contract and does not conflict with `cargo xtask validate-manifest`.
 - [ ] Support tooling is not documented as a mandatory gate if it is not reproducible in the current local baseline.
 
+### 3.3 Independent tool configuration and acceptance
+
+Scope: the independent Rust, dependency, SAST and workflow checks in the
+[verification runbook](README.md#independent-rust-dependency-and-workflow-checks).
+Doctor is not their replacement. Do not mark a tool verified merely
+because it is installed or a workflow is green.
+
+Configuration/evidence checkpoint, 2026-12-24:
+
+- [x] Parse every tracked Cargo manifest and resolve the locked Doctor
+  dependency tree. Three identical duplicate `tokio` entries in Forum,
+  Forum storefront and Navigation were blocking workspace metadata.
+  The concurrent main repair at `809b49422c3200ac9bfe9e604888cc5fd4a0041c`
+  removed the duplicates; retain that owner change without changing
+  dependency versions in this tooling update.
+- [x] Wire immutable workflow pin verification separately from cargo-audit
+  and validate all workflows with pinned actionlint 1.7.12 structural
+  checks. Cover pinned action subpaths and explicit Rust toolchain input
+  by focused tests. Shell/Python lint coverage is a separate follow-up.
+- [x] Align central build/check/Clippy/rustdoc/test/coverage commands with
+  Cargo.lock, pin the nightly used by cargo-udeps, ensure coverage-specific
+  RUSTFLAGS are not shadowed by an inherited encoded flag, and keep
+  cargo-audit/cargo-deny versions and the Rust toolchain explicit.
+  Full compile/test/coverage and udeps runtime results remain to be
+  confirmed on the integrated CI jobs; configuration is not a pass.
+  The locked cargo-deny 0.22.2 local replay passes bans, licenses and
+  sources but fails advisories on directly used unmaintained chrono
+  (RUSTSEC-2026-0543) and chrono-tz (RUSTSEC-2026-0555); both report
+  no safe upgrade. The existing smartstring waiver is still registered
+  and the lock retains smartstring. Do not waive the time-library
+  advisories solely to make the gate green; assess a supported
+  replacement with affected owners.
+- [x] Add independent npm lockfile audit for all discovered tracked roots
+  on changes, manual runs and weekly schedule. Local lockfile-only
+  replay: root, admin, storefront and richtext reported zero advisories;
+  Next Admin reported 3 high (es-toolkit, object-path, recharts dependent
+  report) and Next Frontend 1 high (parse5). These are reported
+  dependency findings, not proof of runtime exploitability. No automatic
+  repair or suppression; compare upstream fixed versions and
+  reachability with the owning frontend before remediation.
+- [x] Run the pinned cargo-audit 0.22.2 against the lockfile: zero
+  vulnerabilities, warnings in unmaintained/unsound/yanked categories
+  (7/10/3). The existing exception register validator passes. Do not
+  silence warnings or change policy by counting them as clean.
+- [x] Switch to [CodeQL Advanced](../../.github/workflows/codeql.yml):
+  Actions, Rust, JavaScript/TypeScript and Python, build mode none,
+  scheduled twice daily and manually dispatchable. The maintainer reported
+  disabling managed Default Setup, and the advanced workflow is present in
+  main. The previous successful managed run analyzed Actions only.
+- [ ] Verify actual CodeQL evidence for all four languages: successful
+  individual analysis jobs, SARIF uploads, and scanned-file coverage in
+  Tool status. Configuration alone does not establish success.
+- [x] Separate full CI (scheduled twice daily, manual only) from quick
+  Rust format/manifest and workflow checks (appropriate main push and PR
+  paths, reusable full CI and manual). Retain every existing aggregate job
+  and scheduled main corpus evidence. Move four previously unfiltered
+  hardening/browser suites plus Tenant Isolation Smoke to daily schedules,
+  preserving manual and applicable reusable entry points. Keep focused
+  Doctor PR hygiene, required approval evaluators and owner-specific paths
+  separate. A push/PR is not full aggregate evidence.
+- [x] Expand strict Clippy to independently compile default/all-feature
+  workspace targets. Add a scheduled/manual extended review profile with
+  selected risk-focused opt-in lints and moderate complexity/size thresholds.
+  Use force-warn only for selected review diagnostics; unrelated strict
+  lint failures stay errors. In a pinned Rust 1.100.1 micro-fixture,
+  truncation, undocumented unsafe and a 13-argument function generate
+  review warnings while `clippy::eq_op` still fails. Full workspace lint
+  results are not yet established.
+- [x] Pin Nextest 0.9.154 and LLVM-cov 0.9.4, maintain 75% line coverage
+  and separate doc tests; consolidate Typos 1.53.0 to one existing superset
+  configuration. Confirm pinned tool versions with locally downloaded
+  checksummed binaries, and run the actual Nextest/LLVM-cov command and
+  coverage gate on a one-test fixture (100% line coverage, not platform evidence).
+- [x] Batch owner-workflow scheduling: move 34 costly focused suites to
+  weekly staggered/manual triggers and 11 mixed suites to automatic
+  source-only checks plus scheduled/manual runtime. Preserve all job
+  commands and exact SHA/evidence constraints, isolate manual-run
+  concurrency from automatic triggers, and require the full runtime
+  gate to fail when required evidence does not succeed. No new execution
+  evidence is claimed by YAML changes. Do not convert push-only receipt,
+  PR comparison or required admission workflows without reviewing their
+  owner contracts. Structural regression replay: 40 of 44 related source
+  verifiers passed; four failed identically on the untouched base
+  `a503a23b3a71e3d4e64aaa12cebec059d8121a1b` (Forum read-model Category
+  copy, Forum Taxonomy Category binding, Taxonomy Flex donor and Taxonomy
+  Translation PostgreSQL source contract). Preserve the failures for
+  owner reconciliation; do not mark stale receipt or source evidence green.
+- [ ] Verify actual scheduled/manual owner-runtime jobs and automated
+  source-only runs, including no runtime gate on automatic source checks.
+  Review remaining owner workflows and exact-main/PR-diff contracts
+  separately.
+- [ ] Verify real quick workflow, scheduled and manual full CI and
+  extended Clippy runs; triage review findings before promoting selected
+  diagnostics to strict policy. Verify minimal/optional feature profiles
+  and target-specific builds with owning crates.
+- [ ] Remediate the reported Cargo Deny advisories with owner evidence;
+  review feature-specific Clippy scope,
+  cargo-udeps evidence, actual Nextest/coverage and npm high findings on
+  current main. Reconcile real defects rather than weaken gates or add
+  broad ignores. Verify secret-scanning settings and evaluate focused
+  Miri/Kani checks where unsafe/ownership proof gaps justify them.
+  Only adopt additional tools with a demonstrated non-overlapping gap.
+
 ## Phase 4. Documentation Sync and Release-Readiness
 
 ### 4.1 Central docs

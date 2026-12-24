@@ -36,6 +36,7 @@ import {
 import type { BeginWorkspaceWrite } from '../workspace-command';
 import {
   REQUEST_GOVERNANCE_ACTIONS,
+  REVISION_FENCED_REQUEST_ACTIONS,
   governanceCommandIdentity,
   governanceConfirmationIdentity,
   governanceDetailEvidence,
@@ -180,6 +181,20 @@ export function GovernanceForm({
   };
   const commandFor = (action: string): GovernanceCommand => ({
     action,
+    expectedGovernanceRevision:
+      action === 'owner_transfer'
+        ? module.registryLifecycle?.ownerBinding?.revision
+        : !REQUEST_GOVERNANCE_ACTIONS.has(action)
+          ? module.registryLifecycle?.latestRelease?.revision
+          : undefined,
+    expectedRequestRevision: REVISION_FENCED_REQUEST_ACTIONS.has(action)
+      ? status?.revision
+      : undefined,
+    retryRejected: action === 'validate' && status?.status === 'rejected',
+    expectedPublisherId:
+      action === 'approve'
+        ? (status?.approvalPublisherId ?? undefined)
+        : undefined,
     slug: module.slug,
     requestId: REQUEST_GOVERNANCE_ACTIONS.has(action) ? requestId : null,
     version: REQUEST_GOVERNANCE_ACTIONS.has(action)
@@ -188,8 +203,14 @@ export function GovernanceForm({
         ? ''
         : (activeRelease ?? ''),
     dryRun,
-    reason: reason.trim(),
-    reasonCode: reasonCode.trim(),
+    reason:
+      action === 'approve' && !status?.approvalOverrideRequired
+        ? ''
+        : reason.trim(),
+    reasonCode:
+      action === 'approve' && !status?.approvalOverrideRequired
+        ? ''
+        : reasonCode.trim(),
     newOwnerUserId: newOwnerUserId.trim().toLowerCase()
   });
   const signatureFor = (action: string) => {
@@ -273,8 +294,8 @@ export function GovernanceForm({
     let dispatched = false;
     try {
       // Review evidence must still match immediately before a live dispatch.
-      // The REST decisions do not yet accept an expected aggregate revision;
-      // only the owner can make the actual transaction-time decision.
+      // Review decisions forward the displayed revision to the owner CAS.
+      // Other actions still use this visibility check.
       if (requestAction && status && requestId) {
         const fresh = requireGovernanceStatus(
           await fetchRegistryPublishRequestStatus(requestId, apiOpts),
@@ -290,6 +311,8 @@ export function GovernanceForm({
         if (
           !freshPolicy ||
           fresh.version !== command.version ||
+          (action === 'approve' &&
+            fresh.approvalPublisherId !== command.expectedPublisherId) ||
           governanceConfirmationIdentity(
             command,
             fresh.revision,
@@ -332,6 +355,8 @@ export function GovernanceForm({
         case 'validate':
           res = await validateRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
+            command.retryRejected === true,
             dryRun,
             apiOpts,
             key
@@ -340,8 +365,10 @@ export function GovernanceForm({
         case 'approve':
           res = await approveRegistryPublishRequest(
             requestId!,
-            cleanReason || undefined,
-            cleanCode || undefined,
+            command.expectedRequestRevision!,
+            command.expectedPublisherId!,
+            command.reason || undefined,
+            command.reasonCode || undefined,
             dryRun,
             apiOpts,
             key
@@ -350,6 +377,7 @@ export function GovernanceForm({
         case 'reject':
           res = await rejectRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
             cleanReason,
             cleanCode,
             dryRun,
@@ -360,6 +388,7 @@ export function GovernanceForm({
         case 'request_changes':
           res = await requestChangesRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
             cleanReason,
             cleanCode,
             dryRun,
@@ -370,6 +399,7 @@ export function GovernanceForm({
         case 'hold':
           res = await holdRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
             cleanReason,
             cleanCode,
             dryRun,
@@ -380,6 +410,7 @@ export function GovernanceForm({
         case 'resume':
           res = await resumeRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
             cleanReason,
             cleanCode,
             dryRun,
@@ -390,6 +421,7 @@ export function GovernanceForm({
         case 'owner_transfer':
           res = await transferRegistryOwner(
             module.slug,
+            command.expectedGovernanceRevision!,
             command.newOwnerUserId,
             cleanReason,
             cleanCode,
@@ -401,6 +433,7 @@ export function GovernanceForm({
         case 'yank':
           res = await yankRegistryRelease(
             module.slug,
+            command.expectedGovernanceRevision!,
             activeRelease!,
             cleanReason,
             cleanCode,
@@ -412,6 +445,7 @@ export function GovernanceForm({
         case 'unyank':
           res = await unyankRegistryRelease(
             module.slug,
+            command.expectedGovernanceRevision!,
             activeRelease!,
             cleanReason,
             cleanCode,
@@ -490,6 +524,8 @@ export function GovernanceForm({
             ? t('governance.loading')
             : (status?.status ?? t('governance.unavailable'))}
           {status && ` · revision ${status.revision}`}
+          {status?.approvalPublisherId &&
+            ` · ${t('governance.reviewed.publisher')} ${status.approvalPublisherId}`}
         </p>
       )}
       {writeBlocked && !isSubmitting && (
@@ -529,12 +565,15 @@ export function GovernanceForm({
         <p className='text-muted-foreground text-xs break-all'>
           Registry owner:{' '}
           {module.registryLifecycle.ownerBinding?.owner ?? 'Unbound'}
+          {module.registryLifecycle.ownerBinding &&
+            ` · revision ${module.registryLifecycle.ownerBinding.revision}`}
         </p>
       )}
       {module.registryLifecycle?.latestRelease && (
         <p className='text-muted-foreground text-xs'>
           Release v{activeRelease}:{' '}
           {module.registryLifecycle.latestRelease.status}
+          {` · revision ${module.registryLifecycle.latestRelease.revision}`}
         </p>
       )}
       <div className='grid gap-3 sm:grid-cols-2'>

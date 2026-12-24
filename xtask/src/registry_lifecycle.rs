@@ -18,11 +18,22 @@ pub(crate) fn yank_via_registry_live(
     auth_token: &str,
     reason: String,
     reason_code: String,
+    expected_revision: i64,
+    idempotency_key: &str,
 ) -> Result<String> {
     let endpoint = format!("{}/v2/catalog/yank", registry_url.trim_end_matches('/'));
-    let request = build_live_yank_registry_request(preview, Some(reason), Some(reason_code));
-    let response: RegistryMutationHttpResponse =
-        post_registry_json_parsed(&endpoint, &request, Some(auth_token))?;
+    let request = build_live_yank_registry_request(
+        preview,
+        Some(reason),
+        Some(reason_code),
+        expected_revision,
+    );
+    let response: RegistryMutationHttpResponse = post_registry_json_with_idempotency_parsed(
+        &endpoint,
+        &request,
+        Some(auth_token),
+        Some(idempotency_key),
+    )?;
     if !response.accepted {
         anyhow::bail!(
             "Registry yank request was not accepted: {}",
@@ -54,15 +65,25 @@ pub(crate) fn owner_transfer_via_registry_live(
     auth_token: &str,
     reason: String,
     reason_code: String,
+    expected_revision: i64,
+    idempotency_key: &str,
 ) -> Result<String> {
     let endpoint = format!(
         "{}/v2/catalog/owner-transfer",
         registry_url.trim_end_matches('/')
     );
-    let request =
-        build_live_owner_transfer_registry_request(preview, Some(reason), Some(reason_code));
-    let response: RegistryMutationHttpResponse =
-        post_registry_json_parsed(&endpoint, &request, Some(auth_token))?;
+    let request = build_live_owner_transfer_registry_request(
+        preview,
+        Some(reason),
+        Some(reason_code),
+        expected_revision,
+    );
+    let response: RegistryMutationHttpResponse = post_registry_json_with_idempotency_parsed(
+        &endpoint,
+        &request,
+        Some(auth_token),
+        Some(idempotency_key),
+    )?;
     if !response.accepted {
         anyhow::bail!(
             "Registry owner transfer request was not accepted: {}",

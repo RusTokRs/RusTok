@@ -901,13 +901,23 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     let db = runtime_ctx.db_clone();
 
     #[cfg(feature = "mod-tax")]
-    if !settings.runtime.is_registry_only() && registry.contains("tax") {
+    if !settings.runtime.is_registry_only() {
         type Tax = Arc<dyn rustok_tax_ports::TaxCalculationPort>;
-        let tax = runtime_ctx
-            .shared_get::<Tax>()
-            .or_else(|| extensions.get::<Tax>().cloned())
-            .unwrap_or_else(rustok_tax::in_process_tax_calculation_port);
-        extensions.insert(tax);
+        let tax = registry
+            .contains("tax")
+            .then(|| {
+                runtime_ctx
+                    .shared_get::<Option<Tax>>()
+                    .or_else(|| runtime_ctx.shared_get::<Tax>().map(Some))
+                    .or_else(|| extensions.get::<Option<Tax>>().cloned())
+                    .or_else(|| extensions.get::<Tax>().cloned().map(Some))
+                    .unwrap_or_else(|| Some(rustok_tax::in_process_tax_calculation_port()))
+            })
+            .flatten();
+        extensions.insert(tax.clone());
+        if let Some(port) = tax {
+            extensions.insert(port);
+        }
     }
 
     #[cfg(feature = "mod-cart")]
@@ -943,26 +953,31 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             None
         };
         let region = if registry.contains("region") {
+            type Region = rustok_cart::CartRegionTaxPolicyRuntime;
             runtime_ctx
-                .shared_get::<rustok_cart::CartRegionTaxPolicyRuntime>()
-                .or_else(|| {
-                    extensions
-                        .get::<rustok_cart::CartRegionTaxPolicyRuntime>()
-                        .cloned()
-                })
+                .shared_get::<Option<Region>>()
+                .or_else(|| runtime_ctx.shared_get::<Region>().map(Some))
+                .or_else(|| extensions.get::<Option<Region>>().cloned())
+                .or_else(|| extensions.get::<Region>().cloned().map(Some))
                 .unwrap_or_else(|| {
-                    rustok_cart::CartRegionTaxPolicyRuntime::new(
+                    Some(Region::new(
                         rustok_region::read_region_tax_policy_projection_in_tx,
-                    )
+                    ))
                 })
+                .unwrap_or_default()
         } else {
             rustok_cart::CartRegionTaxPolicyRuntime::default()
         };
         extensions.insert(region.clone());
         let tax = if registry.contains("tax") {
             extensions
-                .get::<Arc<dyn rustok_tax_ports::TaxCalculationPort>>()
+                .get::<Option<Arc<dyn rustok_tax_ports::TaxCalculationPort>>>()
                 .cloned()
+                .unwrap_or_else(|| {
+                    extensions
+                        .get::<Arc<dyn rustok_tax_ports::TaxCalculationPort>>()
+                        .cloned()
+                })
         } else {
             None
         };
@@ -990,30 +1005,42 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     #[cfg(feature = "mod-pricing")]
     {
         use rustok_pricing::PricingChannelRuntime;
-        let selected = runtime_ctx
-            .shared_get::<PricingChannelRuntime>()
-            .or_else(|| extensions.get::<PricingChannelRuntime>().cloned());
+        type Active = Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
+        let selected_slot = runtime_ctx
+            .shared_get::<Option<PricingChannelRuntime>>()
+            .or_else(|| runtime_ctx.shared_get::<PricingChannelRuntime>().map(Some))
+            .or_else(|| extensions.get::<Option<PricingChannelRuntime>>().cloned())
+            .or_else(|| extensions.get::<PricingChannelRuntime>().cloned().map(Some));
         if registry.contains("pricing") && registry.contains("channel") {
-            let channel = selected.unwrap_or_else(|| {
-                let native = rustok_distribution::in_process_pricing_channel_runtime(db.clone());
-                let active = runtime_ctx
-                    .shared_get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
-                    .or_else(|| {
-                        extensions
-                            .get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
-                            .cloned()
-                    });
-                if active.is_some() {
-                    native.with_active_selection(active)
-                } else {
-                    native
-                }
-            });
-            extensions.insert(channel);
-        } else if selected.is_some() {
+            let active_slot = runtime_ctx
+                .shared_get::<Option<Active>>()
+                .or_else(|| extensions.get::<Option<Active>>().cloned());
+            let channel = selected_slot
+                .unwrap_or_else(|| {
+                    let native =
+                        rustok_distribution::in_process_pricing_channel_runtime(db.clone());
+                    let active = runtime_ctx
+                        .shared_get::<Active>()
+                        .or_else(|| extensions.get::<Active>().cloned());
+                    Some(match active {
+                        Some(port) => native.with_active_selection(Some(port)),
+                        None => native,
+                    })
+                })
+                .map(|runtime| match active_slot {
+                    Some(active) => runtime.with_active_selection(active),
+                    None => runtime,
+                });
+            extensions.insert(channel.clone());
+            if let Some(runtime) = channel {
+                extensions.insert(runtime);
+            }
+        } else if selected_slot.flatten().is_some() {
             return Err(Error::Message(
                 "Pricing Channel provider requires both selected owners".into(),
             ));
+        } else {
+            extensions.insert::<Option<PricingChannelRuntime>>(None);
         }
     }
 
@@ -1035,8 +1062,13 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                     Some(rustok_product::in_process_product_variant_pricing_reference_port()),
                     event_bus.clone(),
                     extensions
-                        .get::<rustok_pricing::PricingChannelRuntime>()
-                        .cloned(),
+                        .get::<Option<rustok_pricing::PricingChannelRuntime>>()
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            extensions
+                                .get::<rustok_pricing::PricingChannelRuntime>()
+                                .cloned()
+                        }),
                 ));
                 #[cfg(not(feature = "mod-pricing"))]
                 let product_pricing = None;
@@ -1093,12 +1125,41 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         Err(_) => return Err(Error::BadRequest(format!("{CHANNEL_STOCK_ENV} must be UTF-8 JSON"))),
     }
 
-    let tenant_locale_policies: Arc<dyn rustok_tenant::TenantLocalePolicyPort> =
-        Arc::new(rustok_tenant::TenantService::with_event_bus(
-            db.clone(),
-            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
-        ));
+    // Tenant is a core owner. Publish the exact selected storefront pair;
+    // the same native service supplies both authorities in the default host.
+    type TenantBinding = rustok_tenant::TenantStorefrontReadBinding;
+    type TenantLocales = Arc<dyn rustok_tenant::TenantLocalePolicyPort>;
+    let tenant_native = Arc::new(rustok_tenant::TenantService::with_event_bus(
+        db.clone(),
+        crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
+    ));
+    let selected_tenant = runtime_ctx
+        .shared_get::<Option<TenantBinding>>()
+        .or_else(|| runtime_ctx.shared_get::<TenantBinding>().map(Some))
+        .or_else(|| extensions.get::<Option<TenantBinding>>().cloned())
+        .or_else(|| extensions.get::<TenantBinding>().cloned().map(Some))
+        .unwrap_or_else(|| {
+            let locales = runtime_ctx
+                .shared_get::<TenantLocales>()
+                .or_else(|| extensions.get::<TenantLocales>().cloned())
+                .unwrap_or_else(|| tenant_native.clone());
+            registry
+                .contains("tenant")
+                .then(|| TenantBinding::new(tenant_native.clone(), locales))
+        });
+    // General translation locale authority still exists even when the
+    // storefront-specific pair is explicitly withheld.
+    let tenant_locale_policies: TenantLocales = selected_tenant
+        .as_ref()
+        .map(|binding| binding.locales.clone())
+        .or_else(|| runtime_ctx.shared_get::<TenantLocales>())
+        .or_else(|| extensions.get::<TenantLocales>().cloned())
+        .unwrap_or_else(|| tenant_native.clone());
     extensions.insert(tenant_locale_policies);
+    extensions.insert(selected_tenant.clone());
+    if let Some(binding) = selected_tenant {
+        extensions.insert(binding);
+    }
     // Bind authoritative Social Graph reads before any Profiles reader is
     // captured by a worker or by the serving host. Explicit deployment and
     // registered bindings take precedence over the embedded owner service.
@@ -1200,9 +1261,23 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     let static_settings_reader = std::sync::Arc::new(
         rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
     );
-    extensions.insert(rustok_api::SharedStaticModuleSettingsReader(
-        static_settings_reader.clone(),
-    ));
+    // Read authority can be selected independently of the native transactional
+    // settings participant. Explicit withdrawal does not revive the local read.
+    type SettingsRead = rustok_api::SharedStaticModuleSettingsReader;
+    let selected_settings = runtime_ctx
+        .shared_get::<Option<SettingsRead>>()
+        .or_else(|| runtime_ctx.shared_get::<SettingsRead>().map(Some))
+        .or_else(|| extensions.get::<Option<SettingsRead>>().cloned())
+        .or_else(|| extensions.get::<SettingsRead>().cloned().map(Some))
+        .unwrap_or_else(|| {
+            Some(rustok_api::SharedStaticModuleSettingsReader(
+                static_settings_reader.clone(),
+            ))
+        });
+    extensions.insert(selected_settings.clone());
+    if let Some(reader) = selected_settings {
+        extensions.insert(reader);
+    }
     extensions.insert(rustok_api::SharedStaticModuleSettingsTransactionReader(
         static_settings_reader,
     ));
@@ -1873,12 +1948,15 @@ mod tests {
         use std::sync::Arc;
         let settings = RustokSettings::default();
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        for (pricing, channel, explicit) in [
-            (true, true, false),
-            (true, true, true),
-            (true, false, false),
-            (false, true, false),
-            (true, false, true),
+        type Active = Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
+        type Routes = Arc<dyn rustok_channel_ports::ChannelShopRoutesReadPort>;
+        for (pricing, channel, explicit, withdrawn) in [
+            (true, true, false, false),
+            (true, true, true, false),
+            (true, false, false, false),
+            (false, true, false, false),
+            (true, false, true, false),
+            (true, true, true, true),
         ] {
             let mut registry = ModuleRegistry::new();
             if pricing {
@@ -1895,6 +1973,16 @@ mod tests {
                 .then(|| rustok_distribution::in_process_pricing_channel_runtime(db.clone()));
             if let Some(provider) = supplied.clone() {
                 runtime.shared_insert(provider);
+            }
+            if withdrawn {
+                runtime.shared_insert(rustok_channel::ports::in_process_active_selection_port(
+                    db.clone(),
+                ));
+                runtime.shared_insert(rustok_channel::ports::in_process_shop_routes_read_port(
+                    db.clone(),
+                ));
+                runtime.shared_insert::<Option<Active>>(None);
+                runtime.shared_insert::<Option<Routes>>(None);
             }
             let result = build_shared_runtime_extensions_with_host_providers(
                 &registry,
@@ -1917,14 +2005,15 @@ mod tests {
             let extensions = result.unwrap();
             let host =
                 extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
-            let chosen = host.shared_get::<PricingChannelRuntime>();
+            let chosen = host.shared_get::<Option<PricingChannelRuntime>>().unwrap();
             assert_eq!(chosen.is_some(), pricing && channel);
+            let active = host.shared_get::<Option<Active>>().unwrap();
+            let routes = host.shared_get::<Option<Routes>>().unwrap();
+            assert_eq!(active.is_some(), channel && !withdrawn);
+            assert_eq!(routes.is_some(), channel && !withdrawn);
             if let Some(chosen) = chosen {
-                assert!(
-                    chosen.reference_read().is_some()
-                        && chosen.write_reference().is_some()
-                        && chosen.active_selection().is_some()
-                );
+                assert!(chosen.reference_read().is_some() && chosen.write_reference().is_some());
+                assert_eq!(chosen.active_selection().is_some(), !withdrawn);
                 if let Some(supplied) = supplied {
                     assert!(Arc::ptr_eq(
                         &chosen.reference_read().unwrap(),
@@ -1934,10 +2023,12 @@ mod tests {
                         &chosen.write_reference().unwrap(),
                         &supplied.write_reference().unwrap()
                     ));
-                    assert!(Arc::ptr_eq(
-                        &chosen.active_selection().unwrap(),
-                        &supplied.active_selection().unwrap()
-                    ));
+                    if !withdrawn {
+                        assert!(Arc::ptr_eq(
+                            &chosen.active_selection().unwrap(),
+                            &supplied.active_selection().unwrap()
+                        ));
+                    }
                 }
             }
         }

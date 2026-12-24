@@ -49,7 +49,7 @@ const paths = {
   transportServer: "crates/modules/rustok-media/ports/src/grpc/server.rs",
   transportTest: "crates/modules/rustok-media/tests/port_conformance.rs",
   brandGraphql: "crates/modules/rustok-commerce/src/graphql/brand_media.rs",
-  brandLogo: "crates/modules/rustok-brand/src/logo.rs",
+  brandLogo: "crates/modules/rustok-brand/ports/src/logo.rs",
   profileGraphql: "crates/modules/rustok-profiles/src/graphql/types.rs",
   profileNative: "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs",
 };
@@ -183,7 +183,7 @@ for (const marker of [
 for (const marker of [
   ".get::<MediaPublicImageProvider>()",
   "get_public_image_asset(context, media_id, None)",
-  "rustok_brand::brand_logo_public_url(tenant_id, media_id, &image)",
+  "rustok_brand_ports::brand_logo_public_url(tenant_id, media_id, &image)",
 ]) {
   assertContains(brandGraphql, marker, `${paths.brandGraphql}: missing public Brand logo boundary ${marker}`);
 }

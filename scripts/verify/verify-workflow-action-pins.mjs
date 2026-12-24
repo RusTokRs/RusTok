@@ -9,6 +9,9 @@ const USES = /^\s*(?:-\s*)?uses:\s*([^\s#]+)(?:\s+#.*)?$/;
 // branches carry a `default: stable`, but the pinned commit does not, and an explicit version also
 // keeps CI on the version the workspace declares instead of the drifting `stable` channel.
 const RUST_TOOLCHAIN = /^dtolnay\/rust-toolchain@[0-9a-f]{40}$/;
+// Some immutable actions are exposed from repository subdirectories,
+// e.g. github/codeql-action/init@<sha>. Reject path traversal as well.
+const IMMUTABLE_ACTION = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$/;
 
 function walk(directory) {
   const files = [];
@@ -46,7 +49,10 @@ for (const file of walk(path.join(process.cwd(), ".github", "workflows"))) {
       return;
     }
 
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/.test(reference)) {
+    if (
+      !IMMUTABLE_ACTION.test(reference) ||
+      reference.split("@")[0].split("/").some((part) => part === "." || part === "..")
+    ) {
       failures.push(
         `${file}:${index + 1}: mutable or malformed third-party action reference: ${reference}`,
       );

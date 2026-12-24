@@ -101,7 +101,7 @@ async fn region_and_store_context_services_resolve_currency_and_locales_on_migra
     let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
     let region_service = RegionService::new(db.clone());
     let context_service = StoreContextService::new(
-        db.clone(),
+        rustok_tenant::in_process_tenant_storefront_binding(db.clone()),
         std::sync::Arc::new(RegionService::new(db.clone())),
     );
     let tenant_id = Uuid::new_v4();

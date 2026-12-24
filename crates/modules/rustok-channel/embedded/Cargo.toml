@@ -1,0 +1,20 @@
+[package]
+name = "rustok-channel-embedded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Channel-owned co-located active identity read adapter"
+
+[dependencies]
+async-trait.workspace = true
+rustok-api.workspace = true
+rustok-channel-ports = { workspace = true, features = ["postgres-projection"] }
+sea-orm.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

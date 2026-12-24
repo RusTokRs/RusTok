@@ -103,6 +103,15 @@ cargo test -p rustok-server \
 node scripts/verify/verify-rbac-two-process-redis-restart-source.mjs
 ```
 
+The PostgreSQL admin URL must identify an explicitly disposable server (no
+localhost fallback). The supervisor exclusively creates the database and owns
+both real Redis processes plus observer and mutator children from spawn through
+reaping. The intentional outage awaits termination before the second mutation;
+restarting registers a new Redis process. All children are reaped before pool
+and database cleanup, including cancellation and panics. If reaping is uncertain,
+the database is retained and cleanup fails explicitly. Same-head runtime
+evidence for the migrated fixture is pending.
+
 Required environment:
 
 ```text

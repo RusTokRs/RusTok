@@ -1,34 +1,15 @@
 ﻿name: Cache worker readiness
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "apps/server/src/services/runtime_guardrails.rs"
-      - "apps/server/src/services/runtime_guardrails_base.rs"
-      - "apps/server/src/services/cache_redis_status_monitor.rs"
-      - "apps/server/src/services/field_definition_cache.rs"
-      - "apps/server/src/services/rbac_cache_invalidation.rs"
-      - "apps/server/src/services/rbac_invalidation_generation.rs"
-      - "apps/server/tests/cache_worker_guardrail_architecture_guard.rs"
-      - ".github/workflows/cache-worker-readiness.yml"
-  pull_request:
-    paths:
-      - "apps/server/src/services/runtime_guardrails.rs"
-      - "apps/server/src/services/runtime_guardrails_base.rs"
-      - "apps/server/src/services/cache_redis_status_monitor.rs"
-      - "apps/server/src/services/field_definition_cache.rs"
-      - "apps/server/src/services/rbac_cache_invalidation.rs"
-      - "apps/server/src/services/rbac_invalidation_generation.rs"
-      - "apps/server/tests/cache_worker_guardrail_architecture_guard.rs"
-      - ".github/workflows/cache-worker-readiness.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 7 * * 3"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

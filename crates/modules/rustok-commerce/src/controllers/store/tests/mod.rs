@@ -40,7 +40,6 @@ use crate::dto::{
     CreateProductInput, CreateShippingOptionInput, CreateVariantInput, PriceInput,
     ProductTranslationInput, ShippingOptionTranslationInput, StoreContextResponse,
 };
-use rustok_cart::CartService;
 use rustok_customer::CustomerService;
 use rustok_customer::dto::CreateCustomerInput;
 use rustok_fulfillment::FulfillmentService;

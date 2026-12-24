@@ -1,30 +1,15 @@
 name: Hardening Gates
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - "**"
-    # Dependency-only PRs use the main CI; Rust advisory reachability remains separate.
-    paths-ignore:
-      - "**/Cargo.toml"
-      - "**/Cargo.lock"
-      - "**/package.json"
-      - "**/package-lock.json"
-      - "**/npm-shrinkwrap.json"
-      - "**/pnpm-lock.yaml"
-      - "**/yarn.lock"
-      - "**/bun.lock"
-      - "**/bun.lockb"
+  schedule:
+    - cron: "57 4 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

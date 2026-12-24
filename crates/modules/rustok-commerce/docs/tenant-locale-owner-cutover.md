@@ -1,6 +1,6 @@
 # Commerce tenant-locale owner cutover
 
-Status: `source_ready_unvalidated`
+Status: `runtime_verified` (scoped native tests, 2026-12-24)
 
 ## Finding
 
@@ -14,9 +14,10 @@ Severity: `P1` cross-module ownership and multilingual consistency defect.
 
 ## Source correction
 
-- `StoreContextService` keeps its public database-backed constructor, but the
-  constructor now composes one `TenantService` behind `TenantReadPort` and
-  `TenantLocalePolicyPort` trait objects.
+- `StoreContextService` receives a selected `TenantStorefrontReadBinding` with
+  `TenantReadPort` and `TenantLocalePolicyPort` from the portable Tenant package.
+  The host selects the pair; detached callers and tests bind it explicitly.
+  No Commerce constructor opens Tenant storage.
 - Tenant existence and active-state admission use `TenantReadPort` with an
   explicit deadline and `include_inactive: false`.
 - Default and enabled locales come from `TenantLocalePolicyPort`; commerce no
@@ -31,8 +32,9 @@ Severity: `P1` cross-module ownership and multilingual consistency defect.
   disabled or unknown locale supplied by the requester. A populated policy
   must contain one enabled default matching the owner default. Only the
   legacy zero-revision empty projection keeps the default-only behavior.
-- Cargo, `rustok-module.toml`, and `CommerceModule::dependencies()` all declare
-  the tenant owner dependency.
+- Cargo declares the portable Tenant contract only in normal/build profiles;
+  `rustok-module.toml` and `CommerceModule::dependencies()` retain the Tenant
+  deployment requirement. Caller-side deadlines cap both selected reads.
 
 ## Retained evidence
 
@@ -52,10 +54,13 @@ Severity: `P1` cross-module ownership and multilingual consistency defect.
   `cargo test -p rustok-commerce --test context_service_test`, and
   `cargo xtask module validate commerce` on one SHA.
 
-## Pending execution
+## Current verification
 
-The source correction does not promote Commerce FBA/FFA status. Completion
-requires the final-SHA focused workflow to compile and run the context test and
-module validation. Broader commerce owner-boundary, migration, replay, and
-remote-profile gates remain governed by
+The scoped context suite passed 11/11 on the selected Tenant binding.
+The tests verify explicit owner withdrawal over a valid local tenant, the
+current owner locale policy, foreign/inactive tenant refusal, malformed and
+duplicate locale policy refusal, and caller-side deadlines for both reads.
+The native delivery and fresh-payment cases also refuse withdrawal while
+historical payment reuse still succeeds. Strict Tenant ports layout and the
+locked table/architecture guards passed; this does not promote Commerce FBA/FFA status. Broader deployment and remote-profile gates remain governed by
 `crates/modules/rustok-commerce/docs/implementation-plan.md`.

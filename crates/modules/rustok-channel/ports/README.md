@@ -110,7 +110,20 @@ names, settings, target bindings or credentials. Missing, inactive and foreign
 IDs are indistinguishable; an inconsistent pair is rejected. Callers use the
 trusted `channel:active_selection:read` service grant and bound the deadline.
 No selector means the caller selects its own unscoped behavior without invoking
-the port. This read is not the write-time channel identity lock.
+the port. This read is not the write-time channel identity lock. The owner-controlled
+[co-located native adapter](../embedded/README.md) is selected at composition
+without bringing the full Channel runtime into a read-only service. The base
+ports and gRPC client do not depend on that adapter.
+
+
+The same package publishes the pure Shop/section route grammar
+(`normalize_shop_segment`, `normalize_section_segment`, route defaults and
+localized-map bound). It reuses the platform's storage-free tenant identifier
+policy in `rustok-api`. Consumers must correlate the requested canonical locale
+set and returned order, reject unsafe/noncanonical returned paths, and bound
+their own wait. The legacy no-Channels result remains valid only for an
+unscoped request. Native Channel editing and migration reuse this definition;
+the portable package has no dependency on Channel runtime or Core.
 
 ## Embedded write reference
 

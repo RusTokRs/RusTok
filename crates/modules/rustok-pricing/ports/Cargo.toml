@@ -11,7 +11,7 @@ readme = "README.md"
 [features]
 default = []
 grpc-client = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:url"]
-grpc-server = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:sha2", "dep:subtle"]
+grpc-server = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:subtle"]
 
 [dependencies]
 async-trait.workspace = true
@@ -23,7 +23,8 @@ rustok-api.workspace = true
 uuid.workspace = true
 
 prost = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
+sha2.workspace = true
+hex.workspace = true
 subtle = { version = "2", optional = true }
 tonic = { workspace = true, optional = true, features = ["tls-ring", "tls-webpki-roots"] }
 tonic-prost = { workspace = true, optional = true }

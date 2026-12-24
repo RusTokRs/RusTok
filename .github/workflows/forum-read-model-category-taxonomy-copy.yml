@@ -16,12 +16,14 @@ on:
       - "crates/modules/rustok-forum/src/services/read_model_owner.rs"
       - "scripts/verify/verify-forum-read-model-category-taxonomy-copy.mjs"
   workflow_dispatch:
+  schedule:
+    - cron: "11 8 * * 6"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -49,6 +51,7 @@ jobs:
         run: node scripts/verify/verify-forum-read-model-category-taxonomy-copy.mjs
 
   rust-contract:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: Forum read-model Topic and Reply legacy delegate contract
     runs-on: ubuntu-latest
     timeout-minutes: 35

@@ -24,23 +24,9 @@ where
         token,
         tenant,
         None,
+        None,
     )
     .await
-}
-
-#[cfg(feature = "ssr")]
-pub async fn registry_governance_request_native<B, T>(
-    method: reqwest::Method,
-    path: String,
-    token: String,
-    tenant: String,
-    body: &B,
-) -> Result<T, ServerFnError>
-where
-    B: Serialize + ?Sized,
-    T: DeserializeOwned,
-{
-    registry_governance_http_request_native(method, path, token, tenant, Some(body)).await
 }
 
 #[cfg(feature = "ssr")]
@@ -54,6 +40,7 @@ pub async fn registry_governance_http_request_native<B, T>(
     token: String,
     tenant: String,
     body: Option<&B>,
+    idempotency_key: Option<&str>,
 ) -> Result<T, ServerFnError>
 where
     B: Serialize + ?Sized,
@@ -75,6 +62,9 @@ where
 
     if let Some(body) = body {
         request = request.json(body);
+        if let Some(key) = idempotency_key {
+            request = request.header("Idempotency-Key", key);
+        }
     }
 
     let response = request
@@ -99,6 +89,10 @@ where
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug, Serialize)]
 pub struct RegistryValidationRequestPayload {
+    #[serde(rename = "expectedRequestRevision")]
+    pub expected_request_revision: i64,
+    #[serde(rename = "retryRejected")]
+    pub retry_rejected: bool,
     #[serde(rename = "schema_version")]
     pub schema_version: u32,
     #[serde(rename = "dry_run")]
@@ -108,6 +102,16 @@ pub struct RegistryValidationRequestPayload {
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug, Serialize)]
 pub struct RegistryDecisionRequestPayload {
+    #[serde(
+        rename = "expectedPublisherId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_publisher_id: Option<String>,
+    #[serde(
+        rename = "expectedRequestRevision",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_request_revision: Option<i64>,
     #[serde(rename = "schema_version")]
     pub schema_version: u32,
     #[serde(rename = "dry_run")]
@@ -119,6 +123,8 @@ pub struct RegistryDecisionRequestPayload {
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug, Serialize)]
 pub struct RegistryOwnerTransferPayload {
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: i64,
     #[serde(rename = "schema_version")]
     pub schema_version: u32,
     #[serde(rename = "dry_run")]
@@ -133,6 +139,8 @@ pub struct RegistryOwnerTransferPayload {
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug, Serialize)]
 pub struct RegistryYankPayload {
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: i64,
     #[serde(rename = "schema_version")]
     pub schema_version: u32,
     #[serde(rename = "dry_run")]
@@ -1058,26 +1066,28 @@ pub async fn fetch_registry_publish_request_status_native(
 pub async fn validate_registry_publish_request_native(
     token: String,
     tenant: String,
-    request_id: String,
-    dry_run: bool,
+    validation: RegistryPublishValidationInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
-            format!("/v2/catalog/publish/{request_id}/validate"),
+            format!("/v2/catalog/publish/{}/validate", validation.request_id),
             token,
             tenant,
-            &RegistryValidationRequestPayload {
+            Some(&RegistryValidationRequestPayload {
+                expected_request_revision: validation.expected_revision,
+                retry_rejected: validation.retry_rejected,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-            },
+                dry_run: validation.dry_run,
+            }),
+            Some(&validation.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, request_id, dry_run);
+        let _ = (token, tenant, validation);
         Err(ServerFnError::new(
             "admin/registry-validate-publish-request requires the `ssr` feature",
         ))
@@ -1091,30 +1101,30 @@ pub async fn validate_registry_publish_request_native(
 pub async fn approve_registry_publish_request_native(
     token: String,
     tenant: String,
-    request_id: String,
-    reason: Option<String>,
-    reason_code: Option<String>,
-    dry_run: bool,
+    review: RegistryPublishReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
-            format!("/v2/catalog/publish/{request_id}/approve"),
+            format!("/v2/catalog/publish/{}/approve", review.request_id),
             token,
             tenant,
-            &RegistryDecisionRequestPayload {
+            Some(&RegistryDecisionRequestPayload {
+                expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                reason,
-                reason_code,
-            },
+                dry_run: review.dry_run,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, request_id, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-approve-publish-request requires the `ssr` feature",
         ))
@@ -1125,30 +1135,30 @@ pub async fn approve_registry_publish_request_native(
 pub async fn reject_registry_publish_request_native(
     token: String,
     tenant: String,
-    request_id: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryPublishReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
-            format!("/v2/catalog/publish/{request_id}/reject"),
+            format!("/v2/catalog/publish/{}/reject", review.request_id),
             token,
             tenant,
-            &RegistryDecisionRequestPayload {
+            Some(&RegistryDecisionRequestPayload {
+                expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, request_id, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-reject-publish-request requires the `ssr` feature",
         ))
@@ -1162,30 +1172,30 @@ pub async fn reject_registry_publish_request_native(
 pub async fn request_changes_registry_publish_request_native(
     token: String,
     tenant: String,
-    request_id: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryPublishReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
-            format!("/v2/catalog/publish/{request_id}/request-changes"),
+            format!("/v2/catalog/publish/{}/request-changes", review.request_id),
             token,
             tenant,
-            &RegistryDecisionRequestPayload {
+            Some(&RegistryDecisionRequestPayload {
+                expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, request_id, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-request-changes-publish-request requires the `ssr` feature",
         ))
@@ -1196,30 +1206,30 @@ pub async fn request_changes_registry_publish_request_native(
 pub async fn hold_registry_publish_request_native(
     token: String,
     tenant: String,
-    request_id: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryPublishReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
-            format!("/v2/catalog/publish/{request_id}/hold"),
+            format!("/v2/catalog/publish/{}/hold", review.request_id),
             token,
             tenant,
-            &RegistryDecisionRequestPayload {
+            Some(&RegistryDecisionRequestPayload {
+                expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, request_id, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-hold-publish-request requires the `ssr` feature",
         ))
@@ -1230,30 +1240,30 @@ pub async fn hold_registry_publish_request_native(
 pub async fn resume_registry_publish_request_native(
     token: String,
     tenant: String,
-    request_id: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryPublishReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
-            format!("/v2/catalog/publish/{request_id}/resume"),
+            format!("/v2/catalog/publish/{}/resume", review.request_id),
             token,
             tenant,
-            &RegistryDecisionRequestPayload {
+            Some(&RegistryDecisionRequestPayload {
+                expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, request_id, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-resume-publish-request requires the `ssr` feature",
         ))
@@ -1264,41 +1274,31 @@ pub async fn resume_registry_publish_request_native(
 pub async fn transfer_registry_owner_native(
     token: String,
     tenant: String,
-    slug: String,
-    new_owner_user_id: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryOwnerReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
             "/v2/catalog/owner-transfer".to_string(),
             token,
             tenant,
-            &RegistryOwnerTransferPayload {
+            Some(&RegistryOwnerTransferPayload {
+                expected_revision: review.expected_revision,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                slug,
-                new_owner_user_id,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                slug: review.slug,
+                new_owner_user_id: review.new_owner_user_id,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (
-            token,
-            tenant,
-            slug,
-            new_owner_user_id,
-            reason,
-            reason_code,
-            dry_run,
-        );
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-transfer-owner requires the `ssr` feature",
         ))
@@ -1309,33 +1309,31 @@ pub async fn transfer_registry_owner_native(
 pub async fn yank_registry_release_native(
     token: String,
     tenant: String,
-    slug: String,
-    version: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryReleaseReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
             "/v2/catalog/yank".to_string(),
             token,
             tenant,
-            &RegistryYankPayload {
+            Some(&RegistryYankPayload {
+                expected_revision: review.expected_revision,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                slug,
-                version,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                slug: review.slug,
+                version: review.version,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, slug, version, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-yank-release requires the `ssr` feature",
         ))
@@ -1346,33 +1344,31 @@ pub async fn yank_registry_release_native(
 pub async fn unyank_registry_release_native(
     token: String,
     tenant: String,
-    slug: String,
-    version: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryReleaseReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
             "/v2/catalog/unyank".to_string(),
             token,
             tenant,
-            &RegistryYankPayload {
+            Some(&RegistryYankPayload {
+                expected_revision: review.expected_revision,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                slug,
-                version,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                slug: review.slug,
+                version: review.version,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, slug, version, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-unyank-release requires the `ssr` feature",
         ))

@@ -985,6 +985,7 @@ modules-governance-reason-code-options = Reason code must be one of:
 modules-governance-owner-required = New owner user ID is required
 modules-governance-release-unavailable = Active release is unavailable
 modules-governance-request = Request
+modules-governance-reviewed-publisher = Reviewed publisher
 modules-governance-loading = loading…
 modules-governance-unavailable = unavailable
 modules-governance-no-request = No publish request is available for this module.

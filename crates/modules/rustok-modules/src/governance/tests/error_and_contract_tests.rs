@@ -165,7 +165,7 @@ fn follow_up_stage_contract_is_selected_by_artifact_origin() {
 #[test]
 fn lifecycle_stage_metadata_is_derived_only_by_the_owner_contract() {
     let compile = governance_validation_stage_snapshot(
-        "compile_smoke",
+        PLATFORM_BUILT_FOLLOW_UP_STAGES[0],
         "queued",
         "waiting",
         0,
@@ -173,16 +173,13 @@ fn lifecycle_stage_metadata_is_derived_only_by_the_owner_contract() {
         None,
         None,
     );
-    assert_eq!(compile.execution_mode, "remote");
-    assert!(compile.runnable);
+    assert_eq!(compile.execution_mode, "owner_evidence");
+    assert!(!compile.runnable);
     assert!(!compile.requires_manual_confirmation);
-    assert_eq!(
-        compile.suggested_failure_reason_code.as_deref(),
-        Some("build_failure")
-    );
+    assert_eq!(compile.suggested_failure_reason_code.as_deref(), None);
 
     let security = governance_validation_stage_snapshot(
-        "security_policy_review",
+        EXTERNAL_PREBUILT_FOLLOW_UP_STAGES[0],
         "queued",
         "waiting",
         0,
@@ -190,27 +187,18 @@ fn lifecycle_stage_metadata_is_derived_only_by_the_owner_contract() {
         None,
         None,
     );
-    assert_eq!(security.execution_mode, "manual_review");
-    assert!(security.runnable);
-    assert!(security.requires_manual_confirmation);
-    assert_eq!(
-        security.suggested_pass_reason_code.as_deref(),
-        Some("manual_review_complete")
-    );
-    assert_eq!(
-        security.allowed_terminal_reason_codes,
-        REGISTRY_VALIDATION_STAGE_REASON_CODES
-            .iter()
-            .map(|value| (*value).to_string())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(security.execution_mode, "owner_evidence");
+    assert!(!security.runnable);
+    assert!(!security.requires_manual_confirmation);
+    assert_eq!(security.suggested_pass_reason_code.as_deref(), None);
+    assert!(security.allowed_terminal_reason_codes.is_empty());
 }
 
 #[test]
 fn lifecycle_actions_fail_closed_for_unpassed_approval_gates() {
     let request = governance_request_snapshot("approved", "platform_built");
     let validation_stages = vec![governance_validation_stage_snapshot(
-        "compile_smoke",
+        PLATFORM_BUILT_FOLLOW_UP_STAGES[0],
         "failed",
         "failed",
         1,
@@ -240,6 +228,7 @@ fn lifecycle_actions_fail_closed_for_unpassed_approval_gates() {
 #[test]
 fn lifecycle_actions_advertise_yank_and_unyank_according_to_release_status() {
     let active_release = ModuleGovernanceReleaseSnapshot {
+        revision: 1,
         version: "1.0.0".to_string(),
         status: "active".to_string(),
         publisher_principal: serde_json::json!({"kind": "user"}),
@@ -254,6 +243,7 @@ fn lifecycle_actions_advertise_yank_and_unyank_according_to_release_status() {
     assert!(!actions.iter().any(|action| action.key == "unyank"));
 
     let yanked_release = ModuleGovernanceReleaseSnapshot {
+        revision: 2,
         version: "1.0.0".to_string(),
         status: "yanked".to_string(),
         publisher_principal: serde_json::json!({"kind": "user"}),
@@ -275,7 +265,7 @@ fn lifecycle_rejects_unknown_durable_artifact_origin() {
         validated_at: Some("2026-07-22T00:00:00Z".to_string()),
         approved_at: None,
     };
-    let error = derive_governance_validation_stages(Some(&request), &[], &[])
+    let error = derive_governance_validation_stages(Some(&request), &[])
         .expect_err("unknown durable origin must fail closed");
     assert!(matches!(
         error,
@@ -288,23 +278,47 @@ fn lifecycle_rejects_unknown_durable_artifact_origin() {
 fn publish_status_next_action_is_owner_derived_and_finishes_after_required_stages_pass() {
     let request = governance_request_snapshot("approved", "external_prebuilt");
     assert_eq!(
-        publish_request_next_action(&request, true).expect("pending stage action"),
+        publish_request_next_action(&request, true, false).expect("pending stage action"),
         Some(ModuleGovernancePublishRequestNextAction::StageExternalPrebuilt)
     );
     assert_eq!(
-        publish_request_next_action(&request, false).expect("completed stage action"),
+        publish_request_next_action(&request, false, false).expect("completed stage action"),
         Some(ModuleGovernancePublishRequestNextAction::FinalizePublication)
     );
 
     let changes_requested = governance_request_snapshot("changes_requested", "external_prebuilt");
     assert_eq!(
-        publish_request_next_action(&changes_requested, false).expect("revision action"),
+        publish_request_next_action(&changes_requested, false, false).expect("revision action"),
         Some(ModuleGovernancePublishRequestNextAction::UploadArtifactRevision)
+    );
+
+    let rejected = governance_request_snapshot("rejected", "external_prebuilt");
+    assert_eq!(
+        publish_request_next_action(&rejected, false, false).expect("terminal rejection"),
+        None
+    );
+    assert_eq!(
+        publish_request_next_action(&rejected, false, true).expect("worker retry"),
+        Some(ModuleGovernancePublishRequestNextAction::RetryRejected)
+    );
+    let manager = ModuleGovernanceRequestAuthorizationSnapshot {
+        can_manage: true,
+        can_review: true,
+    };
+    assert!(
+        !derive_governance_request_actions(&rejected, &manager, false, false, false)
+            .iter()
+            .any(|action| action.key == "validate")
+    );
+    assert!(
+        derive_governance_request_actions(&rejected, &manager, false, true, false)
+            .iter()
+            .any(|action| action.key == "validate")
     );
 
     let invalid = governance_request_snapshot("unknown", "external_prebuilt");
     assert!(matches!(
-        publish_request_next_action(&invalid, false),
+        publish_request_next_action(&invalid, false, false),
         Err(ModuleGovernanceError::InvalidPublishRequestStatus(status)) if status == "unknown"
     ));
 }
@@ -371,6 +385,7 @@ fn release_yank_contract_rejects_unrecognized_reason_codes() {
     let actor_id = Uuid::new_v4();
     let idempotency_key = Uuid::new_v4();
     let command = ModuleReleaseYankCommand {
+        expected_revision: 1,
         slug: "sample_module".to_string(),
         version: "1.0.0".to_string(),
         reason: "security remediation".to_string(),
@@ -396,6 +411,43 @@ fn release_yank_contract_rejects_unrecognized_reason_codes() {
 }
 
 #[test]
+fn publication_review_authority_is_independent_and_platform_scoped() {
+    let requester = serde_json::json!({"kind":"user","user_id":Uuid::new_v4()});
+    let owner = serde_json::json!({"kind":"user","user_id":Uuid::new_v4()});
+    let reviewer = serde_json::json!({"kind":"user","user_id":Uuid::new_v4()});
+    let renamed_requester =
+        serde_json::json!({"kind":"user","id":requester["user_id"],"label":"changed display"});
+    assert!(governance_actor_can_approve_publication(
+        &requester,
+        Some(&requester),
+        Some(&owner),
+        &reviewer,
+        true
+    ));
+    assert!(!governance_actor_can_approve_publication(
+        &requester,
+        Some(&requester),
+        Some(&owner),
+        &reviewer,
+        false
+    ));
+    assert!(!governance_actor_can_approve_publication(
+        &requester,
+        Some(&requester),
+        Some(&owner),
+        &renamed_requester,
+        true
+    ));
+    assert!(!governance_actor_can_approve_publication(
+        &requester,
+        Some(&requester),
+        Some(&owner),
+        &owner,
+        true
+    ));
+}
+
+#[test]
 fn publication_contract_requires_structured_principals_and_reviewed_override() {
     let actor_id = Uuid::new_v4();
     let idempotency_key = Uuid::new_v4();
@@ -414,17 +466,14 @@ fn publication_contract_requires_structured_principals_and_reviewed_override() {
             "user_id": actor_id,
             "subject": format!("user:{actor_id}"),
         }),
-        publisher_principal: serde_json::json!("publisher"),
-        allow_owner_rebind: false,
-        approval_override: Some(ModulePublishApprovalOverride {
-            reason: "manual review".to_string(),
-            reason_code: "manual_review_complete".to_string(),
-            validation_stages: serde_json::json!([]),
-        }),
+        actor_can_manage_modules: true,
+        expected_publisher_id: "publisher".into(),
+        reason: Some("manual review".into()),
+        reason_code: None,
     };
     assert!(matches!(
         command.validate(),
-        Err(ModuleGovernanceError::InvalidPublishRequestPublicationCommand)
+        Err(ModuleGovernanceError::InvalidPublishApprovalOverride)
     ));
 }
 
@@ -484,18 +533,10 @@ fn author_signature_evidence_requires_platform_context_and_canonical_signature_d
 
 #[test]
 fn rejected_request_retry_policy_stays_owner_derived() {
-    assert!(governance_rejected_request_can_retry(
-        Some("validation_failed"),
-        Some("Governance rejection reason: validation failed"),
-    ));
-    assert!(governance_rejected_request_can_retry(
-        None,
-        Some("Validation job failed before bundle checks: missing artifact"),
-    ));
-    assert!(!governance_rejected_request_can_retry(
-        Some("request_rejected"),
-        Some("Governance rejection reason: owner mismatch"),
-    ));
+    assert!(governance_rejected_request_can_retry(true, false));
+    assert!(!governance_rejected_request_can_retry(false, false));
+    assert!(!governance_rejected_request_can_retry(true, true));
+    assert!(!governance_rejected_request_can_retry(false, true));
 }
 
 #[test]

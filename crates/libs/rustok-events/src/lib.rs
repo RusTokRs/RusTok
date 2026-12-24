@@ -32,6 +32,7 @@ mod marketplace_listing;
 mod marketplace_seller;
 mod messenger;
 mod persistent_consumer;
+mod price_list_policy;
 mod product_index_refresh;
 mod rbac_artifact_permission;
 mod rbac_role_mutation;
@@ -103,6 +104,9 @@ pub use marketplace_seller::{
     MARKETPLACE_SELLER_EVENT_SCHEMAS, MarketplaceSellerEvent, marketplace_seller_event_schema,
 };
 pub use messenger::messenger_message_source_id;
+pub use price_list_policy::{
+    PRICE_LIST_POLICY_EVENT_SCHEMAS, PriceListPolicyEvent, price_list_policy_event_schema,
+};
 pub use product_index_refresh::{
     MAX_PRODUCT_INDEX_REFRESH_LOCALE_BYTES, PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE,
     PRODUCT_INDEX_REFRESH_EVENT_SCHEMA_VERSION, PRODUCT_INDEX_REFRESH_EVENT_SCHEMAS,
@@ -175,6 +179,7 @@ pub fn event_schema(event_type: &str) -> Option<&'static EventSchema> {
                 .find(|schema| schema.event_type == event_type)
         })
         .or_else(|| brand_lifecycle_event_schema(event_type))
+        .or_else(|| price_list_policy_event_schema(event_type))
         .or_else(|| marketplace_listing_event_schema(event_type))
         .or_else(|| marketplace_seller_event_schema(event_type))
         .or_else(|| product_index_refresh_event_schema(event_type))
@@ -197,6 +202,7 @@ pub fn event_schemas() -> impl Iterator<Item = &'static EventSchema> {
         .iter()
         .chain(BLOG_COMMENTS_SCHEDULE_AUDIT_EVENT_SCHEMAS.iter())
         .chain(BRAND_LIFECYCLE_EVENT_SCHEMAS.iter())
+        .chain(PRICE_LIST_POLICY_EVENT_SCHEMAS.iter())
         .chain(CHECKOUT_OPERATION_EVENT_SCHEMAS.iter())
         .chain(FORUM_MENTION_EVENT_SCHEMAS.iter())
         .chain(FORUM_SEARCH_PROJECTION_EVENT_SCHEMAS.iter())

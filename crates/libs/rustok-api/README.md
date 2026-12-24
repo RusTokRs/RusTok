@@ -129,3 +129,12 @@ private identity/context facts are not published as separate metadata.
 serialized initial data, independent of consumer-specific domain equality. This neither grants authority nor replaces independent Auth,
 module-policy or current owner admission; post-read scope refusal discards the
 projection.
+
+
+### Shared tenant slug policy
+
+`tenant_slug::validate_tenant_slug` provides the existing normalized tenant
+identifier grammar and reserved-keyword policy without storage or runtime
+features. Channel's route contracts and Core's compatibility validator consume
+this same canonical rule; the runtime retains its existing error type and UUID/
+hostname validation. Route-specific normalization remains Channel-owned.

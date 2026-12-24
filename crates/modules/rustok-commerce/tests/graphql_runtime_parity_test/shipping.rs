@@ -953,7 +953,7 @@ async fn storefront_graphql_shipping_options_reject_foreign_customer_cart_access
         )
         .await
         .expect("foreign customer should be created");
-    let cart = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
+    let cart = crate::support::native_cart_shipping_runtime(db.clone())
         .cart_service(db.clone())
         .create_cart(
             tenant_id,

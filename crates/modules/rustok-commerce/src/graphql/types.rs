@@ -1,6 +1,6 @@
 use async_graphql::{Enum, InputObject, Json, MaybeUndefined, SimpleObject};
 use rust_decimal::Decimal;
-use rustok_product::ProductStatus;
+use rustok_product_ports::ProductStatus;
 use uuid::Uuid;
 
 use crate::dto;
@@ -1593,13 +1593,13 @@ pub struct VariantAxisReassignmentInputObject {
     pub axis_values: Vec<VariantAxisValueInputObject>,
 }
 
-impl From<SetVariantAxesInputObject> for rustok_product::dto::SetVariantAxesInput {
+impl From<SetVariantAxesInputObject> for rustok_product_ports::dto::SetVariantAxesInput {
     fn from(input: SetVariantAxesInputObject) -> Self {
         Self {
             axes: input
                 .axes
                 .into_iter()
-                .map(|axis| rustok_product::dto::VariantAxisInput {
+                .map(|axis| rustok_product_ports::dto::VariantAxisInput {
                     attribute_id: axis.attribute_id,
                     position: axis.position.unwrap_or(0),
                     allowed_option_ids: axis.allowed_option_ids.unwrap_or_default(),
@@ -1610,17 +1610,19 @@ impl From<SetVariantAxesInputObject> for rustok_product::dto::SetVariantAxesInpu
                 .reassignments
                 .unwrap_or_default()
                 .into_iter()
-                .map(|row| rustok_product::dto::VariantAxisReassignmentInput {
-                    variant_id: row.variant_id,
-                    axis_values: row
-                        .axis_values
-                        .into_iter()
-                        .map(|value| rustok_product::dto::VariantAxisValueInput {
-                            attribute_id: value.attribute_id,
-                            option_id: value.option_id,
-                        })
-                        .collect(),
-                })
+                .map(
+                    |row| rustok_product_ports::dto::VariantAxisReassignmentInput {
+                        variant_id: row.variant_id,
+                        axis_values: row
+                            .axis_values
+                            .into_iter()
+                            .map(|value| rustok_product_ports::dto::VariantAxisValueInput {
+                                attribute_id: value.attribute_id,
+                                option_id: value.option_id,
+                            })
+                            .collect(),
+                    },
+                )
                 .collect(),
         }
     }
@@ -1657,9 +1659,9 @@ pub struct GqlVariantAxesPreviewVariant {
     pub changes: bool,
 }
 
-impl From<rustok_product::dto::VariantAxesPreviewResponse> for GqlVariantAxesPreview {
-    fn from(preview: rustok_product::dto::VariantAxesPreviewResponse) -> Self {
-        let values = |values: Vec<rustok_product::dto::VariantAxisValueInput>| {
+impl From<rustok_product_ports::dto::VariantAxesPreviewResponse> for GqlVariantAxesPreview {
+    fn from(preview: rustok_product_ports::dto::VariantAxesPreviewResponse) -> Self {
+        let values = |values: Vec<rustok_product_ports::dto::VariantAxisValueInput>| {
             values
                 .into_iter()
                 .map(|value| GqlVariantAxisValue {
@@ -2355,10 +2357,10 @@ impl From<dto::ProductResponse> for GqlProduct {
             vendor: product.vendor,
             product_type: product.product_type,
             fulfillment_requirement: match product.fulfillment_requirement {
-                rustok_product::ProductFulfillmentRequirement::Digital => {
+                rustok_product_ports::ProductFulfillmentRequirement::Digital => {
                     GqlFulfillmentRequirement::Digital
                 }
-                rustok_product::ProductFulfillmentRequirement::Physical => {
+                rustok_product_ports::ProductFulfillmentRequirement::Physical => {
                     GqlFulfillmentRequirement::Physical
                 }
             },
@@ -2615,8 +2617,8 @@ impl From<dto::PriceResponse> for GqlPrice {
     }
 }
 
-impl From<rustok_product::StorefrontProductListImage> for GqlProductListImage {
-    fn from(image: rustok_product::StorefrontProductListImage) -> Self {
+impl From<rustok_product_ports::StorefrontProductListImage> for GqlProductListImage {
+    fn from(image: rustok_product_ports::StorefrontProductListImage) -> Self {
         Self {
             media_id: image.media_id,
             url: image.url,
@@ -2626,8 +2628,8 @@ impl From<rustok_product::StorefrontProductListImage> for GqlProductListImage {
     }
 }
 
-impl From<rustok_product::StorefrontProductListPrice> for GqlProductListPrice {
-    fn from(price: rustok_product::StorefrontProductListPrice) -> Self {
+impl From<rustok_product_ports::StorefrontProductListPrice> for GqlProductListPrice {
+    fn from(price: rustok_product_ports::StorefrontProductListPrice) -> Self {
         Self {
             currency_code: price.currency_code,
             amount: price.amount.to_string(),
@@ -3590,8 +3592,8 @@ pub struct GqlBrand {
     pub updated_at: String,
 }
 
-impl From<rustok_brand::dto::BrandDto> for GqlBrand {
-    fn from(b: rustok_brand::dto::BrandDto) -> Self {
+impl From<rustok_brand_ports::dto::BrandDto> for GqlBrand {
+    fn from(b: rustok_brand_ports::dto::BrandDto) -> Self {
         Self {
             id: b.id,
             tenant_id: b.tenant_id,

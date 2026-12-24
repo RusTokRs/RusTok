@@ -1467,6 +1467,7 @@ async fn selected_product_revision_references_last_unscoped_batch_event_once() {
         .upsert_variant_price(
             context,
             rustok_pricing::UpsertVariantPriceRequest {
+                expected_price: None,
                 variant_id: sku,
                 price_list_id: None,
                 currency_code: "USD".into(),
@@ -1664,4 +1665,529 @@ async fn missing_or_foreign_selected_product_authority_never_falls_back_to_local
         before
     );
     assert!(selected.changes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn pricing_public_receipts_compare_locked_state_and_publish_only_actual_owner_facts() {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_pricing_ports::{
+        ApplyVariantDiscountRequest, ExpectedPriceListState, ExpectedPriceState, PricingWritePort,
+        SetPriceListPercentageRuleRequest, SetPriceListScopeRequest, UpsertVariantPriceRequest,
+    };
+    let (db, owner, tenant, _, sku, selected) = catalog_price_revision_fixture(false).await;
+    let actor = Uuid::new_v4();
+    let ctx = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "durable-pricing",
+        )
+        .with_idempotency_key(key)
+        .with_deadline(std::time::Duration::from_secs(5))
+    };
+    let initial = owner
+        .get_variant_prices(tenant, sku)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|price| price.currency_code == "USD" && price.price_list_id.is_none())
+        .unwrap();
+    let old_state = ExpectedPriceState::Present {
+        amount: initial.amount,
+        compare_at_amount: initial.compare_at_amount,
+    };
+    let upsert = UpsertVariantPriceRequest {
+        expected_price: Some(old_state.clone()),
+        variant_id: sku,
+        price_list_id: None,
+        currency_code: "USD".into(),
+        amount: dec!(120),
+        compare_at_amount: None,
+        channel_id: None,
+        channel_slug: None,
+        min_quantity: None,
+        max_quantity: None,
+    };
+    let saved = PricingWritePort::upsert_variant_price(&owner, ctx("price"), upsert.clone())
+        .await
+        .unwrap();
+    assert_eq!(saved.amount, dec!(120));
+    let repeat = PricingWritePort::upsert_variant_price(&owner, ctx("price"), upsert.clone())
+        .await
+        .unwrap();
+    assert_eq!(repeat.amount, saved.amount);
+    let events = support::outbox_event_bus(&db);
+    let unavailable = PricingService::new_with_product_catalog_read_runtime(
+        db.clone(),
+        events.clone(),
+        rustok_product::ProductCatalogReadRuntime::new(
+            Arc::new(CatalogService::new(db.clone(), events.clone())),
+            rustok_product::ProductCatalogReadProfile::EmbeddedNative,
+        ),
+    );
+    let replay = PricingWritePort::upsert_variant_price(&unavailable, ctx("price"), upsert.clone())
+        .await
+        .unwrap();
+    assert_eq!(replay.amount, saved.amount);
+    let changed = UpsertVariantPriceRequest {
+        amount: dec!(121),
+        ..upsert.clone()
+    };
+    assert_eq!(
+        PricingWritePort::upsert_variant_price(&owner, ctx("price"), changed.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    assert_eq!(
+        PricingWritePort::upsert_variant_price(&owner, ctx("stale"), changed)
+            .await
+            .unwrap_err()
+            .code,
+        "pricing.state_conflict"
+    );
+    assert_eq!(selected.changes.lock().unwrap().len(), 1);
+    let discount = ApplyVariantDiscountRequest {
+        expected_price: Some(ExpectedPriceState::Present {
+            amount: dec!(120),
+            compare_at_amount: None,
+        }),
+        variant_id: sku,
+        price_list_id: None,
+        currency_code: "USD".into(),
+        discount_percent: dec!(10),
+        channel_id: None,
+        channel_slug: None,
+    };
+    let first = PricingWritePort::apply_variant_discount(&owner, ctx("discount"), discount.clone())
+        .await
+        .unwrap();
+    assert_eq!(first.current_amount, dec!(120));
+    assert_eq!(first.adjusted_amount, dec!(108));
+    let repeat = PricingWritePort::apply_variant_discount(&owner, ctx("discount"), discount)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(first).unwrap(),
+        serde_json::to_value(repeat).unwrap()
+    );
+    assert_eq!(selected.changes.lock().unwrap().len(), 2);
+
+    let list = create_price_list(&db, tenant, "active", None, None).await;
+    let list_state = ExpectedPriceListState {
+        list_type: "sale".into(),
+        channel_id: None,
+        channel_slug: None,
+        rule_kind: None,
+        adjustment_percent: None,
+    };
+    let rule = SetPriceListPercentageRuleRequest {
+        expected_list: Some(list_state.clone()),
+        price_list_id: list,
+        adjustment_percent: Some(dec!(10)),
+        fallback_locale: Some("en".into()),
+    };
+    let first = PricingWritePort::set_price_list_percentage_rule(&owner, ctx("rule"), rule.clone())
+        .await
+        .unwrap();
+    let repeat =
+        PricingWritePort::set_price_list_percentage_rule(&owner, ctx("rule"), rule.clone())
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::to_value(first).unwrap(),
+        serde_json::to_value(repeat).unwrap()
+    );
+    assert_eq!(
+        PricingWritePort::set_price_list_percentage_rule(&owner, ctx("stale-rule"), rule)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    owner
+        .set_price_list_tier(tenant, actor, sku, list, "USD", dec!(90), None, None, None)
+        .await
+        .unwrap();
+    let channel = Uuid::new_v4();
+    seed_pricing_channel(&db, tenant, channel, "web").await;
+    let scope = SetPriceListScopeRequest {
+        expected_list: Some(ExpectedPriceListState {
+            rule_kind: Some("percentage_discount".into()),
+            adjustment_percent: Some(dec!(10)),
+            ..list_state
+        }),
+        price_list_id: list,
+        channel_id: Some(channel),
+        channel_slug: Some("web".into()),
+    };
+    let selected_scope =
+        PricingWritePort::set_price_list_scope(&owner, ctx("scope"), scope.clone())
+            .await
+            .unwrap();
+    assert_eq!(selected_scope.channel_id, Some(channel));
+    let repeat = PricingWritePort::set_price_list_scope(&owner, ctx("scope"), scope.clone())
+        .await
+        .unwrap();
+    assert_eq!(repeat.channel_id, Some(channel));
+    assert_eq!(
+        PricingWritePort::set_price_list_scope(&owner, ctx("stale-scope"), scope)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    // The same list policy update is a contextual owner fact, not a fabricated
+    // base-price/SKU revision. The current owner row sees the new scope.
+    assert_eq!(selected.changes.lock().unwrap().len(), 2);
+    assert_eq!(
+        owner
+            .get_variant_prices(tenant, sku)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|price| price.price_list_id == Some(list))
+            .unwrap()
+            .channel_id,
+        Some(channel)
+    );
+    let rows = rustok_outbox::entity::Entity::find()
+        .filter(rustok_outbox::entity::Column::TenantId.eq(tenant))
+        .all(&db)
+        .await
+        .unwrap();
+    for name in [
+        "pricing.price_list.scope_changed",
+        "pricing.price_list.rule_changed",
+    ] {
+        let matched: Vec<_> = rows.iter().filter(|row| row.event_type == name).collect();
+        assert_eq!(matched.len(), 1);
+        let event: rustok_events::ContractEventEnvelope =
+            serde_json::from_value(matched[0].payload.clone()).unwrap();
+        assert_eq!(event.actor_id(), Some(actor));
+    }
+}
+
+#[tokio::test]
+async fn pricing_public_receipt_failure_rolls_back_price_revision_and_outbox() {
+    use rustok_api::{PortActor, PortContext};
+    use rustok_pricing_ports::{PricingWritePort, UpsertVariantPriceRequest};
+    let (db, owner, tenant, _, sku, selected) = catalog_price_revision_fixture(true).await;
+    let old = owner.get_price(tenant, sku, "USD").await.unwrap();
+    let before = rustok_outbox::entity::Entity::find()
+        .count(&db)
+        .await
+        .unwrap();
+    let actor = Uuid::new_v4();
+    let ctx = || {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "rollback",
+        )
+        .with_idempotency_key("rollback")
+        .with_deadline(std::time::Duration::from_secs(5))
+    };
+    let request = UpsertVariantPriceRequest {
+        expected_price: None,
+        variant_id: sku,
+        price_list_id: None,
+        currency_code: "USD".into(),
+        amount: dec!(777),
+        compare_at_amount: None,
+        channel_id: None,
+        channel_slug: None,
+        min_quantity: None,
+        max_quantity: None,
+    };
+    let error = PricingWritePort::upsert_variant_price(&owner, ctx(), request.clone())
+        .await
+        .unwrap_err();
+    let repeat = PricingWritePort::upsert_variant_price(&owner, ctx(), request)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, repeat.code);
+    assert_eq!(
+        selected.changes.lock().unwrap().len(),
+        1,
+        "terminal failure replay must not run Product again"
+    );
+    assert_eq!(owner.get_price(tenant, sku, "USD").await.unwrap(), old);
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn pricing_public_scope_rejects_legacy_foreign_sku_without_mutating_parent_or_child() {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_pricing_ports::{PricingWritePort, SetPriceListScopeRequest};
+    let (db, owner, tenant, _, _, _) = catalog_price_revision_fixture(false).await;
+    let events = support::outbox_event_bus(&db);
+    let (_, catalog) = pricing_fixture(&db, events);
+    let (_, foreign_sku) = create_test_product(&catalog, Uuid::new_v4()).await;
+    let list = create_price_list(&db, tenant, "active", None, None).await;
+    let foreign_price = Uuid::new_v4();
+    // Historical independently keyed references can contain an invalid tenant
+    // relationship. Scope writes must not mutate such a row.
+    entities::price::ActiveModel {
+        id: Set(foreign_price),
+        variant_id: Set(foreign_sku),
+        price_list_id: Set(Some(list)),
+        channel_id: Set(None),
+        channel_slug: Set(None),
+        currency_code: Set("USD".into()),
+        region_id: Set(None),
+        amount: Set(dec!(90)),
+        compare_at_amount: Set(None),
+        legacy_amount: Set(Some(90)),
+        legacy_compare_at_amount: Set(None),
+        min_quantity: Set(None),
+        max_quantity: Set(None),
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+    let channel = Uuid::new_v4();
+    seed_pricing_channel(&db, tenant, channel, "web").await;
+    let before = rustok_outbox::entity::Entity::find()
+        .count(&db)
+        .await
+        .unwrap();
+    let ctx = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(Uuid::new_v4().to_string()),
+        "en",
+        "scope",
+    )
+    .with_idempotency_key("foreign-scope")
+    .with_deadline(std::time::Duration::from_secs(5));
+    let error = PricingWritePort::set_price_list_scope(
+        &owner,
+        ctx,
+        SetPriceListScopeRequest {
+            expected_list: None,
+            price_list_id: list,
+            channel_id: Some(channel),
+            channel_slug: Some("web".into()),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Conflict);
+    let parent = entities::price_list::Entity::find_by_id(list)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let child = entities::price::Entity::find_by_id(foreign_price)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(parent.channel_id.is_none() && child.channel_id.is_none());
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn pricing_public_graphql_keys_distinguish_new_commands_and_replay_explicit_retry() {
+    use async_graphql::{EmptySubscription, Schema};
+    use rustok_api::{
+        AuthContext, HostRuntimeContext, ModuleEffectivePolicyDecisionView,
+        ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView, Permission, TenantContext,
+        graphql::GraphqlRuntimeInputs,
+        module_policy::{
+            ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError,
+            SharedModuleEffectivePolicyReader,
+        },
+    };
+    struct Enabled;
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for Enabled {
+        async fn resolve(
+            &self,
+            _: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "pricing-test".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: "commerce".into(),
+                    enabled: true,
+                    selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                    policy_revision: "pricing-test".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+    let (db, owner, tenant, _, sku, selected) = catalog_price_revision_fixture(false).await;
+    let writer: Arc<dyn rustok_pricing_ports::PricingWritePort> = Arc::new(owner);
+    let tenant_context = TenantContext {
+        id: tenant,
+        name: "test".into(),
+        slug: "test".into(),
+        domain: None,
+        settings: Default::default(),
+        default_locale: "en".into(),
+        is_active: true,
+    };
+    let auth = AuthContext {
+        tenant_id: tenant,
+        user_id: Uuid::new_v4(),
+        session_id: Uuid::new_v4(),
+        permissions: vec![Permission::PRODUCTS_UPDATE],
+        scopes: vec![],
+        client_id: None,
+        grant_type: "session".into(),
+    };
+    let disconnected = DatabaseConnection::default();
+    let host = HostRuntimeContext::new(disconnected.clone())
+        .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Enabled)))
+        .with_shared_value(Some(writer.clone()));
+    let schema = Schema::build(
+        rustok_commerce::graphql::CommerceQuery,
+        rustok_commerce::graphql::CommerceMutation::default(),
+        EmptySubscription,
+    )
+    .data(disconnected)
+    .data(support::outbox_event_bus(&db))
+    .data(tenant_context)
+    .data(auth)
+    .data(GraphqlRuntimeInputs::new(host))
+    .finish();
+    let query = |amount: &str, key: &str| {
+        format!(
+            r#"mutation {{ updateAdminPricingVariantPrice(tenantId:"{tenant}", variantId:"{sku}", {key} input:{{currencyCode:"USD",amount:"{amount}"}}) {{ amount }} }}"#
+        )
+    };
+    for amount in ["201", "202"] {
+        let result = schema.execute(query(amount, "")).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            result.data.into_json().unwrap()["updateAdminPricingVariantPrice"]["amount"],
+            amount
+        );
+    }
+    let explicit = "idempotencyKey: \"stable\",";
+    for _ in 0..2 {
+        let result = schema.execute(query("203", explicit)).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            result.data.into_json().unwrap()["updateAdminPricingVariantPrice"]["amount"],
+            "203"
+        );
+    }
+    let conflict = schema.execute(query("204", explicit)).await;
+    assert!(!conflict.errors.is_empty());
+    assert_eq!(
+        selected.changes.lock().unwrap().len(),
+        3,
+        "two new legacy commands and one stable command"
+    );
+}
+
+#[tokio::test]
+async fn pricing_policy_receipt_releases_after_known_rollback_and_retries_same_key() {
+    use rustok_api::{PortActor, PortContext};
+    use rustok_pricing_ports::{
+        ExpectedPriceListState, PricingWritePort, SetPriceListPercentageRuleRequest,
+    };
+    let (db, owner, tenant, _, _, _) = catalog_price_revision_fixture(false).await;
+    let list = create_price_list(&db, tenant, "active", None, None).await;
+    let actor = Uuid::new_v4();
+    let ctx = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "policy-retry",
+        )
+        .with_idempotency_key(key)
+        .with_deadline(std::time::Duration::from_secs(5))
+    };
+    let initial = ExpectedPriceListState {
+        list_type: "sale".into(),
+        channel_id: None,
+        channel_slug: None,
+        rule_kind: None,
+        adjustment_percent: None,
+    };
+    let request = SetPriceListPercentageRuleRequest {
+        expected_list: Some(initial.clone()),
+        price_list_id: list,
+        adjustment_percent: Some(dec!(12)),
+        fallback_locale: None,
+    };
+    let events = rustok_core::events::TransactionalEventBus::read_only();
+    let no_outbox = PricingService::new_with_product_catalog_read_runtime(
+        db.clone(),
+        events.clone(),
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events),
+    );
+    let before = rustok_outbox::entity::Entity::find()
+        .count(&db)
+        .await
+        .unwrap();
+    let error = PricingWritePort::set_price_list_percentage_rule(
+        &no_outbox,
+        ctx("policy"),
+        request.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.retryable);
+    assert!(
+        entities::price_list::Entity::find_by_id(list)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .adjustment_percent
+            .is_none()
+    );
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        before
+    );
+    let saved = PricingWritePort::set_price_list_percentage_rule(&owner, ctx("policy"), request)
+        .await
+        .unwrap();
+    assert_eq!(saved.adjustment_percent, Some(dec!(12)));
+    let no_change = SetPriceListPercentageRuleRequest {
+        expected_list: Some(ExpectedPriceListState {
+            rule_kind: Some("percentage_discount".into()),
+            adjustment_percent: Some(dec!(12)),
+            ..initial
+        }),
+        price_list_id: list,
+        adjustment_percent: Some(dec!(12)),
+        fallback_locale: None,
+    };
+    PricingWritePort::set_price_list_percentage_rule(&owner, ctx("no-change"), no_change)
+        .await
+        .unwrap();
+    assert_eq!(
+        rustok_outbox::entity::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        before + 1,
+        "one actual policy change"
+    );
 }

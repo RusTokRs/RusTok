@@ -51,6 +51,12 @@ mod static_write_admission;
 pub use static_write_admission::{
     attach_standalone_blog_admission, blog_scheduled_publish_admission,
 };
+#[cfg(feature = "mod-forum")]
+mod forum_taxonomy_port;
+#[cfg(feature = "mod-forum")]
+pub use forum_taxonomy_port::in_process_forum_taxonomy_port;
+#[cfg(all(feature = "mod-forum", feature = "mod-media"))]
+pub use forum_taxonomy_port::in_process_retained_forum_taxonomy_port;
 #[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
 mod forum_profiles;
 #[cfg(feature = "mod-product")]

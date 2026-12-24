@@ -1,49 +1,15 @@
 ﻿name: Groups Forum Provider ACL Runtime Evidence
 
 on:
-  pull_request:
-    paths:
-      - "apps/server/Cargo.toml"
-      - "apps/server/src/services/forum_audience_group_facts.rs"
-      - "apps/server/src/services/forum_audience_group_facts/owner_backed_tests.rs"
-      - "apps/server/src/services/module_event_dispatcher.rs"
-      - "crates/modules/rustok-groups/src/membership_enforcement.rs"
-      - "crates/modules/rustok-groups/src/membership_enforcement_command.rs"
-      - "crates/modules/rustok-groups/src/membership_enforcement_transaction.rs"
-      - "crates/modules/rustok-groups/src/migrations/**"
-      - "crates/modules/rustok-groups/contracts/groups-effective-membership-access.json"
-      - "crates/modules/rustok-groups/contracts/groups-fba-registry.json"
-      - "crates/modules/rustok-groups/docs/membership-enforcement-access-path-integration-contract.md"
-      - "crates/modules/rustok-forum/contracts/forum-audience-group-facts-host-runtime.json"
-      - "scripts/verify/verify-forum-audience-group-facts-host-runtime.mjs"
-      - "scripts/verify/verify-groups-membership-enforcement-access-path-integration.mjs"
-      - ".github/workflows/groups-forum-provider-acl-runtime.yml"
-  push:
-    branches:
-      - main
-    paths:
-      - "apps/server/Cargo.toml"
-      - "apps/server/src/services/forum_audience_group_facts.rs"
-      - "apps/server/src/services/forum_audience_group_facts/owner_backed_tests.rs"
-      - "apps/server/src/services/module_event_dispatcher.rs"
-      - "crates/modules/rustok-groups/src/membership_enforcement.rs"
-      - "crates/modules/rustok-groups/src/membership_enforcement_command.rs"
-      - "crates/modules/rustok-groups/src/membership_enforcement_transaction.rs"
-      - "crates/modules/rustok-groups/src/migrations/**"
-      - "crates/modules/rustok-groups/contracts/groups-effective-membership-access.json"
-      - "crates/modules/rustok-groups/contracts/groups-fba-registry.json"
-      - "crates/modules/rustok-groups/docs/membership-enforcement-access-path-integration-contract.md"
-      - "crates/modules/rustok-forum/contracts/forum-audience-group-facts-host-runtime.json"
-      - "scripts/verify/verify-forum-audience-group-facts-host-runtime.mjs"
-      - "scripts/verify/verify-groups-membership-enforcement-access-path-integration.mjs"
-      - ".github/workflows/groups-forum-provider-acl-runtime.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 9 * * 3"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

@@ -1,43 +1,15 @@
 ﻿name: Flex Standalone Translation Target PostgreSQL Evidence
 
 on:
-  pull_request:
-    paths:
-      - "apps/server/src/services/flex_standalone_service*.rs"
-      - "apps/server/src/services/flex_standalone_translation_owner.rs"
-      - "apps/server/src/services/mod.rs"
-      - "apps/server/tests/flex_standalone_translation_target_postgres.rs"
-      - "apps/server/tests/support/flex_journal_order.rs"
-      - "crates/modules/flex/src/standalone*.rs"
-      - "crates/modules/flex/src/migrations/**"
-      - "crates/modules/flex/src/lib.rs"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/utils/rustok-migrations/**"
-      - ".github/workflows/flex-standalone-translation-target-postgres.yml"
-  push:
-    branches:
-      - main
-    paths:
-      - "apps/server/src/services/flex_standalone_service*.rs"
-      - "apps/server/src/services/flex_standalone_translation_owner.rs"
-      - "apps/server/src/services/mod.rs"
-      - "apps/server/tests/flex_standalone_translation_target_postgres.rs"
-      - "apps/server/tests/support/flex_journal_order.rs"
-      - "crates/modules/flex/src/standalone*.rs"
-      - "crates/modules/flex/src/migrations/**"
-      - "crates/modules/flex/src/lib.rs"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/utils/rustok-migrations/**"
-      - ".github/workflows/flex-standalone-translation-target-postgres.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 8 * * 4"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

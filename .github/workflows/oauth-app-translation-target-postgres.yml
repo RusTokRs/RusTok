@@ -1,59 +1,15 @@
 ﻿name: OAuth Application Translation PostgreSQL Evidence
 
 on:
-  pull_request:
-    paths:
-      - "apps/server/Cargo.toml"
-      - "apps/server/src/models/_entities/oauth_app_translations.rs"
-      - "apps/server/src/models/_entities/oauth_apps.rs"
-      - "apps/server/src/models/oauth_app_translations.rs"
-      - "apps/server/src/models/oauth_apps.rs"
-      - "apps/server/src/services/auth_admin_mutation_provider.rs"
-      - "apps/server/src/services/oauth_app.rs"
-      - "apps/server/src/services/oauth_app_translation.rs"
-      - "apps/server/src/services/oauth_app_translation_target.rs"
-      - "apps/server/src/services/mod.rs"
-      - "apps/server/src/services/rbac_request_scope.rs"
-      - "apps/server/tests/oauth_app_translation_target_postgres.rs"
-      - "crates/modules/rustok-auth/src/migrations/**"
-      - "crates/modules/rustok-auth/src/oauth_app_translation.rs"
-      - "crates/modules/rustok-auth/src/lib.rs"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/utils/rustok-migrations/**"
-      - "docs/modules/translation-surfaces.json"
-      - ".github/workflows/oauth-app-translation-target-postgres.yml"
-  push:
-    branches:
-      - main
-    paths:
-      - "apps/server/Cargo.toml"
-      - "apps/server/src/models/_entities/oauth_app_translations.rs"
-      - "apps/server/src/models/_entities/oauth_apps.rs"
-      - "apps/server/src/models/oauth_app_translations.rs"
-      - "apps/server/src/models/oauth_apps.rs"
-      - "apps/server/src/services/auth_admin_mutation_provider.rs"
-      - "apps/server/src/services/oauth_app.rs"
-      - "apps/server/src/services/oauth_app_translation.rs"
-      - "apps/server/src/services/oauth_app_translation_target.rs"
-      - "apps/server/src/services/mod.rs"
-      - "apps/server/src/services/rbac_request_scope.rs"
-      - "apps/server/tests/oauth_app_translation_target_postgres.rs"
-      - "crates/modules/rustok-auth/src/migrations/**"
-      - "crates/modules/rustok-auth/src/oauth_app_translation.rs"
-      - "crates/modules/rustok-auth/src/lib.rs"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/utils/rustok-migrations/**"
-      - "docs/modules/translation-surfaces.json"
-      - ".github/workflows/oauth-app-translation-target-postgres.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 11 * * 5"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

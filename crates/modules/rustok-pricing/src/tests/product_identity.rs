@@ -773,6 +773,7 @@ async fn external_variant_authoring_refuses_before_local_locks_even_when_identit
     .upsert_variant_price(
         context(tenant),
         UpsertVariantPriceRequest {
+            expected_price: None,
             variant_id: sku,
             price_list_id: None,
             currency_code: "USD".to_owned(),

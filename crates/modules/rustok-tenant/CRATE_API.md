@@ -16,7 +16,12 @@
     waits by the caller's deadline. Expiry returns retryable `port.deadline_exceeded`,
     not a missing or inactive tenant. This does not change write semantics.
   - `TenantService::replace_locale_policy`: Tenant admin command only; requires `tenants:manage`.
-  - In-process factory `in_process_tenant_storefront_ports(db)`.
+  - Portable definitions live in [rustok-tenant-ports](ports/README.md); the
+    owner root reexports them unchanged. The `TenantStorefrontReadBinding`
+    pairs explicitly selected tenant and locale-policy readers.
+  - Native composition helpers `in_process_tenant_storefront_binding(db)`
+    and compatibility `in_process_tenant_storefront_ports(db)` belong to
+    the Tenant runtime, not to consumers.
 
 ## Domain Collaborations
 - **Database & Migrations**: Runs schema migrations for `tenants` and `tenant_locales` with dependency descriptor on locale storage expansion.

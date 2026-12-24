@@ -9,9 +9,7 @@ use rustok_api::{
     graphql::{GraphQLError, GraphqlRuntimeInputs, require_module_enabled},
 };
 use rustok_cart::{CartStorefrontReadRequest, contextual_cart_storefront_port};
-use rustok_channel_ports::{
-    ActiveChannelSelectionPort, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,
-};
+use rustok_channel_ports::{CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort};
 use rustok_core::events::TransactionalEventBus;
 use rustok_customer::read_customer_projection_by_user;
 use rustok_fulfillment::FulfillmentService;
@@ -26,7 +24,7 @@ use rustok_pricing::{
     ResolveProductPricesRequest, StorefrontProductPricingListRequest,
     StorefrontProductPricingProjectionRequest, selected_pricing_query_port,
 };
-use rustok_region::{RegionListRequest, RegionReadPort};
+use rustok_region_ports::RegionListRequest;
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -103,22 +101,19 @@ fn product_schema_read_port_context(
 
 fn product_schema_read_port(
     ctx: &Context<'_>,
-    db: &DatabaseConnection,
-    event_bus: &TransactionalEventBus,
     context: &rustok_api::PortContext,
     operation: &'static str,
 ) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>> {
-    crate::graphql_runtime::selected_product_schema_read_port(ctx, db.clone(), event_bus.clone())
-        .ok_or_else(|| {
-            FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
-                context,
-                rustok_api::PortError::unavailable(
-                    "product.schema_read_unavailable",
-                    "product schema directory is unavailable",
-                ),
-                operation,
-            ))
-        })
+    crate::graphql_runtime::selected_product_schema_read_port(ctx).ok_or_else(|| {
+        FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+            context,
+            rustok_api::PortError::unavailable(
+                "product.schema_read_unavailable",
+                "product schema directory is unavailable",
+            ),
+            operation,
+        ))
+    })
 }
 
 #[Object]
@@ -236,9 +231,7 @@ impl CommerceQuery {
         )?;
 
         let tenant_id = product_query_tenant(ctx, tenant_id)?;
-        let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let request_context = ctx.data_opt::<RequestContext>();
         let requested_locale =
             resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
@@ -262,7 +255,7 @@ impl CommerceQuery {
             selected_channel_slug.clone(),
             quantity,
         )?;
-        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
+        let pricing_read_port = selected_pricing_query_port(ctx)?;
         let detail = match pricing_read_port
             .read_admin_product_pricing_projection(
                 pricing_admin_product_port_context(
@@ -370,8 +363,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_pricing_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant_id.is_some_and(|requested_tenant_id| requested_tenant_id != tenant.id) {
             return Err(<FieldError as GraphQLError>::permission_denied(
@@ -391,7 +382,7 @@ impl CommerceQuery {
         } else {
             request_context.and_then(public_channel_slug_from_request)
         };
-        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
+        let pricing_read_port = selected_pricing_query_port(ctx)?;
         let items = pricing_read_port
             .list_active_price_list_projections(
                 pricing_active_lists_port_context(
@@ -426,8 +417,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_pricing_storefront_channel_enabled(ctx).await?;
         let tenant = ctx.data::<TenantContext>()?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = storefront_catalog_locale(ctx, locale.as_deref(), tenant);
         let request_context = ctx.data_opt::<RequestContext>();
         let explicit_scope = channel_id.is_some() || channel_slug.is_some();
@@ -447,7 +436,7 @@ impl CommerceQuery {
             selected_slug.as_deref(),
             request_context,
         );
-        selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?
+        selected_pricing_query_port(ctx)?
             .list_storefront_product_pricing(
                 context,
                 StorefrontProductPricingListRequest {
@@ -485,8 +474,6 @@ impl CommerceQuery {
         require_module_enabled(ctx, MODULE_SLUG).await?;
         super::require_pricing_storefront_channel_enabled(ctx).await?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         if tenant_id.is_some_and(|requested_tenant_id| requested_tenant_id != tenant.id) {
             return Err(<FieldError as GraphQLError>::permission_denied(
@@ -507,7 +494,7 @@ impl CommerceQuery {
         } else {
             request_public_channel_slug(ctx)
         };
-        use rustok_product::StorefrontProductProjectionSubject;
+        use rustok_product_ports::StorefrontProductProjectionSubject;
         let subject = match (id, handle.as_deref().map(str::trim)) {
             (Some(product_id), None) if !product_id.is_nil() => {
                 StorefrontProductProjectionSubject::ProductId { product_id }
@@ -531,7 +518,7 @@ impl CommerceQuery {
             selected_channel_slug.clone(),
             quantity,
         )?;
-        let pricing_read_port = selected_pricing_query_port(ctx, db.clone(), event_bus.clone())?;
+        let pricing_read_port = selected_pricing_query_port(ctx)?;
         let detail = pricing_read_port
             .read_storefront_product_pricing_projection(
                 pricing_storefront_product_port_context(
@@ -587,17 +574,14 @@ impl CommerceQuery {
         let requested_locale =
             resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
         let regions = async {
-            let port = ctx
-                .data_opt::<GraphqlRuntimeInputs>()
-                .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>())
-                .ok_or_else(|| {
-                    rustok_api::PortError::unavailable(
-                        "commerce.storefront_region_provider_missing",
-                        "Storefront Region provider is unavailable",
-                    )
-                })?;
-            let regions = port
-                .list_regions_for_tenant(
+            let port = crate::graphql_runtime::selected_region_read_port(ctx).ok_or_else(|| {
+                rustok_api::PortError::unavailable(
+                    "commerce.storefront_region_provider_missing",
+                    "Storefront Region provider is unavailable",
+                )
+            })?;
+            let regions = crate::services::context::bounded_region_read(
+                port.list_regions_for_tenant(
                     rustok_api::PortContext::new(
                         tenant_id.to_string(),
                         rustok_api::PortActor::service("commerce.graphql-regions"),
@@ -609,8 +593,9 @@ impl CommerceQuery {
                         requested_locale: Some(requested_locale),
                         tenant_default_locale: Some(tenant.default_locale.clone()),
                     },
-                )
-                .await?;
+                ),
+            )
+            .await?;
             if regions
                 .iter()
                 .any(|item| item.region.tenant_id != tenant_id || item.region.id.is_nil())
@@ -687,7 +672,6 @@ impl CommerceQuery {
                     load_cart_shipping_profile_slugs(db, tenant_id, &cart).await?;
                 (
                     resolve_storefront_context(
-                        db,
                         ctx,
                         tenant_id,
                         cart.region_id,
@@ -702,7 +686,6 @@ impl CommerceQuery {
             } else {
                 (
                     resolve_storefront_context(
-                        db,
                         ctx,
                         tenant_id,
                         filter.region_id,
@@ -1926,7 +1909,7 @@ impl CommerceQuery {
         let product = match product_read_port
             .read_product_projection(
                 port_context.clone(),
-                rustok_product::ProductProjectionRequest {
+                rustok_product_ports::ProductProjectionRequest {
                     product_id: id,
                     locale: Some(locale.clone()),
                     fallback_locale: Some(tenant.default_locale.clone()),
@@ -2010,7 +1993,7 @@ impl CommerceQuery {
         let products = product_read_port
             .list_legacy_admin_products(
                 port_context.clone(),
-                rustok_product::LegacyAdminProductsRequest {
+                rustok_product_ports::LegacyAdminProductsRequest {
                     locale: Some(locale),
                     fallback_locale: Some(tenant.default_locale.clone()),
                     search: filter.search,
@@ -2102,13 +2085,7 @@ impl CommerceQuery {
         for permission in &auth.permissions {
             context = context.with_claim(permission.to_string());
         }
-        let port = product_schema_read_port(
-            ctx,
-            ctx.data::<DatabaseConnection>()?,
-            ctx.data::<TransactionalEventBus>()?,
-            &context,
-            "read_attribute_lifecycle",
-        )?;
+        let port = product_schema_read_port(ctx, &context, "read_attribute_lifecycle")?;
         let result = port
             .read_attribute_lifecycle(
                 context.clone(),
@@ -2143,8 +2120,6 @@ impl CommerceQuery {
             "Permission denied: products:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = locale.trim();
         let port_context = product_schema_read_port_context(
             ctx,
@@ -2153,8 +2128,7 @@ impl CommerceQuery {
             locale,
             "product_attributes",
         );
-        let schema_read_port =
-            product_schema_read_port(ctx, db, event_bus, &port_context, "product_attributes")?;
+        let schema_read_port = product_schema_read_port(ctx, &port_context, "product_attributes")?;
         let items = schema_read_port
             .list_attributes(port_context.clone())
             .await
@@ -2189,8 +2163,6 @@ impl CommerceQuery {
             "Permission denied: products:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = locale.trim();
         let port_context = product_schema_read_port_context(
             ctx,
@@ -2199,8 +2171,7 @@ impl CommerceQuery {
             locale,
             "catalog_categories",
         );
-        let schema_read_port =
-            product_schema_read_port(ctx, db, event_bus, &port_context, "catalog_categories")?;
+        let schema_read_port = product_schema_read_port(ctx, &port_context, "catalog_categories")?;
         let items = schema_read_port
             .list_categories(port_context.clone())
             .await
@@ -2246,9 +2217,7 @@ impl CommerceQuery {
         for permission in &auth.permissions {
             context = context.with_claim(permission.to_string());
         }
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(ctx, db, event_bus, &context, "catalog_category_seo")?
+        product_schema_read_port(ctx, &context, "catalog_category_seo")?
             .read_category_seo(context.clone(), category_id)
             .await
             .map(Into::into)
@@ -2286,9 +2255,7 @@ impl CommerceQuery {
         for permission in &auth.permissions {
             context = context.with_claim(permission.to_string());
         }
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(ctx, db, event_bus, &context, "catalog_category_copy")?
+        product_schema_read_port(ctx, &context, "catalog_category_copy")?
             .read_category_copy(context.clone(), category_id)
             .await
             .map(Into::into)
@@ -2326,25 +2293,17 @@ impl CommerceQuery {
         for permission in &auth.permissions {
             context = context.with_claim(permission.to_string());
         }
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(
-            ctx,
-            db,
-            event_bus,
-            &context,
-            "catalog_category_delete_preflight",
-        )?
-        .read_category_delete_preflight(context.clone(), category_id)
-        .await
-        .map(Into::into)
-        .map_err(|error| {
-            FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
-                &context,
-                error,
-                "catalog_category_delete_preflight",
-            ))
-        })
+        product_schema_read_port(ctx, &context, "catalog_category_delete_preflight")?
+            .read_category_delete_preflight(context.clone(), category_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| {
+                FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+                    &context,
+                    error,
+                    "catalog_category_delete_preflight",
+                ))
+            })
     }
 
     /// Current exact owner placement for a subsequent category move.
@@ -2372,9 +2331,7 @@ impl CommerceQuery {
         for permission in &auth.permissions {
             context = context.with_claim(permission.to_string());
         }
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(ctx, db, event_bus, &context, "catalog_category_placement")?
+        product_schema_read_port(ctx, &context, "catalog_category_placement")?
             .read_category_placement(context.clone(), category_id)
             .await
             .map(Into::into)
@@ -2419,25 +2376,17 @@ impl CommerceQuery {
         for permission in &auth.permissions {
             context = context.with_claim(permission.to_string());
         }
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
-        product_schema_read_port(
-            ctx,
-            db,
-            event_bus,
-            &context,
-            "catalog_category_move_snapshot",
-        )?
-        .read_category_move_snapshot(context.clone(), category_id, destination_parent_id)
-        .await
-        .map(Into::into)
-        .map_err(|error| {
-            FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
-                &context,
-                error,
-                "catalog_category_move_snapshot",
-            ))
-        })
+        product_schema_read_port(ctx, &context, "catalog_category_move_snapshot")?
+            .read_category_move_snapshot(context.clone(), category_id, destination_parent_id)
+            .await
+            .map(Into::into)
+            .map_err(|error| {
+                FieldError::from(crate::graphql::product_catalog::product_catalog_port_error(
+                    &context,
+                    error,
+                    "catalog_category_move_snapshot",
+                ))
+            })
     }
 
     async fn product_attribute_schemas(
@@ -2454,8 +2403,6 @@ impl CommerceQuery {
             "Permission denied: products:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = locale.trim();
         let port_context = product_schema_read_port_context(
             ctx,
@@ -2464,13 +2411,8 @@ impl CommerceQuery {
             locale,
             "product_attribute_schemas",
         );
-        let schema_read_port = product_schema_read_port(
-            ctx,
-            db,
-            event_bus,
-            &port_context,
-            "product_attribute_schemas",
-        )?;
+        let schema_read_port =
+            product_schema_read_port(ctx, &port_context, "product_attribute_schemas")?;
         let items = schema_read_port
             .list_schemas(port_context.clone())
             .await
@@ -2507,8 +2449,6 @@ impl CommerceQuery {
             "Permission denied: products:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = locale.trim();
         let subject = match (product_id, category_id) {
             (Some(product_id), _) => {
@@ -2531,7 +2471,7 @@ impl CommerceQuery {
             "product_effective_form",
         );
         let schema_read_port =
-            product_schema_read_port(ctx, db, event_bus, &port_context, "product_effective_form")?;
+            product_schema_read_port(ctx, &port_context, "product_effective_form")?;
         let form = schema_read_port
             .read_effective_form(
                 port_context.clone(),
@@ -2603,8 +2543,6 @@ impl CommerceQuery {
             "Permission denied: products:read required",
         )?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let locale = locale.trim();
         let port_context = product_schema_read_port_context(
             ctx,
@@ -2613,13 +2551,8 @@ impl CommerceQuery {
             locale,
             "product_attribute_values",
         );
-        let schema_read_port = product_schema_read_port(
-            ctx,
-            db,
-            event_bus,
-            &port_context,
-            "product_attribute_values",
-        )?;
+        let schema_read_port =
+            product_schema_read_port(ctx, &port_context, "product_attribute_values")?;
         schema_read_port
             .read_product_attribute_values(
                 port_context.clone(),
@@ -2662,8 +2595,6 @@ impl CommerceQuery {
         let locale = rustok_api::normalize_locale_tag(&locale)
             .ok_or_else(|| BoundaryError::new("Invalid storefront locale"))?;
 
-        let db = ctx.data::<DatabaseConnection>()?;
-        let event_bus = ctx.data::<TransactionalEventBus>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = storefront_catalog_locale(ctx, Some(&locale), tenant);
         let port_context = product_schema_read_port_context(
@@ -2673,13 +2604,8 @@ impl CommerceQuery {
             &locale,
             "storefront_catalog_search_options",
         );
-        let schema_read_port = product_schema_read_port(
-            ctx,
-            db,
-            event_bus,
-            &port_context,
-            "storefront_catalog_search_options",
-        )?;
+        let schema_read_port =
+            product_schema_read_port(ctx, &port_context, "storefront_catalog_search_options")?;
         let categories = schema_read_port
             .list_categories(port_context.clone())
             .await
@@ -2690,7 +2616,7 @@ impl CommerceQuery {
                     "storefront_catalog_search_options",
                 ))
             })?;
-        let categories = rustok_product::services::storefront_category_options(categories);
+        let categories = rustok_product_ports::storefront_category_options(categories);
         let mut images = if shop_preview == Some(true) {
             crate::graphql::product_media::shop_category_images(
                 ctx,
@@ -2768,10 +2694,10 @@ impl CommerceQuery {
         let public_channel_slug = request_public_channel_slug(ctx);
         let subject = match (id, handle.as_deref().map(str::trim)) {
             (Some(product_id), _) => {
-                rustok_product::StorefrontProductProjectionSubject::ProductId { product_id }
+                rustok_product_ports::StorefrontProductProjectionSubject::ProductId { product_id }
             }
             (None, Some(handle)) if !handle.is_empty() => {
-                rustok_product::StorefrontProductProjectionSubject::Handle {
+                rustok_product_ports::StorefrontProductProjectionSubject::Handle {
                     handle: handle.to_string(),
                 }
             }
@@ -2806,7 +2732,7 @@ impl CommerceQuery {
         let product = product_read_port
             .read_storefront_detail(
                 port_context.clone(),
-                rustok_product::StorefrontProductProjectionRequest {
+                rustok_product_ports::StorefrontProductProjectionRequest {
                     subject,
                     locale: Some(locale.clone()),
                     fallback_locale: Some(tenant.default_locale.clone()),
@@ -2824,7 +2750,7 @@ impl CommerceQuery {
 
         Ok(product.map(|mut product| {
             let admitted = product.tenant_id == tenant_id
-                && product.status == rustok_product::ProductStatus::Active
+                && product.status == rustok_product_ports::ProductStatus::Active
                 && product.published_at.is_some()
                 && id.is_none_or(|expected| product.id == expected);
             let tags = if admitted {
@@ -2907,7 +2833,7 @@ impl CommerceQuery {
         let products = product_read_port
             .list_legacy_storefront_products(
                 port_context.clone(),
-                rustok_product::LegacyStorefrontProductsRequest {
+                rustok_product_ports::LegacyStorefrontProductsRequest {
                     locale: Some(locale),
                     fallback_locale: Some(tenant.default_locale.clone()),
                     public_channel_slug,
@@ -3223,9 +3149,7 @@ pub(super) async fn resolve_cart_shipping_channel(
     tenant_id: Uuid,
     cart: &crate::dto::CartResponse,
 ) -> Result<Option<String>> {
-    let channel_admission = ctx
-        .data_opt::<GraphqlRuntimeInputs>()
-        .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>());
+    let channel_admission = crate::graphql_runtime::selected_channel_admission_port(ctx);
     crate::storefront_channel::resolve_cart_channel_with_port(
         channel_admission.as_deref(),
         &graphql_cart_port_context(tenant_id, cart.id),
@@ -3280,7 +3204,6 @@ fn ensure_storefront_cart_access(
 }
 
 async fn resolve_storefront_context(
-    db: &DatabaseConnection,
     ctx: &Context<'_>,
     tenant_id: Uuid,
     region_id: Option<Uuid>,
@@ -3294,44 +3217,49 @@ async fn resolve_storefront_context(
         locale.as_deref(),
         tenant.default_locale.as_str(),
     ));
-    let region = ctx
-        .data_opt::<GraphqlRuntimeInputs>()
-        .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>());
-    StoreContextService::with_optional_region_read_port(db.clone(), region)
-        .resolve_context(
-            tenant_id,
-            crate::dto::ResolveStoreContextInput {
-                region_id,
-                country_code,
-                locale,
-                currency_code,
+    let region = crate::graphql_runtime::selected_region_read_port(ctx);
+    StoreContextService::with_selected_ports(
+        crate::graphql_runtime::selected_tenant_read_port(ctx),
+        region,
+    )
+    .resolve_context(
+        tenant_id,
+        crate::dto::ResolveStoreContextInput {
+            region_id,
+            country_code,
+            locale,
+            currency_code,
+        },
+    )
+    .await
+    .map_err(|error| {
+        use crate::StoreContextError;
+        match error {
+            StoreContextError::TenantBoundary {
+                retryable: true, ..
+            }
+            | StoreContextError::RegionBoundary {
+                retryable: true, ..
+            }
+            | StoreContextError::Database(_) => BoundaryError::Public {
+                message: "Store context is temporarily unavailable",
+                code: "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
+                retryable: true,
             },
-        )
-        .await
-        .map_err(|error| {
-            use crate::StoreContextError;
-            match error {
-                StoreContextError::RegionBoundary {
-                    retryable: true, ..
-                }
-                | StoreContextError::Database(_) => BoundaryError::Public {
-                    message: "Store context is temporarily unavailable",
-                    code: "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
-                    retryable: true,
-                },
-                StoreContextError::Validation(_)
-                | StoreContextError::CurrencyRegionMismatch { .. } => BoundaryError::Public {
+            StoreContextError::Validation(_) | StoreContextError::CurrencyRegionMismatch { .. } => {
+                BoundaryError::Public {
                     message: "Store context request is invalid",
                     code: "STORE_CONTEXT_REQUEST_INVALID",
                     retryable: false,
-                },
-                _ => BoundaryError::Public {
-                    message: "Store context could not be resolved safely",
-                    code: "STORE_CONTEXT_RESOLUTION_FAILED",
-                    retryable: false,
-                },
+                }
             }
-        })
+            _ => BoundaryError::Public {
+                message: "Store context could not be resolved safely",
+                code: "STORE_CONTEXT_RESOLUTION_FAILED",
+                retryable: false,
+            },
+        }
+    })
 }
 
 fn resolve_commerce_graphql_locale(

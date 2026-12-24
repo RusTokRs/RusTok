@@ -835,12 +835,12 @@ pub(crate) fn storefront_cart_pricing_snapshot(
 /// its typed result, never a second independently committed value command.
 pub(crate) fn convert_product_attribute_batches(
     input: Option<Vec<ProductAttributeValueBatchInput>>,
-) -> Result<Vec<rustok_product::dto::ProductAttributeValueBatch>> {
+) -> Result<Vec<rustok_product_ports::dto::ProductAttributeValueBatch>> {
     input
         .unwrap_or_default()
         .into_iter()
         .map(|batch| {
-            Ok(rustok_product::dto::ProductAttributeValueBatch {
+            Ok(rustok_product_ports::dto::ProductAttributeValueBatch {
                 locale: batch.locale,
                 patches: batch
                     .patches

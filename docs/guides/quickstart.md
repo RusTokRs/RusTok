@@ -64,7 +64,7 @@ container:
 ```bash
 docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.full-dev.yml --profile server \
   exec -T server cargo run --locked -p rustok-cli --bin rustok-cli -- \
-  starter import --tenant-slug default --starter default
+  starter import --tenant-slug default --starter default --email admin@localhost.invalid
 ```
 
 ## 🛠 Useful Commands
@@ -185,23 +185,22 @@ cargo xtask install-dev
 
 ### Starter Blueprints & Demo Data
 
-The default starter blueprint adds a landing page, a GrapesJS builder template,
-blog and forum content, and header navigation to a provisioned workspace.
+The default starter blueprint produces the Fly-authored RU/EN homepage and assigns it to the active default Channel, with Blog and Forum content and header navigation. A demo environment using the dev seed profile automatically selects this pack. The installer can explicitly request the same owner content with `--import-demo-data true`, independently of environment and module selection; production still rejects the legacy Dev seed profile and defaults to no demo content. The first-run browser wizard suggests Demo + Content with the import checkbox selected; clear it to install without demo data. Selecting Production clears the checkbox, and any changed demo intent requires a fresh preflight.
 
 Use `--tenant-slug default` for the default Compose tenant. The commands below
 show the `demo` tenant used by the non-Docker bootstrap.
 
 1. **Via CLI during tenant provisioning:**
    ```bash
-   rustok-cli seed apply --tenant-slug demo --profile dev --starter default
+   rustok-cli seed apply --environment demo --tenant-slug demo --profile dev --enable-modules pages,page_builder,blog,forum,taxonomy,navigation
    ```
 2. **Via CLI on an existing workspace:**
    ```bash
-   rustok-cli starter import --tenant-slug demo --starter default
+   rustok-cli starter import --tenant-slug demo --starter default --email admin@demo.local
    ```
    Or validate the blueprint without database mutations:
    ```bash
-   rustok-cli starter import --tenant-slug demo --starter default --dry-run
+   rustok-cli starter import --tenant-slug demo --starter default --email admin@demo.local --dry-run
    ```
 3. **Via GraphQL in the Admin UI:**
    Execute the `importStarter` mutation under `modules:manage` or `tenants:manage` authority:

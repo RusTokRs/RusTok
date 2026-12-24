@@ -1,0 +1,82 @@
+name: npm Dependency Audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '**/.npmrc'
+      - '.github/workflows/npm-dependencies.yml'
+  pull_request:
+    paths:
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '**/.npmrc'
+      - '.github/workflows/npm-dependencies.yml'
+  schedule:
+    - cron: '20 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: Discover npm lockfiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      directories: ${{ steps.lockfiles.outputs.directories }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Enumerate tracked npm lockfile roots
+        id: lockfiles
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import subprocess
+
+          tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "*package-lock.json"])
+          directories = sorted({
+              str(pathlib.Path(os.fsdecode(entry)).parent)
+              for entry in tracked.split(b"\0") if entry
+              and pathlib.Path(os.fsdecode(entry)).name == "package-lock.json"
+          })
+          if not directories:
+              raise SystemExit("No tracked npm lockfiles found")
+          for directory in directories:
+              if not (pathlib.Path(directory) / "package.json").is_file():
+                  raise SystemExit(f"Missing package.json for {directory}/package-lock.json")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("directories=" + json.dumps(directories), file=output)
+          PY
+
+  audit:
+    name: npm audit (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: discover
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ${{ fromJSON(needs.discover.outputs.directories) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Audit locked dependency graph without install or scripts
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --package-lock-only --ignore-scripts --include=dev --audit-level=high

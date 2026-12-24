@@ -297,3 +297,29 @@ test("Pricing Admin must not re-inherit the page channel into a command", () => 
   const sources = changed("nativeAdmin", "context.channel = channel_slug;", "context.channel = context.channel.or(channel_slug);");
   assert.ok(verifyPricingProductIdentityContext(sources).some(f => f.includes("explicit command scope")));
 });
+
+
+test("selected Bundles and Relations commands keep authoritative structural proof", () => {
+  for (const [owner, type] of [["bundles", "BundlesWrite"], ["relations", "RelationsWrite"]]) {
+    const replaced = changed("graphqlRuntime", `return data.${owner}_write_port.clone();`, `return ctx.data_opt::<${type}>().cloned();`);
+    assert.ok(verifyPricingProductIdentityContext(replaced).some(f => f.includes("selected structural owner command is authoritative")));
+    const revived = changed("graphqlRuntime",
+      `host.shared_get::<Option<${type}>>()\n        .unwrap_or_else(|| host.shared_get::<${type}>())`,
+      `host.shared_get::<Option<${type}>>()\n        .flatten().or_else(|| host.shared_get::<${type}>())`);
+    assert.ok(verifyPricingProductIdentityContext(revived).some(f => f.includes("explicit None cannot revive a structural owner command")));
+  }
+  const wrong = {...baseline, graphqlRuntime: baseline.graphqlRuntime + "\ntype Wrong = rustok_product::NativeProductStructuralReferencePort;"};
+  assert.ok(verifyPricingProductIdentityContext(wrong).some(f => f.includes("Commerce does not own a Product structural proof")));
+});
+
+
+test("standalone Pricing selects only Channel active identity and no native writes", () => {
+  const wrong = changed("standalone", ".with_channel_selection(Some(", ".with_channel_runtime(Some(");
+  assert.ok(verifyPricingProductIdentityContext(wrong).some(f => f.includes("standalone Pricing selects only active Channel identity")));
+  const root = changed("pricingManifest", '"dep:rustok-channel-embedded"', '"dep:rustok-channel"');
+  assert.ok(verifyPricingProductIdentityContext(root).some(f => f.includes("standalone Pricing must not link the Channel runtime")));
+  const native = {...baseline, channelNativeManifest: baseline.channelNativeManifest + "\nrustok-channel = { workspace = true }"};
+  assert.ok(verifyPricingProductIdentityContext(native).some(f => f.includes("native identity adapter cannot import the Channel runtime")));
+  const portable = {...baseline, channelPortsManifest: baseline.channelPortsManifest + "\nrustok-channel-embedded.workspace = true"};
+  assert.ok(verifyPricingProductIdentityContext(portable).some(f => f.includes("portable Channel ports cannot import a native adapter")));
+});

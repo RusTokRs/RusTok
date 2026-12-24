@@ -1,12 +1,21 @@
 # RusToK Doctor contract
 
-`rustok-doctor` owns the native hygiene scanner and its finding model. It
-provides a reusable library and a standalone binary. `xtask` delegates its
-`doctor` command to the same library.
+`rustok-doctor` owns complementary RusToK-specific hygiene diagnostics
+and their finding model. It provides a reusable library and a standalone
+binary. `xtask` delegates its `doctor` command to the same library.
+Doctor supplements the Rust analysis ecosystem; it is not a replacement
+compiler, general-purpose static analyzer, or exhaustive security
+verification tool. Established tools (rustc, Clippy, dependency checkers,
+security scanners and verifiers) can run independently; importing their
+reports is optional and not a requirement for Doctor operation.
 
-The [implementation plan](implementation-plan.md) owns the redesign sequence,
-current checkpoint and remaining verification. This contract describes shipped
-behavior only; planned data-flow and security capabilities are not yet active.
+The [implementation plan](implementation-plan.md) owns the conditional
+work sequence, current checkpoint and remaining verification. Its
+[ecosystem scope decision](implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
+requires demonstrated gaps in relevant existing tools before native
+extensions. This contract describes shipped behavior only; proposed
+broader data-flow and security capabilities or external integrations
+are not yet active.
 
 ## Checking catalog coverage
 
@@ -20,7 +29,9 @@ require the evidence applicable to their actual scope.
 
 The [verified compiler overlap register](../../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 records which source shapes Clippy or rustc already check and links to the
-RusToK replays. Check it before adding or expanding a native rule.
+RusToK replays. Check it and relevant independent tools before adding or
+expanding a native rule. Do not duplicate a finding already owned by
+another tool.
 
 ## Selecting files
 
@@ -36,21 +47,41 @@ descendant symlinks or descend into `target`, `node_modules` or `.git`.
 Explicitly selected roots keep their existing semantics. Results are
 deduplicated and sorted by path; directory and entry errors are operational
 failures with path context, not omissions. Directory depth no longer
-multiplies open directory handles or recursive call frames.
+multiplies open directory handles or recursive call frames. A shared
+32 MiB filesystem selection budget charges each unique selected relative
+(or explicitly absolute) path and target record, as well as each pending
+directory path and slot until enumeration finishes. The budget spans every
+root of `--all` and multi-crate scans. Over-limit selections return exit 2
+before source reading or report writes, not an incomplete selection.
+These are accounted path/slot sizes rather than exact allocator overhead;
+Git selection and expanded Git metadata have separate admission concerns.
 Hygiene workers dynamically claim the next file when idle, using a lazy Git
 batch reader per worker and thread-local cloned regex handles that share
 compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and
 a target-specific failure is chosen by that order rather than completion
 timing. Up to 20 files are scanned serially; larger selections use at most
-the requested `--threads N` and a 32-worker ceiling. Actual admitted byte
+the requested `--threads N` and a four-worker ceiling. Actual admitted byte
 length chooses the active source weight (minimum 16 KiB, total budget
 512 KiB; larger sources occupy it exclusively). Versions at least 256 KiB
 use a single persistent heavy AST lane in parallel mode; the requesting
 worker remains blocked on that result. This limits simultaneous lexical/AST
 work and confines heavy thread-local allocations without extra Git size
-queries. It is not a hard process-memory ceiling: bounded waiting source
-buffers, cached regex state, retained findings and patch data remain separate.
-Serial mode does not create a heavy lane.
+queries. An independent shared buffer-payload budget reserves four maximum
+bounded source reads (4 × (2 MiB + 1 byte)) before any worker opens a file or
+reads a Git blob. Successful reads shrink their reservation to the admitted
+source length with a 16 KiB floor. The reservation remains held while
+waiting for AST admission, scanning and handing off a result; the baseline
+buffer is discarded before reading the current version, and any retained
+patch source transfers to the separate report-retention budget before
+releasing its buffer reservation. Skipped inputs and errors release by RAII.
+The active AST admission is unchanged; small reads can release unused
+capacity immediately. D09 measured higher per-thread memory at 8/16/32
+workers and selected the conservative four-worker ceiling for this
+quality-scope implementation. A requested count is an upper bound. These are payload/work
+bounds, not a hard process-memory ceiling: allocator capacity, regex caches,
+Git child processes, thread stacks, transient findings during baseline
+comparison and retained report evidence remain separate costs. Serial mode
+does not create a heavy lane.
 Target options are mutually exclusive: combining selectors returns exit code 2
 instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 
@@ -68,9 +99,50 @@ Capture both streams concurrently to avoid pipe backpressure deadlocks;
 overflow stops and reaps the command, returning an operational error
 without parsing a partial response. A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
-but not when its output capture failed. The Git process's own memory,
-aggregate selection storage and expanded metadata structures are separate
-costs; Git blob reads retain their existing independent framed limits.
+but not when its output capture failed. Each lazy `cat-file --batch`
+child sets `core.deltaBaseCacheLimit=8m` for that command only, including
+readers used for manifests and hotspots. This bounds Git's configured
+delta-base cache allowance per child without modifying repository or
+global settings. It is not a limit on Git's active reconstruction,
+mapped pack windows, process RSS or unbounded streaming hotspots body
+size. Aggregate selection storage and expanded metadata structures are
+separate costs; Git blob reads retain their existing independent framed
+limits.
+Working-tree `--changed` and `--diff` selections admit up to 32 MiB
+of accounted paths and records across tracked and untracked observations.
+The hygiene comparison also charges initially changed manifest paths,
+baseline current/previous path pairs and additional selected targets
+during manifest expansion. Unique target paths are charged once, and
+the initial pair charges remain through baseline mapping. Both working
+selectors release the first raw response before requesting untracked
+paths; no concatenated Git output is retained. Exhaustion returns exit 2
+before source scanning or report writes. Small baseline selections first query the exact old source paths, their
+manifest ancestors and changed manifests (up to the existing 128-path/8 KiB
+pathspec bound). A version-only manifest edit does not trigger a full-tree
+lookup. A broader listing is needed when dependency context changes or
+the pathspec bound is exceeded; the narrow capture and retained manifest
+records are released before the wider query. Within a listing, retain
+actual baseline manifest records, explicitly requested old source blobs and
+unshielded expanded sources only, rather than building a full duplicate Rust
+path/target map. The same working selection budget charges those records,
+affected directories, borrowed requested/boundary slots and additional
+baseline pair/map allocations before retention. The per-command raw Git
+capture limit still applies to a necessary broad listing; it is not a
+promise that arbitrarily large Git trees are admissible.
+Staged selection uses the same 32 MiB
+accounting limit for unique final target slots, paths, blob identities,
+affected directories and actual manifest boundaries. It retains each source
+path only once while sorting and deduplicating; the path key becomes the
+final target. Raw staged diff records are consumed without an intermediate
+record vector and released before independent index enumeration. For staged
+manifest expansion, enumerate the actual boundaries first and admit only
+unshielded source targets during a second pass over the same captured index.
+There is no retained vector of shielded source candidates. The staged
+manifest-context lookup separately accounts the live target vector, borrowed
+sort slots and retained manifest-key/target records. Exhaustion is an
+operational error (exit 2) before source scanning or report writes, not a
+partial selection. These limits account payload and record sizes rather than
+all allocator overhead, Git subprocess or process RSS.
 All Git selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
@@ -112,8 +184,16 @@ generated-file header is byte-bounded.
 The required manifest context cache admits at most 32 MiB of accounted
 records and owned text across current and baseline loading. Charge each
 manifest path, dependency-set slot and normalized dependency name only once
-per snapshot; charge missing ancestor paths while the negative cache is
-live, then release those reservations before loading the other snapshot.
+per snapshot; charge borrowed directory-reference slots for missing
+working-tree ancestors while the negative cache is live. The ancestor
+path bytes already belong to the selected targets and are not cloned
+into the cache. Release its reservations before loading the other
+snapshot. Staged manifest discovery checks actual Git manifest records
+against sorted borrowed target paths, using component-wise descendant ranges
+rather than expanding an owned ancestor path for each source. The staged
+and baseline maps already establish absence without extra filesystem I/O,
+so they do not retain negative entries. An empty snapshot immediately
+establishes empty dependency context.
 A context that cannot fit is an operational error before worker startup or
 report output, not a guessed or truncated dependency set. The independent
 1 MiB per-manifest input bound remains in force.
@@ -221,8 +301,14 @@ dependency set or source files still trigger a scan in their own right.
 Paths from the base tree whose directory was replaced by a file count as
 deleted, not as scan errors.
 
-The scanner compares the two versions of each file in the same worker,
-rather than retaining every baseline finding until the current scan completes.
+The scanner compares the two versions of each file in the same worker.
+After admitting and scanning the baseline version in full, it consumes
+the scoped baseline findings into exact identity counts before reading the
+current version. Only distinct matching source/cause text and multiplicities
+survive; report-only file, line, fix and other evidence are discarded.
+This does not shorten current report text, change baseline equality, or
+bypass the per-version native finding budget. The compact identity map and
+current-version evidence still incur transient memory and allocator costs.
 Severity, confidence, and ignore filters happen after baseline matching, so
 those hidden findings still count toward the baseline's existing-findings total.
 The default code-quality scope and an explicit `--rule` selection apply before
@@ -246,7 +332,7 @@ omitted before severity and ignore filters. Ordinary diff mode lists the full
 findings for the selected files.
 
 Strict mode gates newly reported high-confidence findings. Heuristic findings
-remain visible for review. The CI job verifies its default synthetic merge checkout
+remain visible for review. The focused [Doctor PR Hygiene workflow](../../../../.github/workflows/doctor-pr.yml) verifies its default synthetic merge checkout
 and the event PR head, then compares against the actual first parent of that
 merge, not the potentially stale webhook base SHA. Both parents must be
 available; unexpected or insufficient checkouts fail closed. Cargo diagnostic

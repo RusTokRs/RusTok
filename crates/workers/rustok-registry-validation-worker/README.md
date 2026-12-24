@@ -71,3 +71,10 @@ The selected verifier policy must allow the Alloy publication builder
 `https://rustok.dev/alloy/reviewed-workspace`, and source ref
 `owner-receipted`; those static values are checked together with the owner-bound
 SLSA fields, not accepted from worker configuration.
+
+The publication-evidence worker carries the exact reviewed request revision
+from its claimed validation job into platform and Alloy verification. The
+producer pins the selected committed stage through all external IO and returns
+the settled owner revision; the job finalizer uses that receipt, not a fresh
+status lookup or the pre-evidence revision. If admission fails after the build
+fact commits, only that fact's settled revision can be used to report failure.

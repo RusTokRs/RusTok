@@ -89,7 +89,6 @@ server = [
     "dep:hex",
     "dep:sha2",
     "dep:thiserror",
-    "dep:tokio",
     "dep:tracing",
     "dep:utoipa",
     "dep:rustok-content-richtext",

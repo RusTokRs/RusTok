@@ -177,7 +177,9 @@ fn print_usage() {
     println!("  module lint         Check a native module's source architecture (static)");
     println!("  module validate     Validate module publish-readiness contracts");
     println!("  module test         Run or preview local module smoke checks");
-    println!("  module stage-run    Execute a local follow-up validation stage and report it");
+    println!(
+        "  module stage-run    Execute a local validation diagnostic without publishing evidence"
+    );
     println!("  module runner       Run a thin remote validation worker against runner/* API");
     println!(
         "  module publish      Create/preview a publish request and stop at review-ready unless --auto-approve is set"

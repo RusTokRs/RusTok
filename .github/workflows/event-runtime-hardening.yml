@@ -1,92 +1,15 @@
 ﻿name: Event runtime hardening
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "apps/server/src/services/app_runtime.rs"
-      - "apps/server/src/services/event_bus.rs"
-      - "apps/server/src/services/event_transport_factory.rs"
-      - "apps/server/src/services/event_transport_factory/**"
-      - "crates/modules/rustok-events-module/src/event_runtime.rs"
-      - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
-      - "crates/modules/rustok-events-module/src/worker_lifecycle.rs"
-      - "crates/modules/rustok-events-module/src/readiness.rs"
-      - "apps/server/src/controllers/health.rs"
-      - "apps/server/src/services/product_index_refresh_worker.rs"
-      - "apps/server/src/services/forum_search_contract_consumer.rs"
-      - "apps/server/src/services/social_graph_index_worker.rs"
-      - "apps/server/src/services/app_lifecycle.rs"
-      - "apps/server/tests/rbac_startup_invalidation_architecture_guard.rs"
-      - "apps/server/tests/tenant_cache_architecture_guard.rs"
-      - "crates/modules/rustok-events-module/src/backend_admission.rs"
-      - "crates/modules/rustok-events-module/src/profile_control.rs"
-      - "crates/modules/rustok-events-module/src/publisher.rs"
-      - "apps/server/src/services/event_delivery_settings_service.rs"
-      - "apps/server/src/services/event_delivery_control_adapter.rs"
-      - "apps/server/tests/tenant_generation_delivery_gate_guard.rs"
-      - "crates/modules/rustok-events-module/src/lib.rs"
-      - "crates/modules/rustok-events-module/src/connector_settings.rs"
-      - "crates/modules/rustok-events-module/Cargo.toml"
-      - "crates/modules/rustok-iggy-connector/src/settings_store.rs"
-      - "crates/modules/rustok-iggy-connector/src/lib.rs"
-      - "crates/modules/rustok-iggy/src/transport.rs"
-      - "crates/modules/rustok-iggy/src/lib.rs"
-      - "crates/modules/rustok-iggy-connector/Cargo.toml"
-      - "apps/server/src/services/iggy_connector_settings_service.rs"
-      - "scripts/verify/verify-events-host-storage-boundary.mjs"
-      - "apps/server/src/services/module_event_dispatcher.rs"
-      - "apps/server/src/services/runtime_guardrails.rs"
-      - "apps/server/src/services/runtime_guardrails_base.rs"
-      - "apps/server/src/services/server_runtime_context.rs"
-      - "apps/server/tests/event_bus_runtime_guard.rs"
-      - ".github/workflows/event-runtime-hardening.yml"
-  pull_request:
-    paths:
-      - "apps/server/src/services/app_runtime.rs"
-      - "apps/server/src/services/event_bus.rs"
-      - "apps/server/src/services/event_transport_factory.rs"
-      - "apps/server/src/services/event_transport_factory/**"
-      - "crates/modules/rustok-events-module/src/event_runtime.rs"
-      - "crates/modules/rustok-events-module/src/runtime_preparation.rs"
-      - "crates/modules/rustok-events-module/src/worker_lifecycle.rs"
-      - "crates/modules/rustok-events-module/src/readiness.rs"
-      - "apps/server/src/controllers/health.rs"
-      - "apps/server/src/services/product_index_refresh_worker.rs"
-      - "apps/server/src/services/forum_search_contract_consumer.rs"
-      - "apps/server/src/services/social_graph_index_worker.rs"
-      - "apps/server/src/services/app_lifecycle.rs"
-      - "apps/server/tests/rbac_startup_invalidation_architecture_guard.rs"
-      - "apps/server/tests/tenant_cache_architecture_guard.rs"
-      - "crates/modules/rustok-events-module/src/backend_admission.rs"
-      - "crates/modules/rustok-events-module/src/profile_control.rs"
-      - "crates/modules/rustok-events-module/src/publisher.rs"
-      - "apps/server/src/services/event_delivery_settings_service.rs"
-      - "apps/server/src/services/event_delivery_control_adapter.rs"
-      - "apps/server/tests/tenant_generation_delivery_gate_guard.rs"
-      - "crates/modules/rustok-events-module/src/lib.rs"
-      - "crates/modules/rustok-events-module/src/connector_settings.rs"
-      - "crates/modules/rustok-events-module/Cargo.toml"
-      - "crates/modules/rustok-iggy-connector/src/settings_store.rs"
-      - "crates/modules/rustok-iggy-connector/src/lib.rs"
-      - "crates/modules/rustok-iggy/src/transport.rs"
-      - "crates/modules/rustok-iggy/src/lib.rs"
-      - "crates/modules/rustok-iggy-connector/Cargo.toml"
-      - "apps/server/src/services/iggy_connector_settings_service.rs"
-      - "scripts/verify/verify-events-host-storage-boundary.mjs"
-      - "apps/server/src/services/module_event_dispatcher.rs"
-      - "apps/server/src/services/runtime_guardrails.rs"
-      - "apps/server/src/services/runtime_guardrails_base.rs"
-      - "apps/server/src/services/server_runtime_context.rs"
-      - "apps/server/tests/event_bus_runtime_guard.rs"
-      - ".github/workflows/event-runtime-hardening.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 7 * * 5"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

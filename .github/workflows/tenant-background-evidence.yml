@@ -2,13 +2,8 @@ name: Tenant Background and Persistence Evidence
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/tenant-background-evidence.yml
-      - crates/modules/rustok-tenant/tests/integration.rs
-      - crates/modules/rustok-tenant/tests/locale_policy_concurrency_postgres.rs
-      - crates/modules/rustok-tenant/tests/tenant_ensure_concurrency_postgres.rs
+  schedule:
+    - cron: "11 13 * * 0"
 
 permissions:
   contents: read

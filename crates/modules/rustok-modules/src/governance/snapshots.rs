@@ -16,6 +16,7 @@ pub struct ModuleGovernanceModerationPolicy {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleGovernanceOwnerSnapshot {
+    pub revision: i64,
     pub owner_principal: serde_json::Value,
     pub bound_by_principal: serde_json::Value,
     pub bound_at: String,
@@ -55,6 +56,7 @@ pub struct ModuleGovernanceRequestSnapshot {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleGovernanceReleaseSnapshot {
+    pub revision: i64,
     pub version: String,
     pub status: String,
     pub publisher_principal: serde_json::Value,
@@ -186,8 +188,11 @@ pub enum ModuleGovernancePublishRequestNextAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleGovernancePublishRequestStatusSnapshot {
     pub request: ModuleGovernanceRequestSnapshot,
+    /// Exact current successful attachment revision; absent for a draft or unproven history.
+    pub attachment_revision: Option<i64>,
     pub authorization: ModuleGovernanceRequestAuthorizationSnapshot,
     pub effective_publisher_principal: Option<serde_json::Value>,
+    pub approval_publisher_id: Option<String>,
     pub rejected_retry_allowed: bool,
     pub follow_up_gates: Vec<ModuleGovernanceGateSnapshot>,
     pub validation_stages: Vec<ModuleGovernanceValidationStageSnapshot>,

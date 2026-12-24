@@ -130,9 +130,9 @@ impl CoreUpdateWorkers {
         self.authorize_for(host, database_url, false).await
     }
 
+    // The Modules owner opens and fences its own authorization transaction.
     pub async fn authorize_recovery(
         &self,
-        _transaction: &sea_orm::DatabaseTransaction,
         host: CoreUpdateHost<'_>,
         database_url: &str,
     ) -> Result<NativeUpdateWorkerHandoff, InstallExecutionError> {

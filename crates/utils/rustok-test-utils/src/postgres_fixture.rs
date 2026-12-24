@@ -459,7 +459,10 @@ where
             && (!error.cleanup.is_empty()
                 || matches!(&error.primary, Some(FixtureFailure::Create(_))))
         {
-            eprintln!("{error}: inspect fixture ownership and cleanup before recovery");
+            tracing::error!(
+                error = %error,
+                "Inspect fixture ownership and cleanup before recovery"
+            );
         }
     });
 

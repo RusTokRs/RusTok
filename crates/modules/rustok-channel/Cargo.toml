@@ -33,6 +33,7 @@ service = ["dep:anyhow", "dep:tonic", "dep:url", "rustok-channel-ports/grpc-serv
 anyhow = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"] }
 rustok-channel-ports = { workspace = true, features = ["embedded-read", "embedded-write", "postgres-projection"] }
+rustok-channel-embedded.workspace = true
 rustok-core = { workspace = true }
 rustok-events.workspace = true
 rustok-events-module = { workspace = true, features = ["owner-operation-receipts"] }

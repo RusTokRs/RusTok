@@ -51,13 +51,12 @@ pub(crate) fn module_publish_governance_command(
         if let Some(registry_url) = registry_url {
             let payload = publish_request_governance_via_registry(
                 &registry_url,
-                request_id,
                 command_name,
-                action_key,
                 auth_token.as_deref(),
-                reason,
-                reason_code,
+                &preview,
                 true,
+                None,
+                None,
             )?;
             println!("{payload}");
         } else {
@@ -84,15 +83,28 @@ pub(crate) fn module_publish_governance_command(
         )
     })?;
 
+    let expected_revision = cli_option_value(&args[1..], "--expected-revision")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|revision| (1..i64::MAX).contains(revision))
+        .with_context(|| {
+            format!("Live module {command_name} requires --expected-revision <reviewed-revision>")
+        })?;
+    let idempotency_key = cli_option_value(&args[1..], "--idempotency-key")
+        .filter(|value| !value.trim().is_empty())
+        .with_context(|| format!("Live module {command_name} requires --idempotency-key <uuid>"))?;
+    let preview = ModulePublishGovernanceDryRunPreview {
+        reason: Some(reason),
+        reason_code: Some(reason_code),
+        ..preview
+    };
     let payload = publish_request_governance_via_registry(
         &registry_url,
-        request_id,
         command_name,
-        action_key,
         Some(&auth_token),
-        Some(reason),
-        Some(reason_code),
+        &preview,
         false,
+        Some(expected_revision),
+        Some(&idempotency_key),
     )?;
     println!("{payload}");
     Ok(())
@@ -115,15 +127,18 @@ pub(crate) fn module_stage_command(args: &[String]) -> Result<()> {
     }
 
     let stage_status = match status {
-        "queued" | "running" | "passed" | "failed" | "manual_review" => status,
+        "queued" | "running" | "passed" | "failed" | "blocked" => status,
         _ => anyhow::bail!(
-            "module stage status '{}' is invalid; expected queued|running|passed|failed|manual_review",
+            "module stage status '{}' is invalid; expected queued|running|passed|failed|blocked",
             status
         ),
     };
     let requeue = args.iter().skip(3).any(|arg| arg == "--requeue");
     if requeue && stage_status != "queued" {
         anyhow::bail!("module stage --requeue requires status 'queued'");
+    }
+    if stage_status == "queued" && !requeue {
+        anyhow::bail!("module stage queued requires --requeue");
     }
 
     let dry_run = args.iter().skip(3).any(|arg| arg == "--dry-run");
@@ -148,7 +163,10 @@ pub(crate) fn module_stage_command(args: &[String]) -> Result<()> {
 
     if dry_run {
         if let Some(registry_url) = registry_url {
-            let payload = validation_stage_via_registry_dry_run(&registry_url, &preview)?;
+            let token = auth_token
+                .as_deref()
+                .context("Remote stage preview requires --auth-token")?;
+            let payload = validation_stage_via_registry_dry_run(&registry_url, &preview, token)?;
             println!("{payload}");
         } else {
             println!("{}", serde_json::to_string_pretty(&preview)?);
@@ -174,7 +192,24 @@ pub(crate) fn module_stage_command(args: &[String]) -> Result<()> {
             REGISTRY_VALIDATION_STAGE_REASON_CODES.join("|")
         );
     }
-    let payload = validation_stage_via_registry_live(&registry_url, &preview, &auth_token)?;
+    if preview.detail.is_some() {
+        anyhow::bail!("Live module stage accepts structured reason codes, not --detail");
+    }
+    let expected_revision = cli_option_value(&args[3..], "--expected-revision")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|revision| (1..i64::MAX).contains(revision))
+        .context("Live module stage requires --expected-revision <reviewed-revision>")?;
+    let idempotency_key = cli_option_value(&args[3..], "--idempotency-key")
+        .and_then(|value| uuid::Uuid::parse_str(&value).ok())
+        .filter(|key| !key.is_nil())
+        .context("Live module stage requires --idempotency-key <non-nil-uuid>")?;
+    let payload = validation_stage_via_registry_live(
+        &registry_url,
+        &preview,
+        &auth_token,
+        expected_revision,
+        &idempotency_key.to_string(),
+    )?;
     println!("{payload}");
     Ok(())
 }

@@ -403,6 +403,34 @@ pub(crate) fn publication_evidence_digest_sha256(
     hex::encode(hasher.finalize())
 }
 
+/// Author signatures are evidence about an exact attachment occurrence, not
+/// merely the bytes. Identical signature facts can be recorded after reupload.
+pub(crate) fn author_signature_evidence_digest_sha256(
+    command: &ModulePublicationEvidenceCommand,
+    attachment_revision: i64,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rustok.module.author-signature-attachment\0");
+    hasher.update(attachment_revision.to_be_bytes());
+    hasher.update(publication_evidence_digest_sha256(command).as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Distinct generations of the same build and signature receipts are distinct
+/// evidence facts even when both digests are unchanged.
+pub(crate) fn staged_publication_evidence_digest_sha256(
+    command: &ModulePublicationEvidenceCommand,
+    attachment_revision: i64,
+    stage_revision: i64,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rustok.module.staged-publication-evidence\0");
+    hasher.update(attachment_revision.to_be_bytes());
+    hasher.update(stage_revision.to_be_bytes());
+    hasher.update(publication_evidence_digest_sha256(command).as_bytes());
+    hex::encode(hasher.finalize())
+}
+
 /// Resolve a validation child to its request without locking the child, then
 /// acquire the request row first. The caller must re-read the child constrained
 /// to the returned request ID before using any mutable evidence.
@@ -566,4 +594,26 @@ mod validation_lock_tests {
             .await
             .unwrap();
     }
+}
+
+/// A rejected aggregate can be retried only when the owner has durable
+/// validation-failure evidence and no manual rejection fact. A free-text
+/// reason and same-timestamp event ordering cannot establish retry authority.
+pub(crate) async fn rejected_request_retry_allowed<C: ConnectionTrait>(
+    db: &C,
+    backend: SupportedBackend,
+    request_id: &str,
+) -> Result<bool, ModuleGovernanceError> {
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT COUNT(CASE WHEN event_type = 'validation_failed' THEN 1 END) AS failures,             COUNT(CASE WHEN event_type = 'request_rejected' THEN 1 END) AS rejections             FROM registry_governance_events WHERE request_id = {} AND event_type IN ('validation_failed', 'request_rejected')",
+            backend.placeholder(1)
+        ),
+        vec![request_id.to_string().into()],
+    )).await.map_err(store_error)?.ok_or_else(|| ModuleGovernanceError::Store("Missing retry-evidence aggregate".into()))?;
+    Ok(super::mapping::governance_rejected_request_can_retry(
+        required_column::<i64>(&row, "failures")? > 0,
+        required_column::<i64>(&row, "rejections")? > 0,
+    ))
 }

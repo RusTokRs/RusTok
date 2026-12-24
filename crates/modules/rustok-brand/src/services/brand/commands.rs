@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use rustok_events::BrandLifecycleEvent;
+use rustok_outbox_storage::idempotency;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr,
@@ -41,6 +42,15 @@ impl BrandService {
         tenant_id: Uuid,
         input: CreateBrandInput,
     ) -> BrandResult<BrandDto> {
+        self.create_brand_with_receipt(tenant_id, input, None).await
+    }
+
+    pub(super) async fn create_brand_with_receipt(
+        &self,
+        tenant_id: Uuid,
+        input: CreateBrandInput,
+        receipt: Option<idempotency::Lease>,
+    ) -> BrandResult<BrandDto> {
         if tenant_id.is_nil() {
             return Err(BrandError::InvalidInput(
                 "Tenant ID cannot be nil".to_string(),
@@ -67,50 +77,51 @@ impl BrandService {
         let now = Utc::now();
 
         let txn = self.db.begin().await?;
-
-        let brand_model = BrandActiveModel {
-            id: Set(brand_id),
-            tenant_id: Set(tenant_id),
-            slug: Set(slug),
-            logo_media_id: Set(input.logo_media_id),
-            banner_media_id: Set(input.banner_media_id),
-            website_url: Set(input.website_url),
-            is_active: Set(input.is_active.unwrap_or(true)),
-            metadata: Set(input.metadata.unwrap_or_else(|| serde_json::json!({}))),
-            created_at: Set(now.into()),
-            updated_at: Set(now.into()),
-        }
-        .insert(&txn)
-        .await?;
-
-        let mut trans_models = Vec::new();
-        for t in translations {
-            let trans_model = BrandTranslationActiveModel {
-                id: Set(Uuid::new_v4()),
-                brand_id: Set(brand_id),
-                locale: Set(t.locale),
-                name: Set(t.name),
-                description: Set(t.description),
+        let result = async {
+            let brand_model = BrandActiveModel {
+                id: Set(brand_id),
+                tenant_id: Set(tenant_id),
+                slug: Set(slug),
+                logo_media_id: Set(input.logo_media_id),
+                banner_media_id: Set(input.banner_media_id),
+                website_url: Set(input.website_url),
+                is_active: Set(input.is_active.unwrap_or(true)),
+                metadata: Set(input.metadata.unwrap_or_else(|| serde_json::json!({}))),
                 created_at: Set(now.into()),
                 updated_at: Set(now.into()),
             }
             .insert(&txn)
             .await?;
-            trans_models.push(trans_model);
+
+            let mut trans_models = Vec::new();
+            for t in translations {
+                let trans_model = BrandTranslationActiveModel {
+                    id: Set(Uuid::new_v4()),
+                    brand_id: Set(brand_id),
+                    locale: Set(t.locale),
+                    name: Set(t.name),
+                    description: Set(t.description),
+                    created_at: Set(now.into()),
+                    updated_at: Set(now.into()),
+                }
+                .insert(&txn)
+                .await?;
+                trans_models.push(trans_model);
+            }
+
+            self.publish_lifecycle(
+                &txn,
+                tenant_id,
+                BrandLifecycleEvent::BrandCreated {
+                    brand_id,
+                    slug: brand_model.slug.clone(),
+                },
+            )
+            .await?;
+            Ok(assemble_brand_dto(brand_model, trans_models, None))
         }
-
-        self.publish_lifecycle(
-            &txn,
-            tenant_id,
-            BrandLifecycleEvent::BrandCreated {
-                brand_id,
-                slug: brand_model.slug.clone(),
-            },
-        )
-        .await?;
-        txn.commit().await?;
-
-        Ok(assemble_brand_dto(brand_model, trans_models, None))
+        .await;
+        finish_brand_transaction(txn, result, receipt).await
     }
 
     #[tracing::instrument(
@@ -123,6 +134,17 @@ impl BrandService {
         tenant_id: Uuid,
         id: Uuid,
         input: UpdateBrandInput,
+    ) -> BrandResult<BrandDto> {
+        self.update_brand_with_receipt(tenant_id, id, input, None)
+            .await
+    }
+
+    pub(super) async fn update_brand_with_receipt(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+        input: UpdateBrandInput,
+        receipt: Option<idempotency::Lease>,
     ) -> BrandResult<BrandDto> {
         if tenant_id.is_nil() {
             return Err(BrandError::InvalidInput(
@@ -148,91 +170,92 @@ impl BrandService {
         }
 
         let txn = self.db.begin().await?;
-        let brand = lock_brand_for_write(&txn, tenant_id, id)
-            .await?
-            .ok_or(BrandError::NotFound(id))?;
+        let result = async {
+            let brand = lock_brand_for_write(&txn, tenant_id, id)
+                .await?
+                .ok_or(BrandError::NotFound(id))?;
 
-        let mut active: BrandActiveModel = brand.into();
-        let now = Utc::now();
-        active.updated_at = Set(now.into());
+            let mut active: BrandActiveModel = brand.into();
+            let now = Utc::now();
+            active.updated_at = Set(now.into());
 
-        if let Some(clean_slug) = slug {
-            let duplicate = Brand::find()
-                .filter(BrandColumn::TenantId.eq(tenant_id))
-                .filter(BrandColumn::Slug.eq(&clean_slug))
-                .filter(BrandColumn::Id.ne(id))
-                .one(&txn)
-                .await?;
-            if duplicate.is_some() {
-                txn.rollback().await?;
-                return Err(BrandError::SlugAlreadyExists(clean_slug));
-            }
-            active.slug = Set(clean_slug);
-        }
-
-        if let Some(logo) = input.logo_media_id {
-            active.logo_media_id = Set(logo);
-        }
-        if let Some(banner) = input.banner_media_id {
-            active.banner_media_id = Set(banner);
-        }
-        if let Some(url) = input.website_url {
-            active.website_url = Set(url);
-        }
-        if let Some(is_active) = input.is_active {
-            active.is_active = Set(is_active);
-        }
-        if let Some(metadata) = input.metadata {
-            active.metadata = Set(metadata);
-        }
-
-        let updated_brand = active.update(&txn).await?;
-
-        if let Some(translations) = translations {
-            for t in translations {
-                let existing_trans = BrandTranslation::find()
-                    .filter(BrandTranslationColumn::BrandId.eq(id))
-                    .filter(BrandTranslationColumn::Locale.eq(&t.locale))
+            if let Some(clean_slug) = slug {
+                let duplicate = Brand::find()
+                    .filter(BrandColumn::TenantId.eq(tenant_id))
+                    .filter(BrandColumn::Slug.eq(&clean_slug))
+                    .filter(BrandColumn::Id.ne(id))
                     .one(&txn)
                     .await?;
+                if duplicate.is_some() {
+                    return Err(BrandError::SlugAlreadyExists(clean_slug));
+                }
+                active.slug = Set(clean_slug);
+            }
 
-                if let Some(existing) = existing_trans {
-                    let mut trans_active: BrandTranslationActiveModel = existing.into();
-                    trans_active.name = Set(t.name);
-                    trans_active.description = Set(t.description);
-                    trans_active.updated_at = Set(now.into());
-                    trans_active.update(&txn).await?;
-                } else {
-                    BrandTranslationActiveModel {
-                        id: Set(Uuid::new_v4()),
-                        brand_id: Set(id),
-                        locale: Set(t.locale),
-                        name: Set(t.name),
-                        description: Set(t.description),
-                        created_at: Set(now.into()),
-                        updated_at: Set(now.into()),
+            if let Some(logo) = input.logo_media_id {
+                active.logo_media_id = Set(logo);
+            }
+            if let Some(banner) = input.banner_media_id {
+                active.banner_media_id = Set(banner);
+            }
+            if let Some(url) = input.website_url {
+                active.website_url = Set(url);
+            }
+            if let Some(is_active) = input.is_active {
+                active.is_active = Set(is_active);
+            }
+            if let Some(metadata) = input.metadata {
+                active.metadata = Set(metadata);
+            }
+
+            let updated_brand = active.update(&txn).await?;
+
+            if let Some(translations) = translations {
+                for t in translations {
+                    let existing_trans = BrandTranslation::find()
+                        .filter(BrandTranslationColumn::BrandId.eq(id))
+                        .filter(BrandTranslationColumn::Locale.eq(&t.locale))
+                        .one(&txn)
+                        .await?;
+
+                    if let Some(existing) = existing_trans {
+                        let mut trans_active: BrandTranslationActiveModel = existing.into();
+                        trans_active.name = Set(t.name);
+                        trans_active.description = Set(t.description);
+                        trans_active.updated_at = Set(now.into());
+                        trans_active.update(&txn).await?;
+                    } else {
+                        BrandTranslationActiveModel {
+                            id: Set(Uuid::new_v4()),
+                            brand_id: Set(id),
+                            locale: Set(t.locale),
+                            name: Set(t.name),
+                            description: Set(t.description),
+                            created_at: Set(now.into()),
+                            updated_at: Set(now.into()),
+                        }
+                        .insert(&txn)
+                        .await?;
                     }
-                    .insert(&txn)
-                    .await?;
                 }
             }
+
+            // Read back the result before commit so a snapshot error rolls back
+            // the update instead of reporting a failure after the write succeeded.
+            let all_translations = load_translations(&txn, id).await?;
+            self.publish_lifecycle(
+                &txn,
+                tenant_id,
+                BrandLifecycleEvent::BrandUpdated {
+                    brand_id: id,
+                    slug: updated_brand.slug.clone(),
+                },
+            )
+            .await?;
+            Ok(assemble_brand_dto(updated_brand, all_translations, None))
         }
-
-        // Read back the result before commit so a snapshot error rolls back
-        // the update instead of reporting a failure after the write succeeded.
-        let all_translations = load_translations(&txn, id).await?;
-        self.publish_lifecycle(
-            &txn,
-            tenant_id,
-            BrandLifecycleEvent::BrandUpdated {
-                brand_id: id,
-                slug: updated_brand.slug.clone(),
-            },
-        )
-        .await?;
-        txn.commit().await?;
-
-        Ok(assemble_brand_dto(updated_brand, all_translations, None))
+        .await;
+        finish_brand_transaction(txn, result, receipt).await
     }
 
     #[tracing::instrument(
@@ -241,6 +264,15 @@ impl BrandService {
         err
     )]
     pub(super) async fn delete_brand(&self, tenant_id: Uuid, id: Uuid) -> BrandResult<()> {
+        self.delete_brand_with_receipt(tenant_id, id, None).await
+    }
+
+    pub(super) async fn delete_brand_with_receipt(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+        receipt: Option<idempotency::Lease>,
+    ) -> BrandResult<()> {
         if tenant_id.is_nil() {
             return Err(BrandError::InvalidInput(
                 "Tenant ID cannot be nil".to_string(),
@@ -253,41 +285,44 @@ impl BrandService {
         }
 
         let txn = self.db.begin().await?;
-        lock_brand_for_write(&txn, tenant_id, id)
-            .await?
-            .ok_or(BrandError::NotFound(id))?;
+        let result = async {
+            lock_brand_for_write(&txn, tenant_id, id)
+                .await?
+                .ok_or(BrandError::NotFound(id))?;
 
-        BrandCategory::delete_many()
-            .filter(BrandCategoryColumn::TenantId.eq(tenant_id))
-            .filter(BrandCategoryColumn::BrandId.eq(id))
-            .exec(&txn)
+            BrandCategory::delete_many()
+                .filter(BrandCategoryColumn::TenantId.eq(tenant_id))
+                .filter(BrandCategoryColumn::BrandId.eq(id))
+                .exec(&txn)
+                .await?;
+
+            BrandTranslation::delete_many()
+                .filter(BrandTranslationColumn::BrandId.eq(id))
+                .exec(&txn)
+                .await?;
+
+            let deleted = Brand::delete_many()
+                .filter(BrandColumn::TenantId.eq(tenant_id))
+                .filter(BrandColumn::Id.eq(id))
+                .exec(&txn)
+                .await?;
+
+            if deleted.rows_affected != 1 {
+                return Err(BrandError::Database(DbErr::Custom(
+                    "Brand deletion did not remove the locked row".into(),
+                )));
+            }
+
+            self.publish_lifecycle(
+                &txn,
+                tenant_id,
+                BrandLifecycleEvent::BrandDeleted { brand_id: id },
+            )
             .await?;
-
-        BrandTranslation::delete_many()
-            .filter(BrandTranslationColumn::BrandId.eq(id))
-            .exec(&txn)
-            .await?;
-
-        let deleted = Brand::delete_many()
-            .filter(BrandColumn::TenantId.eq(tenant_id))
-            .filter(BrandColumn::Id.eq(id))
-            .exec(&txn)
-            .await?;
-
-        if deleted.rows_affected != 1 {
-            return Err(BrandError::Database(DbErr::Custom(
-                "Brand deletion did not remove the locked row".into(),
-            )));
+            Ok(())
         }
-
-        self.publish_lifecycle(
-            &txn,
-            tenant_id,
-            BrandLifecycleEvent::BrandDeleted { brand_id: id },
-        )
-        .await?;
-        txn.commit().await?;
-        Ok(())
+        .await;
+        finish_brand_transaction(txn, result, receipt).await
     }
 
     pub(super) async fn assign_brand_category(
@@ -382,6 +417,31 @@ impl BrandService {
         }
         txn.commit().await?;
         Ok(())
+    }
+}
+
+// Only this helper commits Brand mutations. Terminal failure is returned
+// after awaited rollback, so the independent receipt writer cannot race it.
+async fn finish_brand_transaction<T: serde::Serialize>(
+    txn: DatabaseTransaction,
+    result: BrandResult<T>,
+    receipt: Option<idempotency::Lease>,
+) -> BrandResult<T> {
+    match result {
+        Ok(value) => {
+            if let Some(lease) = receipt {
+                if let Err(error) = idempotency::complete(&txn, lease, &value).await {
+                    txn.rollback().await?;
+                    return Err(BrandError::Receipt(error));
+                }
+            }
+            txn.commit().await?;
+            Ok(value)
+        }
+        Err(error) => {
+            txn.rollback().await?;
+            Err(error)
+        }
     }
 }
 

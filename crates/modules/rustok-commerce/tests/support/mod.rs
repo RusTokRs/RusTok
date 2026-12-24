@@ -74,7 +74,10 @@ pub async fn ensure_commerce_schema(db: &DatabaseConnection) {
 
     rustok_outbox::migration::create_owner_operation_receipts_table(&SchemaManager::new(db))
         .await
-        .ok();
+        .expect("install owner receipt table in Commerce fixture");
+    rustok_outbox::migration::create_outbox_temporal_clock(&SchemaManager::new(db))
+        .await
+        .expect("install owner receipt clock in Commerce fixture");
 
     create_entity_table(
         db,
@@ -478,7 +481,6 @@ pub async fn ensure_commerce_schema(db: &DatabaseConnection) {
         schema.create_table_from_entity(channel::Entity),
     )
     .await;
-    create_entity_table(db, &builder).await;
     create_entity_table(
         db,
         &builder,
@@ -945,4 +947,17 @@ pub fn outbox_event_bus(
     rustok_core::events::TransactionalEventBus::new(std::sync::Arc::new(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ))
+}
+
+/// Native test fixture explicitly selects each Cart provider at the composition root.
+pub fn native_cart_shipping_runtime(
+    db: sea_orm::DatabaseConnection,
+) -> rustok_cart::CartShippingRuntime {
+    rustok_cart::CartShippingRuntime::new(rustok_fulfillment::in_process_shipping_option_read_port(
+        db,
+    ))
+    .with_region_tax_policy(rustok_cart::CartRegionTaxPolicyRuntime::new(
+        rustok_region::read_region_tax_policy_projection_in_tx,
+    ))
+    .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
 }

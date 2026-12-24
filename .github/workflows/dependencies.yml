@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
-  security-events: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,6 +16,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  advisory-policy:
+    name: Advisory exception policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - run: node scripts/verify/verify-advisory-exceptions.mjs
+
   audit:
     name: Security Audit
     runs-on: ubuntu-latest
@@ -27,8 +38,9 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --version 0.22.2 --locked
+      - uses: taiki-e/install-action@1ceecae37ba251f3f09906445d948ebfd5c4e06c
+        with:
+          tool: cargo-audit@0.22.2
       - name: Run cargo audit
         run: cargo audit
 
@@ -47,7 +59,8 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
         with:
           command: check
-          arguments: --all-features
+          arguments: --locked --all-features
+          rust-version: "1.100.1"
           manifest-path: ./Cargo.toml
           log-level: warn
 

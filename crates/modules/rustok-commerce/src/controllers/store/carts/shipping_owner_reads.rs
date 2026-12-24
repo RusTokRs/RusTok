@@ -6,7 +6,6 @@ use rustok_fulfillment_ports::{
     ShippingOptionReadPort, ShippingOptionResponse,
 };
 use rustok_web::{HttpError, HttpResult};
-use sea_orm::DatabaseConnection;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -374,12 +373,12 @@ async fn validate_selected_shipping_option(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn apply_cart_context_patch(
-    db: &DatabaseConnection,
     pricing: Option<&dyn rustok_pricing_ports::PricingReadPort>,
     storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     stored_channel_admission: Option<&dyn ActiveChannelSelectionPort>,
-    region: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
+    tenant: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+    region: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<&AuthContext>,
@@ -390,7 +389,7 @@ pub(super) async fn apply_cart_context_patch(
     let requested = super::super::requested_cart_context(cart, request_context, patch);
 
     let context = super::super::resolve_context_with_region(
-        db,
+        tenant,
         region.clone(),
         tenant_id,
         request_context,

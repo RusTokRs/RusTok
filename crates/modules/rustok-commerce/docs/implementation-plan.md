@@ -2416,3 +2416,210 @@ read a completed checkout using the same admitted Cart, normalized request
 hash, and idempotency key. It reads the completed projections without invoking
 the write pipeline, settling payment again, or opening a new journal entry.
 New and incomplete operations still require the Inventory binding.
+
+
+## Region and Tax owner selection — 2026-12-24
+
+CodeGraph and the mounted/legacy checkout source trace found Region runtime
+reexports, detached GraphQL pricing and Cart provider construction, journaled
+checkout rebuilding Region, and the native Fulfillment shipping-only constructor
+reconstructing both Region transaction policy and Tax. The legacy checkout
+source is included by the mounted wrapper, not dead code.
+
+Commerce now imports `rustok-region-ports` and `rustok-tax-ports` only; full
+owners are development fixtures. Region read selection uses the authoritative
+optional host slot and the mounted/schema-selected reader; detached GraphQL may
+supply an explicit reader or Cart runtime, never an implicit native Region/Tax
+owner. The journaled checkout retains the reader from the caller's CheckoutService.
+Native Fulfillment checkout uses the same full Cart runtime as mounted commerce
+rather than rebuilding policy/calculation participants from a shipping-only read
+port. Native Cart and Region transport readers respect the same optional binding;
+there is no GraphQL schema or UI capability change.
+
+Host composition retains the server's explicit/default native Region baseline
+but does not cache a host-specific override into global state. Explicit absence
+of Region read, native transaction policy or Tax does not revive a stale provider.
+Cart continues to borrow the original write transaction through its selected
+Region tax-policy adapter. Commerce bounds the wait for selected Region reads
+and list operations at three seconds, retaining typed retryable timeout and
+existing tenant/identity/currency checks. Unscoped operations and a reusable
+payment collection do not require a fresh optional Region read.
+
+
+Local verification: 635 successful scoped Rust tests across Commerce, Cart,
+Region and Tax (389 Commerce library, 40 Cart, 8 Region, 17 Tax, 9 context,
+35 checkout, 87 GraphQL parity, 48 mounted owner failure contracts, one payment
+and one PostgreSQL 16.13 checkout compensation rollback/replay). Tests specifically
+exercise the exact retained journaled Region reader, native checkout's selected
+Cart Region transaction and Tax providers, explicit None over a stale legacy
+reader, deadline refusal, foreign owner refusal before mutation/payment, and
+unscoped/reuse behavior. The four stale mounted buyer fixtures were updated to
+supply the actual seeded effective module policy, without weakening production
+admission. The test stack was increased for the large async parity suite.
+
+Three unrelated existing failures were reproduced on the retained pre-change
+executables: Commerce module metadata still expects mandatory Customer after
+the optional-Customer migration; admin GraphQL ship/deliver state conflict and
+unknown Shipping Profile message expectation. They are not Region/Tax defects.
+The additional PostgreSQL Fulfillment buyer migration test remains ignored.
+The normal/build Commerce graph contains neither Region nor Tax owner roots,
+and both pure ports graphs exclude SeaORM/SQLx/Core. 12 new source mutation
+cases and 28 existing Pricing/owner-selection checks passed; the existing
+Region, Cart, native Fulfillment, REST/GraphQL checkout and shipping source
+checks passed after refreshing stale assertions to the actual selected path.
+
+The locked default server library and native SSR profile check passed in 14m02s,
+including compilation of the two selected server Region/Tax provider test
+targets. Those server-specific targets and the separately gated standalone
+Region test were not executed in this pass. All verification artifacts stayed
+in the main target; Architecture dependency/table, docs and staged remediation
+gates passed.
+
+
+## Channel owner selection — 2026-12-24
+
+The live CodeGraph and source trace of saved Cart channel admission, checkout
+Inventory reservation and Order creation, detached Pricing composition, and
+Shop route reads identified the last Channel runtime imports in Commerce.
+Commerce now consumes existing Channel ports, with Channel root only in dev
+fixtures. Fresh scoped CheckoutService calls and staged execution do not
+construct a local provider. Mounted/host and detached composition select the
+actual active-identity authority; journaled checkout retains the exact reader
+selected by its caller. Unscoped checkout requires no Channel capability.
+An absent authority refuses before a context/lifecycle write; a context edit
+uses a fresh Channel proof and the locked snapshot is rechecked during
+materialization. Historical completed/confirmed steps remain replayable as
+before. Detached Pricing/Product compatibility composition explicitly receives
+the selected PricingChannelRuntime, including the native reference participants;
+no local reference factory is selected by Commerce and no transaction is split.
+
+Shop route grammar and constants now belong to Channel ports. The shared pure
+tenant-slug grammar lives in rustok-api; rustok-core maps its existing error
+contract to the same implementation, retaining the prior length, character
+and reserved-name behavior. The Channel runtime reexports the same route helper
+for existing owner-local callers and its migrations. Commerce checks the
+selected response's exact ordered canonical locales and safe segments, bounds
+the wait independently of the provider, and permits legacy tenant settings
+only on an affirmative unscoped no-Channels result. No UI behavior or new
+transport, storage authority or owner package was introduced.
+
+The merge introduced duplicate identical Tokio dependency keys and feature
+entries in Forum, Forum Storefront and Navigation. Removed only the repeated
+declarations to restore workspace metadata; Automation/Workflow untouched.
+
+Local verification: 1,275 scoped Rust successes (171 API, 328 Core, 110
+Channel/ports, 389 Commerce library, 105 pricing, 87 GraphQL parity, 35
+checkout, 48 Fulfillment failure contracts, one Brand contract and one
+actual isolated PostgreSQL 16.13 checkout compensation rollback/replay).
+The same three unrelated broad failures documented in the Region/Tax pass
+persist with identical symptoms; no new test failure. Four other gated
+cases remain ignored. The negative Channel admission fixture proves explicit
+absence over a valid local provider refuses without Cart mutation, then
+recovers under the selected reader. Shop route projection and pure slug
+grammar tests passed. Normal/build Commerce graph excludes the Channel root;
+base and gRPC-client Channel ports graphs exclude owner/ORM/Core.
+16 new source mutation checks and 40 existing contract regression cases,
+Channel, native Cart/Fulfillment checkout source gates, architecture/table
+and docs gates passed. The locked default server library/native SSR profile
+checked successfully in 14m05s. Active and Shop route owner publication use
+authoritative optional slots, including existing Blog/Search registration
+consumers. The expanded server provider-selection unit regression is authored
+but not executed in this pass; no remote or FFA/browser parity claim.
+Two unrelated existing Forum source guards still report missing hierarchy/
+audience and deployment evidence markers in untouched source files.
+
+
+## Pricing owner selection — 2026-12-24
+
+CodeGraph traced the residual read/write construction in completely detached
+GraphQL schemas and the two detached Product catalog collaborator factories.
+The HTTP in-process constructor is a test fixture; mounted GraphQL and native
+HTTP already selected Pricing read and write authority independently.
+
+Commerce now imports the existing portable Pricing ports only in normal/build
+profiles. Detached schemas must supply PricingReadPort and PricingWritePort
+independently using the typed optional schema slot (authoritative explicit
+None) or a bare explicitly selected provider for compatibility. A request-level
+or schema-local provider cannot override a mounted or host-authoritative
+absence. Pricing-only GraphQL selection no longer needs a DatabaseConnection
+or transactional event bus to construct a private owner. Detached module
+admission retains its existing local tenant policy check.
+
+For local Product compatibility paths, the caller selects the existing
+Product-owned transaction-generic Pricing lifecycle participant, using the
+canonical native alias. It is passed to both Product read and command runtimes;
+Commerce never reconstructs Pricing or the underlying Channel/Region authority.
+The participant retains Product's actual borrowed transaction. Missing Pricing
+must refuse priced Product creation rather than persist an incomplete Product.
+No new public package, schema field, transport or UI redesign is introduced.
+
+Local verification: 668 successful scoped Rust tests (389 Commerce library,
+89 GraphQL parity, 105 Pricing, 35 checkout, 48 mounted owner failure cases,
+one Brand public-contract case and one actual isolated PostgreSQL 16.13 checkout
+compensation rollback/retry). Both new actual detached schema scenarios passed:
+missing and explicitly withdrawn selected Pricing over valid local data,
+independent read/write authority, mounted host precedence, selected native
+Product lifecycle with an initial EUR price and replay without the participant.
+Product's existing conservative receipt lease remains reclaimable on unavailable
+dependency outcomes; the separate negative keys prove no Product commit rather
+than claiming immediate retry of an uncertain receipt. Three previously
+reproduced unrelated failures remain unchanged; one other PostgreSQL case is
+still gated. No new Rust test failure.
+
+CodeGraph traced 62 symbols across six files. Commerce's normal/build graph
+excludes the Pricing owner root even transitively, and base/gRPC-client Pricing
+ports contain no ORM, Core or Product/Pricing owner runtime. 69 source
+regression cases (13 new, 16 Channel, 12 Region/Tax and 28 Product/Pricing
+identity) passed. Pricing query and Cart diagnostic source guards now agree
+with the actually mounted query shim; architecture/table/docs gates passed.
+The broad commerce-domain runtime smoke still reports pre-existing Inventory
+invocation-trace operation drift in unchanged evidence; no execution claim
+for that check. Locked default server/native SSR compilation passed (3m45s).
+
+
+## Tenant owner selection — 2026-12-24
+
+CodeGraph traced the final Tenant root dependencies to StoreContextService's
+implicit tenant read/locale factories and the legacy Shop-route settings
+fallback. Tenant admission and revisioned locale policy now publicize the
+existing DTOs and traits in the pure Tenant ports package. The host selects
+both via TenantStorefrontReadBinding; the default native host supplies one
+service, and an explicit absent storefront slot is authoritative. Mounted,
+detached GraphQL, HTTP, Cart native SSR, staged checkout and the explicit
+legacy checkout select the pair rather than construct Tenant. Journaled
+checkout retains the caller's exact binding. Tenant remains a mandatory
+composition/deployment dependency, not a Commerce production Cargo dependency.
+
+The consumer verifies exact active tenant and policy identities, one enabled
+default, unique canonical locales and a nonnegative revision. The legacy
+empty zero-revision projection is retained. Both calls have a caller-owned
+three-second deadline and typed retry/permanent failure classification.
+Shop-route compatibility only reads settings after affirmative no-Channels
+confirmation; it selects the existing static module settings control-plane
+reader, respecting disabled intent and explicit withdrawal. It cannot read
+tenant_modules locally or substitute default routes on unavailable settings.
+No new transport or UI behavior change is claimed.
+
+Strict Tenant ports layout passed: reviewed inventory is 24/31 strict FBA,
+67 portable links and 51 runtime links. CodeGraph traced 81 symbols across
+eight files. Normal/build Commerce graph excludes Tenant even transitively;
+the Tenant ports graph excludes Core, ORM and runtime. 85 source regression
+cases passed (16 new plus 69 preceding contract cases); Tenant FBA metadata,
+Tenant locale, native Cart context, shared HTTP and staged owner-context source
+guards, full dependency/table and docs gates passed.
+
+Local verification: 737 successful scoped Rust tests: 389 Commerce library,
+11 context, 35 checkout, 89 GraphQL parity, 48 mounted owner failure contracts,
+105 pricing, two Commerce integration, two remote Product consumer, one Brand,
+54 Tenant owner (23 library, 31 integration) and one actual isolated PostgreSQL
+16.13 checkout rollback/retry. The same three previous unrelated broad cases
+fail with unchanged symptoms; two other gated Rust cases remain ignored.
+The selected Tenant withdrawal test denies fresh address/payment work before
+Region/Payment invocation and retains the historical collection. Both selected
+Tenant calls are bounded at three seconds; the context tests retain identity,
+activity and unique canonical locale validation. The selected module settings
+reader never falls back to a locally valid settings row; explicit disable and
+owner-confirmed no row retain their established route semantics. The direct
+legacy context edit validates Tenant before write; planning retains typed
+Tenant failure classification and the existing persisted-plan replay.
+The broad pre-existing CC-07 source guard still expects an obsolete canonical-host validation marker in the untouched tenant resolution source. Locked default server/native SSR and migrated schema smoke target compilation passed (17m29s). The changed migration smoke target was compiled, not executed separately.

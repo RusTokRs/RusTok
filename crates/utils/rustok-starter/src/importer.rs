@@ -1,5 +1,7 @@
 #[cfg(feature = "mod-blog")]
 use std::collections::HashMap;
+#[cfg(any(feature = "mod-blog", feature = "mod-forum"))]
+use std::sync::Arc;
 use std::time::Instant;
 
 use sea_orm::DatabaseConnection;
@@ -22,6 +24,10 @@ use crate::model::{StarterBlueprint, StarterExecutionReport};
 /// The canonical orchestrator for importing Starter Blueprints into a tenant workspace.
 pub struct StarterEngine {
     db: DatabaseConnection,
+    #[cfg(feature = "mod-blog")]
+    blog_taxonomy_port: Option<Arc<dyn rustok_blog::ports::taxonomy::BlogTaxonomyPort>>,
+    #[cfg(feature = "mod-forum")]
+    forum_taxonomy_port: Option<Arc<dyn rustok_forum::ForumTaxonomyPort>>,
     #[cfg(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages"))]
     event_bus: TransactionalEventBus,
 }
@@ -32,9 +38,66 @@ impl StarterEngine {
         let _ = event_bus;
         Self {
             db,
+            #[cfg(feature = "mod-blog")]
+            blog_taxonomy_port: None,
+            #[cfg(feature = "mod-forum")]
+            forum_taxonomy_port: None,
             #[cfg(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages"))]
             event_bus,
         }
+    }
+
+    #[cfg(feature = "mod-blog")]
+    pub fn with_blog_taxonomy_port(
+        mut self,
+        port: Arc<dyn rustok_blog::ports::taxonomy::BlogTaxonomyPort>,
+    ) -> Self {
+        self.blog_taxonomy_port = Some(port);
+        self
+    }
+
+    #[cfg(feature = "mod-forum")]
+    pub fn with_forum_taxonomy_port(
+        mut self,
+        port: Arc<dyn rustok_forum::ForumTaxonomyPort>,
+    ) -> Self {
+        self.forum_taxonomy_port = Some(port);
+        self
+    }
+
+    pub fn with_runtime_taxonomy_ports(self, _host: &rustok_api::HostRuntimeContext) -> Self {
+        #[cfg(feature = "mod-blog")]
+        let engine = if let Some(port) =
+            _host.shared_get::<Arc<dyn rustok_blog::ports::taxonomy::BlogTaxonomyPort>>()
+        {
+            self.with_blog_taxonomy_port(port)
+        } else {
+            self
+        };
+        #[cfg(not(feature = "mod-blog"))]
+        let engine = self;
+        #[cfg(feature = "mod-forum")]
+        let engine =
+            if let Some(port) = _host.shared_get::<Arc<dyn rustok_forum::ForumTaxonomyPort>>() {
+                engine.with_forum_taxonomy_port(port)
+            } else {
+                engine
+            };
+        engine
+    }
+
+    pub async fn import_enabled_defaults(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        enabled: &[String],
+    ) -> StarterResult<(Vec<String>, StarterExecutionReport)> {
+        let blueprint = crate::default_starter_for_enabled_modules(enabled);
+        let eligible = blueprint.demo_owner_modules();
+        let report = self
+            .import_blueprint(tenant_id, security, &blueprint)
+            .await?;
+        Ok((eligible, report))
     }
 
     /// Imports a declarative blueprint in topological dependency order.
@@ -76,6 +139,51 @@ impl StarterEngine {
             return Err(crate::error::StarterError::ModuleNotInstalled("navigation"));
         }
 
+        if let Some(pages) = &blueprint.content.pages {
+            let mut homepages = pages.iter().filter(|page| page.assign_as_homepage);
+            if let Some(home) = homepages.next()
+                && (!home.publish || homepages.next().is_some())
+            {
+                return Err(crate::error::StarterError::Validation(
+                    "A blueprint may assign only one published site homepage".into(),
+                ));
+            }
+        }
+
+        if let Some(pages) = &blueprint.content.pages {
+            let primary = rustok_api::TenantLocale::new(&blueprint.locale)
+                .map_err(|error| crate::error::StarterError::Validation(error.to_string()))?
+                .into_inner();
+            for page in pages {
+                for language in page.translations.keys() {
+                    let normalized = rustok_api::TenantLocale::new(language)
+                        .map_err(|error| crate::error::StarterError::Validation(error.to_string()))?
+                        .into_inner();
+                    if &normalized != language || normalized == primary {
+                        return Err(crate::error::StarterError::Validation(
+                            "Starter page translation locale must be canonical and distinct from the primary locale".into(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        // A malformed authored landing must be refused before even taxonomy
+        // writes. The owner repeats its complete runtime publication gate later.
+        #[cfg(feature = "mod-pages")]
+        if let Some(pages) = &blueprint.content.pages {
+            for page in pages.iter().filter(|page| page.publish) {
+                rustok_pages::services::PageService::validate_static_publish_source(
+                    &page.body.document,
+                )?;
+                for translation in page.translations.values() {
+                    rustok_pages::services::PageService::validate_static_publish_source(
+                        &translation.body.document,
+                    )?;
+                }
+            }
+        }
+
         let start_time = Instant::now();
         let locale = &blueprint.locale;
 
@@ -85,16 +193,45 @@ impl StarterEngine {
             ..Default::default()
         };
 
-        // Ensure security context has a valid author ID for blog posts, forum topics, and pages.
-        // If security.user_id is None (e.g. system context in CLI/installer), generate a deterministic
-        // bootstrap author ID for this tenant.
-        let effective_security = if security.user_id.is_none() {
-            let mut sec = security.clone();
-            sec.user_id = Some(Uuid::from_u128(tenant_id.as_u128() ^ 0xa5a5_5a5a_3c3c_c3c3));
-            sec
-        } else {
-            security.clone()
-        };
+        let requires_author = blueprint
+            .content
+            .pages
+            .as_ref()
+            .is_some_and(|pages| !pages.is_empty())
+            || blueprint
+                .content
+                .blog
+                .as_ref()
+                .is_some_and(|blog| !blog.posts.is_empty())
+            || blueprint
+                .content
+                .forum
+                .as_ref()
+                .is_some_and(|forum| !forum.topics.is_empty());
+        if requires_author && security.user_id.is_none_or(|id| id.is_nil()) {
+            return Err(crate::error::StarterError::Validation(
+                "Starter requires an existing author identity".into(),
+            ));
+        }
+        let effective_security = security.clone();
+
+        #[cfg(feature = "mod-blog")]
+        if (blueprint.content.taxonomy.is_some() || blueprint.content.blog.is_some())
+            && self
+                .blog_taxonomy_port
+                .as_ref()
+                .is_none_or(|port| !port.is_available())
+        {
+            return Err(crate::error::StarterError::Validation(
+                "Blog taxonomy provider is unavailable".into(),
+            ));
+        }
+        #[cfg(feature = "mod-forum")]
+        if blueprint.content.forum.is_some() && self.forum_taxonomy_port.is_none() {
+            return Err(crate::error::StarterError::Validation(
+                "Forum taxonomy provider is unavailable".into(),
+            ));
+        }
 
         // 1. Taxonomy & Blog Categories
         #[cfg(feature = "mod-blog")]
@@ -108,6 +245,11 @@ impl StarterEngine {
                 &effective_security,
                 &taxonomy.categories,
                 locale,
+                self.blog_taxonomy_port.as_ref().cloned().ok_or_else(|| {
+                    crate::error::StarterError::Validation(
+                        "Blog taxonomy provider is unavailable".into(),
+                    )
+                })?,
             )
             .await?;
             blog_category_map = cat_map;
@@ -142,6 +284,11 @@ impl StarterEngine {
                 &blog.posts,
                 &blog_category_map,
                 locale,
+                self.blog_taxonomy_port.as_ref().cloned().ok_or_else(|| {
+                    crate::error::StarterError::Validation(
+                        "Blog taxonomy provider is unavailable".into(),
+                    )
+                })?,
             )
             .await?;
             report.blog_posts_created = created;
@@ -153,10 +300,16 @@ impl StarterEngine {
         if let Some(forum) = &blueprint.content.forum {
             let (forum_cat_map, cat_created, cat_skipped) = import_forum_categories(
                 &self.db,
+                &self.event_bus,
                 tenant_id,
                 &effective_security,
                 &forum.categories,
                 locale,
+                self.forum_taxonomy_port.as_ref().cloned().ok_or_else(|| {
+                    crate::error::StarterError::Validation(
+                        "Forum taxonomy provider is unavailable".into(),
+                    )
+                })?,
             )
             .await?;
             report.forum_categories_created = cat_created;
@@ -170,6 +323,11 @@ impl StarterEngine {
                 &forum.topics,
                 &forum_cat_map,
                 locale,
+                self.forum_taxonomy_port.as_ref().cloned().ok_or_else(|| {
+                    crate::error::StarterError::Validation(
+                        "Forum taxonomy provider is unavailable".into(),
+                    )
+                })?,
             )
             .await?;
             report.forum_topics_created = topics_created;

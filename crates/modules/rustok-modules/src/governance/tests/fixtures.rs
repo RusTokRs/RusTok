@@ -285,3 +285,50 @@ pub(crate) async fn registry_authority_fixture(
     .await
     .unwrap()
 }
+
+/// Narrow SQLite owner fixtures must model the same attachment history as an
+/// actual upload. The fixture schema omits unrelated delivery fields in some
+/// tests; supply those fields and an exact receipt rather than faking a
+/// timestamp-based generation. Repeated calls model explicit reattachment.
+pub(crate) async fn seed_attachment_generation_fixture(
+    database: &DatabaseConnection,
+    request_id: &str,
+    attachment_revision: i64,
+    request_revision: i64,
+) {
+    assert!(attachment_revision > 1 && request_revision >= attachment_revision);
+    let columns = database
+        .query_all_raw(Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "PRAGMA table_info(registry_publish_requests)",
+        ))
+        .await
+        .unwrap();
+    for (name, kind) in [
+        ("artifact_storage_key", "TEXT"),
+        ("artifact_size", "INTEGER"),
+        ("artifact_content_type", "TEXT"),
+    ] {
+        if !columns
+            .iter()
+            .any(|row| row.try_get::<String>("", "name").unwrap() == name)
+        {
+            database
+                .execute_unprepared(&format!(
+                    "ALTER TABLE registry_publish_requests ADD COLUMN {name} {kind}"
+                ))
+                .await
+                .unwrap();
+        }
+    }
+    database.execute_unprepared("CREATE TABLE IF NOT EXISTS registry_publish_artifact_operations (operation_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL, artifact_storage_key TEXT NOT NULL, checksum_sha256 TEXT NOT NULL, artifact_size INTEGER NOT NULL, content_type TEXT NOT NULL)").await.unwrap();
+    let updated = database.execute_raw(Statement::from_sql_and_values(sea_orm::DbBackend::Sqlite,
+        "UPDATE registry_publish_requests SET revision = ?, artifact_storage_key=COALESCE(artifact_storage_key,'fixture/' || artifact_checksum_sha256), artifact_size=COALESCE(artifact_size, 128), artifact_content_type=COALESCE(artifact_content_type,'application/octet-stream') WHERE id=?",
+        [request_revision.into(), request_id.to_string().into()]
+    )).await.unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    database.execute_raw(Statement::from_sql_and_values(sea_orm::DbBackend::Sqlite,
+        "INSERT INTO registry_publish_artifact_operations SELECT ?, id, ?, artifact_storage_key, artifact_checksum_sha256, artifact_size, artifact_content_type FROM registry_publish_requests WHERE id=?",
+        [Uuid::new_v4().to_string().into(), (attachment_revision-1).into(), request_id.to_string().into()]
+    )).await.unwrap();
+}

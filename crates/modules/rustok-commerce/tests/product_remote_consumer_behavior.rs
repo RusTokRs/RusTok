@@ -243,6 +243,7 @@ async fn assert_remote_failure_blocks_checkout(failure: RemoteFailure) {
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let builder = CheckoutPlanBuilder::new(
         db.clone(),
+        rustok_tenant::in_process_tenant_storefront_binding(db.clone()),
         Arc::new(rustok_region::RegionService::new(db.clone())),
         rustok_inventory::in_process_inventory_reservation_port(
             rustok_commerce::services::context::embedded_inventory_product_reference(&db),

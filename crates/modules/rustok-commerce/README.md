@@ -397,3 +397,13 @@ policy/secret rotation, schema/digest/backend/concurrency/broker/restart/deploym
 full native/HTTP/GraphQL/Next/Leptos operator recovery remain pending. No historical delivery is
 fabricated; no live baseline/cutover before preflight/recovery. Tests/build/SQL/migrations/runtime
 were not executed. Source/worker presence or initial enqueue is not Index or Product step-8 readiness.
+
+
+Storefront context uses the host-selected portable
+[Tenant admission and locale-policy binding](../rustok-tenant/ports/README.md)
+alongside selected Region. HTTP, GraphQL, native Cart and staged checkout
+consume that same selected pair; embedded callers supply it explicitly.
+Fresh context resolution fails closed when the pair is unavailable; persisted
+payment reuse does not depend on rereading it. Legacy Shop addresses use the
+already-published static module settings owner only after Channel confirms the
+tenant has no channels. Commerce never constructs the Tenant runtime.

@@ -77,8 +77,10 @@ for (const marker of [
   "RBAC_PERMISSION_INVALIDATION_CHANNEL",
   "let restart_user_rewarmed = RbacService::has_permission(",
   "restart user process-cache precondition was not restored before Redis outage",
-  "stop_redis(&mut redis_process)",
-  "redis_process = spawn_redis",
+  "with_postgres_database(&admin_url, &database_name",
+  "fixture.spawn_child(&mut command)",
+  "redis_process.terminate().await?",
+  "let _restarted_redis = spawn_redis(",
   "replica_sequence_started.elapsed() > REPLICA_SEQUENCE_BOUND",
   "RbacRoleAssignmentDbWriter::new(db.clone())",
   "RbacService::replace_user_role_committed",
@@ -94,7 +96,7 @@ for (const marker of [
 const outageRewarmIndex = sources.harness.indexOf(
   "let restart_user_rewarmed = RbacService::has_permission(",
 );
-const firstRedisStopIndex = sources.harness.indexOf("stop_redis(&mut redis_process)");
+const firstRedisStopIndex = sources.harness.indexOf("redis_process.terminate().await?");
 if (
   outageRewarmIndex < 0 ||
   firstRedisStopIndex < 0 ||
@@ -105,7 +107,19 @@ if (
   );
 }
 
+requireOrdered(sources.harness, [
+  "let redis_process = spawn_redis(",
+  "redis_process.terminate().await?",
+  "let second_mutator = spawn_mutator(",
+  "let outage_result: DecisionResult",
+  "let _restarted_redis = spawn_redis(",
+  '"observer resubscription after Redis restart"',
+], `${files.harness}: real Redis outage, mutation and restart`);
+
 for (const forbidden of [
+  "drop_postgres_database_if_exists",
+  "create_postgres_database",
+  ".spawn()",
   "start_rbac_invalidation_generation_watchdog",
   "invalidate_all_user_permissions_cache",
   "invalidate_user_permissions_cache",

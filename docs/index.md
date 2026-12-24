@@ -301,7 +301,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [Security](./standards/security.md)
 - [Coding Standards](./standards/coding.md)
 - [Domain Logic, Invariant Integrity, and Anti-Slop Patterns](./standards/logic-hygiene-patterns.md)
-- [RusToK Doctor](../crates/utils/rustok-doctor/README.md) — repository hygiene diagnostics and reports, with a separate [proposal for module boundary checks](../crates/utils/rustok-doctor/docs/implementation-plan.md#proposed-module-boundary-diagnostics).
+- [RusToK Doctor](../crates/utils/rustok-doctor/README.md) — complementary RusToK-specific hygiene diagnostics, not a replacement for the Rust analysis ecosystem, with a separate [proposal for module boundary checks](../crates/utils/rustok-doctor/docs/implementation-plan.md#proposed-module-boundary-diagnostics).
 - [Engineering standards navigation](./standards/patterns-vs-antipatterns.md)
 - [Continuous Code Review & Slop Remediation (ACRE)](./CONTINUOUS_CODE_REVIEW.md)
 - [Continuous Review Progress Ledger (Full-Stack / By-Module)](./standards/continuous-review-ledger.md)

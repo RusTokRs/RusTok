@@ -1,5 +1,6 @@
+use rustok_forum::ForumTaxonomyPort;
 use sea_orm::DatabaseConnection;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
 use rustok_core::SecurityContext;
@@ -23,12 +24,16 @@ fn collect_tree_categories(nodes: &[CategoryTreeNode], map: &mut HashMap<String,
 /// Imports Discourse-style forum categories.
 pub async fn import_forum_categories(
     db: &DatabaseConnection,
+    event_bus: &TransactionalEventBus,
     tenant_id: Uuid,
     security: &SecurityContext,
     categories: &[ForumCategoryStarter],
     locale: &str,
+    taxonomy_port: Arc<dyn ForumTaxonomyPort>,
 ) -> StarterResult<(HashMap<String, Uuid>, usize, usize)> {
-    let cat_service = ForumCategoryService::new(db.clone());
+    let cat_service = ForumCategoryService::new(db.clone())
+        .with_event_bus(event_bus.clone())
+        .with_taxonomy_port(taxonomy_port);
     let mut slug_to_id = HashMap::new();
     let mut created = 0;
     let mut skipped = 0;
@@ -90,10 +95,14 @@ pub async fn import_forum_topics(
     topics: &[ForumTopicStarter],
     category_map: &HashMap<String, Uuid>,
     locale: &str,
+    taxonomy_port: Arc<dyn ForumTaxonomyPort>,
 ) -> StarterResult<(usize, usize, usize)> {
-    let topic_service = TopicService::new(db.clone(), event_bus.clone());
-    let reply_service = ReplyService::new(db.clone(), event_bus.clone());
-    let moderation_service = ModerationService::new(db.clone(), event_bus.clone());
+    let topic_service =
+        TopicService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port.clone());
+    let reply_service =
+        ReplyService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port.clone());
+    let moderation_service = ModerationService::new(db.clone(), event_bus.clone())
+        .with_taxonomy_port(taxonomy_port.clone());
 
     let mut topics_created = 0;
     let mut replies_created = 0;
@@ -139,7 +148,7 @@ pub async fn import_forum_topics(
                     category_id,
                     title: topic.title.clone(),
                     slug: topic.slug.clone(),
-                    body: rustok_api::RichTextDocument::single_paragraph(&topic.body_markdown),
+                    body: rustok_api::RichTextDocument::from_plain_text(&topic.body_markdown),
                     metadata: serde_json::json!({}),
                     tags: topic.tags.clone(),
                     channel_slugs: None,
@@ -163,7 +172,7 @@ pub async fn import_forum_topics(
                     created_topic.id,
                     CreateReplyInput {
                         locale: locale.to_string(),
-                        content: rustok_api::RichTextDocument::single_paragraph(
+                        content: rustok_api::RichTextDocument::from_plain_text(
                             &reply.body_markdown,
                         ),
                         parent_reply_id: None,

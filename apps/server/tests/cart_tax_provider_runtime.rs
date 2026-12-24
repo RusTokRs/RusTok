@@ -112,3 +112,45 @@ async fn missing_tax_owner_does_not_revive_stale_selected_provider() {
         .unwrap_err();
     assert_eq!(error.code, "cart.tax_unavailable");
 }
+
+#[tokio::test]
+async fn selected_tax_absence_does_not_reactivate_registered_native_owner() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let settings = RustokSettings::default();
+    let runtime = ServerRuntimeContext::new(db, settings.clone());
+    let stale: Arc<dyn TaxCalculationPort> = Arc::new(SelectedTax);
+    runtime.shared_insert(stale);
+    runtime.shared_insert::<Option<Arc<dyn TaxCalculationPort>>>(None);
+    let registry = ModuleRegistry::new()
+        .register(rustok_index::IndexModule)
+        .register(rustok_cart::CartModule)
+        .register(rustok_tax::TaxModule);
+    let extensions = build_shared_runtime_extensions_with_host_providers(
+        &registry,
+        &settings,
+        runtime,
+        support::test_auth_config(),
+    )
+    .unwrap();
+    assert!(matches!(
+        extensions.get::<Option<Arc<dyn TaxCalculationPort>>>(),
+        Some(None)
+    ));
+    let error = extensions
+        .get::<CartShippingRuntime>()
+        .unwrap()
+        .tax_calculation_port()
+        .calculate_tax(
+            PortContext::new(
+                Uuid::new_v4().to_string(),
+                PortActor::service("cart"),
+                "en",
+                "explicit-tax-absence",
+            )
+            .with_deadline(std::time::Duration::from_secs(2)),
+            request(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "cart.tax_unavailable");
+}

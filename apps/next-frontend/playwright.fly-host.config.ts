@@ -55,6 +55,7 @@ export default defineConfig({
       env: {
         NEXT_TELEMETRY_DISABLED: '1',
         NEXT_PUBLIC_TENANT_SLUG: 'fly-host-test',
+        NEXT_PUBLIC_TENANT_ID: '99999999-9999-4999-8999-999999999999',
         RUSTOK_STOREFRONT_TRUSTED_HOSTS: dev ? 'localhost' : '127.0.0.1',
         NEXT_PUBLIC_API_URL: api,
         RUSTOK_API_URL: api,
@@ -62,6 +63,8 @@ export default defineConfig({
       url: `${host}/en/pages/smoke`,
       reuseExistingServer: false,
       timeout: 300_000,
+      stdout: 'pipe',
+      stderr: 'pipe',
     },
   ],
 });

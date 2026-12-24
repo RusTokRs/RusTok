@@ -145,10 +145,12 @@ impl RegistryValidationPublicationPolicy {
     fn command(
         &self,
         request_id: String,
+        expected_request_revision: i64,
         actor_principal: serde_json::Value,
     ) -> Result<ModulePlatformPublicationEvidenceCommand, String> {
         let command = ModulePlatformPublicationEvidenceCommand {
             request_id,
+            expected_request_revision,
             registry_id: self.registry_id.clone(),
             trust_policy_revision: self.trust_policy_revision,
             capability_policy_revision: self.capability_policy_revision,
@@ -163,11 +165,13 @@ impl RegistryValidationPublicationPolicy {
     fn alloy_command(
         &self,
         request_id: String,
+        expected_request_revision: i64,
         artifact: OciArtifactReference,
         actor_principal: serde_json::Value,
     ) -> Result<ModuleAlloyPublicationEvidenceCommand, String> {
         let command = ModuleAlloyPublicationEvidenceCommand {
             request_id,
+            expected_request_revision,
             registry_id: self.registry_id.clone(),
             artifact,
             trust_policy_revision: self.trust_policy_revision,
@@ -332,7 +336,11 @@ impl RegistryValidationWorker {
             return Err("registry validation worker actor ID must be configured".to_string());
         }
         let actor_principal = serde_json::json!({"kind":"service","id":actor_id});
-        publication_policy.command("configuration-probe".to_string(), actor_principal.clone())?;
+        publication_policy.command(
+            "configuration-probe".to_string(),
+            1,
+            actor_principal.clone(),
+        )?;
         Ok(Self {
             service,
             storage,
@@ -365,16 +373,20 @@ impl RegistryValidationWorker {
         let supply_chain_evidence = self
             .verify_supply_chain_evidence(&work_item, artifact, artifact_contract_passed)
             .await;
+        let (settled_revision, supply_chain_result) = match supply_chain_evidence {
+            Ok(revision) => (revision, Ok(())),
+            Err((revision, error)) => (revision, Err(error)),
+        };
         let (outcome, errors, automated_checks, warnings) = self.build_validation_result(
             &work_item,
             validation,
             artifact_contract_passed,
-            supply_chain_evidence,
+            supply_chain_result,
         );
         self.service
             .apply_validation_job_result(ModuleValidationJobResultCommand {
                 validation_job_id: validation_job_id.clone(),
-                expected_request_revision: work_item.expected_request_revision,
+                expected_request_revision: settled_revision,
                 actor_principal: self.actor_principal.clone(),
                 outcome,
                 warnings,
@@ -406,21 +418,29 @@ impl RegistryValidationWorker {
     async fn verify_platform_evidence(
         &self,
         work_item: &rustok_modules::ModuleValidationJobWorkItem,
-    ) -> Result<(), String> {
+    ) -> Result<i64, (i64, String)> {
+        let reviewed = work_item.expected_request_revision;
         let command = self
             .publication_policy
-            .command(work_item.request_id.clone(), self.actor_principal.clone())?;
-        self.publication_evidence
-            .produce(command)
-            .await
-            .map(|_| ())
+            .command(
+                work_item.request_id.clone(),
+                reviewed,
+                self.actor_principal.clone(),
+            )
+            .map_err(|error| (reviewed, error))?;
+        self.publication_evidence.produce(command).await
+            .map(|result| result.platform_admission.request_revision)
             .map_err(|error| {
+                let revision = match &error {
+                    rustok_modules::ModulePlatformPublicationEvidenceError::AdmissionAfterBuild { request_revision, .. } => *request_revision,
+                    _ => reviewed,
+                };
                 tracing::warn!(
                     request_id = %work_item.request_id,
                     error = %error,
                     "Platform publication evidence verification failed"
                 );
-                "Platform publication evidence did not satisfy the isolated supply-chain verification policy.".to_string()
+                (revision, "Platform publication evidence did not satisfy the isolated supply-chain verification policy.".to_string())
             })
     }
 
@@ -429,14 +449,13 @@ impl RegistryValidationWorker {
         work_item: &rustok_modules::ModuleValidationJobWorkItem,
         artifact: Vec<u8>,
         artifact_contract_passed: bool,
-    ) -> Result<(), String> {
+    ) -> Result<i64, (i64, String)> {
+        let reviewed = work_item.expected_request_revision;
         if !artifact_contract_passed {
-            return Ok(());
+            return Ok(reviewed);
         }
         match work_item.artifact_origin {
-            ModulePublicationArtifactOrigin::PlatformBuilt => {
-                self.verify_platform_evidence(work_item).await
-            }
+            ModulePublicationArtifactOrigin::PlatformBuilt => self.verify_platform_evidence(work_item).await,
             ModulePublicationArtifactOrigin::AlloyAuthored => self
                 .publish_alloy_workspace(work_item, artifact)
                 .await
@@ -446,9 +465,9 @@ impl RegistryValidationWorker {
                         error = %error,
                         "Alloy OCI publication or platform admission failed"
                     );
-                    "Alloy OCI publication did not satisfy the isolated supply-chain verification policy.".to_string()
+                    (reviewed, "Alloy OCI publication did not satisfy the isolated supply-chain verification policy.".to_string())
                 }),
-            ModulePublicationArtifactOrigin::ExternalPrebuilt => Ok(()),
+            ModulePublicationArtifactOrigin::ExternalPrebuilt => Ok(reviewed),
         }
     }
 
@@ -523,7 +542,7 @@ impl RegistryValidationWorker {
         &self,
         work_item: &rustok_modules::ModuleValidationJobWorkItem,
         artifact: Vec<u8>,
-    ) -> Result<(), String> {
+    ) -> Result<i64, String> {
         let receipted_descriptor = work_item.alloy_descriptor.as_ref().ok_or_else(|| {
             "claimed Alloy validation work item has no receipt descriptor".to_string()
         })?;
@@ -543,6 +562,7 @@ impl RegistryValidationWorker {
             .await?;
         let command = self.publication_policy.alloy_command(
             work_item.request_id.clone(),
+            source.request_revision,
             receipt.artifact,
             self.actor_principal.clone(),
         )?;
@@ -550,8 +570,8 @@ impl RegistryValidationWorker {
             .evidence
             .produce(command)
             .await
-            .map_err(|error| format!("independent Alloy platform admission failed: {error}"))?;
-        Ok(())
+            .map(|result| result.request_revision)
+            .map_err(|error| format!("independent Alloy platform admission failed: {error}"))
     }
 
     async fn load_artifact_with_retry(

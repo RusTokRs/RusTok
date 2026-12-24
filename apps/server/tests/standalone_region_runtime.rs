@@ -64,7 +64,7 @@ async fn standalone_region_attaches_default_and_uses_host_selected_provider() {
 
     let selected = Arc::new(SelectedRegion::default());
     let selected_port: RegionPort = selected.clone();
-    let host = HostRuntimeContext::new(db).with_shared_value(selected_port.clone());
+    let host = HostRuntimeContext::new(db.clone()).with_shared_value(selected_port.clone());
     let attached = attach_commerce_provider_registries(host, &server).unwrap();
     let port = attached.shared_get::<RegionPort>().unwrap();
     assert!(Arc::ptr_eq(&selected_port, &port));
@@ -89,4 +89,28 @@ async fn standalone_region_attaches_default_and_uses_host_selected_provider() {
         .unwrap();
     assert!(rows.is_empty());
     assert_eq!(*selected.0.lock().unwrap(), [(tenant, Some("de".into()))]);
+    assert!(
+        Arc::ptr_eq(&embedded, &server.shared_get::<RegionPort>().unwrap()),
+        "host-specific selected Region cannot contaminate the server baseline"
+    );
+    let unavailable = attach_commerce_provider_registries(
+        HostRuntimeContext::new(db.clone())
+            .with_shared_value(selected_port.clone())
+            .with_shared_value::<Option<RegionPort>>(None),
+        &server,
+    )
+    .unwrap();
+    assert!(matches!(
+        unavailable.shared_get::<Option<RegionPort>>(),
+        Some(None)
+    ));
+    let recovered =
+        attach_commerce_provider_registries(HostRuntimeContext::new(db), &server).unwrap();
+    assert!(Arc::ptr_eq(
+        &embedded,
+        &recovered
+            .shared_get::<Option<RegionPort>>()
+            .flatten()
+            .unwrap()
+    ));
 }
