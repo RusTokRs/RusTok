@@ -1240,6 +1240,65 @@ changes; 19 newly changed owner Rust files yielded four byte-identical
 findings without AST failures. Product and owner code untouched;
 full CI not manually dispatched. Broader D09 acceptance remains open.
 
+### D09: integrated #4927 evidence and bounded hotspots streaming — 2026-12-24
+
+[PR #4927](https://github.com/RusTokRs/RusTok/pull/4927) was integrated
+as `15de809e4be403a84745aa3f47249e9046a4f718`. The completed
+[Doctor job 159000115828, run 51451712136](https://github.com/RusTokRs/RusTok/actions/runs/51451712136/job/159000115828)
+checked out `8cfbed36bdb04118549f8a45b7088fee3991c51d`, the merge of
+`ad73f928c9f39f42f13a64c3e1547d649aff572c` into `11898715`.
+Both checkout and integrated commit resolve to the same Git tree
+`f1bf09de9d2fd494d030984fc711401b1cd8b428`; `git diff --exit-code`
+confirmed identical contents. The locked Doctor package suite passed
+637 tests (349 library, 102 CLI, 156 hygiene and 30 logic), zero failed,
+six ignored. The actual-parent strict gate passed with the expected
+nonblocking scalar mutex/condition-variable advisory. This is exact
+integrated Doctor evidence, not a green overall workflow or a test of
+later main, whose Cargo inputs changed.
+
+At input main `579014d00481aed6bfbd9ba6ed7618ddea3e3427`, hotspots' separate
+streaming reader still accumulated each entire physical line (and the
+first 20 lines for lexical generated-file classification). A single large
+line could grow its allocation proportionally to source length; a large
+header could also multiply allocations in the lexical mask. These are
+Doctor input-resource defects, not owner-code findings.
+
+The body now counts physical lines in fixed 8 KiB chunks, retaining only
+the at-most-three-byte incomplete UTF-8 suffix between chunks. All bytes
+are validated, including excluded generated-file bodies; malformed or
+truncated UTF-8 remains an operational failure. Newline accounting is
+checked, counts a nonempty unterminated final line exactly once, and
+preserves CRLF and empty-file behavior. The generated-file decision still
+uses the full lexical first 20 physical lines (or EOF if shorter); its
+retained input is bounded to the existing 2 MiB lexical byte envelope,
+with a one-byte overflow probe. An oversized header fails with exit 2
+and no ranking rather than guessing from a truncated marker. No full-body
+byte/line cap, independent lexer, new dependency, diagnostic ID, or report
+schema change. Staged reads preserve the existing Git framing and cleanup.
+
+Locked Debug standalone replays on the same fixtures (one fresh child
+per measurement, wait4 peak RSS): a 32 MiB body line ending in CRLF
+followed by an unterminated final line returns identical JSON
+(22 physical lines) and exit 0, working tree 40,064→8,832 KiB and staged
+40,320→8,832 KiB. The 16 MiB generated-header fixture now returns exit 2
+without partial stdout (89,208→9,400 KiB). Observed body wall times rose
+from 0.079→0.273 s working tree and 0.089→0.401 s staged in Debug; this
+is a bounded-memory tradeoff, not a general release throughput claim.
+The ordinary Doctor source hotspots JSON remained byte-identical.
+
+Scoped Rust 1.100.1 evidence: locked `cargo check -p rustok-doctor`,
+strict package Clippy, format check, diff remediation/architecture gate,
+two new unit cases and seven filtered hotspots CLI cases passed. The
+strict changed-only-new source delta scanned two Rust files with zero
+findings or parse failures, exit 0 and identical JSON at requested
+workers 1/4 (small selection remains serial). Coverage includes the exact header limit/overflow, split
+four-byte UTF-8 and invalid tails, long body, generated/late markers,
+working-tree/index separation, and existing report bytes. Full workspace
+and package test runs remain with the maintainer/automatic CI. No Product
+or owner edits/scans, no manual full CI, and no broader D09 completion.
+Main refreshed to `3bb797f236197c7b8fa81c0f09e272f36291a243`; Doctor,
+workspace manifests/lock, toolchain, xtask and CI inputs are unchanged.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
