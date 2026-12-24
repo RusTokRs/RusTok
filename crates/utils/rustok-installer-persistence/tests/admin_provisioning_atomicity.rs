@@ -515,7 +515,6 @@ async fn seed_module_retry_reuses_original_revision_and_detects_later_change() {
     );
 }
 
-
 #[tokio::test]
 async fn verified_static_settings_normalize_fresh_seed_module_and_reject_mismatched_composition() {
     let db = setup_test_db_with_migrations::<Migrator>().await;
@@ -542,13 +541,20 @@ async fn verified_static_settings_normalize_fresh_seed_module_and_reject_mismatc
         schemas.clone(),
     );
     let ports = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new());
-    assert!(ports.with_static_settings_for_plan(&mismatched, &plan).is_err());
+    assert!(
+        ports
+            .with_static_settings_for_plan(&mismatched, &plan)
+            .is_err()
+    );
 
     let verified = InstallerStaticModuleSettings::new(composition, schemas);
     let ports = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new())
         .with_static_settings_for_plan(&verified, &plan)
         .unwrap();
-    ports.set_seed_module_enabled(tenant_id, "seed_test", true, "installer").await.unwrap();
+    ports
+        .set_seed_module_enabled(tenant_id, "seed_test", true, "installer")
+        .await
+        .unwrap();
     let row = db.query_one_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "SELECT settings FROM tenant_modules WHERE tenant_id = ?1 AND module_slug = 'seed_test'",
@@ -556,10 +562,15 @@ async fn verified_static_settings_normalize_fresh_seed_module_and_reject_mismatc
     )).await.unwrap().unwrap();
     let settings: serde_json::Value = row.try_get("", "settings").unwrap();
     assert_eq!(settings, serde_json::json!({"mode": "standard"}));
-    ports.set_seed_module_enabled(tenant_id, "seed_test", true, "installer").await.unwrap();
+    ports
+        .set_seed_module_enabled(tenant_id, "seed_test", true, "installer")
+        .await
+        .unwrap();
     assert_eq!(
         rustok_modules::StaticTenantLifecycleStore::snapshot(&db, tenant_id, "seed_test")
-            .await.unwrap().revision,
+            .await
+            .unwrap()
+            .revision,
         1
     );
 }

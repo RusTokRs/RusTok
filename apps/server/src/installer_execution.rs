@@ -7,8 +7,7 @@ use rustok_installer::{
 };
 use rustok_installer_persistence::{
     InstallerDeployment, InstallerStaticModuleSettings, SeaOrmInstallerBootstrapPorts,
-    SeaOrmInstallerPorts,
-    verify_installer_identity,
+    SeaOrmInstallerPorts, verify_installer_identity,
 };
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;

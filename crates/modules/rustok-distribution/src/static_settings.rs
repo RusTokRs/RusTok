@@ -8,7 +8,11 @@ pub type StaticModuleSettingsSchemas =
 
 macro_rules! package {
     ($name:literal) => {
-        Some(include_str!(concat!("../../", $name, "/rustok-module.toml")))
+        Some(include_str!(concat!(
+            "../../",
+            $name,
+            "/rustok-module.toml"
+        )))
     };
 }
 
@@ -172,7 +176,9 @@ fn settings_schema(
     let package = rustok_manifest::parse_module_package_manifest(raw)
         .map_err(|error| format!("compiled package metadata is invalid for {slug}: {error}"))?;
     if package.module.slug != slug || package.module.version != version {
-        return Err(format!("compiled package identity does not match registered module {slug}"));
+        return Err(format!(
+            "compiled package identity does not match registered module {slug}"
+        ));
     }
     let value = serde_json::to_value(package.settings.unwrap_or_default())
         .map_err(|error| format!("compiled settings schema is invalid for {slug}: {error}"))?;
@@ -217,12 +223,15 @@ mod tests {
         }
         assert!(schemas.get("not-a-compiled-module").is_none());
         let empty = "[module]\nslug = \"example\"\nversion = \"0.1.0\"\n";
-        assert!(settings_schema("example", "0.1.0", empty).unwrap().is_empty());
+        assert!(
+            settings_schema("example", "0.1.0", empty)
+                .unwrap()
+                .is_empty()
+        );
         assert!(settings_schema("other", "0.1.0", empty).is_err());
         assert!(settings_schema("example", "0.2.0", empty).is_err());
-        let changed = format!(
-            "{empty}[settings]\nmode = {{ type = \"string\", default = \"standard\" }}\n"
-        );
+        let changed =
+            format!("{empty}[settings]\nmode = {{ type = \"string\", default = \"standard\" }}\n");
         let before = settings_schema("example", "0.1.0", empty).unwrap();
         let after = settings_schema("example", "0.1.0", &changed).unwrap();
         assert_ne!(
@@ -247,12 +256,8 @@ mod tests {
         let schemas = compiled_module_settings_schemas();
         let blog = schemas["blog"].as_ref().unwrap();
         assert!(!blog.is_empty());
-        let normalized = rustok_modules::normalize_module_settings(
-            "blog",
-            blog,
-            serde_json::json!({}),
-        )
-        .unwrap();
+        let normalized =
+            rustok_modules::normalize_module_settings("blog", blog, serde_json::json!({})).unwrap();
         assert_eq!(normalized["comments_mode"], "open");
         assert_eq!(normalized["use_reactions"], false);
     }

@@ -11,7 +11,8 @@ use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::model::RollbackPageReceipt;
 use crate::model::{
-    CreatePageDraft, PageDetail, PageList, PageMetadataPatch, PageMutationResult, PublishPageReceipt,
+    CreatePageDraft, PageDetail, PageList, PageMetadataPatch, PageMutationResult,
+    PublishPageReceipt,
 };
 
 use rustok_graphql::{GraphqlOperationError, execute_with_metadata};

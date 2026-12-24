@@ -1,6 +1,6 @@
 pub mod bundle_service;
-pub mod receipts;
 mod public_ports;
+pub mod receipts;
 
 pub use bundle_service::BundleService;
 pub use receipts::{
