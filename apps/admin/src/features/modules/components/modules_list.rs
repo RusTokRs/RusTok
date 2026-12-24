@@ -5,6 +5,9 @@ use super::detail::json_editor::parse_scalar_input_value;
 use super::module_card::ModuleCard;
 use super::module_detail_panel::{ModuleDetailPanel, ModuleDetailPanelInput};
 use super::module_update_card::ModuleUpdateCard;
+use super::observation::{
+    build_empty_message, lifecycle_observations_current, remember_lifecycle_receipt,
+};
 use super::transition_control_card::{
     TransitionAction, TransitionControlCard, transition_action_available,
 };
@@ -352,6 +355,25 @@ fn accepts_module_detail_response(
     ) && selected_slug == Some(requested_slug)
 }
 
+fn tenant_projections_current(
+    registry: &[ModuleInfo],
+    tenant_modules: &[TenantModule],
+    installed: Option<&[InstalledModule]>,
+    acknowledged: &HashMap<String, i64>,
+) -> bool {
+    let installed_slugs = installed.map(|rows| rows.iter().map(|row| row.slug.as_str()).collect());
+    lifecycle_observations_current(
+        registry
+            .iter()
+            .map(|row| (row.module_slug.as_str(), row.lifecycle_revision)),
+        tenant_modules
+            .iter()
+            .map(|row| (row.module_slug.as_str(), row.revision)),
+        installed_slugs.as_ref(),
+        acknowledged,
+    )
+}
+
 fn settings_expected_revision(
     tenant_module: Option<&TenantModule>,
     registry_revision: Option<i64>,
@@ -536,9 +558,16 @@ pub fn ModulesList(
     tenant_modules: Vec<TenantModule>,
     active_build: Option<BuildJob>,
     active_build_known: bool,
-    build_history: Vec<BuildJob>,
+    build_history: Option<Vec<BuildJob>>,
+    recovery_plans: Option<Vec<ModuleOperationRecoveryPlan>>,
 ) -> impl IntoView {
     let i18n = use_admin_locale();
+    let initial_projections_current = tenant_projections_current(
+        &modules,
+        &tenant_modules,
+        installed_modules_known.then_some(installed_modules.as_slice()),
+        &HashMap::new(),
+    );
     let (module_list, set_module_list) = signal(modules);
     let (marketplace_catalog, set_marketplace_catalog) = signal(marketplace_modules);
     let (registry_freshness, set_registry_freshness) = signal(marketplace_registry_freshness);
@@ -549,8 +578,12 @@ pub fn ModulesList(
     let (active_build_state, set_active_build_state) = signal(active_build);
     let active_build_confirmed = RwSignal::new(active_build_known);
     let installed_composition_confirmed = RwSignal::new(installed_modules_known);
-    let registry_confirmed = RwSignal::new(true);
-    let tenant_reconciliation_required = RwSignal::new(false);
+    let registry_confirmed = RwSignal::new(initial_projections_current);
+    let tenant_reconciliation_required = RwSignal::new(!initial_projections_current);
+    let tenant_reconciliation_error = RwSignal::new((!initial_projections_current).then(|| {
+        "Registry and tenant settings have not reached the same revision. Writes remain blocked.".to_string()
+    }));
+    let acknowledged_lifecycle_revisions = RwSignal::new(HashMap::<String, i64>::new());
     let (build_history_state, set_build_history_state) = signal(build_history);
     let (selected_module_slug, set_selected_module_slug) = signal::<Option<String>>(None);
     let (selected_module_detail, set_selected_module_detail) =
@@ -605,8 +638,9 @@ pub fn ModulesList(
         signal(HashMap::<String, StoredSettingsDraft>::new());
     let (form_state, set_form_state) = signal(FormState::idle());
     let (success_message, set_success_message) = signal::<Option<String>>(None);
+    let recovery_confirmed = RwSignal::new(recovery_plans.is_some());
     let (failed_recovery_plans, set_failed_recovery_plans) =
-        signal(Vec::<ModuleOperationRecoveryPlan>::new());
+        signal(recovery_plans.unwrap_or_default());
     let (recovery_refreshing, set_recovery_refreshing) = signal(false);
     let (recovery_action_operation_id, set_recovery_action_operation_id) =
         signal::<Option<String>>(None);
@@ -797,9 +831,10 @@ pub fn ModulesList(
     let push_build_job = move |build: BuildJob| {
         set_active_build_state.set(Some(build.clone()));
         set_build_history_state.update(|history| {
-            history.retain(|existing| existing.id != build.id);
-            history.insert(0, build.clone());
-            if history.len() > 10 {
+            // A command receipt is not a complete, authorized history read.
+            if let Some(history) = history {
+                history.retain(|existing| existing.id != build.id);
+                history.insert(0, build.clone());
                 history.truncate(10);
             }
         });
@@ -940,6 +975,8 @@ pub fn ModulesList(
         )
     };
     // The catalog has one publisher, shared by polling and explicit filter changes.
+    let tenant_toggle_blocked =
+        Signal::derive(move || mutation_blocked.get() || !installed_composition_confirmed.get());
     let platform_mutation_blocked = Signal::derive(move || {
         mutation_blocked.get()
             || !active_build_confirmed.get()
@@ -995,7 +1032,10 @@ pub fn ModulesList(
                         set_active_build_state.set(build);
                         active_build_confirmed.set(true);
                     }
-                    Err(_) => active_build_confirmed.set(false),
+                    Err(_) => {
+                        active_build_confirmed.set(false);
+                        set_active_build_state.set(None);
+                    }
                 }
                 enabled_modules_for_refresh.refresh();
                 let modules =
@@ -1003,45 +1043,52 @@ pub fn ModulesList(
                 if !response_is_current() {
                     return;
                 }
-                match modules {
-                    Ok(modules) => {
-                        set_module_list.set(modules);
-                        registry_confirmed.set(true);
-                    }
-                    Err(error) => {
-                        registry_confirmed.set(false);
-                        set_form_state.set(FormState::with_form_error(format!(
-                            "Unable to confirm module registry: {error}. Writes are blocked until reconciliation succeeds."
-                        )));
-                    }
-                }
-                {
-                    // A first save in another session can create an override.
-                    // Refresh this read even when no local mutation is pending.
-                    let tenant_modules =
-                        transport::fetch_tenant_modules(token_value.clone(), tenant_value.clone())
-                            .await;
-                    if !response_is_current() {
-                        return;
-                    }
-                    match tenant_modules {
-                        Ok(modules) => {
-                            set_tenant_module_list.set(modules);
-                            tenant_reconciliation_required.set(false);
-                        }
-                        Err(error) => {
-                            tenant_reconciliation_required.set(true);
-                            set_form_state.set(FormState::with_form_error(format!(
-                                "Unable to reconcile tenant module settings: {error}. Writes remain blocked."
-                            )));
-                        }
-                    }
+                // A first save in another session can create an override.
+                // Read both projections before publishing either; independent
+                // requests can straddle a concurrent owner mutation.
+                let tenant_modules =
+                    transport::fetch_tenant_modules(token_value.clone(), tenant_value.clone())
+                        .await;
+                if !response_is_current() {
+                    return;
                 }
                 let installed_result =
                     transport::fetch_installed_modules(token_value.clone(), tenant_value.clone())
                         .await;
                 if !response_is_current() {
                     return;
+                }
+                let installed = installed_result.as_ref().ok().map(Vec::as_slice);
+                match (modules, tenant_modules) {
+                    (Ok(modules), Ok(tenant_modules))
+                        if acknowledged_lifecycle_revisions.with_untracked(|acknowledged| {
+                            tenant_projections_current(
+                                &modules,
+                                &tenant_modules,
+                                installed,
+                                acknowledged,
+                            )
+                        }) =>
+                    {
+                        set_module_list.set(modules);
+                        set_tenant_module_list.set(tenant_modules);
+                        registry_confirmed.set(true);
+                        tenant_reconciliation_required.set(false);
+                        tenant_reconciliation_error.set(None);
+                        // Keep the acknowledged floor for this mount; a later
+                        // replica response must never regress a confirmed write.
+                    }
+                    (registry, overrides) => {
+                        registry_confirmed.set(false);
+                        tenant_reconciliation_required.set(true);
+                        let detail = registry.err().or_else(|| overrides.err()).map_or_else(
+                            || "Registry and tenant settings have not reached the same acknowledged revision.".to_string(),
+                            |error| error.to_string(),
+                        );
+                        tenant_reconciliation_error.set(Some(format!(
+                            "Unable to reconcile tenant module state: {detail} Writes remain blocked."
+                        )));
+                    }
                 }
                 match installed_result {
                     Ok(modules) => {
@@ -1077,9 +1124,8 @@ pub fn ModulesList(
                 if !response_is_current() {
                     return;
                 }
-                if let Ok(history) = history {
-                    set_build_history_state.set(history);
-                }
+                // A failed/forbidden read must clear previous host-global rows.
+                set_build_history_state.set(history.ok());
                 orchestration_pending.set(false);
             });
         };
@@ -1204,8 +1250,17 @@ pub fn ModulesList(
                     return;
                 }
                 match result {
-                    Ok(plans) => set_failed_recovery_plans.set(plans),
-                    Err(err) => set_form_state.set(FormState::with_form_error(format!("{}", err))),
+                    Ok(plans) => {
+                        set_failed_recovery_plans.set(plans);
+                        recovery_confirmed.set(true);
+                    }
+                    Err(err) => {
+                        recovery_confirmed.set(false);
+                        set_failed_recovery_plans.set(Vec::new());
+                        set_form_state.set(FormState::with_form_error(format!(
+                            "Lifecycle recovery plans are unavailable: {err}"
+                        )));
+                    }
                 }
                 set_recovery_refreshing.set(false);
             });
@@ -1308,7 +1363,9 @@ pub fn ModulesList(
                         applied_catalog_filters.get_untracked(),
                         catalog_pending.try_get_untracked() == Some(false),
                     );
-                    if active && recovery_refreshing.try_get_untracked() == Some(false) {
+                    if (active || tick == 0)
+                        && recovery_refreshing.try_get_untracked() == Some(false)
+                    {
                         refresh_module_recovery_plans(token_value, tenant_value);
                     }
                 }
@@ -1338,7 +1395,9 @@ pub fn ModulesList(
     let on_toggle = Callback::new(move |(slug, enabled): (String, bool)| {
         let token_val = token.get_untracked();
         let tenant_val = tenant.get_untracked();
-        if !can_start_mutation(&token_val, &tenant_val) {
+        if !can_start_mutation(&token_val, &tenant_val)
+            || installed_composition_confirmed.try_get_untracked() != Some(true)
+        {
             return;
         }
         let Some(expected_revision) = module_list_for_toggle
@@ -1386,12 +1445,19 @@ pub fn ModulesList(
                 return;
             }
             match result {
-                Ok(result) if result.module_slug != slug_clone => {
+                Ok(result)
+                    if result.module_slug != slug_clone
+                        || result.enabled != enabled
+                        || result.revision < expected_revision =>
+                {
                     set_form_state.set(FormState::with_form_error(
                         "Toggle response did not match the requested module; reconciling owner state.".to_string(),
                     ));
                 }
                 Ok(result) => {
+                    acknowledged_lifecycle_revisions.update(|revisions| {
+                        remember_lifecycle_receipt(revisions, &result.module_slug, result.revision);
+                    });
                     lifecycle_command_keys.update(|keys| {
                         keys.remove(&identity);
                     });
@@ -1440,7 +1506,9 @@ pub fn ModulesList(
     });
 
     let on_refresh_recovery_plans = Callback::new(move |_| {
-        if mutation_blocked.try_get_untracked() != Some(false) {
+        if mutation_busy.try_get_untracked() != Some(false)
+            || recovery_refreshing.try_get_untracked() != Some(false)
+        {
             return;
         }
         let token_value = token.get_untracked();
@@ -1454,7 +1522,9 @@ pub fn ModulesList(
     let on_retry_recovery = Callback::new(move |operation_id: String| {
         let token_val = token.get_untracked();
         let tenant_val = tenant.get_untracked();
-        if !can_start_mutation(&token_val, &tenant_val) {
+        if !can_start_mutation(&token_val, &tenant_val)
+            || recovery_confirmed.try_get_untracked() != Some(true)
+        {
             return;
         }
         let Some(module_slug) = failed_recovery_plans_for_retry
@@ -1507,6 +1577,14 @@ pub fn ModulesList(
                 return;
             }
             match result {
+                Ok(plan)
+                    if plan.operation_id != operation_id_for_call
+                        || plan.module_slug != module_slug =>
+                {
+                    set_form_state.set(FormState::with_form_error(
+                        "Recovery receipt did not match the requested operation.".to_string(),
+                    ));
+                }
                 Ok(plan) => {
                     set_form_state.set(FormState::idle());
                     recovery_commands.update(|commands| {
@@ -1545,7 +1623,9 @@ pub fn ModulesList(
     let on_compensate_recovery = Callback::new(move |operation_id: String| {
         let token_val = token.get_untracked();
         let tenant_val = tenant.get_untracked();
-        if !can_start_mutation(&token_val, &tenant_val) {
+        if !can_start_mutation(&token_val, &tenant_val)
+            || recovery_confirmed.try_get_untracked() != Some(true)
+        {
             return;
         }
         let Some(module_slug) = failed_recovery_plans_for_compensation
@@ -1602,12 +1682,17 @@ pub fn ModulesList(
                 return;
             }
             match result {
-                Ok(module) if module.module_slug != module_slug => {
+                Ok(module)
+                    if module.module_slug != module_slug || module.revision < expected_revision =>
+                {
                     set_form_state.set(FormState::with_form_error(
                         "Compensation response did not match the requested module.".to_string(),
                     ));
                 }
                 Ok(module) => {
+                    acknowledged_lifecycle_revisions.update(|revisions| {
+                        remember_lifecycle_receipt(revisions, &module.module_slug, module.revision);
+                    });
                     set_form_state.set(FormState::idle());
                     recovery_commands.update(|commands| {
                         commands.remove(&command_id);
@@ -2204,8 +2289,29 @@ pub fn ModulesList(
                 }
             }
         } else if visible_schema.len() == schema.len() {
-            module_settings_draft.get_untracked()
+            match parse_settings_object(&module_settings_draft.get_untracked()) {
+                Ok(object) => serde_json::Value::Object(object).to_string(),
+                Err(_) => {
+                    set_form_state.set(FormState::with_form_error(
+                        "Module settings must be a valid JSON object.".to_string(),
+                    ));
+                    return;
+                }
+            }
         } else {
+            return;
+        };
+        // Keep the same UUID for the same exact settings payload and revision
+        // until an owner receipt confirms the write. Never automatically replay.
+        let identity = (
+            "settings".to_string(),
+            slug.clone(),
+            expected_revision,
+            settings_payload.clone(),
+        );
+        let Some(idempotency_key) =
+            lifecycle_command_keys.try_update(|keys| retained_command_key(keys, identity.clone()))
+        else {
             return;
         };
         let submitted_draft = StoredSettingsDraft {
@@ -2225,7 +2331,7 @@ pub fn ModulesList(
                 slug.clone(),
                 settings_payload,
                 expected_revision,
-                uuid::Uuid::new_v4().to_string(),
+                idempotency_key,
                 token_val.clone(),
                 tenant_val.clone(),
             )
@@ -2253,6 +2359,7 @@ pub fn ModulesList(
                 }
                 Ok(module)
                     if module.revision < expected_revision
+                        || parse_settings_object(&module.settings).is_err()
                         || submitted_draft.scope.1.as_ref().is_some_and(|previous| {
                             previous.revision == module.revision && previous != &module
                         }) =>
@@ -2266,6 +2373,12 @@ pub fn ModulesList(
                     }
                 }
                 Ok(module) => {
+                    lifecycle_command_keys.update(|keys| {
+                        keys.remove(&identity);
+                    });
+                    acknowledged_lifecycle_revisions.update(|revisions| {
+                        remember_lifecycle_receipt(revisions, &module.module_slug, module.revision);
+                    });
                     let active_matches_submission = settings_draft_scope.get_untracked().as_ref()
                         == Some(&submitted_draft.scope)
                         && module_settings_draft.get_untracked() == submitted_draft.raw
@@ -2312,15 +2425,6 @@ pub fn ModulesList(
                         } else {
                             modules.push(module.clone());
                             modules.sort_by(|left, right| left.module_slug.cmp(&right.module_slug));
-                        }
-                    });
-                    set_module_list.update(|modules| {
-                        if let Some(existing) = modules
-                            .iter_mut()
-                            .find(|existing| existing.module_slug == module.module_slug)
-                        {
-                            existing.lifecycle_revision =
-                                existing.lifecycle_revision.max(module.revision);
                         }
                     });
                     if still_selected {
@@ -2517,9 +2621,11 @@ pub fn ModulesList(
     };
     let visible_installed_count = move || core_modules().len() + installed_optional_modules().len();
     let latest_build = move || {
-        active_build_state
-            .get()
-            .or_else(|| build_history_state.get().into_iter().next())
+        active_build_state.get().or_else(|| {
+            build_history_state
+                .get()
+                .and_then(|history| history.into_iter().next())
+        })
     };
 
     let admin_surface_for_detail = StoredValue::new(admin_surface.clone());
@@ -2555,6 +2661,9 @@ pub fn ModulesList(
                 </div>
             </div>
 
+            <Show when=move || tenant_reconciliation_error.get().is_some()>
+                <p role="alert" class="text-sm text-destructive">{move || tenant_reconciliation_error.get().unwrap_or_default()}</p>
+            </Show>
             <Show when=move || form_state.get().form_error.is_some()>
                 <div class="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive">{move || form_state.get().form_error.unwrap_or_default()}</div>
             </Show>
@@ -2570,7 +2679,7 @@ pub fn ModulesList(
                     <button
                         type="button"
                         class="inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-                        disabled=move || mutation_blocked.get()
+                        disabled=move || mutation_busy.get() || recovery_refreshing.get()
                         on:click=move |_| on_refresh_recovery_plans.run(())
                     >
                         {move || if recovery_refreshing.get() { "Refreshing..." } else { "Refresh recovery" }}
@@ -2580,7 +2689,13 @@ pub fn ModulesList(
                     <Show
                         when=move || !failed_recovery_plans.get().is_empty()
                         fallback=move || view! {
-                            <p class="text-sm text-muted-foreground">"No retryable lifecycle recovery items."</p>
+                            <p role="status" class="text-sm text-muted-foreground">{move || if recovery_refreshing.get() {
+                                "Loading lifecycle recovery plans..."
+                            } else if recovery_confirmed.get() {
+                                "No lifecycle recovery items."
+                            } else {
+                                "Lifecycle recovery plans are unavailable."
+                            }}</p>
                         }
                     >
                         {move || failed_recovery_plans.get().into_iter().map(|plan| {
@@ -2617,7 +2732,7 @@ pub fn ModulesList(
                                             <button
                                                 type="button"
                                                 class="inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-                                                disabled=move || mutation_blocked.get() || !retryable
+                                                disabled=move || mutation_blocked.get() || !recovery_confirmed.get() || !retryable
                                                 on:click=move |_| on_retry_recovery.run(operation_id_for_retry.get_value())
                                             >
                                                 "Retry"
@@ -2625,7 +2740,7 @@ pub fn ModulesList(
                                             <button
                                                 type="button"
                                                 class="inline-flex items-center justify-center rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
-                                                disabled=move || mutation_blocked.get() || !compensatable
+                                                disabled=move || mutation_blocked.get() || !recovery_confirmed.get() || !compensatable
                                                 on:click=move |_| on_compensate_recovery.run(operation_id_for_compensate.get_value())
                                             >
                                                 "Compensate"
@@ -2646,7 +2761,7 @@ pub fn ModulesList(
                         <p class="text-sm text-muted-foreground">"Install, uninstall, and upgrade actions queue a shared rebuild for both admin stacks."</p>
                     </div>
                     <div class="mt-4">
-                        <Show when=move || latest_build().is_some() fallback=move || view! { <p class="text-sm text-muted-foreground">"No platform builds yet. The first install, uninstall, or upgrade will queue one."</p> }>
+                        <Show when=move || latest_build().is_some() fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{move || build_empty_message(active_build_confirmed.get(), build_history_state.get().is_some())}</p> }>
                             {move || latest_build().map(|build| {
                                 let progress_value = build.progress.clamp(0, 100);
                                 let is_candidate = is_candidate_build(&build);
@@ -2669,7 +2784,7 @@ pub fn ModulesList(
                                             </p>
                                         </Show>
                                         <progress class="h-2 w-full overflow-hidden rounded-full accent-primary" max="100" value=progress_value></progress>
-                                        <p class="text-xs text-muted-foreground">{move || if active_build_state.get().is_some() { "Platform actions stay locked until the current build finishes.".to_string() } else { "No active build. The latest completed job is shown for context.".to_string() }}</p>
+                                        <p class="text-xs text-muted-foreground">{move || if !active_build_confirmed.get() { "Active platform build is unavailable. The last returned history entry is shown for context." } else if active_build_state.get().is_some() { "Platform actions stay locked until the current build finishes." } else { "No active build. The latest history entry is shown for context." }}</p>
                                         <Show when=move || active_build_state.get().as_ref().is_some_and(is_build_active)>
                                             <p class="text-xs text-muted-foreground">
                                                 "Live refresh is active every 5 seconds while this build is running."
@@ -2914,10 +3029,10 @@ pub fn ModulesList(
                 </div>                <Show when=move || selected_tab.get() == ModulesTab::Installed>
                     <div class="space-y-6">
                         <div class="rounded-xl border border-border bg-card p-6 shadow-sm">
-                            <div class="space-y-2"><h3 class="text-base font-semibold text-card-foreground">"Build history"</h3><p class="text-sm text-muted-foreground">"Recent rebuild jobs visible to both admin applications."</p></div>
+                            <div class="space-y-2"><h3 class="text-base font-semibold text-card-foreground">"Build history"</h3><p class="text-sm text-muted-foreground">"Recent rebuild jobs requiring host-global read authority."</p></div>
                             <div class="mt-4 space-y-3">
-                                <Show when=move || !build_history_state.get().is_empty() fallback=move || view! { <p class="text-sm text-muted-foreground">"No builds yet."</p> }>
-                                    {move || build_history_state.get().into_iter().map(|build| {
+                                <Show when=move || build_history_state.get().is_some_and(|history| !history.is_empty()) fallback=move || view! { <p role="status" class="text-sm text-muted-foreground">{move || if build_history_state.get().is_some() { "No builds yet." } else { "Build history is unavailable." }}</p> }>
+                                    {move || build_history_state.get().into_iter().flatten().map(|build| {
                                         let primary = if build.modules_delta.is_empty() { build.reason.clone().unwrap_or_else(|| build.id.clone()) } else { build.modules_delta.clone() };
                                         let logs_url = build.logs_url.clone();
                                         let logs_url_for_when = logs_url.clone();
@@ -2984,7 +3099,7 @@ pub fn ModulesList(
                                         let platform_version = Signal::derive(move || installed_module_list.get().iter().find(|item| item.slug == slug_for_version).and_then(|item| item.version.clone()));
                                         let recommended_version = Signal::derive(move || Some(recommended.clone()));
                                         let catalog_module = catalog_for_slug(&slug_for_catalog);
-                                        view! { <ModuleCard module=module catalog_module=catalog_module tenant_loading=tenant_loading workspace_busy=mutation_blocked platform_loading=platform_loading platform_installed=platform_installed platform_busy=platform_mutation_blocked platform_version=platform_version recommended_version=recommended_version on_toggle=Some(on_toggle) on_inspect=Some(on_inspect) on_uninstall=Some(on_uninstall) /> }
+                                        view! { <ModuleCard module=module catalog_module=catalog_module tenant_loading=tenant_loading workspace_busy=tenant_toggle_blocked platform_loading=platform_loading platform_installed=platform_installed platform_busy=platform_mutation_blocked platform_version=platform_version recommended_version=recommended_version on_toggle=Some(on_toggle) on_inspect=Some(on_inspect) on_uninstall=Some(on_uninstall) /> }
                                     }).collect_view()}
                                 </div>
                             </Show>

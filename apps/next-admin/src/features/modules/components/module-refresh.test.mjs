@@ -109,13 +109,45 @@ test('registry reconciliation preserves newer lifecycle state without retaining 
 test('acknowledged toggle rejects a stale registry without inventing effective state', () => {
   const acknowledged = new Map([['forum', 4]]);
   const row = { moduleSlug: 'forum', enabled: false, lifecycleRevision: 3 };
-  assert.throws(() => requireAcknowledgedModuleRevisions([row], acknowledged));
+  assert.throws(() =>
+    requireAcknowledgedModuleRevisions([row], [{ slug: 'forum' }], acknowledged)
+  );
   const effective = [{ ...row, lifecycleRevision: 4 }];
   assert.equal(
-    requireAcknowledgedModuleRevisions(effective, acknowledged),
+    requireAcknowledgedModuleRevisions(
+      effective,
+      [{ slug: 'forum' }],
+      acknowledged
+    ),
     effective
   );
-  assert.deepEqual(requireAcknowledgedModuleRevisions([], acknowledged), []);
+  assert.deepEqual(
+    requireAcknowledgedModuleRevisions([], [], acknowledged),
+    []
+  );
+  assert.throws(() =>
+    requireAcknowledgedModuleRevisions([], [{ slug: 'forum' }], acknowledged)
+  );
+  // The same mounted floor still rejects a stale later poll.
+  assert.throws(() =>
+    requireAcknowledgedModuleRevisions([row], [{ slug: 'forum' }], acknowledged)
+  );
+});
+
+test('malformed owner lifecycle revisions never establish a usable projection', () => {
+  for (const lifecycleRevision of [
+    -1,
+    Number.NaN,
+    Number.MAX_SAFE_INTEGER + 1
+  ]) {
+    assert.throws(() =>
+      requireAcknowledgedModuleRevisions(
+        [{ moduleSlug: 'forum', lifecycleRevision }],
+        [{ slug: 'forum' }],
+        new Map()
+      )
+    );
+  }
 });
 
 test('tenant registry remains actionable when host-global build reads are forbidden', async () => {

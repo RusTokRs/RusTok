@@ -4,6 +4,7 @@ pub mod module_card;
 pub mod module_detail_panel;
 pub mod module_update_card;
 pub mod modules_list;
+mod observation;
 pub mod transition_control_card;
 
 pub use module_card::ModuleCard;

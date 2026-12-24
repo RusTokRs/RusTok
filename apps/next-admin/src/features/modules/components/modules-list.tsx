@@ -810,6 +810,7 @@ export function ModulesList({
           try {
             requireAcknowledgedModuleRevisions(
               composition.value[0].modules,
+              composition.value[1],
               acknowledgedLifecycleRevisions.current
             );
           } catch (reason) {
@@ -822,7 +823,8 @@ export function ModulesList({
             reconcileModuleRegistry(previous, registry.modules)
           );
           setInstalledModules(installed);
-          acknowledgedLifecycleRevisions.current.clear();
+          // Keep the acknowledged floor until scope replacement; a later
+          // stale replica response must never regress a confirmed write.
         }
         // Tenant writes depend on the tenant registry and its acknowledged
         // revisions, never on a host-global build read. Platform commands
@@ -997,7 +999,13 @@ export function ModulesList({
       );
       if (activeScope.current !== apiOpts) return;
       lifecycleKeys.current.delete(signature);
-      acknowledgedLifecycleRevisions.current.set(slug, updated.revision);
+      acknowledgedLifecycleRevisions.current.set(
+        slug,
+        Math.max(
+          acknowledgedLifecycleRevisions.current.get(slug) ?? 0,
+          updated.revision
+        )
+      );
       toast.success(updated.enabled ? t('toast.enabled') : t('toast.disabled'));
     } catch (err) {
       if (activeScope.current === apiOpts) {

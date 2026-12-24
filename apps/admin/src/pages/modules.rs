@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::entities::module::{
     BuildJob, InstalledModule, MarketplaceModule, ModuleCompositionSnapshot, ModuleInfo,
-    TenantModule,
+    ModuleOperationRecoveryPlan, TenantModule,
 };
 use crate::features::modules::components::ModulesList;
 use crate::features::modules::transport;
@@ -25,7 +25,8 @@ struct ModulesPageData {
     tenant_modules: Vec<TenantModule>,
     active_build: Option<BuildJob>,
     active_build_known: bool,
-    build_history: Vec<BuildJob>,
+    build_history: Option<Vec<BuildJob>>,
+    recovery_plans: Option<Vec<ModuleOperationRecoveryPlan>>,
 }
 
 fn is_current_modules_result(ready: bool, current_generation: u64, result_generation: u64) -> bool {
@@ -107,10 +108,22 @@ pub fn Modules() -> impl IntoView {
                 let tenant_modules =
                     transport::fetch_tenant_modules(token_value.clone(), tenant_value.clone())
                         .await?;
-                let build_history =
-                    transport::fetch_build_history(token_value, tenant_value, 10, 0)
-                        .await
-                        .unwrap_or_default();
+                let build_history = transport::fetch_build_history(
+                    token_value.clone(),
+                    tenant_value.clone(),
+                    10,
+                    0,
+                )
+                .await
+                .ok();
+                let recovery_plans = transport::failed_module_operation_recovery_plans(
+                    None,
+                    Some(10),
+                    token_value,
+                    tenant_value,
+                )
+                .await
+                .ok();
 
                 Ok::<ModulesPageData, _>(ModulesPageData {
                     modules,
@@ -124,6 +137,7 @@ pub fn Modules() -> impl IntoView {
                     active_build,
                     active_build_known,
                     build_history,
+                    recovery_plans,
                 })
             }
             .await;
@@ -183,6 +197,7 @@ pub fn Modules() -> impl IntoView {
                                         active_build=data.active_build
                                         active_build_known=data.active_build_known
                                         build_history=data.build_history
+                                        recovery_plans=data.recovery_plans
                                     />
                                 }.into_any()
                             }
