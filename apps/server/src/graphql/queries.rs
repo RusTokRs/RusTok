@@ -478,6 +478,7 @@ impl RootQuery {
         let tenant = ctx.data::<TenantContext>()?;
         let request = ctx.data::<RequestContext>()?;
         if !tenant.is_active
+            || tenant.id.is_nil()
             || tenant.id != request.tenant_id
             || ctx
                 .data_opt::<AuthContext>()
@@ -488,9 +489,17 @@ impl RootQuery {
             ));
         }
 
-        let enabled = effective_module_policy_view(ctx)
-            .await?
-            .enabled_module_slugs();
+        let enabled = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            effective_module_policy_view(ctx),
+        )
+        .await
+        .map_err(|_| {
+            <FieldError as GraphQLError>::internal_error(
+                "Storefront module policy verification timed out",
+            )
+        })??
+        .enabled_module_slugs();
         let requested_limit = requested_collection_limit(limit);
         let limit = clamp_collection_limit(limit);
         use rustok_api::{PortActor, PortContext};

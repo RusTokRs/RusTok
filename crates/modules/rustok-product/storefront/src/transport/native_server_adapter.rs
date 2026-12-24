@@ -489,6 +489,14 @@ pub(super) async fn product_buyer_scope(
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .map_err(|_| map_product_internal_error())?;
+        let auth = leptos_axum::extract::<rustok_api::OptionalAuthContext>()
+            .await
+            .map_err(|_| map_product_internal_error())?;
+        if !tenant.is_active
+            || auth.0.as_ref().is_some_and(|auth| auth.tenant_id != tenant.id)
+        {
+            return Err(map_product_internal_error());
+        }
         admit_product_buyer_request(&host, tenant.id, &request, deadline)
             .await
             .map_err(|_| map_product_internal_error())?;
@@ -498,9 +506,6 @@ pub(super) async fn product_buyer_scope(
         host.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
             .flatten()
             .ok_or_else(map_product_internal_error)?;
-        let auth = leptos_axum::extract::<rustok_api::OptionalAuthContext>()
-            .await
-            .map_err(|_| map_product_internal_error())?;
         Ok(ProductBuyerScope {
             host,
             tenant,

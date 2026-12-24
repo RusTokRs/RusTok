@@ -4,7 +4,6 @@ use leptos::prelude::*;
 pub(crate) async fn list_enabled_modules() -> Result<Vec<String>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use leptos::prelude::expect_context;
         use rustok_api::{PortActor, PortContext};
         use rustok_channel_ports::{
             ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, admit_frontend_channel,
@@ -17,7 +16,8 @@ pub(crate) async fn list_enabled_modules() -> Result<Vec<String>, ServerFnError>
         // rows here under-reported default-enabled modules and, after
         // tri-state `enabled` (NULL = no recorded intent), cannot express
         // effective state at all.
-        let runtime = expect_context::<rustok_api::HostRuntimeContext>();
+        let runtime = use_context::<rustok_api::HostRuntimeContext>()
+            .ok_or_else(|| ServerFnError::new("storefront module runtime is unavailable"))?;
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .map_err(ServerFnError::new)?;
@@ -27,7 +27,17 @@ pub(crate) async fn list_enabled_modules() -> Result<Vec<String>, ServerFnError>
         let selected = leptos_axum::extract::<rustok_api::OptionalChannel>()
             .await
             .map_err(ServerFnError::new)?;
-        if !tenant.is_active || tenant.id != request.tenant_id {
+        let auth = leptos_axum::extract::<rustok_api::OptionalAuthContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        if !tenant.is_active
+            || tenant.id.is_nil()
+            || tenant.id != request.tenant_id
+            || auth
+                .0
+                .as_ref()
+                .is_some_and(|auth| auth.tenant_id != tenant.id)
+        {
             return Err(ServerFnError::new(
                 "storefront module tenant is unavailable",
             ));
@@ -37,12 +47,14 @@ pub(crate) async fn list_enabled_modules() -> Result<Vec<String>, ServerFnError>
             .ok_or_else(|| {
                 ServerFnError::new("effective module policy reader is not configured")
             })?;
-        let enabled = reader
-            .0
-            .resolve(tenant.id)
-            .await
-            .map_err(|_| ServerFnError::new("effective module policy is unavailable"))?
-            .enabled_module_slugs();
+        let enabled = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            reader.0.resolve(tenant.id),
+        )
+        .await
+        .map_err(|_| ServerFnError::new("effective module policy verification timed out"))?
+        .map_err(|_| ServerFnError::new("effective module policy is unavailable"))?
+        .enabled_module_slugs();
         let port = runtime.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>();
         let context = PortContext::new(
             tenant.id.to_string(),
