@@ -345,8 +345,12 @@ PostgreSQL clusters, enables the same explicit Content owners and dependencies,
 and signs each exact plan, first without and then with demo import. Via the
 Active process's anonymous GraphQL ingress it checks the absence/presence of
 the published locale-specific homepage, five Blog articles and four Forum
-topics, plus the presence/absence of the durable demo receipt. This is native
-fixture evidence, not a production signing service or mounted browser check.
+topics, plus the presence/absence of the durable demo receipt. It reads the
+welcome article body in both RU and EN, verifies the detail is absent without
+demo data, and follows the actual public Forum FAQ and its accepted reply by
+their imported identities; anonymous readers must not obtain a solution-management
+affordance. This is native fixture evidence, not a production signing service
+or mounted browser check.
 The opt-in [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
 runs this comparison on a fresh Linux runner, building the exact Content pair
 and independent tools, creating short-lived test TLS identities and retaining
@@ -354,7 +358,10 @@ only the public pass markers, source commit and unsigned build identity.
 It runs only on manual dispatch with `signed_install` selected, never on code
 or workflow pushes and never with deployed credentials. A default manual
 dispatch runs the settings and native-process preflights without linking the
-release pair. Use [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
+release pair. The [Content Native Fixture Check](../../.github/workflows/content-native-fixture-check.yml)
+type-checks the signed fixture on targeted fixture changes without provisioning
+PostgreSQL, building the release binaries or executing installation.
+Use [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
 for iterative compile and installer contract feedback on Core, Content, or
 Digital Case; it does not admit a signed native installation.
 

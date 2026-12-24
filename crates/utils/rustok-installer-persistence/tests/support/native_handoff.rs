@@ -502,16 +502,24 @@ impl Fixture {
             );
         }
 
-        for (locale, headline) in [
-            ("en", "One platform. Many solutions."),
-            ("ru", "Одна платформа. Множество решений."),
+        for (locale, headline, article_text) in [
+            (
+                "en",
+                "One platform. Many solutions.",
+                "RusToK is a universal modular platform built on Rust and Tokio.",
+            ),
+            (
+                "ru",
+                "Одна платформа. Множество решений.",
+                "RusToK — универсальная модульная платформа на Rust и Tokio.",
+            ),
         ] {
             let response = Self::install_fixture_json(
                 port,
                 "/api/graphql",
                 None,
                 serde_json::json!({
-                    "query": "query DemoPublic($locale: String!) { storefrontHomePage(locale: $locale) { title landing { locale html css artifactHash } } publicBlogPosts(filter: {locale: $locale, perPage: 20}) { items { slug effectiveLocale } nextCursor } forumStorefrontAudienceTopics(locale: $locale, perPage: 20) { items { slug } nextCursor } }",
+                    "query": "query DemoPublic($locale: String!) { storefrontHomePage(locale: $locale) { title landing { locale html css artifactHash } } publicBlogPosts(filter: {locale: $locale, perPage: 20}) { items { slug effectiveLocale } nextCursor } article: postBySlug(slug: \"welcome-to-rustok\", locale: $locale) { slug effectiveLocale contentPlainText } forumStorefrontAudienceTopics(locale: $locale, perPage: 20) { items { id slug effectiveLocale solutionReplyId } nextCursor } }",
                     "variables": {"locale": locale}
                 }),
             )
@@ -521,8 +529,11 @@ impl Fixture {
                 "public demo projection failed for {locale}"
             );
             let data = &response["data"];
-            let home = &data["storefrontHomePage"];
+            let home = data
+                .get("storefrontHomePage")
+                .ok_or("missing homepage projection")?;
             let blog = &data["publicBlogPosts"];
+            let article = data.get("article").ok_or("missing Blog article projection")?;
             let forum = &data["forumStorefrontAudienceTopics"];
             let posts = blog["items"]
                 .as_array()
@@ -562,14 +573,33 @@ impl Fixture {
                     posts.iter().any(|post| post["slug"] == "welcome-to-rustok"
                         && post["effectiveLocale"] == locale)
                 );
+                assert_eq!(article["slug"], "welcome-to-rustok");
+                assert_eq!(article["effectiveLocale"], locale);
+                assert!(
+                    article["contentPlainText"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(article_text)),
+                    "public Blog article body missing for {locale}"
+                );
                 assert_eq!(topics.len(), 4);
                 assert!(
                     topics
                         .iter()
                         .any(|topic| topic["slug"] == "welcome-to-forum")
                 );
+                if locale == "ru" {
+                    let faq = topics
+                        .iter()
+                        .find(|topic| topic["slug"] == "first-run-faq")
+                        .ok_or("missing public Forum FAQ")?;
+                    Self::verify_installed_forum_faq(port, faq).await?;
+                }
             } else {
                 assert!(home.is_null(), "demo-off installation assigned a homepage");
+                assert!(
+                    article.is_null(),
+                    "demo-off installation exposed a Blog article"
+                );
                 assert!(
                     posts.is_empty(),
                     "demo-off installation published Blog posts"
@@ -580,6 +610,56 @@ impl Fixture {
                 );
             }
         }
+        Ok(())
+    }
+
+    async fn verify_installed_forum_faq(
+        port: u16,
+        faq: &serde_json::Value,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        assert_eq!(faq["effectiveLocale"], "ru");
+        let topic_id = Uuid::parse_str(faq["id"].as_str().ok_or("missing Forum FAQ identifier")?)?;
+        let reply_id = Uuid::parse_str(
+            faq["solutionReplyId"]
+                .as_str()
+                .ok_or("missing Forum accepted reply identifier")?,
+        )?;
+        let discussion = Self::install_fixture_json(
+            port,
+            "/api/graphql",
+            None,
+            serde_json::json!({
+                "query": "query DemoDiscussion($topicId: UUID!) { topic: forumStorefrontAudienceTopic(id: $topicId, locale: \"ru\") { id slug effectiveLocale bodyPlainText solutionReplyId canManageSolution } replies: forumStorefrontAudienceReplies(topicId: $topicId, locale: \"ru\", perPage: 20) { items { id topicId effectiveLocale isSolution contentPlainText } nextCursor } }",
+                "variables": {"topicId": topic_id.to_string()}
+            }),
+        )
+        .await?;
+        assert!(discussion["errors"].is_null(), "public Forum detail failed");
+        let thread = &discussion["data"]["topic"];
+        assert_eq!(thread["id"], topic_id.to_string());
+        assert_eq!(thread["slug"], "first-run-faq");
+        assert_eq!(thread["effectiveLocale"], "ru");
+        assert_eq!(thread["solutionReplyId"], reply_id.to_string());
+        assert_eq!(thread["canManageSolution"], false);
+        assert!(
+            thread["bodyPlainText"]
+                .as_str()
+                .is_some_and(|text| text.contains("Вопрос: На каких портах"))
+        );
+        let replies = &discussion["data"]["replies"];
+        assert!(replies["nextCursor"].is_null());
+        let items = replies["items"].as_array().ok_or("missing public replies")?;
+        assert_eq!(items.len(), 1);
+        let accepted = &items[0];
+        assert_eq!(accepted["id"], reply_id.to_string());
+        assert_eq!(accepted["topicId"], topic_id.to_string());
+        assert_eq!(accepted["effectiveLocale"], "ru");
+        assert_eq!(accepted["isSolution"], true);
+        assert!(
+            accepted["contentPlainText"]
+                .as_str()
+                .is_some_and(|text| text.contains("http://localhost:5150/admin"))
+        );
         Ok(())
     }
 
