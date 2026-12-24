@@ -219,7 +219,7 @@ async fn verify_slot_cancellation(admin_url: &str, witness: &DatabaseConnection)
         tokio::select! {
             result = &mut caller => {
                 result?;
-                return Err(test_error("slot fixture returned before cancellation"));
+                return Err(test_error("slot fixture returned before cancellation").into());
             }
             signal = ready => signal?,
         }
