@@ -44,11 +44,24 @@ pub fn default_starter_for_enabled_modules(enabled: &[String]) -> StarterBluepri
     if !navigation {
         blueprint.content.navigation = None;
     }
-    let available_link = |href: &str| match href {
-        "/" => pages,
-        "/modules/forum" => forum,
-        "/modules/blog" => blog,
-        _ => true,
+    let available_link = |href: &str| {
+        // Localized Fly links and language-neutral Navigation entries point
+        // to the same owner. Prune both forms when that owner is absent.
+        let route = href
+            .strip_prefix('/')
+            .and_then(|path| path.split_once('/'))
+            .filter(|(locale, route)| {
+                route.starts_with("modules/")
+                    && rustok_api::normalize_locale_tag(locale).as_deref() == Some(*locale)
+            })
+            .and_then(|(locale, _)| href.strip_prefix('/')?.strip_prefix(locale))
+            .unwrap_or(href);
+        match route {
+            "/" => pages,
+            "/modules/forum" => forum,
+            "/modules/blog" => blog,
+            _ => true,
+        }
     };
     if let Some(pages) = &mut blueprint.content.pages {
         for page in pages {
@@ -178,6 +191,32 @@ mod tests {
                     .flat_map(|menu| &menu.items)
                     .all(|item| item.url == "/")
             );
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "mod-pages")]
+    fn localized_landing_links_follow_selected_section_owners() {
+        for (selected, other, compiled) in [
+            ("blog", "forum", cfg!(feature = "mod-blog")),
+            ("forum", "blog", cfg!(feature = "mod-forum")),
+        ] {
+            let enabled = ["pages", "page_builder", "taxonomy", selected].map(str::to_owned);
+            let blueprint = default_starter_for_enabled_modules(&enabled);
+            for page in blueprint.content.pages.expect("starter page") {
+                for (locale, body) in std::iter::once((blueprint.locale.as_str(), &page.body))
+                    .chain(
+                        page.translations
+                            .iter()
+                            .map(|(locale, translation)| (locale.as_str(), &translation.body)),
+                    )
+                {
+                    let json = body.document.to_string();
+                    let expected = format!("/{locale}/modules/{selected}");
+                    assert_eq!(json.contains(&expected), compiled);
+                    assert!(!json.contains(&format!("/modules/{other}")));
+                }
+            }
         }
     }
 

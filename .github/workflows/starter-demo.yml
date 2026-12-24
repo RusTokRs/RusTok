@@ -35,6 +35,8 @@ on:
       - "apps/server/src/services/module_event_dispatcher.rs"
       - "apps/server/src/services/registry_governance/**"
       - "crates/modules/rustok-pages/admin/src/**"
+      - "apps/storefront/src/lib.rs"
+      - "apps/storefront/Cargo.toml"
       - ".github/workflows/starter-demo.yml"
   pull_request:
     paths:
@@ -69,6 +71,8 @@ on:
       - "apps/server/src/services/module_event_dispatcher.rs"
       - "apps/server/src/services/registry_governance/**"
       - "crates/modules/rustok-pages/admin/src/**"
+      - "apps/storefront/src/lib.rs"
+      - "apps/storefront/Cargo.toml"
       - ".github/workflows/starter-demo.yml"
   workflow_dispatch:
 
@@ -104,6 +108,27 @@ jobs:
       - name: Verify Forum Taxonomy provider error contract
         if: ${{ !cancelled() }}
         run: cargo test --locked -p rustok-distribution --no-default-features --features mod-forum --lib provider_failures_keep_classification_and_redaction
+
+  native-storefront-home:
+    name: Leptos Content storefront published home render
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      RUSTOK_MODULES_MANIFEST: "modules.content.toml"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: starter-demo-native-storefront
+      - name: Verify published home render preserves document language and links
+        run: cargo test --locked -p rustok-storefront --no-default-features --features ssr,ui-blog,ui-forum --lib assigned_home_keeps_the_shell_and_uses_published_metadata_once
 
   installer-demo-contract:
     name: Installer selection and demo receipt

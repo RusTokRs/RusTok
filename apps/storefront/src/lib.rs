@@ -2766,8 +2766,12 @@ mod tests {
             description: Some("Offers \"today\"".into()),
             landing: rustok_pages_storefront::PublishedLanding {
                 locale: "en".into(),
-                html: "<h1>Published storefront home</h1><button data-fly-action='{}'>Go</button>"
-                    .into(),
+                html: concat!(
+                    "<h1>Published storefront home</h1><button data-fly-action='{}'>Go</button>",
+                    r#"<a href="/en/modules/blog">Read the blog</a>"#,
+                    r#"<a href="/en/modules/forum">Visit the forum</a>"#,
+                )
+                .into(),
                 css: "h1 { color: red; }".into(),
                 artifact_hash: "fixture".into(),
             },
@@ -2786,6 +2790,8 @@ mod tests {
         assert!(html.contains("<header") && html.contains("<footer"));
         assert!(html.contains(r#"data-rustok-cart-host="true""#));
         assert!(html.contains("<h1>Published storefront home</h1>"));
+        assert!(html.contains(r#"href="/en/modules/blog""#));
+        assert!(html.contains(r#"href="/en/modules/forum""#));
         assert_eq!(html.matches(r#"data-fly-page-body="true""#).count(), 1);
         assert!(opening_tag(&html, r#"data-fly-page-body="true""#).contains(r#"lang="en""#));
         assert_landing_nonce(&html, &nonce);
