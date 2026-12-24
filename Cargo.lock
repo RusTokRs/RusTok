@@ -13027,6 +13027,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_core 0.6.4",
  "rustok-api",
+ "rustok-auth-ports",
  "rustok-core",
  "rustok-events",
  "rustok-telemetry",
@@ -13095,9 +13096,9 @@ dependencies = [
 name = "rustok-auth-ports"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "rustok-api",
- "sea-orm",
- "tokio",
+ "serde",
  "uuid",
 ]
 
@@ -13811,6 +13812,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "rustok-api",
+ "rustok-auth",
  "rustok-auth-ports",
  "rustok-channel-embedded",
  "rustok-channel-ports",

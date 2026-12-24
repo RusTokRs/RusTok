@@ -7,17 +7,25 @@ Under MP-05 the shared DDL remains in the consolidated Flex owner. Auth imports
 only the migration feature; this is not a serving operation or a new public
 contract.
 
-The first remaining strict port blocker is the embedded SeaORM adapter in
+The former strict port blocker was the embedded SeaORM adapter in
 [`rustok-auth-ports`](../ports/Cargo.toml). CodeGraph and source confirm four
 operations: Channel active OAuth reference admission, Channel ordered cascade
 parent pinning, the REST/native Admin localized application directory, and the
 server's trusted client-ID resolution. None needs the Auth credential engine.
-Separate the native owner adapter from the portable contract, publish explicit
-selected transaction and read interfaces, preserve exact namespace, active/
-unrevoked evidence, non-waiting locks and ambiguous-identity refusal. Adopt the
-published package in the owner itself and wire selected providers at the host;
-do not let Channel read Auth tables or create a fallback provider. This is
-remaining work, not a completed contract migration.
+The native owner adapter now lives in Auth; the clean portable package declares
+selected read and generic transaction interfaces and verifies exact namespace,
+active/unrevoked evidence and ordered parent proofs. Auth owns the SQL and
+retains non-waiting locks and ambiguous-identity refusal. Channel uses only
+selected providers; the host publishes the same bindings to REST, native SSR
+and middleware. No remote transaction is claimed. Strict Auth layout passes.
+Real runtime verification is recorded in the unified plan.
+The native selected directory/identity and exact reference tests passed;
+Channel's PostgreSQL lifecycle matrix passed with absent and forged provider
+refusal before mutation. The broader Auth lib run has one independently
+reproduced unrelated JWT test failure (`cluster_drain_fences_old_holders_before_advancing`):
+the fixture still calls cluster `publish` without the granted lease deadline
+required by `publish_inner`. Reconcile the fixture with the durable grant
+contract separately; production JWT logic was unchanged.
 
 ## Current state
 

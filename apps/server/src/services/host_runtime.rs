@@ -94,6 +94,16 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         } else {
             host
         };
+    let host = if registry.contains("auth") {
+        let read = ctx.shared_get_or_insert_with(|| {
+            rustok_auth::in_process_oauth_application_read_port(ctx.db_clone())
+        });
+        let reference =
+            ctx.shared_get_or_insert_with(rustok_auth::in_process_oauth_application_reference_port);
+        host.with_shared_value(read).with_shared_value(reference)
+    } else {
+        host
+    };
     let host = match ctx
         .shared_get::<Arc<super::event_transport_factory::EventRuntime>>()
         .and_then(|runtime| runtime.outbox_queue_observer(ctx.db()))

@@ -36,7 +36,7 @@ rustok-ui-leptos.workspace = true
 leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true
-rustok-auth-ports = { workspace = true, optional = true, features = ["embedded-reference"] }
+rustok-auth-ports = { workspace = true, optional = true }
 leptos_router.workspace = true
 rustok-api = { workspace = true, default-features = false }
 

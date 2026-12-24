@@ -418,7 +418,9 @@ async fn resolve_request_facts_maps_client_id_to_internal_oauth_app_id_and_resol
     .await
     .expect("oauth_apps row should be inserted");
 
-    let service = ChannelService::new(db.clone());
+    let service = ChannelService::new(db.clone()).with_oauth_reference(Some(
+        rustok_auth::in_process_oauth_application_reference_port(),
+    ));
     let _default_channel = create_channel(&service, tenant_id, "default").await;
     let app_channel_id = create_channel(&service, tenant_id, "mobile-api").await;
     add_oauth_policy_rule(&service, tenant_id, app_channel_id, oauth_app_id).await;
@@ -435,7 +437,7 @@ async fn resolve_request_facts_maps_client_id_to_internal_oauth_app_id_and_resol
             grant_type: "client_credentials".to_string(),
         }));
 
-    let ctx = ServerRuntimeContext::new(db, test_settings());
+    let ctx = ServerRuntimeContext::new(db.clone(), test_settings());
     let (mut parts, _body) = req.into_parts();
     let original_auth = parts
         .extensions
@@ -452,6 +454,45 @@ async fn resolve_request_facts_maps_client_id_to_internal_oauth_app_id_and_resol
         Err(axum::http::StatusCode::FORBIDDEN)
     ));
     parts.extensions.insert(original_auth);
+    assert!(matches!(
+        super::resolve_request_facts(&ctx, tenant_id, &parts).await,
+        Err(axum::http::StatusCode::SERVICE_UNAVAILABLE)
+    ));
+    struct ForeignIdentity;
+    #[async_trait::async_trait]
+    impl rustok_auth_ports::OAuthApplicationReadPort for ForeignIdentity {
+        async fn read_active_oauth_application_options(
+            &self,
+            _namespace: Uuid,
+            _requested: Option<&str>,
+            _fallback: Option<&str>,
+        ) -> Result<rustok_auth_ports::OAuthApplicationDirectory, rustok_api::PortError> {
+            Err(rustok_api::PortError::unavailable(
+                "test.directory",
+                "unavailable",
+            ))
+        }
+        async fn read_active_oauth_application_id_by_client(
+            &self,
+            _namespace: Uuid,
+            client_id: Uuid,
+        ) -> Result<Option<rustok_auth_ports::OAuthApplicationIdentity>, rustok_api::PortError>
+        {
+            Ok(Some(rustok_auth_ports::OAuthApplicationIdentity {
+                namespace_id: Uuid::new_v4(),
+                client_id,
+                app_id: Uuid::new_v4(),
+            }))
+        }
+    }
+    let forged: rustok_auth_ports::SharedOAuthApplicationReadPort =
+        std::sync::Arc::new(ForeignIdentity);
+    ctx.shared_insert(forged);
+    assert!(matches!(
+        super::resolve_request_facts(&ctx, tenant_id, &parts).await,
+        Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
+    ));
+    ctx.shared_insert(rustok_auth::in_process_oauth_application_read_port(db));
     let facts = super::resolve_request_facts(&ctx, tenant_id, &parts)
         .await
         .expect("facts resolution should succeed");

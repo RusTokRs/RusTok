@@ -1,6 +1,6 @@
 //! Embedded owner projection and reference fences. A consumer does not open
 //! a new transaction or query the Auth application's private columns.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use rustok_api::{
     locale::{
@@ -8,15 +8,149 @@ use rustok_api::{
     },
     normalize_locale_tag,
 };
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement, Value};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement, Value,
+};
 use uuid::Uuid;
 
-use crate::OAuthApplicationOption;
+use rustok_api::PortError;
+use rustok_auth_ports::{
+    OAuthApplicationDirectory, OAuthApplicationIdentity, OAuthApplicationOption,
+    OAuthApplicationReadPort, OAuthApplicationReference, OAuthApplicationReferencePort,
+    SharedOAuthApplicationReadPort, SharedOAuthApplicationReferencePort,
+};
+
+/// Host-selected native read adapter, bound to the owner's database.
+struct NativeOAuthApplicationReader(DatabaseConnection);
+
+pub fn in_process_oauth_application_read_port(
+    db: DatabaseConnection,
+) -> SharedOAuthApplicationReadPort {
+    Arc::new(NativeOAuthApplicationReader(db))
+}
+
+#[derive(Debug, thiserror::Error)]
+enum OAuthReferenceReadError {
+    #[error("OAuth reference storage failed")]
+    Storage(#[from] DbErr),
+    #[error("OAuth reference data is inconsistent")]
+    Inconsistent,
+}
+
+fn map_read_error(error: OAuthReferenceReadError) -> PortError {
+    match error {
+        OAuthReferenceReadError::Storage(error) => {
+            tracing::error!(error = ?error, "Auth OAuth reference read failed");
+            PortError::unavailable(
+                "auth.oauth_reference_read_failed",
+                "OAuth application reference is unavailable",
+            )
+        }
+        OAuthReferenceReadError::Inconsistent => PortError::invariant_violation(
+            "auth.oauth_reference_inconsistent",
+            "OAuth application reference is inconsistent",
+        ),
+    }
+}
+
+#[async_trait::async_trait]
+impl OAuthApplicationReadPort for NativeOAuthApplicationReader {
+    async fn read_active_oauth_application_options(
+        &self,
+        namespace_id: Uuid,
+        requested_locale: Option<&str>,
+        fallback_locale: Option<&str>,
+    ) -> Result<OAuthApplicationDirectory, PortError> {
+        let options = read_active_oauth_application_options_on(
+            &self.0,
+            namespace_id,
+            requested_locale,
+            fallback_locale,
+        )
+        .await
+        .map_err(map_read_error)?;
+        let directory = OAuthApplicationDirectory {
+            namespace_id,
+            options,
+        };
+        directory.verify_scope(namespace_id)?;
+        Ok(directory)
+    }
+
+    async fn read_active_oauth_application_id_by_client(
+        &self,
+        namespace_id: Uuid,
+        client_id: Uuid,
+    ) -> Result<Option<OAuthApplicationIdentity>, PortError> {
+        let identity =
+            read_active_oauth_application_id_by_client_on(&self.0, namespace_id, client_id)
+                .await
+                .map_err(map_read_error)?
+                .map(|app_id| OAuthApplicationIdentity {
+                    namespace_id,
+                    client_id,
+                    app_id,
+                });
+        if let Some(identity) = &identity {
+            identity.verify_scope(namespace_id, client_id)?;
+        }
+        Ok(identity)
+    }
+}
+
+struct NativeOAuthApplicationReference;
+
+pub fn in_process_oauth_application_reference_port()
+-> SharedOAuthApplicationReferencePort<DatabaseTransaction, DbErr> {
+    Arc::new(NativeOAuthApplicationReference)
+}
+
+#[async_trait::async_trait]
+impl OAuthApplicationReferencePort for NativeOAuthApplicationReference {
+    type Transaction = DatabaseTransaction;
+    type StorageError = DbErr;
+
+    async fn lock_active_oauth_application(
+        &self,
+        txn: &DatabaseTransaction,
+        namespace_id: Uuid,
+        app_id: Uuid,
+    ) -> Result<Option<OAuthApplicationReference>, DbErr> {
+        Ok(lock_active_oauth_application_on(txn, namespace_id, app_id)
+            .await?
+            .then_some(OAuthApplicationReference {
+                namespace_id,
+                app_id,
+            }))
+    }
+
+    async fn pin_oauth_application_references(
+        &self,
+        txn: &DatabaseTransaction,
+        namespace_id: Uuid,
+        app_ids: &[Uuid],
+    ) -> Result<Option<Vec<OAuthApplicationReference>>, DbErr> {
+        if !pin_oauth_application_references_on(txn, namespace_id, app_ids).await? {
+            return Ok(None);
+        }
+        let mut ids = app_ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        Ok(Some(
+            ids.into_iter()
+                .map(|app_id| OAuthApplicationReference {
+                    namespace_id,
+                    app_id,
+                })
+                .collect(),
+        ))
+    }
+}
 
 /// Admit an existing active, unrevoked application in the exact namespace.
 /// The lock remains in the supplied transaction; PostgreSQL contention is
 /// returned immediately and SQLite callers already reserve their writer.
-pub async fn lock_active_oauth_application(
+async fn lock_active_oauth_application_on(
     txn: &DatabaseTransaction,
     namespace_id: Uuid,
     app_id: Uuid,
@@ -50,11 +184,11 @@ pub async fn lock_active_oauth_application(
 
 /// Resolve only the internal application ID for trusted, already admitted
 /// Auth client evidence. No OAuth credentials or presentation data are read.
-pub async fn read_active_oauth_application_id_by_client(
+async fn read_active_oauth_application_id_by_client_on(
     db: &impl ConnectionTrait,
     namespace_id: Uuid,
     client_id: Uuid,
-) -> Result<Option<Uuid>, DbErr> {
+) -> Result<Option<Uuid>, OAuthReferenceReadError> {
     if namespace_id.is_nil() || client_id.is_nil() {
         return Ok(None);
     }
@@ -70,9 +204,7 @@ pub async fn read_active_oauth_application_id_by_client(
             "SELECT id FROM oauth_apps WHERE tenant_id = ? AND client_id = ? AND is_active = TRUE AND revoked_at IS NULL LIMIT 2"
         }
         _ => {
-            return Err(DbErr::Custom(
-                "OAuth identity lookup backend unsupported".into(),
-            ));
+            return Err(DbErr::Custom("OAuth identity lookup backend unsupported".into()).into());
         }
     };
     let rows = db
@@ -87,15 +219,11 @@ pub async fn read_active_oauth_application_id_by_client(
         [row] => {
             let id = row.try_get::<Uuid>("", "id")?;
             if id.is_nil() {
-                return Err(DbErr::Custom(
-                    "OAuth identity lookup returned a nil ID".into(),
-                ));
+                return Err(OAuthReferenceReadError::Inconsistent);
             }
             Ok(Some(id))
         }
-        _ => Err(DbErr::Custom(
-            "OAuth identity lookup returned ambiguous IDs".into(),
-        )),
+        _ => Err(OAuthReferenceReadError::Inconsistent),
     }
 }
 
@@ -103,7 +231,7 @@ pub async fn read_active_oauth_application_id_by_client(
 /// deletion. Inactive/revoked applications remain removable. Deduplicate and
 /// lock UUIDs in global order, using bounded SQL batches. A missing identity
 /// returns false: the transaction owner must abort and retry the command.
-pub async fn pin_oauth_application_references(
+async fn pin_oauth_application_references_on(
     txn: &DatabaseTransaction,
     namespace_id: Uuid,
     app_ids: &[Uuid],
@@ -148,12 +276,12 @@ pub async fn pin_oauth_application_references(
 /// Trusted admin directory: one snapshot for current active app membership
 /// and localized names. No credentials, scopes, secrets, or descriptions are
 /// projected. The caller must already have admitted the namespace and read.
-pub async fn read_active_oauth_application_options(
+async fn read_active_oauth_application_options_on(
     db: &impl ConnectionTrait,
     namespace_id: Uuid,
     requested_locale: Option<&str>,
     fallback_locale: Option<&str>,
-) -> Result<Vec<OAuthApplicationOption>, DbErr> {
+) -> Result<Vec<OAuthApplicationOption>, OAuthReferenceReadError> {
     if namespace_id.is_nil() {
         return Ok(Vec::new());
     }
@@ -162,7 +290,7 @@ pub async fn read_active_oauth_application_options(
         DbBackend::Postgres => "$1",
         DbBackend::Sqlite => "?1",
         DbBackend::MySql => "?",
-        _ => return Err(DbErr::Custom("OAuth directory backend unsupported".into())),
+        _ => return Err(DbErr::Custom("OAuth directory backend unsupported".into()).into()),
     };
     let sql = format!(
         "SELECT oa.id AS app_id, oa.slug, oa.app_type, tr.locale, tr.name FROM oauth_apps oa \
@@ -201,9 +329,7 @@ pub async fn read_active_oauth_application_options(
             (Some(locale), Some(name)) => entry.1.push((locale, name)),
             (None, None) => {}
             _ => {
-                return Err(DbErr::Custom(
-                    "OAuth directory translation is incomplete".into(),
-                ));
+                return Err(OAuthReferenceReadError::Inconsistent);
             }
         }
     }
@@ -224,7 +350,7 @@ pub async fn read_active_oauth_application_options(
 }
 
 /// Auth-owned locale fallback; unknown provenance never becomes runtime copy.
-pub fn select_oauth_application_display_name(
+fn select_oauth_application_display_name(
     translations: &[(String, String)],
     requested_locale: Option<&str>,
     fallback_locale: Option<&str>,
@@ -310,7 +436,7 @@ mod tests {
             .await
             .unwrap();
         }
-        let options = read_active_oauth_application_options(&db, ns, Some("fr"), Some("ru"))
+        let options = read_active_oauth_application_options_on(&db, ns, Some("fr"), Some("ru"))
             .await
             .unwrap();
         assert_eq!(
@@ -321,42 +447,74 @@ mod tests {
             vec![(active, "Russian"), (unlocalized, "b")]
         );
         assert!(
-            read_active_oauth_application_options(&db, Uuid::nil(), None, None)
+            read_active_oauth_application_options_on(&db, Uuid::nil(), None, None)
                 .await
                 .unwrap()
                 .is_empty()
         );
         assert_eq!(
-            read_active_oauth_application_id_by_client(&db, ns, active)
+            read_active_oauth_application_id_by_client_on(&db, ns, active)
                 .await
                 .unwrap(),
             Some(active)
         );
         for id in [revoked, inactive, foreign, Uuid::nil(), Uuid::new_v4()] {
             assert_eq!(
-                read_active_oauth_application_id_by_client(&db, ns, id)
+                read_active_oauth_application_id_by_client_on(&db, ns, id)
                     .await
                     .unwrap(),
                 None
             );
         }
         assert_eq!(
-            read_active_oauth_application_id_by_client(&db, foreign_ns, active)
+            read_active_oauth_application_id_by_client_on(&db, foreign_ns, active)
                 .await
                 .unwrap(),
             None
         );
+        let reader = in_process_oauth_application_read_port(db.clone());
+        let directory = reader
+            .read_active_oauth_application_options(ns, Some("ru"), Some("en"))
+            .await
+            .unwrap();
+        directory.verify_scope(ns).unwrap();
+        assert!(directory.options.iter().any(|item| item.id == active));
+        let identity = reader
+            .read_active_oauth_application_id_by_client(ns, active)
+            .await
+            .unwrap()
+            .unwrap();
+        identity.verify_scope(ns, active).unwrap();
+        assert_eq!(identity.app_id, active);
         let txn = db.begin().await.unwrap();
+        let reference = in_process_oauth_application_reference_port();
+        let proof = reference
+            .lock_active_oauth_application(&txn, ns, active)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(proof.matches(ns, active));
         assert!(
-            lock_active_oauth_application(&txn, ns, active)
+            reference
+                .lock_active_oauth_application(&txn, foreign_ns, active)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            lock_active_oauth_application_on(&txn, ns, active)
                 .await
                 .unwrap()
         );
         for id in [revoked, inactive, foreign, Uuid::nil(), Uuid::new_v4()] {
-            assert!(!lock_active_oauth_application(&txn, ns, id).await.unwrap());
+            assert!(
+                !lock_active_oauth_application_on(&txn, ns, id)
+                    .await
+                    .unwrap()
+            );
         }
         assert!(
-            !lock_active_oauth_application(&txn, foreign_ns, active)
+            !lock_active_oauth_application_on(&txn, foreign_ns, active)
                 .await
                 .unwrap()
         );
@@ -370,10 +528,16 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            read_active_oauth_application_id_by_client(&db, ns, active)
+            read_active_oauth_application_id_by_client_on(&db, ns, active)
                 .await
                 .is_err()
         );
+        let err = reader
+            .read_active_oauth_application_id_by_client(ns, active)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, rustok_api::PortErrorKind::InvariantViolation);
+        assert!(!err.retryable);
     }
 
     #[test]

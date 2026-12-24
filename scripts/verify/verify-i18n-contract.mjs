@@ -254,7 +254,8 @@ walkDirectory(
   },
 );
 
-const localePorts = readWorkspaceFile("crates/modules/rustok-tenant/src/ports.rs");
+// The read-only Tenant contract now lives in its portable owner package.
+const localePorts = readWorkspaceFile("crates/modules/rustok-tenant/ports/src/lib.rs");
 const sharedLocalePort = localePorts.match(
   /pub trait TenantLocalePolicyPort[^\{]*\{([^}]*)\}/s,
 )?.[1];

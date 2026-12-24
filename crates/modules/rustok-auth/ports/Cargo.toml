@@ -8,18 +8,11 @@ repository.workspace = true
 readme = "README.md"
 description = "Auth owner reference and directory contracts for embedded RusTok consumers"
 
-[features]
-default = []
-embedded-reference = ["dep:sea-orm", "dep:rustok-api"]
-
 [dependencies]
-sea-orm = { workspace = true, optional = true }
-rustok-api = { workspace = true, optional = true }
+async-trait.workspace = true
+rustok-api.workspace = true
+serde.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
-tokio.workspace = true
 
 [lints]
 workspace = true

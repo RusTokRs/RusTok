@@ -338,12 +338,11 @@ async fn resolve_request_facts(
             .get::<AuthContextExtension>()
             .and_then(|auth| auth.0.client_id)
     {
-        facts.oauth_app_id =
-            rustok_auth_ports::embedded::read_active_oauth_application_id_by_client(
-                ctx.db(),
-                tenant_id,
-                client_id,
-            )
+        let reader = ctx
+            .shared_get::<rustok_auth_ports::SharedOAuthApplicationReadPort>()
+            .ok_or(axum::http::StatusCode::SERVICE_UNAVAILABLE)?;
+        let identity = reader
+            .read_active_oauth_application_id_by_client(tenant_id, client_id)
             .await
             .map_err(|_| {
                 tracing::error!(
@@ -352,6 +351,12 @@ async fn resolve_request_facts(
                 );
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR
             })?;
+        if let Some(identity) = identity {
+            identity
+                .verify_scope(tenant_id, client_id)
+                .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+            facts.oauth_app_id = Some(identity.app_id);
+        }
     }
 
     Ok(facts)

@@ -31,6 +31,10 @@ pub enum ChannelError {
     /// Transports map this to `409 Conflict`; the operation is safe to retry.
     #[error("channel write conflict: {0}")]
     Conflict(String),
+    #[error("OAuth application reference provider is unavailable")]
+    OAuthReferenceUnavailable,
+    #[error("OAuth application reference proof is inconsistent")]
+    OAuthReferenceInvalid,
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]

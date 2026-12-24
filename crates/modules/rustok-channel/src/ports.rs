@@ -893,6 +893,14 @@ fn project_channel_error(error: crate::ChannelError) -> PortError {
         | crate::ChannelError::Conflict(message) => {
             PortError::new(PortErrorKind::Conflict, "channel.conflict", message, false)
         }
+        crate::ChannelError::OAuthReferenceUnavailable => PortError::unavailable(
+            "channel.oauth_reference_unavailable",
+            "OAuth reference provider is unavailable",
+        ),
+        crate::ChannelError::OAuthReferenceInvalid => PortError::invariant_violation(
+            "channel.oauth_reference_invalid",
+            "OAuth reference proof is inconsistent",
+        ),
         crate::ChannelError::Database(_) => PortError::new(
             PortErrorKind::Unavailable,
             "channel.read_failed",

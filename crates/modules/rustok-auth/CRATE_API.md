@@ -50,6 +50,12 @@ excluded from this public count.
 ## Domain Collaborations
 
 - **RBAC & Identity**: Publishes canonical `AUTH_USER_PERMISSIONS` (`users:create`, `users:read`, `users:update`, `users:delete`, `users:list`, `users:manage`).
+- **OAuth application references**: storage-neutral `rustok-auth-ports` publishes
+  selected `OAuthApplicationReadPort` and generic native
+  `OAuthApplicationReferencePort`. The Auth owner exports the native factories
+  from `oauth_reference.rs`; read projections exclude credentials, active
+  admission and ordered parent pins borrow the consumer transaction without
+  committing it. Host admission and exact proof validation remain mandatory.
 - **Database Migrations**: Applies migration history for users, credentials, sessions, refresh tokens, and OAuth application registry.
 - **REST & GraphQL Adapters**: Provides serializable request/response types for auth endpoints in `apps/server`.
 

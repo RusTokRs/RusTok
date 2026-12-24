@@ -598,9 +598,25 @@ a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.
 
-The profile-aware strict layout inventory passes for 31 of 38 packages in
-the reviewed slice; seven have a first blocker. Marketplace Balance is the 31st passing
-owner. The full inventory includes 31 owners without a nested package.
+The profile-aware strict layout inventory passes for 32 of 38 packages in
+the reviewed slice; six have a first blocker. Auth is the 32nd passing owner.
+Auth now publishes storage-neutral OAuth identity/directory and generic native
+transaction contracts; the Auth owner supplies the selected implementations and
+Channel verifies exact scope and parent proofs before writing. Host REST, native
+SSR and middleware select the same reader. Raw domain-owner counts are unchanged.
+Auth/Channel scoped verification: 390 successful Rust cases (258 Auth, one
+portable-port case, 107 Channel, 20 SQLite lifecycle cases and four actual
+PostgreSQL lifecycle cases). The selected provider absence/substitution and
+ordered parent-pin rollback are covered; 56 source mutation cases, i18n/DB
+multilingual, runtime context, dependency/table guards and exact Cargo graphs
+passed. Auth's unrelated JWT cluster drain test failed on unchanged code and
+failed in isolation: it invokes cluster `publish` without the lease deadline
+which `publish_inner` now requires. Reconcile the test with the granted
+publication contract separately; do not weaken JWT admission. Fourteen older
+ignored Auth tests were not executed. Locked server core-profile and native Channel SSR library
+compilation passed together (14m19s, no default opt-ins). The mounted middleware
+regression was authored for the missing and forged reader; the server test
+binary and full default-profile check were not run in this slice. The full inventory includes 31 owners without a nested package.
 A missing package can be appropriate when no actual external consumer exists;
 classify its operations before adding one. Cart, Blog, Profiles, Inventory and Pricing have zero
 direct foreign owner-runtime imports. A layout pass is NOT completion of all
@@ -690,9 +706,9 @@ counting and paging. Include a missing eligible row in the comparison.
 | Module and plan | Example boundary | Requires | Imports | Layout | Review status | Next check |
 | --- | --- | --- | --- | --- | --- | --- |
 | [`modules`](../../crates/modules/rustok-modules/docs/implementation-plan.md) | [`lock_enabled_static_module_in_transaction`](../../crates/modules/rustok-modules/src/policy_revision_consumer.rs) | — | **R** events | No package | Queued | Race scheduled publication with Blog disable in the write transaction. |
-| [`auth`](../../crates/modules/rustok-auth/docs/implementation-plan.md) [ports](../../crates/modules/rustok-auth/ports/Cargo.toml) | [`lock_active_auth_tenant`](../../crates/modules/rustok-auth/src/tenant_admission.rs) | — | **R** flex | Blocked | Partial | Flex is the MP-05 historical migration-only schema prerequisite; the next strict blocker is SeaORM in Auth ports (further structural checks remain). Race scheduled Blog publication with tenant deactivation. Verify refusal commits no post. |
+| [`auth`](../../crates/modules/rustok-auth/docs/implementation-plan.md) [ports](../../crates/modules/rustok-auth/ports/Cargo.toml) | [`lock_active_auth_tenant`](../../crates/modules/rustok-auth/src/tenant_admission.rs) | — | **R** flex | Pass | Partial | Flex is the MP-05 historical migration-only schema prerequisite; Auth publishes clean selected OAuth directory, identity and transaction reference ports. Race scheduled Blog publication with tenant deactivation. Verify refusal commits no post. |
 | [`cache`](../../crates/modules/rustok-cache/docs/implementation-plan.md) [ports](../../crates/modules/rustok-cache/ports/Cargo.toml) | [`CacheBackend`](../../crates/modules/rustok-cache/ports/src/lib.rs) | — | — | Pass | Review | Verify tenant isolation and refusal of unsupported atomic operations. |
-| [`channel`](../../crates/modules/rustok-channel/docs/implementation-plan.md) [ports](../../crates/modules/rustok-channel/ports/Cargo.toml) | [`SALES_CHANNEL_ROW_SELECT`](../../crates/modules/rustok-channel/ports/src/postgres_projection.rs) | — | **P** auth / **R** events | Blocked | Queued | Merged Channel has Events as its first strict blocker; the owner-selected active identity implementation is shared by native host and standalone Pricing, including the existing guarded native relation. Compare Index scan and exact reload under the same tenant and channel revision. |
+| [`channel`](../../crates/modules/rustok-channel/docs/implementation-plan.md) [ports](../../crates/modules/rustok-channel/ports/Cargo.toml) | [`SALES_CHANNEL_ROW_SELECT`](../../crates/modules/rustok-channel/ports/src/postgres_projection.rs) | — | **P** auth / **R** events | Blocked | Queued | Channel now selects the clean Auth read/reference contracts; Events remains its first strict blocker; the owner-selected active identity implementation is shared by native host and standalone Pricing, including the existing guarded native relation. Compare Index scan and exact reload under the same tenant and channel revision. |
 | [`email`](../../crates/modules/rustok-email/docs/implementation-plan.md) [ports](../../crates/modules/rustok-email/ports/Cargo.toml) | [`EmailDeliveryPort`](../../crates/modules/rustok-email/ports/src/lib.rs) | — | — | Pass | Review | Trace a Forms delivery and reconcile an uncertain send before retry. |
 | [`index`](../../crates/modules/rustok-index/docs/implementation-plan.md) [ports](../../crates/modules/rustok-index/ports/Cargo.toml) | [`IndexSource`](../../crates/modules/rustok-index/ports/src/source.rs) | — | — | Pass | [Native tests](../../crates/modules/rustok-index/docs/implementation-plan.md#public-index-and-query-graph-contracts) | Verify Query Graph admission and live visibility with an independent supplier under M9.6. |
 | [`search`](../../crates/modules/rustok-search/docs/implementation-plan.md) [ports](../../crates/modules/rustok-search/ports/Cargo.toml) | [`SearchProjectionSource`](../../crates/modules/rustok-search/ports/src/embedded.rs) | — | **P** channel | Blocked | Review | Trace Events to reindexing. Verify storefront audience before results, counts and suggestions. |
@@ -782,17 +798,17 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-After Accounting raw-journal publication and the historical Flex classification, the profile-aware FBA layout lint
-passes for 31 of 38 reviewed owners with ports packages. Seven reviewed
+After Auth OAuth reference publication, the profile-aware FBA layout lint
+passes for 32 of 38 reviewed owners with ports packages. Six reviewed
 failures report only their first blocker; Automation/Workflow remain
 separately maintained, not rerun in this slice. No deployment profile was
 selected or changed by the lint. Recheck after each repair.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (31) | accounting, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
+| Pass (32) | accounting, auth, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
 | Foreign runtime (4) | Channel → Events; Order → Flex; Product → Events (standalone service); Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
-| Storage in ports manifest (2) | Auth, Search | Separate embedded storage adapters from portable contract packages. |
+| Storage in ports manifest (1) | Search | Separate embedded storage adapters from portable contract packages. |
 | Runtime API feature in ports (1) | Newsletter | Separate embedded registration and factory dependencies from portable contracts. Workflow remains outside the reviewed slice. |
 | No package (30 reviewed) | See module rows | Check actual consumers before publishing; no empty contract packages. |
 
