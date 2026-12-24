@@ -245,6 +245,7 @@ export interface RegistryGovernanceAction {
 export interface RegistryPublishStatusContract {
   request_id: string;
   revision: number;
+  attachmentRevision: number | null;
   slug: string;
   version: string;
   artifactOrigin: string;

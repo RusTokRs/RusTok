@@ -3456,19 +3456,27 @@ multi-node reconciliation path consumed by those transports.
   committed response identity/status, rather than a server-local
   publish-request existence or post-command model read; the canonical owner
   `not_found` error reaches the HTTP mapper.
-  Creation and artifact upload also return the canonical exact status
-  projection. Creation carries only authenticated principal and privilege
-  facts; the owner checks the current binding before its write or idempotent
-  replay. Upload derives its destination through an owner-authorized,
-  SHA-256 content-addressed slot; the host conditionally creates the object,
-  rehashes an existing collision, and may never select a storage key or delete
-  a prior artifact inline. A live attach receives the same authenticated command
-  context and records its revision, metadata, storage result, actor, trace,
-  correlation, principal, and privilege facts in the transition transaction.
-  Exact replay returns that committed result; changed input or an attachment
-  without a receipt fails closed. The platform-authoring producer uses the same
-  slot contract, leaving retention-aware owner policy as the only
-  historical-object cleanup authority.
+  Creation returns the canonical status projection; artifact upload returns the
+  exact committed attachment receipt. Creation carries authenticated principal
+  and privilege facts; the owner checks the current binding before replay.
+  The raw upload requires a caller-reviewed request revision header and
+  idempotency UUID. The canonical owner byte-upload entrypoint derives the
+  SHA-256 slot, conditionally creates and verifies the object, then rechecks
+  request revision and current owner binding in the settlement transaction.
+  An attachment generation is the existing immutable upload receipt's
+  expected revision plus one, not an independent counter. A unique latest
+  receipt must match every attached metadata fact; missing, inconsistent or
+  ambiguous history yields no generation. Migration 000345 fences new
+  receipts against the settled request and prevents mutation or replacement.
+  Exact current attachment retries are read-only; even same-byte reupload
+  advances generation and invalidates the prior receipt for current delivery.
+  The API returns attachment revision and byte identity; status exposes the
+  same witness and CLI validates it before enqueue. The platform-authoring
+  producer uses the same owner byte-upload boundary and retains tenant scope
+  only for the completed build stage, with exact stage successor for enqueue
+  replay. Remaining: replace timestamp-only staging/publication evidence
+  freshness checks with this existing attachment witness, including identical
+  evidence across different generations.
   Release yanking also dispatches directly to the owner. The command carries
   only authenticated principal/privilege facts; the owner locks the exact
   release, derives authorization from `modules.manage`, the current owner

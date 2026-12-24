@@ -188,6 +188,8 @@ pub enum ModuleGovernancePublishRequestNextAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleGovernancePublishRequestStatusSnapshot {
     pub request: ModuleGovernanceRequestSnapshot,
+    /// Exact current successful attachment revision; absent for a draft or unproven history.
+    pub attachment_revision: Option<i64>,
     pub authorization: ModuleGovernanceRequestAuthorizationSnapshot,
     pub effective_publisher_principal: Option<serde_json::Value>,
     pub approval_publisher_id: Option<String>,

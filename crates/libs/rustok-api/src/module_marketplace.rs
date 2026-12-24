@@ -284,6 +284,8 @@ pub struct RegistryMutationResult {
 pub struct RegistryPublishStatus {
     pub request_id: String,
     pub revision: i64,
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: Option<i64>,
     pub slug: String,
     pub version: String,
     pub status: String,

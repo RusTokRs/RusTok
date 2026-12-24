@@ -3,7 +3,9 @@
 use futures_util::TryStreamExt;
 use object_store::{ObjectStoreExt, PutMode, path::Path};
 use rustok_storage::StorageRuntime;
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{
+    ConnectionTrait, DatabaseTransaction, QueryResult, Statement, TransactionTrait, Value,
+};
 use sha2::{Digest, Sha256};
 
 use super::commands::valid_command_context_actor;
@@ -15,10 +17,28 @@ use super::*;
 use crate::marketplace_content::ModuleMarketplaceContentProjection;
 
 impl SeaOrmModuleGovernanceService {
+    /// The host can deliver bytes, but cannot settle a registry attachment
+    /// without first verifying the owner-issued content-addressed object.
+    pub async fn upload_publish_artifact_bytes(
+        &self,
+        command: ModulePublishArtifactAttachCommand,
+        storage: &StorageRuntime,
+        bytes: bytes::Bytes,
+    ) -> Result<ModulePublishArtifactAttachResult, ModuleGovernanceError> {
+        let slot = self
+            .stage_publish_artifact_bytes(&command, storage, bytes)
+            .await?;
+        let result = self.attach_publish_artifact(command).await?;
+        if result.artifact_storage_key != slot.artifact_storage_key {
+            return Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict);
+        }
+        Ok(result)
+    }
+
     /// Authorize the owner-derived slot and verify the physical bytes before
     /// any attachment or replay. An attached slot is read-only: missing or
     /// corrupt bytes require explicit recovery, not implicit recreation.
-    pub async fn stage_publish_artifact_bytes(
+    async fn stage_publish_artifact_bytes(
         &self,
         command: &ModulePublishArtifactAttachCommand,
         storage: &StorageRuntime,
@@ -43,77 +63,17 @@ impl SeaOrmModuleGovernanceService {
         command: &ModulePublishArtifactAttachCommand,
     ) -> Result<ModuleGovernancePublishArtifactUploadSlot, ModuleGovernanceError> {
         command.validate()?;
-        let actor = ModuleGovernanceActorContext {
-            principal: command.actor_principal.clone(),
-            can_manage_modules: command.actor_can_manage_modules,
-        };
-        let snapshot = self
-            .publish_request_status_snapshot(&command.request_id, Some(&actor))
-            .await?
-            .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
-        let owner_binding = self.owner_binding_snapshot(&snapshot.request.slug).await?;
-        let can_manage = governance_actor_can_manage_request(
-            &snapshot.request,
-            owner_binding.as_ref(),
-            Some(&actor),
-        );
-        let artifact_storage_key = registry_publish_artifact_storage_key(&command.checksum_sha256)?;
-
-        if matches!(
-            snapshot.request.status.as_str(),
-            "draft" | "changes_requested"
-        ) {
-            if !can_manage {
-                return Err(ModuleGovernanceError::PublishRequestArtifactUploadUnauthorized);
-            }
-            if command.expected_revision != snapshot.request.revision {
-                return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
-                    expected: command.expected_revision,
-                    current: snapshot.request.revision,
-                });
-            }
-            return Ok(ModuleGovernancePublishArtifactUploadSlot {
-                request_id: snapshot.request.id,
-                artifact_storage_key,
-                artifact_already_attached: false,
-            });
-        }
-
-        if !can_manage {
-            return Err(ModuleGovernanceError::PublishRequestArtifactUploadUnauthorized);
-        }
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
-        let row = self
-            .db
-            .query_one_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT artifact_storage_key, artifact_checksum_sha256, artifact_size, artifact_content_type \
-                     FROM registry_publish_requests WHERE id = {} LIMIT 1",
-                    backend.placeholder(1)
-                ),
-                vec![snapshot.request.id.clone().into()],
-            ))
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
-            .map_err(store_error)?
-            .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
-        let existing_storage_key = optional_column::<String>(&row, "artifact_storage_key")?;
-        let existing_checksum = optional_column::<String>(&row, "artifact_checksum_sha256")?;
-        let existing_size = optional_column::<i64>(&row, "artifact_size")?;
-        let existing_content_type = optional_column::<String>(&row, "artifact_content_type")?;
-        if existing_storage_key.as_deref() == Some(artifact_storage_key.as_str())
-            && existing_checksum.as_deref() == Some(command.checksum_sha256.as_str())
-            && existing_size == Some(command.artifact_size)
-            && existing_content_type.as_deref() == Some(command.content_type.as_str())
-        {
-            return Ok(ModuleGovernancePublishArtifactUploadSlot {
-                request_id: snapshot.request.id,
-                artifact_storage_key,
-                artifact_already_attached: true,
-            });
-        }
-
-        Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
+            .map_err(store_error)?;
+        crate::backend::set_platform_scope(&tx)
+            .await
+            .map_err(store_error)?;
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+        let request = locked_publish_artifact_request(&tx, backend, command).await?;
+        let (slot, _) = inspect_publish_artifact_upload(&tx, backend, &request, command).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(slot)
     }
 
     /// Creates an authorized draft publish request, default-locale metadata,
@@ -258,72 +218,33 @@ impl SeaOrmModuleGovernanceService {
     /// Attaches bytes already placed in an owner-issued slot to an eligible
     /// request. The command is re-authorized immediately before the durable
     /// state transition, so a slot preflight cannot become a write bypass.
-    pub async fn attach_publish_artifact(
+    pub(super) async fn attach_publish_artifact(
         &self,
         command: ModulePublishArtifactAttachCommand,
     ) -> Result<ModulePublishArtifactAttachResult, ModuleGovernanceError> {
-        let upload_slot = self.prepare_publish_artifact_upload(&command).await?;
-        let artifact_storage_key = upload_slot.artifact_storage_key;
-        let tx = self.db.begin().await.map_err(store_error)?;
+        command.validate()?;
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(store_error)?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
-        let request_lock = if backend == SupportedBackend::Postgres {
-            " FOR UPDATE"
-        } else {
-            ""
-        };
-        let receipt = PublishArtifactReceipt { command: &command };
-        let request = tx.query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!("SELECT slug, version, revision, status, artifact_storage_key, artifact_checksum_sha256, artifact_size, artifact_content_type, CAST(validation_warnings AS TEXT) AS validation_warnings, CAST(requested_by_principal AS TEXT) AS requested_by_principal FROM registry_publish_requests WHERE id = {}{request_lock}", mark(1)),
-            vec![command.request_id.clone().into()],
-        )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
-        if let Some(result) = publish_artifact_replay(&tx, backend, &receipt).await? {
+        let request = locked_publish_artifact_request(&tx, backend, &command).await?;
+        let (slot, replay) =
+            inspect_publish_artifact_upload(&tx, backend, &request, &command).await?;
+        if let Some(result) = replay {
             tx.commit().await.map_err(store_error)?;
             return Ok(result);
         }
-        let status: String = request.try_get("", "status").map_err(store_error)?;
+        let artifact_storage_key = slot.artifact_storage_key;
+        let status: String = required_column(&request, "status")?;
         let reuploaded = status == "changes_requested";
-        let existing_storage_key: Option<String> = request
-            .try_get("", "artifact_storage_key")
-            .map_err(store_error)?;
-        if matches!(
-            status.as_str(),
-            "submitted" | "validating" | "approved" | "published"
-        ) && existing_storage_key.as_deref() == Some(artifact_storage_key.as_str())
-            && request
-                .try_get::<Option<String>>("", "artifact_checksum_sha256")
-                .map_err(store_error)?
-                .as_deref()
-                == Some(command.checksum_sha256.as_str())
-            && request
-                .try_get::<Option<i64>>("", "artifact_size")
-                .map_err(store_error)?
-                == Some(command.artifact_size)
-            && request
-                .try_get::<Option<String>>("", "artifact_content_type")
-                .map_err(store_error)?
-                .as_deref()
-                == Some(command.content_type.as_str())
-        {
-            return Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict);
-        }
-        if status != "draft" && !reuploaded {
-            return Err(ModuleGovernanceError::PublishRequestCannotAttachArtifact(
-                status,
-            ));
-        }
-        let current_revision: i64 = request.try_get("", "revision").map_err(store_error)?;
-        if command.expected_revision != current_revision {
-            return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
-                expected: command.expected_revision,
-                current: current_revision,
-            });
-        }
+        let existing_storage_key: Option<String> =
+            optional_column(&request, "artifact_storage_key")?;
+        let receipt = PublishArtifactReceipt { command: &command };
         let slug: String = request.try_get("", "slug").map_err(store_error)?;
         let version: String = request.try_get("", "version").map_err(store_error)?;
         let previous_storage_key = existing_storage_key;
@@ -384,7 +305,8 @@ impl SeaOrmModuleGovernanceService {
                 .map_err(store_error)?;
             }
         }
-        let artifact_details = serde_json::json!({"version":version,"status":"submitted","artifact_size":command.artifact_size,"content_type":command.content_type,"checksum_sha256":command.checksum_sha256});
+        let attachment_revision = command.expected_revision + 1;
+        let artifact_details = serde_json::json!({"version":version,"status":"submitted","attachment_revision":attachment_revision,"artifact_size":command.artifact_size,"content_type":command.content_type,"checksum_sha256":command.checksum_sha256});
         for (event_type, details) in [
             ("artifact_uploaded", artifact_details.clone()),
             (
@@ -399,15 +321,127 @@ impl SeaOrmModuleGovernanceService {
         }
         let result = ModulePublishArtifactAttachResult {
             request_id: command.request_id.clone(),
+            attachment_revision,
             artifact_storage_key,
             previous_storage_key,
             reuploaded_after_changes_requested: reuploaded,
         };
         record_publish_artifact_receipt(&self.infrastructure, &tx, backend, now, &receipt, &result)
             .await?;
+        let settled = tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT {proof} AS attachment_revision FROM registry_publish_requests r WHERE r.id = {}", mark(1), proof = current_attachment_revision_sql("r")),
+            vec![command.request_id.clone().into()],
+        )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+        if optional_column::<i64>(&settled, "attachment_revision")? != Some(attachment_revision) {
+            return Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict);
+        }
         tx.commit().await.map_err(store_error)?;
         Ok(result)
     }
+}
+
+/// Both slot issuance and settlement read the same request row and current
+/// durable owner binding in the same fenced transaction. Storage I/O is
+/// deliberately outside it; settlement never relies on the preflight grant.
+async fn locked_publish_artifact_request(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    command: &ModulePublishArtifactAttachCommand,
+) -> Result<QueryResult, ModuleGovernanceError> {
+    let lock = if backend == SupportedBackend::Postgres {
+        " FOR UPDATE"
+    } else {
+        ""
+    };
+    let request = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT r.slug, r.version, r.revision, r.status, r.artifact_storage_key, r.artifact_checksum_sha256, r.artifact_size, r.artifact_content_type, CAST(r.validation_warnings AS TEXT) AS validation_warnings, CAST(r.requested_by_principal AS TEXT) AS requested_by_principal, CAST(r.publisher_principal AS TEXT) AS publisher_principal, {proof} AS attachment_revision FROM registry_publish_requests r WHERE r.id = {}{lock}", backend.placeholder(1), proof = current_attachment_revision_sql("r")),
+        vec![command.request_id.clone().into()],
+    )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+    let slug: String = required_column(&request, "slug")?;
+    let requested = required_json_text(&request, "requested_by_principal")?;
+    let publisher = optional_json_text(&request, "publisher_principal")?;
+    let owner = if command.actor_can_manage_modules {
+        None
+    } else {
+        governance_owner_principal_for_slug(tx, backend, &slug, true).await?
+    };
+    if !governance_actor_can_manage_request_principals(
+        &requested,
+        publisher.as_ref(),
+        owner.as_ref(),
+        &command.actor_principal,
+        command.actor_can_manage_modules,
+    ) {
+        return Err(ModuleGovernanceError::PublishRequestArtifactUploadUnauthorized);
+    }
+    Ok(request)
+}
+
+async fn inspect_publish_artifact_upload(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    request: &QueryResult,
+    command: &ModulePublishArtifactAttachCommand,
+) -> Result<
+    (
+        ModuleGovernancePublishArtifactUploadSlot,
+        Option<ModulePublishArtifactAttachResult>,
+    ),
+    ModuleGovernanceError,
+> {
+    let key = registry_publish_artifact_storage_key(&command.checksum_sha256)?;
+    let matches_current = optional_column::<String>(request, "artifact_storage_key")?.as_deref()
+        == Some(key.as_str())
+        && optional_column::<String>(request, "artifact_checksum_sha256")?.as_deref()
+            == Some(command.checksum_sha256.as_str())
+        && optional_column::<i64>(request, "artifact_size")? == Some(command.artifact_size)
+        && optional_column::<String>(request, "artifact_content_type")?.as_deref()
+            == Some(command.content_type.as_str());
+    let receipt = PublishArtifactReceipt { command };
+    if let Some(result) = publish_artifact_replay(tx, backend, &receipt).await? {
+        // An old receipt is not the current attachment, even when the bytes
+        // are identical. Never re-create its object or reattach it.
+        let current = optional_column::<i64>(request, "attachment_revision")?;
+        if !matches_current
+            || result.artifact_storage_key != key
+            || current != Some(result.attachment_revision)
+        {
+            return Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict);
+        }
+        return Ok((
+            ModuleGovernancePublishArtifactUploadSlot {
+                request_id: command.request_id.clone(),
+                artifact_storage_key: key,
+                artifact_already_attached: true,
+            },
+            Some(result),
+        ));
+    }
+    let status: String = required_column(request, "status")?;
+    if !matches!(status.as_str(), "draft" | "changes_requested") {
+        return Err(if matches_current {
+            ModuleGovernanceError::PublishRequestArtifactReplayConflict
+        } else {
+            ModuleGovernanceError::PublishRequestCannotAttachArtifact(status)
+        });
+    }
+    let revision: i64 = required_column(request, "revision")?;
+    if command.expected_revision != revision {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: command.expected_revision,
+            current: revision,
+        });
+    }
+    Ok((
+        ModuleGovernancePublishArtifactUploadSlot {
+            request_id: command.request_id.clone(),
+            artifact_storage_key: key,
+            artifact_already_attached: matches_current,
+        },
+        None,
+    ))
 }
 
 /// Read an already-authorized registry publish artifact, using the immutable

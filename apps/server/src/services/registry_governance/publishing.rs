@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::marketplace_catalog::RegistryArtifactUploadResponse;
 use rustok_modules::{
     ModuleAuthorSignatureEvidenceCommand, ModuleCommandContext, ModuleExternalPrebuiltStageCommand,
     ModuleExternalPrebuiltStageResult, ModuleGovernancePublishRequestStatusSnapshot,
@@ -116,7 +117,8 @@ impl RegistryGovernanceService {
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
         artifact: RegistryArtifactUpload,
-    ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
+        expected_revision: i64,
+    ) -> anyhow::Result<RegistryArtifactUploadResponse> {
         if artifact.bytes.len() > MODULE_PUBLISH_ARTIFACT_MAX_BYTES {
             return Err(malformed_error(format!(
                 "Registry publish artifact exceeds the {} byte maximum size",
@@ -136,31 +138,32 @@ impl RegistryGovernanceService {
             .await?;
         let command = ModulePublishArtifactAttachCommand {
             request_id: request.request.id.clone(),
-            expected_revision: request.request.revision,
+            expected_revision,
             context,
             actor_principal: authority.principal().to_json_value(),
             actor_can_manage_modules: authority.can_manage_modules(),
-            checksum_sha256: checksum,
+            checksum_sha256: checksum.clone(),
             artifact_size,
             content_type: artifact.content_type.clone(),
         };
-        let slot = self
-            .publication_service()
-            .stage_publish_artifact_bytes(&command, self.require_storage()?, artifact.bytes)
-            .await
-            .map_err(anyhow::Error::new)?;
+        let content_type = command.content_type.clone();
         let result = self
             .publication_service()
-            .attach_publish_artifact(command)
-            .await?;
-        if result.artifact_storage_key != slot.artifact_storage_key {
-            return Err(anyhow!(
-                "owner attached a registry artifact outside its issued upload slot"
-            ));
-        }
-        self.publish_request_status_snapshot_for_authority(&result.request_id, Some(authority))
-            .await?
-            .ok_or_else(|| anyhow!("owner-attached registry artifact request disappeared"))
+            .upload_publish_artifact_bytes(command, self.require_storage()?, artifact.bytes)
+            .await
+            .map_err(anyhow::Error::new)?;
+        Ok(RegistryArtifactUploadResponse {
+            request_id: result.request_id,
+            slug: request.request.slug,
+            version: request.request.version,
+            status: "submitted".into(),
+            accepted: true,
+            attachment_revision: result.attachment_revision,
+            checksum_sha256: checksum,
+            artifact_size,
+            content_type,
+            reuploaded_after_changes_requested: result.reuploaded_after_changes_requested,
+        })
     }
 
     /// Transport adapter for external prebuilt staging. The owner remains the

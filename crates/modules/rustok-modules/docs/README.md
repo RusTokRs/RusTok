@@ -1970,6 +1970,20 @@ obsolete queued and running remote attempts immediately and queues a successor
 only for the latest still-required stage in its canonical owner mode. Both the
 retirement and any successor are revisioned and audited together. Identical
 publication evidence replay does not mutate later stage state.
+Artifact upload uses a single owner byte-delivery entrypoint: it validates
+platform-scoped command context, bounds, checksum and content type, verifies
+the physical content-addressed object, then locks the request and current
+owner binding before replay or CAS. The caller supplies the reviewed request
+revision; the host does not substitute its own newer observation. Migration
+`m20261224_000345_registry_attachment_receipt_witness` makes attachment receipts
+permanent and binds new insertions to the settled request under its lock.
+The generation is the latest unique matching receipt's expected revision
+plus one. Same-byte reuploads get a different generation; old receipts can
+no longer confirm the current object. Current exact replays cannot recreate
+missing bytes. Status exposes the witness and the upload response confirms
+the exact submitted revision, checksum, size and content type. Older
+staging/evidence timestamp comparisons must still be migrated to this
+witness; they are not represented as completed generation fencing.
 All current origin-selected validation gates are `owner_evidence`: their
 projection is non-runnable and does not advertise manual or remote reason codes.
 Manual report previews and fresh writes cannot complete them. The live manual

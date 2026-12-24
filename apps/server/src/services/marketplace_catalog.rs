@@ -599,12 +599,34 @@ pub struct RegistryMutationResponse {
     pub next_step: Option<String>,
 }
 
+/// Exact confirmed attachment, not a projection of a newer request state.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RegistryArtifactUploadResponse {
+    pub request_id: String,
+    pub slug: String,
+    pub version: String,
+    pub status: String,
+    pub accepted: bool,
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: i64,
+    #[serde(rename = "checksumSha256")]
+    pub checksum_sha256: String,
+    #[serde(rename = "artifactSize")]
+    pub artifact_size: i64,
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+    #[serde(rename = "reuploadedAfterChangesRequested")]
+    pub reuploaded_after_changes_requested: bool,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct RegistryPublishStatusResponse {
     pub request_id: String,
     /// Monotonically increasing publish-request aggregate revision for a
     /// subsequent compare-and-swap mutation.
     pub revision: i64,
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: Option<i64>,
     pub slug: String,
     pub version: String,
     pub status: String,
@@ -682,6 +704,7 @@ impl From<RegistryPublishStatus> for RegistryPublishStatusResponse {
         Self {
             request_id: status.request_id,
             revision: status.revision,
+            attachment_revision: status.attachment_revision,
             slug: status.slug,
             version: status.version,
             status: status.status,
@@ -1604,6 +1627,7 @@ mod tests {
         let response = RegistryPublishStatusResponse::from(RegistryPublishStatus {
             request_id: "request-1".to_string(),
             revision: 4,
+            attachment_revision: Some(2),
             slug: "forum".to_string(),
             version: "1.2.3".to_string(),
             status: "validating".to_string(),
@@ -1646,6 +1670,7 @@ mod tests {
             next_step: None,
         });
 
+        assert_eq!(response.attachment_revision, Some(2));
         let stage = response
             .validation_stages
             .first()

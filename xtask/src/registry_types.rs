@@ -90,9 +90,27 @@ pub(crate) struct RegistryMutationHttpResponse {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RegistryArtifactUploadHttpResponse {
+    #[serde(rename = "request_id")]
+    pub(crate) request_id: String,
+    pub(crate) slug: String,
+    pub(crate) version: String,
+    pub(crate) status: String,
+    pub(crate) accepted: bool,
+    pub(crate) attachment_revision: i64,
+    pub(crate) checksum_sha256: String,
+    pub(crate) artifact_size: i64,
+    pub(crate) content_type: String,
+    pub(crate) reuploaded_after_changes_requested: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct RegistryPublishStatusHttpResponse {
     pub(crate) request_id: String,
     pub(crate) revision: i64,
+    #[serde(rename = "attachmentRevision")]
+    pub(crate) attachment_revision: Option<i64>,
     pub(crate) slug: String,
     pub(crate) version: String,
     pub(crate) status: String,

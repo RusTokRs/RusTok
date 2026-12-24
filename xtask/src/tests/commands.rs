@@ -648,6 +648,7 @@ fn publish_status_action_available_matches_governance_actions_case_insensitively
     let status = RegistryPublishStatusHttpResponse {
         request_id: "rpr_case".to_string(),
         revision: 1,
+        attachment_revision: None,
         slug: "catalog".to_string(),
         version: "1.0.0".to_string(),
         status: "approved".to_string(),
@@ -1336,4 +1337,49 @@ fn test_to_pascal_case_handles_hyphens_and_underscores() {
     assert_eq!(to_pascal_case("digital-wallet-v2"), "DigitalWalletV2");
     assert_eq!(to_pascal_case("digital_wallet_v2"), "DigitalWalletV2");
     assert_eq!(to_pascal_case("marketplace_seller"), "MarketplaceSeller");
+}
+
+#[test]
+fn upload_receipt_binds_bytes_and_reviewed_attachment_generation() {
+    use sha2::{Digest, Sha256};
+    let mut status: RegistryPublishStatusHttpResponse = serde_json::from_value(serde_json::json!({
+        "request_id":"r", "revision": 3, "attachmentRevision": 2, "slug":"catalog", "version":"1.0.0", "status":"changes_requested", "accepted":true
+    })).unwrap();
+    let bytes = b"same artifact";
+    let mut receipt = RegistryArtifactUploadHttpResponse {
+        request_id: "r".into(),
+        slug: "catalog".into(),
+        version: "1.0.0".into(),
+        status: "submitted".into(),
+        accepted: true,
+        attachment_revision: 4,
+        checksum_sha256: hex::encode(Sha256::digest(bytes)),
+        artifact_size: bytes.len() as i64,
+        content_type: "application/json".into(),
+        reuploaded_after_changes_requested: true,
+    };
+    assert!(
+        verify_registry_artifact_upload_receipt(&receipt, &status, bytes, "application/json")
+            .is_ok()
+    );
+    receipt.attachment_revision = 2;
+    assert!(
+        verify_registry_artifact_upload_receipt(&receipt, &status, bytes, "application/json")
+            .is_err()
+    );
+    receipt.attachment_revision = 4;
+    assert!(
+        verify_registry_artifact_upload_receipt(
+            &receipt,
+            &status,
+            b"different bytes",
+            "application/json"
+        )
+        .is_err()
+    );
+    status.attachment_revision = Some(4);
+    status.revision = 6;
+    assert!(verify_registry_attachment_status(&status, &receipt).is_ok());
+    status.attachment_revision = Some(5);
+    assert!(verify_registry_attachment_status(&status, &receipt).is_err());
 }

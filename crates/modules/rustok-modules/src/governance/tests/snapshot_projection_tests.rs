@@ -218,6 +218,7 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
                 event_type TEXT NOT NULL, actor_principal TEXT NOT NULL, publisher_principal TEXT NULL,\
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
+        "CREATE TABLE registry_validation_jobs (id TEXT PRIMARY KEY, request_id TEXT NOT NULL)",
         "CREATE TABLE registry_publish_artifact_operations (\
                 operation_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,\
                 expected_revision INTEGER NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\
@@ -439,6 +440,16 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
         .await
         .expect("attach publish artifact");
     assert_eq!(attached.artifact_storage_key, slot.artifact_storage_key);
+    assert_eq!(attached.attachment_revision, 2);
+    assert_eq!(
+        service
+            .publish_request_status_snapshot("request-1", Some(&owner_actor))
+            .await
+            .unwrap()
+            .unwrap()
+            .attachment_revision,
+        Some(2)
+    );
     assert_eq!(attached.previous_storage_key, None);
     assert!(!attached.reuploaded_after_changes_requested);
     assert_eq!(
@@ -486,14 +497,92 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
     mismatch.checksum_sha256 = "b".repeat(64);
     assert_eq!(
         service.prepare_publish_artifact_upload(&mismatch).await,
+        Err(ModuleGovernanceError::PublishRequestArtifactIdempotencyConflict)
+    );
+    // Same bytes, new explicitly reviewed attachment generation. A slot
+    // cannot authorize settlement after the durable owner binding changes.
+    let mut reupload = upload.clone();
+    reupload.expected_revision = 3;
+    reupload.context.idempotency_key = Uuid::new_v4();
+    let other_principal = unrelated_actor.principal.to_string();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "UPDATE registry_publish_requests SET status='changes_requested', revision=3, requested_by_principal=?, publisher_principal=? WHERE id='request-1'",
+        [other_principal.clone().into(), other_principal.clone().into()]
+    )).await.unwrap();
+    let fresh_slot = service
+        .prepare_publish_artifact_upload(&reupload)
+        .await
+        .unwrap();
+    assert!(
+        fresh_slot.artifact_already_attached,
+        "same physical object is read-only"
+    );
+    assert_eq!(
+        service
+            .attach_publish_artifact(upload.clone())
+            .await
+            .unwrap(),
+        attached,
+        "old receipt remains the current attachment until replaced"
+    );
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE registry_module_owners SET owner_principal=? WHERE slug='sample_module'",
+            [other_principal.into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        service.attach_publish_artifact(reupload.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestArtifactUploadUnauthorized)
+    );
+    assert_eq!(
+        service.attach_publish_artifact(upload.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestArtifactUploadUnauthorized)
+    );
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE registry_module_owners SET owner_principal=? WHERE slug='sample_module'",
+            [owner.clone().into()],
+        ))
+        .await
+        .unwrap();
+    let replacement = service
+        .attach_publish_artifact(reupload.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        replacement.artifact_storage_key,
+        attached.artifact_storage_key
+    );
+    assert_eq!(replacement.attachment_revision, 4);
+    assert!(replacement.reuploaded_after_changes_requested);
+    assert_eq!(
+        service.prepare_publish_artifact_upload(&upload).await,
         Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
     );
+    assert_eq!(
+        service.attach_publish_artifact(upload.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
+    );
+    assert_eq!(
+        service.attach_publish_artifact(reupload).await.unwrap(),
+        replacement
+    );
+    let latest = service
+        .publish_request_status_snapshot("request-1", Some(&owner_actor))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest.attachment_revision, Some(4));
+    assert_eq!(latest.request.revision, 4);
+
     let mut unauthorized = upload;
-    unauthorized.actor_principal = unrelated_actor.principal;
-    unauthorized.context.actor_id = governance_principal_user_id(&unauthorized.actor_principal)
-        .expect("unrelated actor id")
-        .parse()
-        .expect("unrelated actor UUID");
+    let unauthorized_id = Uuid::new_v4();
+    unauthorized.actor_principal = serde_json::json!({"kind":"user","user_id":unauthorized_id,"subject":format!("user:{unauthorized_id}")});
+    unauthorized.context.actor_id = unauthorized_id;
     assert_eq!(
         service.prepare_publish_artifact_upload(&unauthorized).await,
         Err(ModuleGovernanceError::PublishRequestArtifactUploadUnauthorized)

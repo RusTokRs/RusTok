@@ -435,9 +435,9 @@ impl SeaOrmModuleGovernanceService {
                             held_reason, held_reason_code, held_at, held_from_status, \
                             CAST(validation_warnings AS TEXT) AS validation_warnings, \
                             CAST(validation_errors AS TEXT) AS validation_errors, \
-                            validated_at, approved_at, created_at, updated_at, published_at \
-                     FROM registry_publish_requests WHERE id = {} LIMIT 1",
-                    mark(1)
+                            validated_at, approved_at, created_at, updated_at, published_at, {attachment} AS attachment_revision \
+                     FROM registry_publish_requests r WHERE r.id = {} LIMIT 1",
+                    mark(1), attachment = super::receipts::current_attachment_revision_sql("r")
                 ),
                 vec![request_id.into()],
             ))
@@ -546,6 +546,7 @@ impl SeaOrmModuleGovernanceService {
 
         Ok(Some(ModuleGovernancePublishRequestStatusSnapshot {
             request: request.snapshot,
+            attachment_revision: optional_column(&request_row, "attachment_revision")?,
             authorization,
             effective_publisher_principal,
             approval_publisher_id,

@@ -1,4 +1,5 @@
 use super::*;
+use sha2::{Digest, Sha256};
 
 pub(crate) fn publish_via_registry_dry_run(
     registry_url: &str,
@@ -48,27 +49,34 @@ pub(crate) fn publish_via_registry_live(
             )
         })?;
 
+    let reviewed_draft =
+        fetch_registry_publish_status_with_actor(registry_url, request_id, Some(auth_token))?;
+    if reviewed_draft.request_id != request_id
+        || reviewed_draft.slug != preview.slug
+        || reviewed_draft.version != preview.version
+        || !(1..i64::MAX).contains(&reviewed_draft.revision)
+        || reviewed_draft.status != "draft"
+        || reviewed_draft.attachment_revision.is_some()
+        || !publish_status_action_available(&reviewed_draft, "upload_artifact")
+    {
+        anyhow::bail!(
+            "Registry artifact upload requires the exact authorized draft and its reviewed revision"
+        );
+    }
     let artifact_bytes = build_publish_artifact_bytes(preview)?;
     let upload_endpoint = format!(
         "{}/v2/catalog/publish/{request_id}/artifact",
         registry_url.trim_end_matches('/')
     );
     let upload_key = uuid::Uuid::new_v4().to_string();
-    let upload_response: RegistryMutationHttpResponse = put_registry_bytes_parsed(
-        &upload_endpoint,
+    let upload_response: RegistryArtifactUploadHttpResponse = put_registry_bytes_parsed(
+        &upload_endpoint, &artifact_bytes, "application/json", Some(auth_token), &upload_key, reviewed_draft.revision,
+    ).with_context(|| format!("Upload outcome not confirmed; request {request_id}, reviewed revision {}, Idempotency-Key {upload_key}", reviewed_draft.revision))?;
+    verify_registry_artifact_upload_receipt(
+        &upload_response,
+        &reviewed_draft,
         &artifact_bytes,
         "application/json",
-        Some(auth_token),
-        &upload_key,
-    )
-    .with_context(|| {
-        format!("Upload outcome not confirmed; request {request_id}, Idempotency-Key {upload_key}")
-    })?;
-    ensure_publish_step_accepted(
-        "artifact upload",
-        upload_response.accepted,
-        upload_response.status.as_deref(),
-        &upload_response.errors,
     )?;
 
     let validate_endpoint = format!(
@@ -77,15 +85,13 @@ pub(crate) fn publish_via_registry_live(
     );
     let reviewed =
         fetch_registry_publish_status_with_actor(registry_url, request_id, Some(auth_token))?;
-    if reviewed.request_id != request_id
-        || reviewed.slug != preview.slug
-        || reviewed.version != preview.version
-        || !(1..i64::MAX).contains(&reviewed.revision)
+    verify_registry_attachment_status(&reviewed, &upload_response)?;
+    if !(1..i64::MAX).contains(&reviewed.revision)
         || !publish_status_action_available(&reviewed, "validate")
-        || !matches!(reviewed.status.as_str(), "artifact_uploaded" | "submitted")
+        || reviewed.status != "submitted"
     {
         anyhow::bail!(
-            "Registry validation requires the exact submitted publish request and its positive revision"
+            "Registry validation requires the exact uploaded attachment generation and reviewed request revision"
         );
     }
     let validation_key = uuid::Uuid::new_v4().to_string();
@@ -98,6 +104,9 @@ pub(crate) fn publish_via_registry_live(
     let validate_response: RegistryMutationHttpResponse =
         post_registry_json_with_idempotency_parsed(&validate_endpoint, &validate_request, Some(auth_token), Some(&validation_key))
             .with_context(|| format!("Validation outcome not confirmed; request {request_id}, reviewed revision {}, Idempotency-Key {validation_key}", reviewed.revision))?;
+    if validate_response.request_id.as_deref() != Some(request_id) {
+        anyhow::bail!("Registry validation receipt is for a different request");
+    }
     ensure_publish_step_accepted(
         "validation",
         validate_response.accepted,
@@ -114,6 +123,7 @@ pub(crate) fn publish_via_registry_live(
         Some(auth_token),
         &["approved", "published", "rejected"],
     )?;
+    verify_registry_attachment_status(&readiness, &upload_response)?;
     ensure_publish_status_not_rejected(&readiness)?;
     if readiness.status == "published" {
         return pretty_json(&readiness);
@@ -133,10 +143,8 @@ pub(crate) fn publish_via_registry_live(
         request_id,
         Some(approval_auth_token),
     )?;
-    if readiness.request_id != request_id
-        || readiness.slug != preview.slug
-        || readiness.version != preview.version
-        || !(1..i64::MAX).contains(&readiness.revision)
+    verify_registry_attachment_status(&readiness, &upload_response)?;
+    if !(1..i64::MAX).contains(&readiness.revision)
         || !publish_status_action_available(&readiness, "approve")
     {
         anyhow::bail!(
@@ -165,10 +173,7 @@ pub(crate) fn publish_via_registry_live(
         );
     }
 
-    if readiness.request_id != request_id
-        || readiness.slug != preview.slug
-        || readiness.version != preview.version
-        || readiness.status != "approved"
+    if readiness.status != "approved"
         || !(1..i64::MAX).contains(&readiness.revision)
         || !publish_status_action_available(&readiness, "approve")
     {
@@ -203,6 +208,9 @@ pub(crate) fn publish_via_registry_live(
     let approve_response: RegistryMutationHttpResponse =
         post_registry_json_with_idempotency_parsed(&approve_endpoint, &approve_request, Some(approval_auth_token), Some(&approve_key))
             .with_context(|| format!("Approval outcome not confirmed; request {request_id}, reviewed revision {}, Idempotency-Key {approve_key}", readiness.revision))?;
+    if approve_response.request_id.as_deref() != Some(request_id) {
+        anyhow::bail!("Registry approval receipt is for a different request");
+    }
     ensure_publish_step_accepted(
         "approval",
         approve_response.accepted,
@@ -219,6 +227,48 @@ pub(crate) fn publish_via_registry_live(
         Some(auth_token),
         &["published", "rejected"],
     )?;
+    verify_registry_attachment_status(&status, &upload_response)?;
     ensure_publish_status_not_rejected(&status)?;
     pretty_json(&status)
+}
+
+pub(crate) fn verify_registry_artifact_upload_receipt(
+    response: &RegistryArtifactUploadHttpResponse,
+    reviewed: &RegistryPublishStatusHttpResponse,
+    bytes: &[u8],
+    content_type: &str,
+) -> Result<()> {
+    if !response.accepted
+        || response.request_id != reviewed.request_id
+        || response.slug != reviewed.slug
+        || response.version != reviewed.version
+        || response.status != "submitted"
+        || reviewed.revision.checked_add(1) != Some(response.attachment_revision)
+        || response.checksum_sha256 != hex::encode(Sha256::digest(bytes))
+        || i64::try_from(bytes.len()).ok() != Some(response.artifact_size)
+        || response.content_type != content_type
+        || response.reuploaded_after_changes_requested != (reviewed.status == "changes_requested")
+    {
+        anyhow::bail!(
+            "Registry artifact upload receipt does not match the exact submitted bytes and reviewed request"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_registry_attachment_status(
+    status: &RegistryPublishStatusHttpResponse,
+    receipt: &RegistryArtifactUploadHttpResponse,
+) -> Result<()> {
+    if status.request_id != receipt.request_id
+        || status.slug != receipt.slug
+        || status.version != receipt.version
+        || status.attachment_revision != Some(receipt.attachment_revision)
+        || status.revision < receipt.attachment_revision
+    {
+        anyhow::bail!(
+            "Publish request attachment changed after upload; review the new generation before continuing"
+        );
+    }
+    Ok(())
 }

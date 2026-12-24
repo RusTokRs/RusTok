@@ -576,9 +576,14 @@ impl ModulePublishArtifactAttachCommand {
         if self.request_id.trim().is_empty()
             || !(1..i64::MAX).contains(&self.expected_revision)
             || !is_sha256_hex(&self.checksum_sha256)
-            || self.artifact_size < 0
+            || self.request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
+            || self.request_id.trim() != self.request_id
+            || self.artifact_size <= 0
+            || self.artifact_size > crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as i64
             || self.content_type.trim().is_empty()
-            || !valid_command_context_actor(&self.context, &self.actor_principal)
+            || self.content_type.len() > MAX_PLATFORM_ADMISSION_MEDIA_TYPE_BYTES
+            || self.content_type.trim() != self.content_type
+            || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
         {
             return Err(ModuleGovernanceError::InvalidPublishArtifactAttachCommand);
         }

@@ -33,17 +33,17 @@ use crate::error::{Error, http_error};
 use crate::middleware::registry_artifact_access::VerifiedRegistryRunnerAccess;
 use crate::modules::{CatalogManifestModule, ManifestManager};
 use crate::services::marketplace_catalog::{
-    MarketplaceCatalogQuery, RegistryAuthorSignatureEvidenceRequest, RegistryCatalogModule,
-    RegistryCatalogResponse, RegistryExternalPrebuiltStageRequest,
-    RegistryExternalPrebuiltStageResponse, RegistryMutationResponse, RegistryOwnerTransferRequest,
-    RegistryPlatformBuildStageRequest, RegistryPlatformBuildStageResponse,
-    RegistryPublishDecisionRequest, RegistryPublishRequest, RegistryPublishStatusResponse,
-    RegistryPublishValidationRequest, RegistryRunnerClaimPayload, RegistryRunnerClaimRequest,
-    RegistryRunnerClaimResponse, RegistryRunnerCompletionRequest, RegistryRunnerHeartbeatRequest,
-    RegistryRunnerMutationResponse, RegistryUnyankRequest, RegistryValidationStageReportRequest,
-    RegistryYankRequest, filter_catalog_modules, registry_catalog_from_modules,
-    registry_catalog_module_path, registry_catalog_path, registry_owner_transfer_path,
-    registry_publish_approve_path, registry_publish_artifact_path,
+    MarketplaceCatalogQuery, RegistryArtifactUploadResponse,
+    RegistryAuthorSignatureEvidenceRequest, RegistryCatalogModule, RegistryCatalogResponse,
+    RegistryExternalPrebuiltStageRequest, RegistryExternalPrebuiltStageResponse,
+    RegistryMutationResponse, RegistryOwnerTransferRequest, RegistryPlatformBuildStageRequest,
+    RegistryPlatformBuildStageResponse, RegistryPublishDecisionRequest, RegistryPublishRequest,
+    RegistryPublishStatusResponse, RegistryPublishValidationRequest, RegistryRunnerClaimPayload,
+    RegistryRunnerClaimRequest, RegistryRunnerClaimResponse, RegistryRunnerCompletionRequest,
+    RegistryRunnerHeartbeatRequest, RegistryRunnerMutationResponse, RegistryUnyankRequest,
+    RegistryValidationStageReportRequest, RegistryYankRequest, filter_catalog_modules,
+    registry_catalog_from_modules, registry_catalog_module_path, registry_catalog_path,
+    registry_owner_transfer_path, registry_publish_approve_path, registry_publish_artifact_path,
     registry_publish_author_signature_path, registry_publish_external_stage_path,
     registry_publish_hold_path, registry_publish_path, registry_publish_platform_build_stage_path,
     registry_publish_reject_path, registry_publish_request_changes_path,
@@ -387,6 +387,7 @@ async fn publish_status(
     let status = rustok_api::RegistryPublishStatus {
         request_id: snapshot.request.id,
         revision: snapshot.request.revision,
+        attachment_revision: snapshot.attachment_revision,
         slug: snapshot.request.slug,
         version: snapshot.request.version,
         status: snapshot.request.status,
@@ -425,7 +426,9 @@ async fn publish_status(
     tag = "marketplace",
     security(("bearer_auth" = [])),
     params(
-        ("request_id" = String, Path, description = "Registry publish request identifier")
+        ("request_id" = String, Path, description = "Registry publish request identifier"),
+        ("X-RusTok-Expected-Request-Revision" = i64, Header, description = "Positive revision observed by the caller before upload"),
+        ("Idempotency-Key" = String, Header, description = "Non-nil UUID for exact current attachment replay")
     ),
     request_body(
         content = String,
@@ -447,8 +450,8 @@ async fn publish_status(
         ),
         (
             status = 202,
-            description = "Artifact uploaded and queued for validation",
-            body = RegistryMutationResponse
+            description = "Exact attachment confirmed; validation is a separate operation",
+            body = RegistryArtifactUploadResponse
         ),
         (
             status = 400,
@@ -483,6 +486,7 @@ async fn upload_publish_artifact(
         .to_string();
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
+    let expected_revision = required_upload_revision_header(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
         .ok_or_else(|| {
@@ -493,7 +497,7 @@ async fn upload_publish_artifact(
         .shared_get::<rustok_storage::StorageRuntime>()
         .ok_or_else(|| Error::Message("StorageRuntime not initialized".to_string()))?;
 
-    let snapshot = RegistryGovernanceService::new(ctx.db_clone())
+    let receipt = RegistryGovernanceService::new(ctx.db_clone())
         .with_storage(storage)
         .upload_publish_artifact(
             &request_id,
@@ -503,25 +507,12 @@ async fn upload_publish_artifact(
                 content_type,
                 bytes: body,
             },
+            expected_revision,
         )
         .await
         .map_err(map_registry_governance_error)?;
 
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(RegistryMutationResponse {
-            action: "publish".to_string(),
-            dry_run: false,
-            accepted: snapshot.accepted,
-            request_id: Some(snapshot.request.id.clone()),
-            status: Some(snapshot.request.status),
-            slug: snapshot.request.slug,
-            version: snapshot.request.version,
-            warnings: snapshot.request.warnings,
-            errors: snapshot.request.errors,
-            next_step: publish_status_next_step(&request_id, snapshot.next_action.as_ref()),
-        }),
-    ))
+    Ok((StatusCode::ACCEPTED, Json(receipt)))
 }
 
 /// POST /v2/catalog/publish/{request_id}/external-prebuilt-stage - Record an operator-approved external prebuilt stage
@@ -3020,6 +3011,21 @@ fn validate_yank_request(request: &RegistryYankRequest) -> Result<Vec<String>, E
 
 /// Review decisions must be bound to the revision supplied by the reviewer.
 /// The owner performs the actual CAS under lock, after replay lookup.
+fn required_upload_revision_header(headers: &HeaderMap) -> Result<i64, Error> {
+    let all = headers.get_all("x-rustok-expected-request-revision");
+    let mut values = all.iter();
+    let revision = values
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<i64>().ok());
+    if values.next().is_some() {
+        return Err(Error::BadRequest(
+            "Exactly one X-RusTok-Expected-Request-Revision header is required".into(),
+        ));
+    }
+    required_registry_expected_revision(revision)
+}
+
 fn required_registry_expected_revision(expected_revision: Option<i64>) -> Result<i64, Error> {
     expected_revision
         .filter(|revision| (1..i64::MAX).contains(revision))
@@ -3663,6 +3669,29 @@ mod marketplace_registry_tests {
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header::IF_NONE_MATCH};
     use rustok_modules::{ModuleGovernanceError, ModuleGovernanceErrorCategory};
+
+    #[test]
+    fn raw_artifact_upload_requires_one_reviewed_revision_header() {
+        let mut headers = HeaderMap::new();
+        assert!(super::required_upload_revision_header(&headers).is_err());
+        for value in ["0", "-1", "bogus", "9223372036854775807"] {
+            headers.insert(
+                "x-rustok-expected-request-revision",
+                HeaderValue::from_str(value).unwrap(),
+            );
+            assert!(super::required_upload_revision_header(&headers).is_err());
+        }
+        headers.insert(
+            "x-rustok-expected-request-revision",
+            HeaderValue::from_static("7"),
+        );
+        assert_eq!(super::required_upload_revision_header(&headers).unwrap(), 7);
+        headers.append(
+            "x-rustok-expected-request-revision",
+            HeaderValue::from_static("8"),
+        );
+        assert!(super::required_upload_revision_header(&headers).is_err());
+    }
 
     #[test]
     fn live_review_requires_the_explicit_reviewed_revision() {

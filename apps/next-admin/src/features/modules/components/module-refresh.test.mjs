@@ -267,6 +267,7 @@ const governanceCommand = {
 const governanceStatus = {
   request_id: 'request',
   revision: 7,
+  attachmentRevision: 1,
   slug: 'forum',
   version: '2.0.0',
   status: 'validated',

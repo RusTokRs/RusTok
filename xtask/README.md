@@ -55,8 +55,16 @@ cargo xtask module yank <slug> <version> --dry-run --auth-token <token> --reason
 
 Use `--dry-run` first for commands that would contact the registry or mutate publish lifecycle state. For live `request-changes`, `hold` and `resume`, inspect the exact request status with `GET /v2/catalog/publish/{request_id}`, then supply `--expected-revision <reviewed-revision>` and `--idempotency-key <non-nil-uuid>`. Retain both values for an uncertain retry of the same decision; a new review must use a new key. The CLI does not substitute a newly fetched revision.
 The live publish orchestration supplies distinct idempotency UUIDs to creation,
-artifact upload, validation and approval. Validation reads and verifies the exact
-submitted request and forwards that reviewed revision; it does not retry a
+artifact upload, validation and approval. The CLI reads the exact authorized
+draft, submits its revision in the raw upload header, checks the attachment
+receipt against the byte digest, length, media type and reviewed revision,
+and requires the same attachment generation in the subsequent validation
+status. An uncertain upload reports the request, reviewed revision and key.
+To upload a revision to an existing changes-requested request, use the raw
+PUT endpoint with the binary body and `X-RusTok-Expected-Request-Revision`,
+`Idempotency-Key` and bearer headers; invoking `module publish` creates a
+new request rather than changing the existing one. Validation forwards the
+reviewed request revision; it does not retry a
 rejected request implicitly. By default live publish stops at review-ready,
 even when the publisher cannot approve. Live `--auto-approve` requires a
 separate independent reviewer credential via `--approve-auth-token` or

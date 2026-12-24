@@ -1412,6 +1412,32 @@ pub fn registry_live_api_action_lines(
         write_path: false,
     }];
 
+    if matches!(request.status.as_str(), "draft" | "changes_requested") {
+        lines.push(RegistryLiveApiActionHint {
+            endpoint: format!("PUT /v2/catalog/publish/{}/artifact", request.id),
+            authority: manage_publish_authority.clone(),
+            note: Some(
+                tr(
+                    locale,
+                    "Upload the artifact to this exact reviewed request; reupload creates a new attachment revision.",
+                    "Загрузите артефакт в этот publish request с просмотренной ревизией; повторная загрузка создаёт новую ревизию вложения.",
+                )
+                .to_string(),
+            ),
+            body_hint: Some(
+                tr(
+                    locale,
+                    "<binary publish artifact body>",
+                    "<binary publish artifact body>",
+                )
+                .to_string(),
+            ),
+            header_hint: Some(format!("{}\nX-RusTok-Expected-Request-Revision: {}", review_header_hint(), request.revision)),
+            xtask_hint: None,
+            write_path: true,
+        });
+    }
+
     if status_eq(&request.status, "artifact_uploaded") || status_eq(&request.status, "submitted") {
         lines.push(RegistryLiveApiActionHint {
             endpoint: format!("POST /v2/catalog/publish/{}/validate", request.id),
@@ -1426,10 +1452,7 @@ pub fn registry_live_api_action_lines(
             ),
             body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"retryRejected\": false }}", request.revision)),
             header_hint: Some(review_header_hint()),
-            xtask_hint: Some(format!(
-                "cargo xtask module publish {} --registry-url <registry-url> --auth-token <token>",
-                module.slug
-            )),
+            xtask_hint: None,
             write_path: true,
         });
         lines.push(RegistryLiveApiActionHint {
@@ -1543,32 +1566,6 @@ pub fn registry_live_api_action_lines(
             write_path: false,
         });
     } else if status_eq(&request.status, "changes_requested") {
-        lines.push(RegistryLiveApiActionHint {
-            endpoint: format!("PUT /v2/catalog/publish/{}/artifact", request.id),
-            authority: manage_publish_authority.clone(),
-            note: Some(
-                tr(
-                    locale,
-                    "Upload a fresh artifact revision to continue the same publish request after request-changes.",
-                    "Загрузите новый artifact revision, чтобы продолжить тот же publish request после request-changes.",
-                )
-                .to_string(),
-            ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "<binary publish artifact body>",
-                    "<binary publish artifact body>",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
-            xtask_hint: Some(format!(
-                "cargo xtask module publish {} --registry-url <registry-url> --auth-token <token>",
-                module.slug
-            )),
-            write_path: true,
-        });
         lines.push(RegistryLiveApiActionHint {
             endpoint: format!("POST /v2/catalog/publish/{}/hold", request.id),
             authority: registry_review_authority_label(owner_binding, locale),
@@ -2481,6 +2478,7 @@ mod tests {
         let mut status = RegistryPublishStatus {
             request_id: "req_123".into(),
             revision: 7,
+            attachment_revision: None,
             slug: "sample-module".into(),
             version: "1.0.0".into(),
             status: "approved".into(),
@@ -2819,6 +2817,33 @@ mod tests {
                 .any(|hint| hint.contains("stage-run") && hint.ends_with("--dry-run"))
         );
         assert!(!commands.iter().any(|hint| hint.contains("module stage ")));
+    }
+
+    #[test]
+    fn upload_hints_bind_reviewed_request_and_do_not_create_another_request() {
+        let module = sample_module();
+        for state in ["draft", "changes_requested"] {
+            let request = sample_request(state, Some("user:publisher"));
+            let hints = registry_live_api_action_lines(
+                &module,
+                Some(&request),
+                None,
+                None,
+                &[],
+                Locale::En,
+            );
+            let upload = hints
+                .iter()
+                .find(|hint| hint.endpoint.ends_with("/artifact"))
+                .expect("exact request upload hint");
+            let headers = upload.header_hint.as_ref().unwrap();
+            assert!(headers.contains("Idempotency-Key:"));
+            assert!(headers.contains(&format!(
+                "X-RusTok-Expected-Request-Revision: {}",
+                request.revision
+            )));
+            assert!(upload.xtask_hint.is_none());
+        }
     }
 
     #[test]

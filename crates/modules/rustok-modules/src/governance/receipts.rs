@@ -446,6 +446,24 @@ pub(crate) async fn record_author_signature_evidence_receipt(
     Ok(())
 }
 
+/// The current attachment generation is the successful upload command's
+/// resulting aggregate revision, not a new counter or a wall-clock timestamp.
+/// The latest receipt must uniquely match every current attachment fact. A
+/// missing, ambiguous or inconsistent historical receipt is not proof.
+pub(crate) fn current_attachment_revision_sql(request_alias: &str) -> String {
+    format!(
+        "(SELECT receipt.expected_revision + 1 FROM registry_publish_artifact_operations receipt
+          WHERE receipt.request_id = {request_alias}.id
+            AND receipt.expected_revision > 0 AND receipt.expected_revision < {request_alias}.revision
+            AND receipt.expected_revision = (SELECT MAX(latest.expected_revision) FROM registry_publish_artifact_operations latest WHERE latest.request_id = {request_alias}.id)
+            AND (SELECT COUNT(*) FROM registry_publish_artifact_operations same_revision WHERE same_revision.request_id = receipt.request_id AND same_revision.expected_revision = receipt.expected_revision) = 1
+            AND receipt.artifact_storage_key = {request_alias}.artifact_storage_key
+            AND receipt.checksum_sha256 = {request_alias}.artifact_checksum_sha256
+            AND receipt.artifact_size = {request_alias}.artifact_size
+            AND receipt.content_type = {request_alias}.artifact_content_type)"
+    )
+}
+
 pub(crate) struct PublishArtifactReceipt<'a> {
     pub(crate) command: &'a ModulePublishArtifactAttachCommand,
 }
@@ -516,6 +534,7 @@ pub(crate) async fn publish_artifact_replay(
     }
     Ok(Some(ModulePublishArtifactAttachResult {
         request_id: receipt.command.request_id.clone(),
+        attachment_revision: receipt.command.expected_revision + 1,
         artifact_storage_key: existing
             .try_get("", "artifact_storage_key")
             .map_err(store_error)?,

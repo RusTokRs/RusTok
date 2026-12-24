@@ -219,6 +219,8 @@ pub struct ModuleGovernancePublishArtifactUploadSlot {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModulePublishArtifactAttachResult {
     pub request_id: String,
+    /// Immutable revision issued by this successful attachment operation.
+    pub attachment_revision: i64,
     pub artifact_storage_key: String,
     pub previous_storage_key: Option<String>,
     pub reuploaded_after_changes_requested: bool,

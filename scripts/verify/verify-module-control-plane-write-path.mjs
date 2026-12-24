@@ -2291,10 +2291,13 @@ try {
     !alloyOwnerSource.includes("PublishArtifactReceipt") ||
     !alloyOwnerSource.includes("publish_artifact_replay") ||
     !alloyOwnerSource.includes("PublishRequestArtifactIdempotencyConflict") ||
+    !alloyOwnerSource.includes("current_attachment_revision_sql") ||
+    !alloyOwnerSource.includes("locked_publish_artifact_request") ||
+    !registryHttpController.includes("required_upload_revision_header(&headers)") ||
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_publish_artifact_operations",
     ) ||
-    !/\.upload_publish_artifact\(\s*&request_id,\s*&authority,\s*command_context,/s.test(
+    !/\.upload_publish_artifact\(\s*&request_id,\s*&authority,\s*command_context,\s*RegistryArtifactUpload\s*\{[^}]*\},\s*expected_revision,?\s*\)/s.test(
       registryHttpController,
     )
   ) {

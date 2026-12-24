@@ -116,6 +116,7 @@ function status(revision = 7) {
   return {
     request_id: requestId,
     revision,
+    attachmentRevision: 1,
     slug: 'forum',
     version: '2.0.0',
     artifactOrigin: 'source',
