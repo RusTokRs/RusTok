@@ -79,7 +79,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, evidence_reference TEXT NOT NULL,\
                 issuer_identity TEXT NOT NULL, policy_revision TEXT NOT NULL,\
@@ -97,10 +97,11 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, source_reference TEXT NULL,\
                 source_digest TEXT NOT NULL, parent_release_slug TEXT NULL,\
                 parent_release_version TEXT NULL, parent_release_digest TEXT NULL, component_digest TEXT NOT NULL,\
-                artifact_manifest_digest TEXT NOT NULL,\
+                artifact_manifest_digest TEXT NOT NULL, signature_manifest_digest TEXT NOT NULL DEFAULT 'sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',\
                 staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_platform_admissions (\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL,\
                 request_id TEXT PRIMARY KEY, registry_id TEXT NOT NULL, registry TEXT NOT NULL,\
                 repository TEXT NOT NULL, manifest_digest TEXT NOT NULL, payload_digest TEXT NOT NULL,\
                 descriptor_digest TEXT NOT NULL, descriptor JSON NOT NULL, runtime_kind TEXT NOT NULL,\
@@ -199,29 +200,51 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         } else {
             "fixture-v1"
         };
+        let reference = match authority {
+            "build_service_attestation" => format!(
+                "oci://registry.example/modules/sample@sha256:{}",
+                "d".repeat(64)
+            ),
+            "platform_admission" => "evidence://platform-admission".into(),
+            _ => "evidence://fixture".into(),
+        };
+        let generation = if id.ends_with("_current") {
+            6_i64
+        } else {
+            2_i64
+        };
+        let stage_revision = (authority != "author_signature"
+            && authority != "marketplace_approval")
+            .then_some(generation + 1);
         Statement::from_sql_and_values(
             DbBackend::Sqlite,
             format!(
                 "INSERT INTO registry_publication_evidence \
                  (id, request_id, authority, subject_digest_sha256, evidence_reference, \
                   issuer_identity, policy_revision, signature_digest_sha256, evidence_digest_sha256, \
-                  recorded_by_principal, created_at, attachment_revision) \
-                 VALUES (?, 'request-1', ?, ?, 'evidence://fixture', 'fixture', \
-                         '{policy_revision}', ?, ?, '{{}}', {created_at}, ?)"
+                  recorded_by_principal, created_at, attachment_revision, stage_revision, recorded_request_revision) \
+                 VALUES (?, 'request-1', ?, ?, ?, 'fixture', \
+                         '{policy_revision}', ?, ?, '{{}}', {created_at}, ?, ?, ?)"
             ),
             vec![
                 id.to_string().into(),
                 authority.to_string().into(),
                 subject.to_string().into(),
+                reference.into(),
                 (authority == "author_signature")
                     .then(|| "f".repeat(64))
                     .into(),
                 hex::encode(Sha256::digest(id.as_bytes())).into(),
-                (authority == "author_signature")
-                    .then_some(if id == "rpe_author_current" {
-                        5_i64
-                    } else {
-                        2_i64
+                Some(generation).into(),
+                stage_revision.into(),
+                stage_revision
+                    .map(|stage| {
+                        stage
+                            + if authority == "platform_admission" {
+                                2
+                            } else {
+                                1
+                            }
                     })
                     .into(),
             ],
@@ -269,8 +292,8 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         ))
         .await
         .expect("reupload stage fixture");
-    seed_attachment_generation_fixture(&database, "request-1", 5, 6).await;
-    command.expected_revision = 6;
+    seed_attachment_generation_fixture(&database, "request-1", 6, 7).await;
+    command.expected_revision = 7;
     assert_eq!(
         service.publish_request(command.clone()).await,
         Err(ModuleGovernanceError::PublishRequestMissingPlatformBuildStage)
@@ -281,7 +304,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
             "INSERT INTO registry_publish_build_staging \
                  (id, request_id, expected_revision, source_reference, source_digest, component_digest, \
                   artifact_manifest_digest, staged_at) VALUES (\
-                 'stage-2', 'request-1', 5, \
+                 'stage-2', 'request-1', 6, \
                  'https://source.example/sample-module.tar.gz', \
                  'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', \
                  'sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', \
@@ -382,11 +405,11 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                  (request_id, registry_id, registry, repository, manifest_digest, payload_digest, \
                   descriptor_digest, descriptor, runtime_kind, media_type, signature_reference, \
                   signature_digest, provenance_reference, provenance_digest, sbom_reference, \
-                  sbom_digest, admission_reference, admission_digest, recorded_at) \
+                  sbom_digest, admission_reference, admission_digest, recorded_at, attachment_revision, stage_revision) \
                  VALUES ('request-1', 'local', 'registry.example', 'modules/sample', ?, ?, ?, ?, \
                          'wasm_component', 'application/vnd.rustok.wasm.component.v1+wasm', 'evidence://signature', ?, \
                          'evidence://provenance', ?, 'evidence://sbom', ?, \
-                         'evidence://platform-admission', ?, datetime('now'))"
+                         'evidence://platform-admission', ?, datetime('now'), 6, 7)"
                     .to_string(),
                 vec![
                     format!("sha256:{}", "b".repeat(64)).into(),
@@ -398,12 +421,17 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                     format!("sha256:{}", "d".repeat(64)).into(),
                     format!("sha256:{}", "e".repeat(64)).into(),
                     format!("sha256:{}", "f".repeat(64)).into(),
-                    "1".repeat(64).into(),
+                    hex::encode(Sha256::digest(b"rpe_platform_current")).into(),
                 ],
             ))
             .await
             .expect("platform admission contract fixture");
 
+    database
+        .execute_unprepared("UPDATE registry_publish_requests SET revision=9 WHERE id='request-1'")
+        .await
+        .unwrap();
+    command.expected_revision = 9;
     let blocked = service
         .publish_request(command.clone())
         .await
@@ -446,7 +474,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         "failed publication must not advance authority"
     );
     let mut stale = command.clone();
-    stale.expected_revision = 7;
+    stale.expected_revision = 10;
     assert_eq!(
         service.publish_request(stale).await,
         Err(ModuleGovernanceError::PublishRequestRevisionConflict {
@@ -732,7 +760,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
             .try_get::<String>("", "evidence_digest_sha256")
             .expect("exact approval digest")
     );
-    assert!(reference.ends_with("/revision/6"));
+    assert!(reference.ends_with("/revision/9"));
     let artifact_row = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,

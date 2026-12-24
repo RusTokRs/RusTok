@@ -2320,6 +2320,12 @@ try {
     !alloyOwnerSource.includes("record_author_signature_evidence") ||
     !alloyOwnerSource.includes("author_signature_evidence_replay") ||
     !alloyOwnerSource.includes("current_author_signature_sql") ||
+    !alloyOwnerSource.includes("current_build_attestation_sql") ||
+    !alloyOwnerSource.includes("current_platform_admission_sql") ||
+    !alloyOwnerSource.includes("published_admission_matches_sql") ||
+    alloyOwnerSource.includes("admission.created_at >= request.submitted_at") ||
+    alloyOwnerSource.includes("build.created_at >=") ||
+    alloyOwnerSource.includes("platform.created_at >=") ||
     alloyOwnerSource.includes("author.created_at >= request.submitted_at") ||
     !/RegistryAuthorSignatureEvidenceInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController) ||
     !alloyOwnerSource.includes("record_author_signature_evidence_receipt") ||

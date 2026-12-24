@@ -38,8 +38,9 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
                 requested_by_principal JSON NOT NULL, publisher_principal JSON NULL,\
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\
              )",
+        "CREATE TABLE registry_publish_build_staging (id TEXT PRIMARY KEY, request_id TEXT, expected_revision INTEGER, artifact_manifest_digest TEXT, signature_manifest_digest TEXT, component_digest TEXT)",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, evidence_reference TEXT NOT NULL,\
                 issuer_identity TEXT NOT NULL, policy_revision TEXT NOT NULL,\
@@ -60,14 +61,15 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
                 slug TEXT PRIMARY KEY NOT NULL, owner_principal JSON NOT NULL\
              )",
         "CREATE TABLE registry_publish_platform_admissions (\
-                request_id TEXT PRIMARY KEY, registry_id TEXT NOT NULL, registry TEXT NOT NULL,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL,\
+                request_id TEXT NOT NULL, registry_id TEXT NOT NULL, registry TEXT NOT NULL,\
                 repository TEXT NOT NULL, manifest_digest TEXT NOT NULL, payload_digest TEXT NOT NULL,\
                 descriptor_digest TEXT NOT NULL, descriptor JSON NOT NULL, runtime_kind TEXT NOT NULL,\
                 media_type TEXT NOT NULL, signature_reference TEXT NOT NULL, signature_digest TEXT NOT NULL,\
                 provenance_reference TEXT NOT NULL, provenance_digest TEXT NOT NULL,\
                 sbom_reference TEXT NOT NULL, sbom_digest TEXT NOT NULL,\
                 admission_reference TEXT NOT NULL, admission_digest TEXT NOT NULL,\
-                recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\
+                recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(request_id,admission_digest), UNIQUE(request_id,stage_revision)\
              )",
         "CREATE TABLE registry_governance_events (\
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, request_id TEXT NULL, release_id TEXT NULL,\
@@ -108,10 +110,11 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
             ))
             .await
             .expect("publish request fixture");
-    seed_attachment_generation_fixture(&database, "request-1", 2, 2).await;
+    seed_attachment_generation_fixture(&database, "request-1", 2, 3).await;
+    database.execute_unprepared(&format!("INSERT INTO registry_publish_build_staging VALUES ('stage-1','request-1',2,'sha256:{}','sha256:{}','sha256:{}')", "a".repeat(64), "d".repeat(64), "e".repeat(64))).await.unwrap();
     let command = ModuleAuthorSignatureEvidenceCommand {
         request_id: "request-1".to_string(),
-        expected_revision: 2,
+        expected_revision: 3,
         context: ModuleCommandContext {
             actor_id,
             tenant_id: None,
@@ -221,6 +224,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
     let build_command = ModuleBuildServiceAttestationCommand {
         request_id: "request-1".to_string(),
         expected_revision: first.request_revision,
+        stage_revision: 3,
         receipt: ModuleBuildPublicationReceipt {
             artifact: reference('a'),
             signature_manifest: reference('d'),
@@ -237,6 +241,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
     let platform_admission = ModulePlatformAdmissionCommand {
         request_id: "request-1".to_string(),
         expected_revision: build.request_revision,
+        stage_revision: 3,
         registry_id: "local".to_string(),
         reference: reference('a'),
         descriptor: crate::ModuleArtifactDescriptor {
@@ -329,24 +334,31 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
         .await
         .expect("record platform admission");
     let repeated_admission = service
-        .record_platform_admission(platform_admission)
+        .record_platform_admission(platform_admission.clone())
         .await
         .expect("repeat platform admission");
 
     assert!(first.recorded);
     assert!(!repeated.recorded);
     assert_eq!(first.evidence_id, repeated.evidence_id);
-    assert_eq!(first.request_revision, 3);
-    assert_eq!(repeated.request_revision, 3);
+    assert_eq!(first.request_revision, 4);
+    assert_eq!(repeated.request_revision, 4);
     assert!(build.recorded);
     assert_ne!(first.evidence_id, build.evidence_id);
-    assert_eq!(build.request_revision, 4);
+    assert_eq!(build.request_revision, 5);
     assert!(admission.recorded);
     assert!(!repeated_admission.recorded);
     assert_eq!(admission.evidence_id, repeated_admission.evidence_id);
     assert_ne!(build.evidence_id, admission.evidence_id);
-    assert_eq!(admission.request_revision, 5);
-    assert_eq!(repeated_admission.request_revision, 5);
+    assert_eq!(admission.request_revision, 6);
+    assert_eq!(repeated_admission.request_revision, 6);
+    let old_build = service
+        .record_build_service_attestation(build_command.clone())
+        .await
+        .unwrap();
+    assert!(!old_build.recorded);
+    assert_eq!(old_build.request_revision, 5);
+
     let request_revision = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
@@ -359,7 +371,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
         request_revision
             .try_get::<i64>("", "revision")
             .expect("publish request revision"),
-        5
+        6
     );
     let evidence = database
         .query_all_raw(Statement::from_string(
@@ -386,7 +398,39 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
     }
     // Reattaching identical bytes must not permit replay of the old
     // operation, and identical signature facts must be recordable again.
-    seed_attachment_generation_fixture(&database, "request-1", 6, 6).await;
+    database.execute_unprepared("UPDATE registry_publish_requests SET revision=7; INSERT INTO registry_publish_build_staging SELECT 'stage-2',request_id,6,artifact_manifest_digest,signature_manifest_digest,component_digest FROM registry_publish_build_staging WHERE id='stage-1'").await.unwrap();
+    assert_eq!(
+        service
+            .record_build_service_attestation(build_command.clone())
+            .await,
+        Err(ModuleGovernanceError::PlatformPublicationEvidenceSourceUnavailable)
+    );
+    assert_eq!(
+        service
+            .record_platform_admission(platform_admission.clone())
+            .await,
+        Err(ModuleGovernanceError::InvalidPlatformAdmissionCommand)
+    );
+    let mut build_next = build_command;
+    build_next.expected_revision = 7;
+    build_next.stage_revision = 7;
+    let renewed_build = service
+        .record_build_service_attestation(build_next)
+        .await
+        .unwrap();
+    assert!(renewed_build.recorded);
+    assert_ne!(renewed_build.evidence_id, build.evidence_id);
+    let mut admission_next = platform_admission;
+    admission_next.expected_revision = renewed_build.request_revision;
+    admission_next.stage_revision = 7;
+    let renewed_admission = service
+        .record_platform_admission(admission_next)
+        .await
+        .unwrap();
+    assert!(renewed_admission.recorded);
+    assert_ne!(renewed_admission.evidence_id, admission.evidence_id);
+    assert_eq!(database.query_all_raw(Statement::from_string(DbBackend::Sqlite,"SELECT admission_digest FROM registry_publish_platform_admissions WHERE request_id='request-1'")).await.unwrap().len(), 2);
+    seed_attachment_generation_fixture(&database, "request-1", 10, 10).await;
     assert_eq!(
         service
             .record_author_signature_evidence(command.clone())
@@ -394,7 +438,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
         Err(ModuleGovernanceError::AuthorSignatureEvidenceIdempotencyConflict)
     );
     let mut fresh = command;
-    fresh.expected_revision = 6;
+    fresh.expected_revision = 10;
     fresh.context.idempotency_key = Uuid::new_v4();
     let renewed = service
         .record_author_signature_evidence(fresh)
@@ -402,5 +446,5 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
         .unwrap();
     assert!(renewed.recorded);
     assert_ne!(renewed.evidence_id, first.evidence_id);
-    assert_eq!(renewed.request_revision, 7);
+    assert_eq!(renewed.request_revision, 11);
 }

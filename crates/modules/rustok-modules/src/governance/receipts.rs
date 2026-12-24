@@ -392,6 +392,7 @@ pub(crate) async fn author_signature_evidence_replay(
         // even when the original delivery was the one that recorded it.
         recorded: false,
         attachment_revision: Some(receipt.attachment_revision),
+        stage_revision: None,
         request_revision: existing
             .try_get("", "resulting_revision")
             .map_err(store_error)?,
@@ -490,7 +491,102 @@ pub(crate) fn current_author_signature_exists_sql(evidence: &str) -> String {
     )
 }
 
-fn publication_stage_table(origin: ModulePublicationArtifactOrigin) -> &'static str {
+/// Build attestation applies to one exact selected stage and its OCI manifest
+/// and signature-manifest subjects, never to a same-digest restage.
+pub(crate) fn current_build_attestation_subject_sql(evidence: &str, request: &str) -> String {
+    let current_stage = current_publication_stage_sql(
+        ModulePublicationArtifactOrigin::PlatformBuilt,
+        "build_stage",
+        request,
+    );
+    format!("{evidence}.authority = 'build_service_attestation'
+        AND {evidence}.request_id = {request}.id
+        AND {evidence}.attachment_revision = {}
+        AND EXISTS (SELECT 1 FROM registry_publish_build_staging build_stage
+            WHERE ({current_stage}) AND {evidence}.stage_revision = build_stage.expected_revision + 1
+            AND ('sha256:' || {evidence}.subject_digest_sha256) = build_stage.artifact_manifest_digest
+            AND substr({evidence}.evidence_reference, length({evidence}.evidence_reference) - 71) = ('@' || build_stage.signature_manifest_digest))",
+        current_attachment_revision_sql(request))
+}
+
+/// A staged evidence fact must also have settled its aggregate revision.
+pub(crate) fn current_build_attestation_sql(evidence: &str, request: &str) -> String {
+    format!(
+        "({}) AND {}",
+        current_build_attestation_subject_sql(evidence, request),
+        settled_stage_evidence_sql(evidence, request)
+    )
+}
+
+fn settled_stage_evidence_sql(evidence: &str, request: &str) -> String {
+    format!(
+        "{evidence}.recorded_request_revision > {evidence}.stage_revision AND {evidence}.recorded_request_revision <= {request}.revision"
+    )
+}
+
+pub(crate) fn current_build_attestation_exists_sql(evidence: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests request WHERE {})",
+        current_build_attestation_sql(evidence, "request")
+    )
+}
+
+/// The admitted contract must be an exact immutable fact of the current stage.
+pub(crate) fn current_platform_admission_sql(
+    origin: ModulePublicationArtifactOrigin,
+    evidence: &str,
+    request: &str,
+) -> String {
+    let table = publication_stage_table(origin);
+    let current_stage = current_publication_stage_sql(origin, "admission_stage", request);
+    let subject_and_payload = match origin {
+        ModulePublicationArtifactOrigin::PlatformBuilt => format!(
+            "contract.manifest_digest = admission_stage.artifact_manifest_digest AND contract.payload_digest = admission_stage.component_digest AND ('sha256:' || {evidence}.subject_digest_sha256) = contract.manifest_digest"
+        ),
+        ModulePublicationArtifactOrigin::ExternalPrebuilt
+        | ModulePublicationArtifactOrigin::AlloyAuthored => format!(
+            "contract.payload_digest = admission_stage.artifact_digest AND {evidence}.subject_digest_sha256 = {request}.artifact_checksum_sha256 AND contract.payload_digest = ('sha256:' || {request}.artifact_checksum_sha256)"
+        ),
+    };
+    format!("{evidence}.authority = 'platform_admission' AND {evidence}.request_id = {request}.id
+        AND ({settled})
+        AND {evidence}.attachment_revision = {}
+        AND EXISTS (SELECT 1 FROM {table} admission_stage
+            JOIN registry_publish_platform_admissions contract ON contract.request_id = admission_stage.request_id
+            WHERE ({current_stage}) AND {evidence}.stage_revision = admission_stage.expected_revision + 1
+            AND contract.stage_revision = {evidence}.stage_revision AND contract.attachment_revision = {evidence}.attachment_revision
+            AND contract.admission_digest = {evidence}.evidence_digest_sha256 AND contract.admission_reference = {evidence}.evidence_reference
+            AND ({subject_and_payload}))", current_attachment_revision_sql(request), settled = settled_stage_evidence_sql(evidence, request))
+}
+
+pub(crate) fn current_platform_admission_exists_sql(
+    origin: ModulePublicationArtifactOrigin,
+    evidence: &str,
+) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests request WHERE {})",
+        current_platform_admission_sql(origin, evidence, "request")
+    )
+}
+
+/// Published contracts pin the admission via the immutable evidence digest,
+/// not the newest admission row. This also selects preserved historical rows.
+pub(crate) fn published_admission_matches_sql(
+    backend: SupportedBackend,
+    artifact: &str,
+    admission: &str,
+) -> String {
+    match backend {
+        SupportedBackend::Postgres => format!(
+            "EXISTS (SELECT 1 FROM jsonb_array_elements({artifact}.artifact->'evidence') e WHERE e->>'kind' = 'platform_admission' AND e->>'digest' = ('sha256:' || {admission}.admission_digest))"
+        ),
+        SupportedBackend::Sqlite => format!(
+            "EXISTS (SELECT 1 FROM json_each({artifact}.artifact, '$.evidence') e WHERE json_extract(e.value, '$.kind') = 'platform_admission' AND json_extract(e.value, '$.digest') = ('sha256:' || {admission}.admission_digest))"
+        ),
+    }
+}
+
+pub(crate) fn publication_stage_table(origin: ModulePublicationArtifactOrigin) -> &'static str {
     match origin {
         ModulePublicationArtifactOrigin::PlatformBuilt => "registry_publish_build_staging",
         ModulePublicationArtifactOrigin::ExternalPrebuilt => "registry_publish_external_staging",

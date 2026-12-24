@@ -19,6 +19,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModulePlatformPublicationEvidenceCommand {
     pub request_id: String,
+    /// Reviewed request revision captured by the validation job, before external IO.
+    pub expected_request_revision: i64,
     pub registry_id: String,
     pub trust_policy_revision: u64,
     pub capability_policy_revision: u64,
@@ -30,6 +32,7 @@ pub struct ModulePlatformPublicationEvidenceCommand {
 impl ModulePlatformPublicationEvidenceCommand {
     pub fn validate(&self) -> Result<(), ModulePlatformPublicationEvidenceError> {
         if self.request_id.trim().is_empty()
+            || !(1..i64::MAX).contains(&self.expected_request_revision)
             || normalize_module_registry_id(&self.registry_id).as_deref()
                 != Some(self.registry_id.as_str())
             || self.trust_policy_revision == 0
@@ -70,6 +73,12 @@ pub enum ModulePlatformPublicationEvidenceError {
     VerificationRejected,
     #[error("platform publication evidence could not be recorded: {0}")]
     Record(#[source] ModuleGovernanceError),
+    #[error("platform admission failed after recording the build attestation: {source}")]
+    AdmissionAfterBuild {
+        request_revision: i64,
+        #[source]
+        source: ModuleGovernanceError,
+    },
 }
 
 /// Deployment-owned policy selected when an owner-receipted Alloy workspace
@@ -80,6 +89,8 @@ pub enum ModulePlatformPublicationEvidenceError {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleAlloyPublicationEvidenceCommand {
     pub request_id: String,
+    /// Reviewed request revision captured by the validation job, before external IO.
+    pub expected_request_revision: i64,
     pub registry_id: String,
     pub artifact: OciArtifactReference,
     pub trust_policy_revision: u64,
@@ -90,6 +101,7 @@ pub struct ModuleAlloyPublicationEvidenceCommand {
 impl ModuleAlloyPublicationEvidenceCommand {
     pub fn validate(&self) -> Result<(), ModuleAlloyPublicationEvidenceError> {
         if self.request_id.trim().is_empty()
+            || !(1..i64::MAX).contains(&self.expected_request_revision)
             || normalize_module_registry_id(&self.registry_id).as_deref()
                 != Some(self.registry_id.as_str())
             || self.trust_policy_revision == 0
@@ -401,7 +413,9 @@ impl ModulePlatformPublicationEvidenceProducer {
             .load_source(&command.request_id)
             .await
             .map_err(ModulePlatformPublicationEvidenceError::Source)?;
-        if source.request_id != command.request_id {
+        if source.request_id != command.request_id
+            || source.request_revision != command.expected_request_revision
+        {
             return Err(ModulePlatformPublicationEvidenceError::ArtifactIdentityMismatch);
         }
         let verified = verify_published_artifact(
@@ -428,6 +442,7 @@ impl ModulePlatformPublicationEvidenceProducer {
             .record_build_service_attestation(ModuleBuildServiceAttestationCommand {
                 request_id: source.request_id.clone(),
                 expected_revision: source.request_revision,
+                stage_revision: source.stage_revision,
                 receipt: source.receipt,
                 issuer_identity: command.build_service_issuer_identity,
                 policy_revision: command.build_service_policy_revision,
@@ -435,11 +450,17 @@ impl ModulePlatformPublicationEvidenceProducer {
             })
             .await
             .map_err(ModulePlatformPublicationEvidenceError::Record)?;
+        if build_service_attestation.stage_revision != Some(source.stage_revision)
+            || build_service_attestation.attachment_revision.is_none()
+        {
+            return Err(ModulePlatformPublicationEvidenceError::ArtifactIdentityMismatch);
+        }
         let platform_admission = self
             .owner
             .record_platform_admission(ModulePlatformAdmissionCommand {
                 request_id: source.request_id,
                 expected_revision: build_service_attestation.request_revision,
+                stage_revision: source.stage_revision,
                 registry_id: command.registry_id,
                 reference: verified.reference,
                 descriptor: verified.descriptor,
@@ -447,7 +468,18 @@ impl ModulePlatformPublicationEvidenceProducer {
                 actor_principal: command.actor_principal,
             })
             .await
-            .map_err(ModulePlatformPublicationEvidenceError::Record)?;
+            .map_err(
+                |source| ModulePlatformPublicationEvidenceError::AdmissionAfterBuild {
+                    request_revision: build_service_attestation.request_revision,
+                    source,
+                },
+            )?;
+        if platform_admission.stage_revision != build_service_attestation.stage_revision
+            || platform_admission.attachment_revision
+                != build_service_attestation.attachment_revision
+        {
+            return Err(ModulePlatformPublicationEvidenceError::ArtifactIdentityMismatch);
+        }
         Ok(ModulePlatformPublicationEvidenceResult {
             build_service_attestation,
             platform_admission,
@@ -528,7 +560,9 @@ impl ModuleAlloyPublicationEvidenceProducer {
             .load_alloy_source(&command.request_id)
             .await
             .map_err(ModuleAlloyPublicationEvidenceError::Source)?;
-        if source.request_id != command.request_id {
+        if source.request_id != command.request_id
+            || source.request_revision != command.expected_request_revision
+        {
             return Err(ModuleAlloyPublicationEvidenceError::ArtifactIdentityMismatch);
         }
         let expected_provenance = source.trust_provenance();
@@ -551,10 +585,12 @@ impl ModuleAlloyPublicationEvidenceProducer {
         )
         .await
         .map_err(map_alloy_publication_verification_error)?;
-        self.owner
+        let result = self
+            .owner
             .record_platform_admission(ModulePlatformAdmissionCommand {
                 request_id: source.request_id,
                 expected_revision: source.request_revision,
+                stage_revision: source.stage_revision,
                 registry_id: command.registry_id,
                 reference: verified.reference,
                 descriptor: verified.descriptor,
@@ -562,7 +598,13 @@ impl ModuleAlloyPublicationEvidenceProducer {
                 actor_principal: command.actor_principal,
             })
             .await
-            .map_err(ModuleAlloyPublicationEvidenceError::Record)
+            .map_err(ModuleAlloyPublicationEvidenceError::Record)?;
+        if result.stage_revision != Some(source.stage_revision)
+            || result.attachment_revision.is_none()
+        {
+            return Err(ModuleAlloyPublicationEvidenceError::ArtifactIdentityMismatch);
+        }
+        Ok(result)
     }
 }
 
@@ -693,11 +735,13 @@ mod tests {
             command: ModuleBuildServiceAttestationCommand,
         ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError> {
             let request_revision = command.expected_revision + 1;
+            let stage_revision = command.stage_revision;
             self.build.lock().expect("build records").push(command);
             Ok(ModulePublicationEvidenceResult {
                 evidence_id: "build-evidence".to_string(),
                 recorded: true,
-                attachment_revision: None,
+                attachment_revision: Some(2),
+                stage_revision: Some(stage_revision),
                 request_revision,
             })
         }
@@ -707,6 +751,7 @@ mod tests {
             command: ModulePlatformAdmissionCommand,
         ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError> {
             let request_revision = command.expected_revision + 1;
+            let stage_revision = command.stage_revision;
             self.admission
                 .lock()
                 .expect("admission records")
@@ -714,7 +759,8 @@ mod tests {
             Ok(ModulePublicationEvidenceResult {
                 evidence_id: "platform-evidence".to_string(),
                 recorded: true,
-                attachment_revision: None,
+                attachment_revision: Some(2),
+                stage_revision: Some(stage_revision),
                 request_revision,
             })
         }
@@ -734,6 +780,7 @@ mod tests {
             command: ModulePlatformAdmissionCommand,
         ) -> Result<ModulePublicationEvidenceResult, ModuleGovernanceError> {
             let request_revision = command.expected_revision + 1;
+            let stage_revision = command.stage_revision;
             self.admission
                 .lock()
                 .expect("admission records")
@@ -741,7 +788,8 @@ mod tests {
             Ok(ModulePublicationEvidenceResult {
                 evidence_id: "alloy-platform-evidence".to_string(),
                 recorded: true,
-                attachment_revision: None,
+                attachment_revision: Some(2),
+                stage_revision: Some(stage_revision),
                 request_revision,
             })
         }
@@ -841,6 +889,7 @@ mod tests {
     fn command() -> ModulePlatformPublicationEvidenceCommand {
         ModulePlatformPublicationEvidenceCommand {
             request_id: "request-1".to_string(),
+            expected_request_revision: 3,
             registry_id: "local".to_string(),
             trust_policy_revision: 7,
             capability_policy_revision: 9,
@@ -853,6 +902,7 @@ mod tests {
     fn alloy_command(artifact: OciArtifactReference) -> ModuleAlloyPublicationEvidenceCommand {
         ModuleAlloyPublicationEvidenceCommand {
             request_id: "request-1".to_string(),
+            expected_request_revision: 3,
             registry_id: "local".to_string(),
             artifact,
             trust_policy_revision: 7,
@@ -873,7 +923,8 @@ mod tests {
         let owner = Arc::new(Owner {
             source: ModulePlatformPublicationSource {
                 request_id: "request-1".to_string(),
-                request_revision: 1,
+                request_revision: 3,
+                stage_revision: 3,
                 tenant_id: uuid::Uuid::new_v4(),
                 build_request_id: uuid::Uuid::new_v4(),
                 slug: descriptor.slug.clone(),
@@ -897,6 +948,14 @@ mod tests {
             Arc::new(Verifier),
         );
 
+        let mut stale = command();
+        stale.expected_request_revision = 2;
+        assert!(matches!(
+            producer.produce(stale).await,
+            Err(ModulePlatformPublicationEvidenceError::ArtifactIdentityMismatch)
+        ));
+        assert!(owner.build.lock().unwrap().is_empty());
+        assert!(owner.admission.lock().unwrap().is_empty());
         let result = producer.produce(command()).await.expect("produce evidence");
 
         assert!(result.build_service_attestation.recorded);
@@ -904,12 +963,14 @@ mod tests {
         let build = owner.build.lock().expect("build records");
         assert_eq!(build.len(), 1);
         assert_eq!(build[0].receipt, receipt);
-        assert_eq!(build[0].expected_revision, 1);
+        assert_eq!(build[0].expected_revision, 3);
+        assert_eq!(build[0].stage_revision, 3);
         let admission = owner.admission.lock().expect("admission records");
         assert_eq!(admission.len(), 1);
         assert_eq!(admission[0].descriptor, descriptor);
         assert_eq!(admission[0].reference, receipt.artifact);
-        assert_eq!(admission[0].expected_revision, 2);
+        assert_eq!(admission[0].expected_revision, 4);
+        assert_eq!(admission[0].stage_revision, 3);
         assert_eq!(admission[0].evidence.trust_policy_revision, 7);
         assert_eq!(admission[0].evidence.capability_policy_revision, 9);
     }
@@ -926,7 +987,8 @@ mod tests {
         let owner = Arc::new(Owner {
             source: ModulePlatformPublicationSource {
                 request_id: "request-1".to_string(),
-                request_revision: 1,
+                request_revision: 3,
+                stage_revision: 3,
                 tenant_id: uuid::Uuid::new_v4(),
                 build_request_id: uuid::Uuid::new_v4(),
                 slug: descriptor.slug.clone(),
@@ -980,6 +1042,7 @@ mod tests {
         let source = ModuleAlloyPublicationSource {
             request_id: "request-1".to_string(),
             request_revision: 3,
+            stage_revision: 3,
             slug: descriptor.slug.clone(),
             version: descriptor.version.clone(),
             license: "MIT".to_string(),

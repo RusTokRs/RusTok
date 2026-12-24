@@ -413,7 +413,7 @@ impl SeaOrmModuleGovernanceService {
                      CAST(stage.tenant_id AS TEXT) AS tenant_id, \
                      CAST(stage.build_request_id AS TEXT) AS build_request_id, \
                      stage.source_reference, stage.source_digest, stage.component_digest, \
-                     stage.artifact_manifest_digest, stage.signature_manifest_digest \
+                     stage.artifact_manifest_digest, stage.signature_manifest_digest, stage.expected_revision + 1 AS stage_revision \
                      FROM registry_publish_requests AS request \
                      INNER JOIN registry_publish_build_staging AS stage \
                        ON stage.request_id = request.id AND ({current_stage}) \
@@ -485,6 +485,7 @@ impl SeaOrmModuleGovernanceService {
         }
         Ok(ModulePlatformPublicationSource {
             request_id: request_id.to_string(),
+            stage_revision: row.try_get("", "stage_revision").map_err(store_error)?,
             request_revision,
             tenant_id,
             build_request_id,
@@ -519,7 +520,7 @@ impl SeaOrmModuleGovernanceService {
                      CAST(stage.alloy_script_id AS TEXT) AS alloy_script_id, \
                      stage.artifact_digest, stage.source_digest, stage.source_revision, \
                      CAST(stage.descriptor AS TEXT) AS descriptor, stage.descriptor_digest, \
-                     stage.review_digest \
+                     stage.review_digest, stage.expected_revision + 1 AS stage_revision \
                      FROM registry_publish_requests AS request \
                      INNER JOIN registry_publish_alloy_staging AS stage \
                        ON stage.request_id = request.id AND ({current_stage}) \
@@ -598,6 +599,7 @@ impl SeaOrmModuleGovernanceService {
         }
         Ok(ModuleAlloyPublicationSource {
             request_id: request_id.to_string(),
+            stage_revision: row.try_get("", "stage_revision").map_err(store_error)?,
             request_revision,
             slug,
             version,

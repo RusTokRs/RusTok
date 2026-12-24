@@ -48,10 +48,11 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
                 actor_can_manage_modules BOOLEAN NOT NULL, idempotency_key TEXT NOT NULL, \
                 staged_at TEXT NOT NULL, UNIQUE (request_id, idempotency_key)\
              )",
+        "CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT)",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL, \
-                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
+                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
              )",
         "CREATE TABLE registry_governance_events (\
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, request_id TEXT NULL, release_id TEXT NULL, \
@@ -367,10 +368,11 @@ async fn alloy_authored_stage_receipt_is_authority_scoped_and_idempotent() {
                 trace_id TEXT NOT NULL, correlation_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, \
                 staged_at TEXT NOT NULL, UNIQUE (request_id, idempotency_key)\
              )",
+        "CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT)",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL, \
-                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
+                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
              )",
         "CREATE TABLE registry_governance_events (\
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, request_id TEXT NULL, release_id TEXT NULL, \

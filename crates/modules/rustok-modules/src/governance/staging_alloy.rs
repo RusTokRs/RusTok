@@ -488,7 +488,7 @@ pub(crate) async fn alloy_authored_supply_chain_evidence(
                     WHERE admission.request_id = request.id \
                       AND admission.authority = 'platform_admission' \
                       AND admission.subject_digest_sha256 = request.artifact_checksum_sha256 \
-                      AND admission.created_at >= request.submitted_at) AS platform_admission_current \
+                      AND ({current_admission})) AS platform_admission_current \
                  FROM registry_publish_requests AS request WHERE request.id = {} \
                    AND request.submitted_at IS NOT NULL \
                    AND request.artifact_checksum_sha256 IS NOT NULL",
@@ -496,8 +496,17 @@ pub(crate) async fn alloy_authored_supply_chain_evidence(
                 mark(2),
                 mark(3),
                 mark(4),
-                current_stage = current_publication_stage_sql(ModulePublicationArtifactOrigin::AlloyAuthored, "stage", "request"),
+                current_stage = current_publication_stage_sql(
+                    ModulePublicationArtifactOrigin::AlloyAuthored,
+                    "stage",
+                    "request"
+                ),
                 current_author = super::receipts::current_author_signature_sql("author", "request"),
+                current_admission = super::receipts::current_platform_admission_sql(
+                    ModulePublicationArtifactOrigin::AlloyAuthored,
+                    "admission",
+                    "request"
+                ),
             ),
             vec![
                 ALLOY_PUBLICATION_SMOKE_TEST_PATH.into(),
@@ -578,7 +587,7 @@ pub(crate) async fn active_published_rhai_parent_exists(
              INNER JOIN registry_module_release_artifacts AS artifact \
                ON artifact.release_id = release.id \
              INNER JOIN registry_publish_platform_admissions AS admission \
-               ON admission.request_id = release.request_id \
+               ON admission.request_id = release.request_id AND artifact.request_id = release.request_id AND ({published_admission}) \
              WHERE release.slug = {} AND release.version = {} \
                AND release.checksum_sha256 = {} \
                AND release.status = 'active' \
@@ -588,6 +597,7 @@ pub(crate) async fn active_published_rhai_parent_exists(
             mark(1),
             mark(2),
             mark(3),
+            published_admission = super::receipts::published_admission_matches_sql(backend, "artifact", "admission"),
         ),
         vec![
             parent.slug.clone().into(),

@@ -633,6 +633,7 @@ impl ModuleAuthorSignatureEvidenceCommand {
 impl ModuleBuildServiceAttestationCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if !(1..i64::MAX).contains(&self.expected_revision)
+            || !(2..=self.expected_revision).contains(&self.stage_revision)
             || self.receipt.signature_authority != ModuleBuildSignatureAuthority::BuildService
         {
             return Err(ModuleGovernanceError::InvalidBuildServiceAttestationCommand);
@@ -678,6 +679,7 @@ impl ModuleBuildServiceAttestationCommand {
 impl ModulePlatformAdmissionCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if !(1..i64::MAX).contains(&self.expected_revision)
+            || !(2..=self.expected_revision).contains(&self.stage_revision)
             || crate::normalize_module_registry_id(&self.registry_id).as_deref()
                 != Some(self.registry_id.as_str())
         {

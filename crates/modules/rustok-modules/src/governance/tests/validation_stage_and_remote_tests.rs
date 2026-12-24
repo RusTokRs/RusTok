@@ -42,9 +42,9 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
                 request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
-                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
+                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
              )",
         "CREATE TABLE registry_validation_stages (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
@@ -69,15 +69,15 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
                      'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                      '2026-07-20 10:01:00')",
         "INSERT INTO registry_publication_evidence \
-                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision) VALUES \
+                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision, stage_revision, evidence_digest_sha256, evidence_reference, recorded_request_revision) VALUES \
                 ('request-1', 'author_signature', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                 '2026-07-20 10:02:00', 2), \
+                 '2026-07-20 10:02:00', 2, NULL, 'author', 'author', NULL), \
                 ('request-1', 'platform_admission', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                  NULL, \
-                 '2026-07-20 10:03:00', NULL)",
+                 '2026-07-20 10:03:00', 2, 3, 'admission', 'admission', 4)",
         "INSERT INTO registry_validation_stages \
                 (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, \
                  attempt_number, detail, runner_kind, created_at, updated_at) \
@@ -95,7 +95,8 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
             .expect("schema or fixture");
     }
 
-    seed_attachment_generation_fixture(&database, "request-1", 2, 3).await;
+    seed_attachment_generation_fixture(&database, "request-1", 2, 4).await;
+    database.execute_unprepared("CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT); INSERT INTO registry_publish_platform_admissions VALUES ('request-1',2,3,'admission','admission','sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')").await.unwrap();
     let transaction = database.begin().await.expect("transaction");
     let actor = serde_json::json!({ "kind": "service", "id": "verification-worker" });
     let infrastructure = ControlPlaneInfrastructure::default();
@@ -199,9 +200,9 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
                 staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
-                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
+                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
              )",
         "CREATE TABLE registry_validation_stages (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
@@ -235,15 +236,15 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
                      'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', \
                      0, '2026-07-20 10:01:00')",
         "INSERT INTO registry_publication_evidence \
-                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision) VALUES \
+                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision, stage_revision, evidence_digest_sha256, evidence_reference, recorded_request_revision) VALUES \
                 ('request-alloy', 'author_signature', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
-                 '2026-07-20 10:02:00', 2), \
+                 '2026-07-20 10:02:00', 2, NULL, 'author', 'author', NULL), \
                 ('request-alloy', 'platform_admission', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
                  NULL, \
-                 '2026-07-20 10:03:00', NULL)",
+                 '2026-07-20 10:03:00', 2, 3, 'admission', 'admission', 4)",
         "INSERT INTO registry_validation_stages \
                 (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, \
                  attempt_number, detail, runner_kind, created_at, updated_at) \
@@ -271,7 +272,8 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
         .await
         .expect("canonical scenario evidence fixture");
 
-    seed_attachment_generation_fixture(&database, "request-alloy", 2, 3).await;
+    seed_attachment_generation_fixture(&database, "request-alloy", 2, 4).await;
+    database.execute_unprepared("CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT); INSERT INTO registry_publish_platform_admissions VALUES ('request-alloy',2,3,'admission','admission','sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')").await.unwrap();
     let transaction = database.begin().await.expect("transaction");
     let actor = serde_json::json!({ "kind": "service", "id": "alloy-release" });
     let infrastructure = ControlPlaneInfrastructure::default();

@@ -1120,8 +1120,12 @@ Still outside the owner boundary:
   attachment receipt revision; exact replay reauthorizes and requires the same
   generation. Legacy unbound facts are historical only. Fresh commands must
   carry the reviewed request revision even for duplicate facts. The platform
-  evidence producer carries the source revision into the build-service fact and
-  then carries that result revision into platform admission.
+  evidence producer carries the source revision and exact committed stage into
+  the build-service fact and then carries the result revision and original
+  stage into platform admission. Migration 000347 adds an exact stage witness
+  to the immutable ledger; admission history is keyed by request and evidence
+  digest with one contract per committed stage. Published release reads bind
+  to the admission evidence digest recorded in the immutable artifact contract.
   marketplace approval cannot enter through a transport evidence command: the
   owner emits it only in the atomic final-publication transaction for the
   canonical staged artifact SHA-256. A build-service attestation also bypasses

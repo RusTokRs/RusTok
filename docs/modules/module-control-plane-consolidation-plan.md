@@ -603,8 +603,15 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   Author-signature facts now require the exact attachment generation (migration
   000346); validation, final publication and artifact-contract assembly share
   that proof; same-byte reupload invalidates previous signatures and receipts.
-  Remaining: bind build-service attestation, platform-admission, approval
-  receipts and stage-pass outcomes to the exact stage and attachment identities.
+  Build-service attestation and platform admission now share the exact stage
+  and attachment witness; workers carry their selected stage through verify,
+  record and replay. The worker finalizes the validation job using the actual
+  settled owner revision; a partial build-fact commit carries its original
+  settlement revision on admission failure. No latest-status substitution.
+  Migration 000347 preserves historical decisions and
+  admits one immutable contract per stage. Published releases select the
+  recorded admission digest, never the latest decision. Remaining: bind
+  marketplace approval and stage-pass outcomes to exact source identities.
   The origin-selected validation-stage projection now exposes
   `owner_evidence` and non-runnable status for every current publication profile;
   no current gate can be completed by an operator report or local Cargo run.
@@ -2772,8 +2779,9 @@ identity.
   only inside that same final-release transaction. A reupload invalidates prior
   author signatures and all prior staging, even for identical bytes. Signature
   evidence is selected by the exact attachment witness, never by time.
-  Build and platform evidence still use timestamp freshness until their
-  exact-stage receipt cutover; they are not fully generation-fenced.
+  Build and platform evidence now require exact stage and attachment revisions;
+  re-staging identical bytes requires new evidence. Historical admissions
+  remain available only through already-published evidence digests.
 - [x] Do not equate a valid signature with a trusted module; policy must verify
   who signed what under which build/provenance conditions. Admission accepts a
   decision only when its exact policy revisions match and signature, SLSA
@@ -3487,7 +3495,8 @@ multi-node reconciliation path consumed by those transports.
   only for the completed build stage, with exact stage successor for enqueue
   replay. All staging and current author-signature reads now use the exact
   attachment witness, including identical signature facts across generations.
-  External build/admission and approval evidence still require stage binding.
+  Build/admission evidence and immutable admission contracts now require exact
+  stage and attachment binding. Approval and stage-pass events remain open.
   Release yanking also dispatches directly to the owner. The command carries
   only authenticated principal/privilege facts; the owner locks the exact
   release, derives authorization from `modules.manage`, the current owner
