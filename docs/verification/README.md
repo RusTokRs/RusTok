@@ -238,9 +238,35 @@ RusToK uses established tools independently; Doctor supplements them with
 repository-specific checks rather than replacing their analyses. The central
 [CI workflow](../../.github/workflows/ci.yml) preserves separate formatting,
 Clippy, compile, documentation, test/coverage, dependency, workflow and
-Doctor jobs. The required aggregate CI status includes the workflow-quality
-job as well as the existing jobs. These are reproducible local commands with
-the pinned workspace toolchain:
+Doctor jobs. The full aggregate `CI Success` still requires every job,
+including formatting and workflow quality through reusable workflows; a
+successful quick run is not full CI evidence. Full CI runs on pull requests,
+by manual dispatch, and twice daily on the current default-branch snapshot
+(04:37 and 16:37 UTC), not on every direct push. Independent quick workflows
+run on relevant main-branch file changes or manual dispatch:
+
+- [Rust Formatting](../../.github/workflows/rust-format.yml): workspace
+  manifest parsing and rustfmt for Rust, Cargo and toolchain/format config changes.
+- [Workflow Quality](../../.github/workflows/workflow-quality.yml): action pins,
+  verifier unit tests and actionlint when workflows, verifier or root package
+  scripts change.
+
+The same jobs run within full CI through `workflow_call`, without duplicating
+their commands. Doctor's observation-only selected repository corpus runs on
+scheduled or manually dispatched main CI, and its PR diff gate remains on PRs.
+[Repository Hardening](../../.github/workflows/hardening-gates.yml),
+[Ecommerce Hardening](../../.github/workflows/ecommerce-hardening.yml),
+[Browser E2E](../../.github/workflows/browser-e2e.yml) and
+[Rust-hosted Browser Smoke](../../.github/workflows/rust-host-browser-smoke.yml)
+keep their existing PR and manual entry points and run daily at staggered UTC
+times (04:57, 05:07, 05:17 and 05:37 respectively). Rust-host's reusable
+tenant-isolation entry point is unchanged. The required repository ruleset
+and migration-approval evaluators, dependency-specific triggers and the
+remaining owner-specific workflows retain their existing triggers. A direct
+push therefore does not guarantee full test/SAST evidence for that exact
+revision; manually dispatch against the intended revision for release evidence.
+
+These are reproducible local commands with the pinned workspace toolchain:
 
 ```bash
 cargo fmt --all -- --check
@@ -280,16 +306,16 @@ The audit reports all severity levels; high or critical findings make the
 job fail. It does not run automatic dependency fixes. Results are distinct
 from application compile/test or exploitability evidence.
 
-GitHub-managed CodeQL default setup is the independent SAST entry point.
-Keep GitHub Actions scanning and select Rust and JavaScript/TypeScript
-(where supported) in the repository's
-[Code security settings](https://github.com/RusTokRs/RusTok/settings/security_analysis).
-Use GitHub's [default setup editing instructions](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/manage-your-configuration/edit-default-setup).
-Check actual language jobs and coverage in Code scanning Tool status, not
-just a green CodeQL workflow. Do not create a competing advanced workflow
-while default setup is enabled. Configuration changes that require
-repository-admin access remain explicit in the
-[quality verification plan](platform-quality-operations-verification-plan.md).
+The [CodeQL Advanced workflow](../../.github/workflows/codeql.yml) is the
+independent SAST entry point. It analyzes Actions, Rust, JavaScript/TypeScript
+and Python with `build-mode: none`, pinned actions, scheduled runs at 03:17
+and 15:17 UTC, and manual dispatch. Managed Default Setup must remain disabled
+to avoid blocking advanced SARIF uploads. Consult GitHub's
+[advanced setup instructions](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configuring-advanced-setup-for-code-scanning).
+Check actual language jobs and scanned-file coverage in Code scanning Tool
+status, not just a green workflow or the configured matrix. The
+[quality verification plan](platform-quality-operations-verification-plan.md)
+distinguishes configured coverage from executed evidence.
 
 The following are not established by enabling a scanner: coverage of all
 feature combinations, clean advisory results, proof of unsafe-code

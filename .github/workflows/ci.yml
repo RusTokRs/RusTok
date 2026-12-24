@@ -1,9 +1,9 @@
 name: CI
 
 on:
-  push:
-    branches:
-      - main
+  schedule:
+    # Full platform evidence is sampled twice per day; PRs remain fully checked.
+    - cron: "37 4,16 * * *"
   pull_request:
     branches:
       - "**"
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -31,16 +31,7 @@ env:
 
 jobs:
   fmt:
-    name: Formatting
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
-        with:
-          toolchain: "1.100.1"
-          components: rustfmt
-      - run: cargo fmt --all -- --check
+    uses: ./.github/workflows/rust-format.yml
 
   clippy:
     name: Clippy
@@ -115,7 +106,7 @@ jobs:
       - run: cargo test --locked -p rustok-doctor
       # Observation-only acceptance run; keep it off ordinary pull-request CI.
       - name: Compare selected repository corpus
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: cargo test --locked -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture
       - name: Verify Doctor PR base selection
         run: python scripts/ci/test_doctor_pr_base.py
@@ -130,34 +121,7 @@ jobs:
             --diff "$DOCTOR_BASE_SHA" --only-new --strict --suggest-fixes --github-annotations
 
   workflow-quality:
-    name: Workflow Quality
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: Verify immutable workflow actions
-        run: |
-          node --test scripts/verify/verify-workflow-action-pins.test.mjs
-          npm run verify:workflow-action-pins
-      - name: Check workflow syntax and expressions with actionlint
-        shell: bash
-        run: |
-          set -euo pipefail
-          tool_dir="$(mktemp -d)"
-          trap 'rm -rf "$tool_dir"' EXIT
-          archive="$tool_dir/actionlint_1.7.12_linux_amd64.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-            --output "$archive"
-          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check -
-          tar -xzf "$archive" -C "$tool_dir" actionlint
-          "$tool_dir/actionlint" -version
-          "$tool_dir/actionlint" -shellcheck='' -pyflakes=''
+    uses: ./.github/workflows/workflow-quality.yml
 
   audit:
     name: Security Audit

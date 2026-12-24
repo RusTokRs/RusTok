@@ -132,13 +132,26 @@ Configuration/evidence checkpoint, 2026-12-24:
   vulnerabilities, warnings in unmaintained/unsound/yanked categories
   (7/10/3). The existing exception register validator passes. Do not
   silence warnings or change policy by counting them as clean.
-- [ ] CodeQL actual language coverage: the successful
-  [managed run](https://github.com/RusTokRs/RusTok/actions/runs/51537227550/job/159277305288)
-  contains only `Analyze (actions)`; Rust and JavaScript/TypeScript
-  are not verified. Repository administrators must inspect/edit CodeQL
-  Default Setup, retain Actions, add missing languages and verify
-  successful language jobs and scanned-file coverage. Do not add a
-  duplicate advanced workflow while managed setup is active.
+- [x] Switch to [CodeQL Advanced](../../.github/workflows/codeql.yml):
+  Actions, Rust, JavaScript/TypeScript and Python, build mode none,
+  scheduled twice daily and manually dispatchable. The maintainer reported
+  disabling managed Default Setup, and the advanced workflow is present in
+  main. The previous successful managed run analyzed Actions only.
+- [ ] Verify actual CodeQL evidence for all four languages: successful
+  individual analysis jobs, SARIF uploads, and scanned-file coverage in
+  Tool status. Configuration alone does not establish success.
+- [x] Separate full CI (PR, scheduled twice daily, manual) from quick
+  Rust format/manifest and workflow checks (appropriate main push paths,
+  reusable full CI and manual). Retain every existing job in CI Success and
+  preserve Doctor PR diff and main corpus evidence. Move four formerly
+  unfiltered hardening/browser suites to daily schedules, maintaining their
+  PR, manual and applicable reusable entry points. Preserve required
+  approval evaluators and owner-specific workflows. Individual direct-push
+  revisions no longer automatically receive full aggregate CI evidence.
+- [ ] Verify the new schedule/call entry points on real runs: quick checks
+  execute for relevant push changes, no full CI starts on direct push,
+  PR/manual/scheduled full runs retain all aggregate jobs. Check any
+  required release-specific evidence against its intended revision.
 - [ ] Remediate the reported Cargo Deny advisories with owner evidence;
   review feature-specific Clippy scope,
   cargo-udeps evidence, actual Nextest/coverage and npm high findings on
