@@ -7153,3 +7153,50 @@ impl TenantCacheInfrastructure {
         2
     );
 }
+
+#[test]
+fn channel_auth_fact_tenant_binding_is_opt_in_contract_review() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/middleware/channel.rs";
+    fs::create_dir_all(root.join("apps/server/src/middleware")).unwrap();
+    fs::write(root.join(path), r#"fn build_request_facts(tenant_id: Uuid, headers: &Headers, query: Query, peer: Ip, settings: &Settings, extensions: &Extensions) -> Result<Facts> {
+    let oauth_app_id = extensions.get::<crate::extractors::auth::HttpUserAdmission>()
+        .and_then(|admission| admission.current_user())
+        .and_then(|user| user.oauth_app_id());
+    build_request_facts_for_context(tenant_id, headers, query, peer, settings, oauth_app_id, locales)
+}
+"#).unwrap();
+    let output = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-CHANNEL-AUTH-FACT-TENANT-BINDING")
+    );
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-CHANNEL-AUTH-FACT-TENANT-BINDING")
+            .count(),
+        2
+    );
+}

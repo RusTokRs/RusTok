@@ -61,6 +61,7 @@ pub(crate) mod rule {
         BLOCKING_IO_IN_ASYNC = "P-BLOCKING-IO-IN-ASYNC" => Source, CodeQuality,
         BOUNDED_OWNER_FACTS = "P-BOUNDED-OWNER-FACTS" => Source, ContractReview,
         BYTE_SLICE_PANIC = "P-BYTE-SLICE-PANIC" => Source, CodeQuality,
+        CHANNEL_AUTH_FACT_TENANT_BINDING = "P-CHANNEL-AUTH-FACT-TENANT-BINDING" => Source, ContractReview,
         CHECK_THEN_UNWRAP = "P-CHECK-THEN-UNWRAP" => Source, CodeQuality,
         CLIENT_PER_REQUEST = "P-CLIENT-PER-REQUEST" => Source, CodeQuality,
         DEAD_TWIN = "P-DEAD-TWIN" => Source, CodeQuality,

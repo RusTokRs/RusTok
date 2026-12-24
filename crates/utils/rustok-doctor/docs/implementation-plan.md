@@ -783,6 +783,86 @@ existing catalog entry changed; the broader policy remains owner review.
 No full platform or server runtime tests were executed. D07.4 is still
 open for additional tenant-bound authority witnesses.
 
+### D07.4: Channel facts must preserve the admitted tenant — 2026-12-24
+
+Input main: `3b80281d5df932a230d1adb32f24ec54cd8df82e`. This is the next
+owner-specific authority boundary after RBAC snapshot invalidity and
+positive tenant cache identity. Use the existing catalog contract
+`P-CHANNEL-AUTH-FACT-TENANT-BINDING`; Channel routing is never a tenant
+selector or an authentication provider.
+
+**Historical witness:** [aa9abe8](https://github.com/RusTokRs/RusTok/commit/aa9abe8a7dbf45596049d153790c387439d47175),
+parent `319a61c2673b11635ca378b795215c720db228b1`, replaces the direct
+admitted-user OAuth app projection in
+`apps/server/src/middleware/channel.rs::build_request_facts` with
+rejections for a foreign AuthContext, a mismatched HTTP admission
+tenant binding and a foreign admitted principal tenant. The admitted
+tenant remains the source of routing scope. The current owner code
+preserves those three checks before the Channel facts delegate and
+before custom-router client-ID lookup/cache access. This is a fixed
+historical witness, not a statement about an open exploit.
+
+**Distinct signal.** The existing `verify-runtime-context-invariants.mjs`
+checks the admitted app projection, current-tenant OAuth lookup, locale
+and cache-key facts. It passes on current source and on temporary copies
+where each of the three mismatch checks is removed individually or all
+are removed together. The verifier experiment uses an isolated copy
+overriding only the Channel-source input, not the production verifier or
+owner source. The pinned Rust 1.100.1 Clippy strict pass on an
+independent typed demonstration of the legacy projection and its checked
+replacement also produces no diagnostic. These conditions are valid
+Rust and specific RusToK identity policy, not a compiler error. The
+previous CodeQL Rust query inventory does not define this owner
+authority-binding contract; no standalone CLI scan of the BSL owner
+sources is claimed. Keep the existing source verifier and general
+security tools independent.
+
+Registered the existing owner ID as a High/heuristic **ContractReview**
+native AST observation (not a new default lint or a general analyzer).
+It targets the canonical host `build_request_facts` function with a
+selected tenant and Extensions input, the exact recognized admitted
+OAuth projection and same tenant/app delegation to the fact builder.
+The historical unchecked Option chain and the canonical authenticated
+match-arm projection are supported. Report a missing preceding
+AuthContext mismatch rejection separately from one or both missing
+admission/principal tenant mismatch clauses. The direct recognized
+rejecting checks, including either order of the comparison operands,
+are accepted. Other equivalent guard formulations, preceding helper
+calls, unrelated types, different delegation and ambiguous AST shapes
+are deliberately not inferred. A source observation does not prove
+guard dominance, actual identity compromise or exploitability.
+
+**Verified evidence:** baseline Doctor returned two unrelated existing
+findings on each exact historical service snapshot, with no parse
+failures. Candidate returns two additional contract observations at
+lines 315 and 320 on the parent and zero on the fixed snapshot; all
+other finding objects in each snapshot are unchanged. On temporary
+current-source mutations, deleting only the AuthContext guard returns
+one AuthContext observation, deleting only the HTTP admission binding
+or only the principal tenant check returns one admission observation
+each, and deleting all returns two observations. No production source
+was modified by these test mutations. On the current server source
+corpus, inclusive reports remain byte-identical before/after (410 Rust
+files, 129 findings, zero parse failures).
+
+Focused hygiene/CLI scope tests passed, including the historical and
+current shapes, three single-check deletions, reversed comparisons,
+alternate guard/helper skip controls, different selectors/delegation,
+unrelated files and test-scope exclusion. Scoped Doctor Clippy/fmt,
+docs, remediation gate, catalog and strict delta passed (six changed
+Rust sources, zero new strict findings and zero parse failures).
+Catalog remains 834 = 221 native + 12 compiler + 601 owner review,
+including 73 native contract-review IDs (148 ordinary source IDs).
+No full workspace/server runtime or heavy CI tests were dispatched.
+
+D07.4 now has three verified native owner-contract slices. Further
+expansion should stay evidence-driven. A useful next step is D06's
+security inventory/projection: separate existing native security
+review from ordinary engineering findings without importing or
+duplicating general ecosystem reports or expanding default gates.
+D07.4 itself remains open; the three slices are not a proof of platform
+tenant isolation.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

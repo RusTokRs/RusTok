@@ -6926,6 +6926,13 @@ selected tenant. Reject a mismatch before client-ID lookup or cache access;
 never use Channel to select a tenant or authenticate a user. Detect with
 `rg -n 'build_request_facts|HttpUserAdmission' apps/server/src/middleware/channel.rs`.
 Category: request authority; dimensions: tenant isolation and transport facts.
+Doctor opt-in contract review recognizes the historical direct
+`HttpUserAdmission.current_user().oauth_app_id()` projection and the
+canonical authenticated-arm projection missing one or both binding
+rejections, including a missing preceding AuthContext tenant guard. It
+is restricted to the known host Channel facts builder and same selected
+tenant/app delegation; unfamiliar equivalent guards remain owner
+review. [Historical fix](https://github.com/RusTokRs/RusTok/commit/aa9abe8a7dbf45596049d153790c387439d47175).
 Regression sources authored, unrun.
 
 
