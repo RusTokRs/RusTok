@@ -8,6 +8,7 @@ mod http_local_carrier;
 mod http_public_error;
 mod public_error_common;
 mod server_fn_public_error;
+mod siem_diagnostics;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
@@ -255,6 +256,9 @@ pub(in crate::hygiene) fn scan(
             ) && source.contains("profiles_storefront_profile_native")))
     {
         findings.extend(server_fn_public_error::scan(path, file));
+    }
+    if source.contains("SiemWebhookExporter") {
+        findings.extend(siem_diagnostics::scan(path, file));
     }
     for item in &file.items {
         let Item::Impl(implementation) = item else {

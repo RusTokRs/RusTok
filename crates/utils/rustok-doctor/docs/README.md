@@ -279,6 +279,15 @@ unrelated types, conditional declarations, aliases, shadowed/multi-statement
 builders and other formatter flows remain outside this narrow source review.
 See the canonical catalog for precise owner contracts and limitations.
 
+Separately, `P-BOUNDED-OWNER-FACTS` reviews the exact core SIEM
+webhook diagnostic owner: raw configured URL in the startup and
+send-result logs, and the direct request error retained by reqwest
+alongside batch counts. Require the owner configuration/exporter
+types and visible match/source shape, canonical tracing macro, and
+short direct field expressions. URL-redacted and bounded error
+facts are clean. This does not infer generic secret logging or
+whether SIEM is enabled in a deployment.
+
 The cryptography family includes two advisory Auth owner contracts:
 `P-AUTH-PHC-REHASH-DIMENSIONS` detects the recognized password rehash
 classifier when its canonical cost predicate omits the salt or digest

@@ -9972,3 +9972,40 @@ async fn active_menu_native() -> Result<Payload, ServerFnError> {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn siem_owner_diagnostics_security_projection_redacts_url_evidence() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use tracing::warn;
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct SecurityAudit { siem: SiemConfig }
+impl SiemWebhookExporter {
+    async fn send_batch(&self, events: &[AuditEvent]) {
+        let mut req = self.client.post(&self.config.url).json(&payload);
+        match req.send().await {
+            Err(SYNTHETIC_SIEM_URL) => {
+                warn!(error = %SYNTHETIC_SIEM_URL, count = events.len(), "failed");
+            }
+            _ => {}
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_SIEM_URL"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-BOUNDED-OWNER-FACTS";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

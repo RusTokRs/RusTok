@@ -4064,6 +4064,55 @@ dependencies or default gates changed. Full workspace/runtime
 tests remain with maintainer. D07.8 evidence-led; D08 conditional
 on managed Rust CodeQL evidence.
 
+### D07.5: SIEM webhook owner diagnostics — 2026-12-25
+
+Input main `d24bb91651a93e0da106ffde718706b0ec9cb748`
+(including concurrent build-worker changes).
+The exact core security audit owner has four live diagnostic source
+sites in `crates/libs/rustok-core/src/security/audit.rs`: startup
+Webhook branch line 444 emits cfg.url with batch_size; send_batch
+lines 123,130,138 emit self.config.url with event count for success,
+non-success and request failure. The configuration accepts a plain
+String destination plus authorization and static headers: the
+destination may itself contain userinfo, signed parameters or API
+keys. No actual configured URL was inspected. On the failure
+branch, error = %e also formats the concrete Reqwest request error.
+The locked reqwest 0.13.5 archive checksum
+16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029
+matched Cargo.lock; Error Display writes the retained URL when
+present. Removing only the separately logged URL is therefore not
+sufficient at that site. SIEM is disabled by default; with_siem and
+run contain the optional exporter workflow, but no active host
+configuration or deployed disclosure is asserted.
+
+Reuse P-BOUNDED-OWNER-FACTS, restricted here to the explicit
+credential-bearing SIEM owner and its bounded batch/status facts.
+Prove the configuration, webhook variant, exporter client/config
+field types and SecurityAudit siem field; the startup Webhook
+branch and direct reqwest post/json/send result are selected only
+at the exact owner file. Accept canonical tracing macro paths or
+verified unqualified tracing imports, direct named raw URL or
+the unshadowed request-error binding, with the bounded sibling
+count or batch-size fact. Keep one finding per log site.
+The macro parser is bounded (top-level token cap, short shallow
+field paths/zero-argument methods only); do not parse arbitrary
+macro bodies. Redacted URL/error values, shadowed roots/bindings,
+unrelated types/macros and arbitrary logging/taint are excluded.
+Existing Debug redaction review is independent; no duplicate rule
+or new general sensitive-logging analyzer is introduced. The
+ecosystem CodeQL sensitive-logging comparison remains conditional.
+
+**Verification:** two focused source tests (including SIEM Debug
+regression) and 54 security CLI tests passed (56 targeted tests).
+Strict scoped Clippy, formatting, docs, remediation gate and strict
+new-hygiene delta pass. Concurrent worker source baseline refreshed:
+46 owner scopes, 5,022 Rust files, all 1,937 previous findings
+preserved plus exactly four SIEM candidates, no AST parse failures.
+Security coverage JSON unchanged (56 IDs). No owner runtime
+changes, dependencies or gate changes. Full workspace/runtime tests
+remain with maintainer. D07.5 remains evidence-led; D08 conditional
+on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
