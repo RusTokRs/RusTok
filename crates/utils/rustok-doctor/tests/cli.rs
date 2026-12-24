@@ -7733,3 +7733,61 @@ pub fn generate_refresh_token() -> String {
         );
     }
 }
+
+#[test]
+fn mounted_secret_read_boundary_owner_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/utils/rustok-secrets/src/lib.rs";
+    fs::create_dir_all(root.join("crates/utils/rustok-secrets/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"impl SecretResolver for MountedFileResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString, SecretError> {
+        let path = self.root.join(key);
+        let root = self.root.canonicalize().map_err(error)?;
+        let path = path.canonicalize().map_err(error)?;
+        if !path.starts_with(&root) { return Err(error); }
+        let value = tokio::fs::read_to_string(path).await.map_err(|_| "SYNTHETIC_MOUNTED_SECRET")?;
+        Ok(SecretString::from(value))
+    }
+}
+"#,
+    )
+    .unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["pattern_id"] == "P-MOUNTED-SECRET-READ-BOUNDARY")
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_MOUNTED_SECRET"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_MOUNTED_SECRET"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-MOUNTED-SECRET-READ-BOUNDARY"
+    );
+    assert_eq!(
+        report["security_rules"]["P-MOUNTED-SECRET-READ-BOUNDARY"]["family"],
+        "network_filesystem"
+    );
+}

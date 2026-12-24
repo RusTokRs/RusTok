@@ -1132,6 +1132,57 @@ the maintainer. D07.5 still has broader cryptography/secret-flow and
 owner-review gaps; neither a clean scan nor strong algorithm choice
 proves complete credential safety.
 
+### D07.6: mounted-secret containment and bounded descriptor reads — 2026-12-24
+
+Added the owner-scoped advisory `P-MOUNTED-SECRET-READ-BOUNDARY` source
+rule in the existing network/filesystem family. It recognizes only the
+canonical mounted-file resolver and its current read helper, the supported
+join/canonicalize/containment statements, and immediate path open or
+descriptor-read operations. A single diagnostic ID distinguishes the
+historical path reopen after containment, unbounded direct read of the
+recognized opened descriptor, and a cap equal to the accepted maximum
+(which cannot distinguish truncation from an exactly-at-limit value).
+The existing owner requires root-relative descriptor opens without
+substituted symlinks on Unix, regular-file validation, a maximum-plus-one
+bounded read and oversize rejection. This rule is not an exhaustive proof
+of those operations: unknown aliases, alternative control/data flow and
+the separate non-Unix open fallback remain owner review. It does not
+infer generic path injection or claim the current platform is safe.
+
+**Actual evidence:** `5f81e9abb35fcfbb70e79ce37dc8fd0d6799b3df` (“Bound
+mounted secret reads and fence filesystem replacement”) replaced the
+historical canonicalize / starts_with / unbounded read-by-path with the
+current checked descriptor owner. The previous Doctor returns zero
+findings on either historical file. The candidate reports one exact
+path reopen on the historical parent, zero on the fixed version.
+Three independent mutations of current source copies (restore
+read-by-path open, remove the reader's cap, change cap to exactly the
+accepted maximum) each yield one appropriate owner-review finding.
+
+**Independent control:** a standalone Linux synthetic-fixture test with
+the real standard filesystem APIs and libc demonstrated that containment
+of an observed pathname does not establish the identity of a subsequent
+open; a no-follow open rejects the replaced final component in this
+controlled case. A four-byte cap on a five-byte input appears to return
+four bytes, whereas maximum plus one followed by rejection distinguishes
+oversize and accepts the exactly-at-limit control. Strict standard Clippy
+accepted the old read and bounded alternatives; the fixture contained no
+real secrets and no external service. CodeQL's
+[path-injection query](https://codeql.github.com/codeql-query-help/rust/rust-path-injection/)
+addresses uncontrolled data reaching file paths; the owner rule concerns
+the later open and the specific secret-read boundary even after path
+containment. No CodeQL owner scan or alert count is claimed.
+
+**Verification:** focused source and CLI tests, four security CLI
+regressions, scoped Clippy and fmt passed. Previous versus candidate
+inclusive JSON is byte-identical on the real Secret resolver source
+(4 Rust files / 2 unrelated findings) and server (410 files / 129
+findings), both without parse failures. Security inventory now contains
+37 explicitly selected IDs; existing gate behavior remains unchanged.
+Full package and separately rebuilt xtask acceptance remain with the
+maintainer. D07.6 still needs network URL/redirect, other filesystem
+owners and platform-specific evidence; no general TOCTOU proof.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 35 source diagnostics and one optional compiler
+The current map contains 36 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -121,6 +121,17 @@ generator. Both recognize narrow supported owner shapes and abstain
 on alternate control/data flow. No general cryptographic safety,
 entropy or password strength proof is claimed; established ecosystem
 scanners continue to run separately.
+
+The filesystem family includes `P-MOUNTED-SECRET-READ-BOUNDARY`, a
+nonblocking review of the canonical mounted-secret owner. It recognizes
+a direct path reopen following the known canonicalization/containment
+sequence, or a direct owner descriptor read without its enforced
+maximum-plus-one boundary (including a cap exactly equal to the accepted
+maximum, which cannot distinguish truncation). It does not prove path
+containment, special-file safety or platform-specific descriptor behavior.
+Alternative flows and the separate non-Unix open fallback remain owner
+review. This complements independent generic path-injection and resource
+analysis.
 
 ## Selecting files
 

@@ -7607,3 +7607,80 @@ pub fn generate_refresh_token() -> String {
     assert!(selected(&rng.replace("generate_refresh_token", "test_rng")).is_empty());
     assert!(selected(&rng.replace("[0u8; 32]", "[0u8; 16]")).is_empty());
 }
+
+#[test]
+fn mounted_secret_read_boundary_owner_review_checks_path_and_byte_limits() {
+    let path = "crates/utils/rustok-secrets/src/lib.rs";
+    let legacy = r#"impl SecretResolver for MountedFileResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString, SecretError> {
+        let path = self.root.join(key);
+        let root = self.root.canonicalize().map_err(error)?;
+        let path = path.canonicalize().map_err(error)?;
+        if !path.starts_with(&root) { return Err(error); }
+        let value = tokio::fs::read_to_string(path).await.map_err(error)?;
+        Ok(SecretString::from(value))
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-MOUNTED-SECRET-READ-BOUNDARY")
+            .collect::<Vec<_>>()
+    };
+    let hits = selected(path, legacy);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 7);
+    assert!(hits[0].rule_name.contains("Reopened By Path"));
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(selected("src/lib.rs", legacy).is_empty());
+    for clean in [
+        legacy.replace("MountedFileResolver", "OtherResolver"),
+        legacy.replace("return Err(error);", "record_error();"),
+        legacy.replace("let value =", "let path = different_path; let value ="),
+        legacy.replace("tokio::fs::read_to_string(path)", "owner_safe_read(path)"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+
+    let current = r#"fn read_mounted_secret(root: &Path, key: &str) -> Result<SecretString, SecretError> {
+    let path = root.join(key);
+    let root = root.canonicalize().map_err(error)?;
+    let path = path.canonicalize().map_err(error)?;
+    let relative = path.strip_prefix(&root).map_err(error)?;
+    let metadata = path.metadata().map_err(error)?;
+    if !metadata.is_file() || metadata.len() > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    let file = open_mounted_secret(&root, relative).map_err(error)?;
+    let metadata = file.metadata().map_err(error)?;
+    if !metadata.is_file() || metadata.len() > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    let mut value = String::new();
+    file.take(MAX_MOUNTED_SECRET_BYTES + 1).read_to_string(&mut value).map_err(error)?;
+    if value.len() as u64 > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    Ok(SecretString::from(value))
+}
+"#;
+    assert!(selected(path, current).is_empty());
+    let reopened = current.replace(
+        "open_mounted_secret(&root, relative)",
+        "std::fs::File::open(path)",
+    );
+    let hits = selected(path, &reopened);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Reopened By Path"));
+    let unbounded = current.replace("file.take(MAX_MOUNTED_SECRET_BYTES + 1)", "file");
+    let hits = selected(path, &unbounded);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Without Byte Budget"));
+    let truncating = current.replace("MAX_MOUNTED_SECRET_BYTES + 1", "MAX_MOUNTED_SECRET_BYTES");
+    let hits = selected(path, &truncating);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Cannot Detect Oversize"));
+    let other_file = unbounded.replace(
+        "let mut value",
+        "let file = independent_reader; let mut value",
+    );
+    assert!(selected(path, &other_file).is_empty());
+    let unknown_bound = current.replace("MAX_MOUNTED_SECRET_BYTES + 1", "owner_read_budget");
+    assert!(selected(path, &unknown_bound).is_empty());
+}

@@ -15,6 +15,7 @@ pub(super) use rust_patterns::{result_spawn, singly_joined_handle};
 pub(super) use rust_patterns::{stale_validation_pair, validation_result_replacement};
 pub(super) mod auth_crypto;
 pub(super) mod channel_auth;
+pub(super) mod mounted_secret;
 pub(super) mod rbac_scope;
 pub(super) mod secret_debug;
 mod suppressions;
