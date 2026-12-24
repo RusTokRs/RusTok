@@ -19,6 +19,15 @@
   - `create_postgres_database(...)` / `drop_postgres_database_if_exists(...)`
   - `unique_postgres_database_name(...)` / `postgres_database_url(...)`
   - `assert_postgres_table_missing(...)` / `assert_postgres_column_missing(...)` / `assert_postgres_column_contract(...)`
+- `postgres_fixture::with_postgres_database(admin_url, name, work)`: supervised
+  fixture lifecycle for explicitly disposable PostgreSQL servers. Only successful
+  exclusive creation grants ownership. The callback receives `PostgresDatabase`,
+  whose primary pool and registered replica pools close before dropping the
+  owned database. Work errors, panics, and cleanup errors are retained separately.
+  Cancellation aborts the worker and leaves the supervisor responsible for
+  cleanup while the Tokio runtime remains alive. Whole-process/runtime failure
+  can leave resources for operator recovery; the error identifies the fixture
+  by name. Never drop a database to make room for creation.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport`.
   - `MockEventBus`: Implements `rustok_core::EventBus`.

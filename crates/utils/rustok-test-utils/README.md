@@ -20,7 +20,8 @@ For full public interface and operational contract definitions, see [CRATE_API.m
 - `setup_test_db`
 - `db::setup_test_db_with_migrations`
 - `db::connect_postgres`
-- `db::create_postgres_database` / `db::drop_postgres_database_if_exists`
+- `postgres_fixture::with_postgres_database` for supervised ownership and cleanup
+- `db::create_postgres_database` / `db::drop_postgres_database_if_exists` for explicit ownership-managed operations
 - `db::postgres_database_url` / `db::unique_postgres_database_name`
 - `db::assert_postgres_table_missing`
 - `db::assert_postgres_column_missing` / `db::assert_postgres_column_contract`

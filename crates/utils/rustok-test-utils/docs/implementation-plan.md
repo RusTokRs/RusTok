@@ -212,6 +212,21 @@ Second implementation pass (main base `e83f4ae82c28481c32df303af861403a5dfa63b5`
   development branch refreshed from main. All tests in this pass are authored,
   not executed. Leave acceptance boxes open until evidence exists.
 
+Third implementation pass (main base `141908f553984f29d2f957eebabadabed13148fc`):
+
+- Supervised exclusive PostgreSQL acquisition and cleanup implemented with
+  registered primary and replica pools, cancellation, join failure, and separate
+  typed work/cleanup errors. Unknown or failed creation never authorizes a drop.
+- Migrated the two named Product image and Static Settings server fixture
+  boundaries to the supervisor without changing owner business assertions.
+  A source inventory found 27 server test files with direct drop-before-create
+  sequences (including those two); the remaining 25 need owner-coordinated
+  migration. This source inventory is not a proof of safe resource ownership.
+- Authored ignored integration cases for a colliding sentinel, failure, panic,
+  cancellation and successful cleanup. Requires an explicit disposable
+  `RUSTOK_TEST_UTILS_POSTGRES_ADMIN_URL`; no server was contacted.
+  Integration and cleanup-failure evidence are still pending.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
@@ -225,6 +240,7 @@ unavailable service leaves the corresponding check open.
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |
 | Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
+| PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` on an explicitly disposable server only |
 | Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs. |
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every
