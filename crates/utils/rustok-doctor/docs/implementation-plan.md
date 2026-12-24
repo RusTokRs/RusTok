@@ -3677,6 +3677,54 @@ default gate unchanged. Full package/runtime tests remain with
 maintainer. D07.8 remains open for evidenced gaps, and D08
 conditional on managed Rust CodeQL evidence.
 
+### D07.8: Search settings and storefront SSR raw errors — 2026-12-25
+
+Input main `f1f78aacd42ed2e7839a215b2e30dcb4ea200e26`.
+The Search admin default server endpoints directly propagate
+`rustok_search::SearchSettingsService::load_effective(...).await
+.map_err(ServerFnError::new)?` at native_server_adapter.rs:340,419,495.
+The reviewed service returns `Result<SearchSettingsRecord, DbErr>`
+and forwards failures from SeaORM's tenant and global row reads
+with ?. The locked server_fn 0.8.13 crate (checksum matched
+Cargo.lock) implements new(msg: impl ToString) as
+ServerError(msg.to_string()). The locked SeaORM 2.0.4 source
+(checksum matched Cargo.lock) formats DbErr::Query, Exec and Conn
+with their retained backing diagnostic. Thus a DB failure can
+escape as a raw server-function error without a file-local mapper.
+
+The storefront native adapter's server_error(impl std::fmt::Display)
+at line 753 returns ServerFnError::new(error.to_string()).
+The default storefront-search endpoint at line 219 propagates
+the qualified execute_audience_eligible_search result via this
+mapper. That owner returns CoreResult<SearchResult> and forwards
+the actual scoped search execution errors (including database
+errors) with ?. The earlier locked server_fn/Axum response fixture
+established that the default encoder retains the supplied message
+in the HTTP 500 body. No deployed leaked response or authorization
+bypass is claimed. The generic mapper also handles validation:
+only its evidenced owner-result path is admitted, not every caller.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE and the existing
+explicit SSR block/immediate propagation scanner. Select only
+the reviewed admin settings call/arity and canonical constructor,
+or the exact storefront Display mapper with the qualified
+five-argument audience search proof. Report direct calls as
+individual sites and the shared mapper once. No inference about
+unqualified imports, arbitrary Display errors, extractor errors,
+validation, deferred or discarded results, shadowed bindings,
+unknown globs, other owners, or custom encoders. Existing rule
+IDs, severity, security projection and default gate are unchanged.
+
+**Verification:** four focused source hygiene tests and 46
+security CLI tests pass (50 targeted tests). Strict scoped Clippy
+and formatting pass. On 44 owner scopes, 4,914 Rust files, all
+1,881 previous findings retained, exactly four new Search
+candidates, no AST parse failures. Security coverage JSON is
+unchanged (56 IDs). Documentation and strict new-hygiene delta
+pass. No owner runtime code/dependencies changed. Full workspace
+and runtime tests remain with maintainer. D07.8 remains evidence-led;
+D08 remains conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

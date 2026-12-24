@@ -398,6 +398,10 @@ fn search_whole_mapper(
     {
         return None;
     }
+    raw_mapper_body(function, parameter)
+}
+
+fn raw_mapper_body(function: &syn::ItemFn, parameter: &syn::Ident) -> Option<Vec<usize>> {
     let Expr::Call(call) = direct(tail(&function.block)?)? else {
         return None;
     };
@@ -417,42 +421,98 @@ fn search_whole_mapper(
     .then_some(vec![call.span().start().line])
 }
 
-// Actual selected services return rustok_core::Result and perform database
-// reads. Restrict the new propagated proof to these known direct reads.
-fn search_result(expr: &Expr) -> bool {
-    let Some(Expr::Await(wait)) = direct(expr) else {
-        return false;
+// The storefront shares a Display mapper for both validation and internal
+// errors. Only a concrete reviewed CoreResult propagation establishes a finding.
+fn storefront_mapper(function: &syn::ItemFn) -> Option<Vec<usize>> {
+    if function.sig.ident != "server_error"
+        || !function
+            .attrs
+            .iter()
+            .all(|attr| attr.path().is_ident("doc") || ssr_only(attr))
+        || function.sig.asyncness.is_some()
+        || function.sig.inputs.len() != 1
+        || function.block.stmts.len() != 1
+        || !unshadowed(function, &function.sig.ident, false)
+        || !matches!(&function.sig.output, syn::ReturnType::Type(_, ty) if error_type(ty))
+    {
+        return None;
+    }
+    let Some(syn::FnArg::Typed(arg)) = function.sig.inputs.first() else {
+        return None;
     };
-    let Some(Expr::Call(call)) = direct(&wait.base) else {
-        return false;
+    let parameter = binding(&arg.pat)?;
+    let syn::Type::ImplTrait(ty) = &*arg.ty else {
+        return None;
     };
-    let Some(Expr::Path(path)) = direct(&call.func) else {
-        return false;
+    if ty.bounds.len() != 1
+        || !matches!(ty.bounds.first(), Some(syn::TypeParamBound::Trait(bound))
+            if bound.lifetimes.is_none()
+                && bound.modifiers.require_empty().is_ok()
+                && path_matches(&bound.path, &["std", "fmt", "Display"])
+                && bound.path.segments.iter().all(|part| part.arguments.is_empty()))
+    {
+        return None;
+    }
+    raw_mapper_body(function, parameter)
+}
+
+fn awaited_owner_call(expr: &Expr) -> Option<(&syn::Path, usize)> {
+    let Expr::Await(wait) = direct(expr)? else {
+        return None;
     };
-    if path.qself.is_some()
-        || path.path.segments.len() != 3
-        || path
+    let Expr::Call(call) = direct(&wait.base)? else {
+        return None;
+    };
+    let Expr::Path(path) = direct(&call.func)? else {
+        return None;
+    };
+    (path.qself.is_none()
+        && path
             .path
             .segments
             .iter()
-            .any(|part| !part.arguments.is_empty())
-        || path.path.segments[0].ident != "rustok_search"
-    {
+            .all(|part| part.arguments.is_empty()))
+    .then_some((&path.path, call.args.len()))
+}
+
+fn settings_result(expr: &Expr) -> bool {
+    awaited_owner_call(expr).is_some_and(|(path, arity)| {
+        arity == 2
+            && path_matches(
+                path,
+                &["rustok_search", "SearchSettingsService", "load_effective"],
+            )
+    })
+}
+
+fn storefront_result(expr: &Expr) -> bool {
+    awaited_owner_call(expr).is_some_and(|(path, arity)| {
+        arity == 5 && path_matches(path, &["rustok_search", "execute_audience_eligible_search"])
+    })
+}
+
+// Actual selected services return rustok_core::Result and perform database
+// reads. Restrict the new propagated proof to these known direct reads.
+fn search_result(expr: &Expr) -> bool {
+    let Some((path, actual_arity)) = awaited_owner_call(expr) else {
+        return false;
+    };
+    if path.segments.len() != 3 || path.segments[0].ident != "rustok_search" {
         return false;
     }
     let arity = match (
-        path.path.segments[1].ident.to_string().as_str(),
-        path.path.segments[2].ident.to_string().as_str(),
+        path.segments[1].ident.to_string().as_str(),
+        path.segments[2].ident.to_string().as_str(),
     ) {
         ("SearchDiagnosticsService", "snapshot" | "lagging_documents")
         | ("SearchDictionaryService", "transform_query") => 3,
         ("SearchAnalyticsService", "snapshot") => 4,
         _ => return false,
     };
-    call.args.len() == arity
+    actual_arity == arity
 }
 
-fn search_propagated_mappers(function: &syn::ItemFn) -> Vec<&syn::Ident> {
+fn propagated_calls(function: &syn::ItemFn) -> Vec<&syn::ExprMethodCall> {
     if !endpoint(function) {
         return Vec::new();
     }
@@ -483,10 +543,8 @@ fn search_propagated_mappers(function: &syn::ItemFn) -> Vec<&syn::Ident> {
             let Expr::MethodCall(mapped) = direct(&propagate.expr)? else {
                 return None;
             };
-            if !search_result(&mapped.receiver) {
-                return None;
-            }
-            mapper_call(&propagate.expr)
+            (mapped.method == "map_err" && mapped.turbofish.is_none() && mapped.args.len() == 1)
+                .then_some(mapped)
         })
         .collect()
 }
@@ -495,12 +553,17 @@ fn search_propagated_mappers(function: &syn::ItemFn) -> Vec<&syn::Ident> {
 enum MapperKind {
     Variant,
     SearchWhole,
+    StorefrontWhole,
+    SearchSettings,
 }
 
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
     let search_admin = path
         .ends_with("crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs")
         && search_mapping_module(file);
+    let search_storefront = path.ends_with(
+        "crates/modules/rustok-search/storefront/src/transport/native_server_adapter.rs",
+    );
     let mut imported = BTreeSet::new();
     let mut declarations = BTreeMap::new();
     let mut prelude = false;
@@ -530,6 +593,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     if !prelude || RESERVED.iter().any(|name| imported.contains(*name)) {
         return Vec::new();
     }
+    let search_roots =
+        !imported.contains("rustok_search") && !declarations.contains_key("rustok_search");
     let mut candidates = BTreeMap::new();
     for item in &file.items {
         let Item::Fn(function) = item else { continue };
@@ -546,14 +611,21 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                     .flatten()
                     .map(|lines| (lines, MapperKind::SearchWhole))
                 })
+                .or_else(|| {
+                    (search_storefront && search_roots)
+                        .then(|| storefront_mapper(function))
+                        .flatten()
+                        .map(|lines| (lines, MapperKind::StorefrontWhole))
+                })
         {
             candidates.insert(name, candidate);
         }
     }
-    if candidates.is_empty() {
+    if candidates.is_empty() && !(search_admin && search_roots) {
         return Vec::new();
     }
     let mut selected = BTreeSet::new();
+    let mut settings_lines = BTreeSet::new();
     for item in &file.items {
         let Item::Fn(function) = item else { continue };
         for mapper in returned_mappers(function) {
@@ -566,28 +638,60 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                 selected.insert(name);
             }
         }
-        if search_admin {
-            for mapper in search_propagated_mappers(function) {
-                if mapper == "map_core_error"
-                    && candidates
-                        .get("map_core_error")
-                        .is_some_and(|(_, kind)| *kind == MapperKind::SearchWhole)
-                    && unshadowed(function, mapper, true)
+        if search_roots && (search_admin || search_storefront) {
+            for mapped in propagated_calls(function) {
+                let Some(argument) = mapped.args.first().and_then(direct) else {
+                    continue;
+                };
+                if let Some(mapper) = ident(argument) {
+                    let name = mapper.to_string();
+                    let admitted = if search_admin {
+                        mapper == "map_core_error"
+                            && search_result(&mapped.receiver)
+                            && candidates
+                                .get(&name)
+                                .is_some_and(|(_, kind)| *kind == MapperKind::SearchWhole)
+                    } else {
+                        mapper == "server_error"
+                            && storefront_result(&mapped.receiver)
+                            && candidates
+                                .get(&name)
+                                .is_some_and(|(_, kind)| *kind == MapperKind::StorefrontWhole)
+                    };
+                    if admitted && unshadowed(function, mapper, true) {
+                        selected.insert(name);
+                    }
+                } else if search_admin
+                    && settings_result(&mapped.receiver)
+                    && let Expr::Path(constructor) = argument
+                    && constructor.qself.is_none()
+                    && path_matches(&constructor.path, &["ServerFnError", "new"])
+                    && constructor
+                        .path
+                        .segments
+                        .iter()
+                        .all(|part| part.arguments.is_empty())
+                    && unshadowed(function, &constructor.path.segments[0].ident, true)
                 {
-                    selected.insert(mapper.to_string());
+                    settings_lines.insert(mapped.method.span().start().line);
                 }
             }
         }
     }
     selected.into_iter().flat_map(|name| {
         candidates.remove(&name).into_iter().flat_map(|(lines, kind)| lines.into_iter().map(move |line| (line, kind)))
-    }).map(|(line, kind)| AstFinding {
+    }).chain(settings_lines.into_iter().map(|line| (line, MapperKind::SearchSettings)))
+    .map(|(line, kind)| AstFinding {
         line,
         pattern_id: RUST_HTTP_INTERNAL_ERROR_DISCLOSURE,
         rule_name: "Internal Diagnostic Forwarded to HTTP Message",
         severity: Severity::High,
         message: if kind == MapperKind::SearchWhole {
             "The recognized Search admin mapper forwards the whole core error to ServerFnError, and an admitted database-backed endpoint propagates that failure. The core Database variant retains the underlying diagnostic."
+        } else if kind == MapperKind::StorefrontWhole {
+            "The recognized Search storefront Display mapper forwards an entire error to ServerFnError; an admitted audience-search endpoint immediately propagates the reviewed core result."
+        } else if kind == MapperKind::SearchSettings {
+            "The recognized Search admin endpoint directly maps the database-backed settings result to ServerFnError::new and propagates it. The constructor formats the DbErr without a bounded public message."
         } else {
             "A file-local typed backend error mapper directly forwards an internal variant's raw diagnostic to a Leptos ServerFnError returned by a recognized HTTP server endpoint."
         }.to_owned(),

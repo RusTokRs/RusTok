@@ -11387,3 +11387,130 @@ async fn search_admin_bootstrap_native() -> Result<Payload, ServerFnError> {
     );
     assert!(selected(path, &tail_unknown).is_empty());
 }
+
+#[test]
+fn search_storefront_raw_display_requires_qualified_audience_result() {
+    let path = "crates/modules/rustok-search/storefront/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+fn server_error(error: impl std::fmt::Display) -> ServerFnError {
+    ServerFnError::new(error.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "search/storefront-search")]
+async fn storefront() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_search::{SearchQuery, PgSearchEngine};
+        let result = rustok_search::execute_audience_eligible_search(db, engine, query, channel, context).await.map_err(server_error)?;
+        Ok(payload(result))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [4]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("error.to_string()", "\"unavailable\""),
+        source.replace("impl std::fmt::Display", "impl other::Display"),
+        source.replace("map_err(server_error)?", "map_err(server_error)"),
+        source.replace(
+            "db, engine, query, channel, context",
+            "db, engine, query, channel",
+        ),
+        source.replace(
+            "rustok_search::execute_audience_eligible_search",
+            "other::execute_audience_eligible_search",
+        ),
+        source.replace(
+            "execute_audience_eligible_search",
+            "resolve_trusted_storefront_channel",
+        ),
+        source.replace(
+            "use leptos::prelude::expect_context;",
+            "use other::server_error;",
+        ),
+        source.replace(
+            "use leptos::prelude::expect_context;",
+            "use other as rustok_search;",
+        ),
+        source.replace("let result =", "let server_error = bounded; let result ="),
+        source
+            .replace(
+                "let result = rustok_search",
+                "let result = async { rustok_search",
+            )
+            .replace("map_err(server_error)?;", "map_err(server_error)? }.await;"),
+        source.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn search_admin_settings_constructor_requires_direct_dberr_propagation() {
+    let path = "crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+#[path = "native_server_adapter/mapping.rs"]
+mod mapping;
+#[cfg(feature = "ssr")]
+use mapping::*;
+#[server(prefix = "/api/fn", endpoint = "search/bootstrap")]
+async fn bootstrap() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_api::TenantContext;
+        let settings = rustok_search::SearchSettingsService::load_effective(db, tenant).await.map_err(ServerFnError::new)?;
+        Ok(payload(settings))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [12]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace(
+            "ServerFnError::new)?",
+            "|_| ServerFnError::new(\"unavailable\"))?",
+        ),
+        source.replace("ServerFnError::new)?", "ServerFnError::new)"),
+        source.replace("load_effective(db, tenant)", "load_effective(db)"),
+        source.replace("SearchSettingsService", "OtherService"),
+        source.replace("load_effective", "other_method"),
+        source.replace(
+            "rustok_search::SearchSettingsService",
+            "other::SearchSettingsService",
+        ),
+        source.replace(
+            "use rustok_api::TenantContext;",
+            "use other::ServerFnError;",
+        ),
+        source.replace(
+            "use rustok_api::TenantContext;",
+            "use other as rustok_search;",
+        ),
+        source.replace("native_server_adapter/mapping.rs", "unreviewed.rs"),
+        source.replace("#[server(prefix", "#[server(input = CustomCodec, prefix"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
