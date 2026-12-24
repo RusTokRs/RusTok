@@ -319,7 +319,7 @@ pub(crate) mod rule {
             "Verify independent bounds or enforce a running byte limit and applicable deadline while reading.",
         RUST_HASHMAP_DOUBLE_LOOKUP = "P-RUST-HASHMAP-DOUBLE-LOOKUP" => Source, CodeQuality,
         RUST_HTTP_FULL_BODY_BUFFER = "P-RUST-HTTP-FULL-BODY-BUFFER" => Source, CodeQuality; ResourceSafety, PotentialVulnerability,
-            "An HTTP content-length preflight precedes whole-response materialization.",
+            "A recognized HTTP response is consumed by a whole-body read without an enforceable byte limit visible in that read, including header-only preflights.",
             "Enforce a byte budget on the consumed body, including missing or misleading length.",
         RUST_IDENTICAL_CONSTANT_BRANCHES = "P-RUST-IDENTICAL-CONSTANT-BRANCHES" => Source, CodeQuality,
         RUST_IDENTITY_CONVERSION = "P-RUST-IDENTITY-CONVERSION" => Source, CodeQuality,

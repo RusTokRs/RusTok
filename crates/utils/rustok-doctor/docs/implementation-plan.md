@@ -1281,6 +1281,60 @@ owner contracts justify it, then D07.7: the existing
 body materialization before size rejection; verify the actual streaming
 cap without creating a duplicate diagnosis.
 
+### D07.7: whole-response materialization at network byte-budget owners — 2026-12-24
+
+Extended the existing `P-RUST-HTTP-FULL-BODY-BUFFER` producer rather than
+adding a second network-resource diagnostic. The generic direct
+`reqwest::get` and typed Content-Length preflight shapes are unchanged.
+The new source branch recognizes three documented owners (Stripe
+`post_form`, artifact HTTP `invoke`, Automation HTTP `execute`) whose
+canonical local request builders produce a stored response. It reports a
+direct awaited `bytes`, `text` or `json` read even after status, length or
+header observations. The artifact's current built-request execute/Ok
+binding is also supported. Unknown response uses, shadows or transfers
+terminate the review; this is not generic reqwest type/alias resolution,
+a proof of request provenance, or runtime resource reachability.
+
+**Historical evidence:** the previous full-body rule missed all three
+historical reads; the candidate detects each on the exact parent and
+none on the fixed version:
+- `c384003d74aa9866293755daa708f2cc1a246344`: Stripe line 196, unbounded
+  successful-response JSON before the streaming 1 MiB ceiling.
+- `4f2257f555c2ea39bd373fb231d75aa7e18d9e4c`: artifact HTTP line 232,
+  header length and post-read size rejection without streaming. Its
+  independent older direct-client policy findings are unchanged.
+- `a0632ba4b81bb477cf4a520c2f06cbe21ff2e4ed`: Workflow HTTP line 104,
+  whole JSON read and defaulted decode. Its historical source is placed
+  at the current Automation owner path for the fixture.
+
+Each current owner already streams its response. Three independent
+current-source copies replacing the chunk loop with a full-body read
+each produce one appropriate finding. On current, unchanged owners no
+new finding is introduced. Remote Secrets' existing full-body diagnostic
+is preserved (do not introduce a duplicate for its actual current
+`read_bounded_json` helper). The owner still preflights Content-Length,
+calls `response.bytes()`, then checks the size; a streaming remediation
+there is a separate owner change, not a Doctor false positive.
+
+**Independent control:** real reqwest 0.13.5, local HTTP/1.1 chunked responses
+without Content-Length, synthetic 8 KiB cap. The old whole-body policy
+materializes 16 KiB before its post-read test rejects; the streaming
+policy rejects while retaining at most 8 KiB and accepts an exactly
+8 KiB response. The fixture passed strict Clippy. The cap bounds retained
+owner bytes, not every individual library read or aggregate process memory.
+No external destination, secret, owner integration or standalone CodeQL
+scan was used.
+
+**Verification:** focused source and security CLI tests, scoped Clippy
+and fmt passed. Inclusive previous/candidate reports are byte-identical
+on Payment (70 files / 20 findings), Modules (410 / 118), Automation
+(13 / 1), Secrets (4 / 2) and server (410 / 129), with zero AST parse
+failures. The inventory remains 40 selected security IDs; existing gate
+and report scope remain unchanged. Full package and xtask acceptance
+remain with the maintainer. Next D07.7: scope of concurrency permits
+and cancellation/deadline ownership; prefer proven incidents over
+generic allocation-pattern proliferation.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

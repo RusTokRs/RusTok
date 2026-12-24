@@ -7892,3 +7892,34 @@ fn url_owner_security_reviews_are_advisory_and_redacted() {
         );
     }
 }
+
+#[test]
+fn http_owner_whole_body_security_projection_uses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-payment/src/stripe_provider.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"impl StripePaymentProvider {
+    async fn post_form<T>(&self) -> PaymentResult<T> {
+        let request = self.client.post(url).form(form);
+        let response = request.send().await.map_err(error)?;
+        response.json::<T>().await.map_err(SYNTHETIC_RESPONSE_SENTINEL)
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_RESPONSE_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_RESPONSE_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-HTTP-FULL-BODY-BUFFER";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+}
