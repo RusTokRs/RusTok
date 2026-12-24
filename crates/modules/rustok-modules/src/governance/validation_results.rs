@@ -4,6 +4,7 @@ use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
 
 use super::helpers::*;
 use super::mapping::*;
+use super::receipts::current_publication_stage_sql;
 use super::staging_alloy::*;
 use super::staging_external::*;
 use super::validation_evidence::*;
@@ -139,8 +140,8 @@ impl SeaOrmModuleGovernanceService {
                     .query_one_raw(Statement::from_sql_and_values(
                         backend.db_backend(),
                         format!(
-                            "SELECT 1 FROM registry_publish_build_staging stage JOIN registry_publish_requests request ON request.id = stage.request_id WHERE stage.request_id = {} AND stage.staged_at >= request.submitted_at LIMIT 1",
-                            mark(1)
+                            "SELECT 1 FROM registry_publish_build_staging stage JOIN registry_publish_requests request ON request.id = stage.request_id WHERE stage.request_id = {} AND ({current_stage}) LIMIT 1",
+                            mark(1), current_stage = current_publication_stage_sql(ModulePublicationArtifactOrigin::PlatformBuilt, "stage", "request")
                         ),
                         vec![request_id.clone().into()],
                     ))

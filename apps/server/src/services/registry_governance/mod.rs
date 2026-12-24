@@ -96,6 +96,7 @@ pub struct RegistryArtifactUpload {
 /// authenticated authority rather than accepting them from the payload.
 #[derive(Debug, Clone)]
 pub struct RegistryExternalPrebuiltStageInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub artifact_digest: String,
     pub source_evidence: rustok_modules::ModuleExternalSourceEvidence,
@@ -112,6 +113,7 @@ pub struct RegistryExternalPrebuiltStageInput {
 /// this cross-owner promotion point.
 #[derive(Debug, Clone)]
 pub struct RegistryPlatformBuildStageInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub build_request_id: Uuid,
 }

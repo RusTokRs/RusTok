@@ -1981,9 +1981,19 @@ The generation is the latest unique matching receipt's expected revision
 plus one. Same-byte reuploads get a different generation; old receipts can
 no longer confirm the current object. Current exact replays cannot recreate
 missing bytes. Status exposes the witness and the upload response confirms
-the exact submitted revision, checksum, size and content type. Older
-staging/evidence timestamp comparisons must still be migrated to this
-witness; they are not represented as completed generation fencing.
+the exact submitted revision, checksum, size and content type. Staging producers and consumers now require the exact current attachment
+generation, including same-byte reuploads. The existing stage command
+expected revision is the ordering witness: it must be at least the attachment
+revision and strictly below the committed request revision. Only the unique
+latest stage for the origin may be used by validation, admission, publication,
+source loading or promotion. An older stage cannot win by its timestamp or
+matching digest, and an older exact stage retry cannot confirm newer staging.
+The owner reads correlated receipt proof in a separate statement after locking
+the request, avoiding a stale PostgreSQL snapshot after a lock wait. REST stage
+commands require the caller-reviewed revision and return attachment, exact
+stage and current request revisions. Publication evidence and platform
+admission receipts still require generation/stage binding instead of timestamp
+freshness; that boundary is explicitly unfinished.
 All current origin-selected validation gates are `owner_evidence`: their
 projection is non-runnable and does not advertise manual or remote reason codes.
 Manual report previews and fresh writes cannot complete them. The live manual

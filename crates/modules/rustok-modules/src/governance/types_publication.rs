@@ -107,6 +107,10 @@ pub struct ModuleExternalPrebuiltStageCommand {
 pub struct ModuleExternalPrebuiltStageResult {
     pub staging_id: String,
     pub created: bool,
+    /// Current attachment generation proven by the owner.
+    pub attachment_revision: i64,
+    /// Immutable successor of this stage command, including on exact replay.
+    pub stage_revision: i64,
     /// Current publish-request aggregate revision after this command.
     pub request_revision: i64,
 }
@@ -185,6 +189,10 @@ pub fn alloy_publication_smoke_scenario_digest() -> String {
 pub struct ModuleAlloyAuthoredStageResult {
     pub staging_id: String,
     pub created: bool,
+    /// Current attachment generation proven by the owner.
+    pub attachment_revision: i64,
+    /// Immutable successor of this stage command, including on exact replay.
+    pub stage_revision: i64,
     /// Current publish-request aggregate revision after this command.
     pub request_revision: i64,
 }
@@ -373,6 +381,10 @@ pub struct ModulePublishPlatformBuildStageCommand {
 pub struct ModulePublishPlatformBuildStageResult {
     pub staging_id: String,
     pub created: bool,
+    /// Current attachment generation proven by the owner.
+    pub attachment_revision: i64,
+    /// Immutable successor of this stage command, including on exact replay.
+    pub stage_revision: i64,
     /// Current aggregate revision after this staging command. An exact
     /// idempotent replay returns the current locked revision without another
     /// aggregate transition.

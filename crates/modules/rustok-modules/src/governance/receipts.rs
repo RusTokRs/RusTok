@@ -464,6 +464,89 @@ pub(crate) fn current_attachment_revision_sql(request_alias: &str) -> String {
     )
 }
 
+fn publication_stage_table(origin: ModulePublicationArtifactOrigin) -> &'static str {
+    match origin {
+        ModulePublicationArtifactOrigin::PlatformBuilt => "registry_publish_build_staging",
+        ModulePublicationArtifactOrigin::ExternalPrebuilt => "registry_publish_external_staging",
+        ModulePublicationArtifactOrigin::AlloyAuthored => "registry_publish_alloy_staging",
+    }
+}
+
+/// Exact latest committed stage for the current attachment. The existing
+/// stage command revision is its durable ordering witness: an attachment
+/// increments the aggregate first, and a successful stage increments it
+/// again. No timestamp or digest equality can bridge a reupload.
+pub(crate) fn current_publication_stage_sql(
+    origin: ModulePublicationArtifactOrigin,
+    stage: &str,
+    request: &str,
+) -> String {
+    let table = publication_stage_table(origin);
+    let generation = current_attachment_revision_sql(request);
+    format!(
+        "{request}.artifact_origin = '{origin}' AND {stage}.request_id = {request}.id
+         AND {stage}.expected_revision >= {generation}
+         AND {stage}.expected_revision < {request}.revision
+         AND {stage}.expected_revision = (SELECT MAX(latest.expected_revision) FROM {table} latest WHERE latest.request_id = {request}.id)
+         AND (SELECT COUNT(*) FROM {table} same_revision WHERE same_revision.request_id = {request}.id AND same_revision.expected_revision = {stage}.expected_revision) = 1",
+         origin = origin.as_str(),
+    )
+}
+
+/// Where a reader already selects a stage but does not join the aggregate,
+/// correlate it to the exact latest stage using the same owner predicate.
+pub(crate) fn current_publication_stage_exists_sql(
+    origin: ModulePublicationArtifactOrigin,
+    stage: &str,
+) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests r WHERE {})",
+        current_publication_stage_sql(origin, stage, "r")
+    )
+}
+
+/// Fresh staging and a stage retry must both belong to the current
+/// attachment generation, including identical-byte resubmissions.
+pub(crate) fn require_current_attachment_for_stage(
+    request: &sea_orm::QueryResult,
+    expected_revision: i64,
+    current_revision: i64,
+) -> Result<i64, ModuleGovernanceError> {
+    let generation = optional_column::<i64>(request, "attachment_revision")?
+        .ok_or(ModuleGovernanceError::PublishRequestArtifactAttachmentUnproven)?;
+    if expected_revision < generation || expected_revision > current_revision {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: expected_revision,
+            current: current_revision,
+        });
+    }
+    Ok(generation)
+}
+
+pub(crate) async fn require_current_publication_stage(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    origin: ModulePublicationArtifactOrigin,
+    stage_id: &str,
+    expected_revision: i64,
+    current_revision: i64,
+) -> Result<(), ModuleGovernanceError> {
+    let table = publication_stage_table(origin);
+    let predicate = current_publication_stage_sql(origin, "stage", "r");
+    let current = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM {table} stage JOIN registry_publish_requests r ON r.id = stage.request_id WHERE stage.id = {} AND ({predicate})", backend.placeholder(1)),
+        vec![stage_id.to_string().into()],
+    )).await.map_err(store_error)?.is_some();
+    if !current {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: expected_revision,
+            current: current_revision,
+        });
+    }
+    Ok(())
+}
+
 pub(crate) struct PublishArtifactReceipt<'a> {
     pub(crate) command: &'a ModulePublishArtifactAttachCommand,
 }

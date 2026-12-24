@@ -52,6 +52,7 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
                 request_id TEXT NOT NULL, locale TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_alloy_staging (\
+                expected_revision INTEGER NOT NULL DEFAULT 2, \
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, source_digest TEXT NOT NULL, \
                 descriptor JSON NOT NULL, descriptor_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
              )",
@@ -132,6 +133,7 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
             .await
             .expect("Alloy stage fixture");
 
+    seed_attachment_generation_fixture(&database, "request-alloy-validation", 2, 3).await;
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     database.execute_unprepared("UPDATE registry_publish_requests SET status = 'rejected' WHERE id = 'request-alloy-validation'").await.unwrap();
     let stale = service
@@ -267,11 +269,12 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
     };
     let alloy_tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
+    seed_attachment_generation_fixture(&database, "request-fork", 2, 2).await;
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     service
         .stage_alloy_authored(ModuleAlloyAuthoredStageCommand {
             request_id: "request-fork".to_string(),
-            expected_revision: 1,
+            expected_revision: 2,
             context: ModuleCommandContext {
                 actor_id,
                 tenant_id: Some(alloy_tenant_id),

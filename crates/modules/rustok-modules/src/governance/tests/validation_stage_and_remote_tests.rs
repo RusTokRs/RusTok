@@ -38,6 +38,7 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
                 artifact_origin TEXT NOT NULL, artifact_checksum_sha256 TEXT NULL, submitted_at TEXT NULL\
              )",
         "CREATE TABLE registry_publish_external_staging (\
+                expected_revision INTEGER NOT NULL DEFAULT 2, \
                 request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
@@ -93,6 +94,7 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
             .expect("schema or fixture");
     }
 
+    seed_attachment_generation_fixture(&database, "request-1", 2, 3).await;
     let transaction = database.begin().await.expect("transaction");
     let actor = serde_json::json!({ "kind": "service", "id": "verification-worker" });
     let infrastructure = ControlPlaneInfrastructure::default();
@@ -187,6 +189,7 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
                 artifact_origin TEXT NOT NULL, artifact_checksum_sha256 TEXT NULL, submitted_at TEXT NULL\
              )",
         "CREATE TABLE registry_publish_alloy_staging (\
+                expected_revision INTEGER NOT NULL DEFAULT 2, \
                 request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, source_digest TEXT NOT NULL,\
                 sandbox_execution_id TEXT NOT NULL, sandbox_test_path TEXT NOT NULL,\
                 sandbox_executor TEXT NOT NULL, sandbox_scenario_digest TEXT NOT NULL,\
@@ -266,6 +269,7 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
         .await
         .expect("canonical scenario evidence fixture");
 
+    seed_attachment_generation_fixture(&database, "request-alloy", 2, 3).await;
     let transaction = database.begin().await.expect("transaction");
     let actor = serde_json::json!({ "kind": "service", "id": "alloy-release" });
     let infrastructure = ControlPlaneInfrastructure::default();

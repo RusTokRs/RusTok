@@ -3,6 +3,7 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 
 use super::helpers::*;
+use super::receipts::current_publication_stage_exists_sql;
 use super::validation_evidence::{
     effective_validation_stage_status, owner_evidence_pass_exists_sql,
 };
@@ -168,12 +169,9 @@ pub(crate) async fn verify_publish_request_prerequisites(
                         format!(
                             "SELECT artifact_manifest_digest FROM registry_publish_build_staging AS stage \
                              WHERE stage.request_id = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
-                             ORDER BY stage.staged_at DESC, stage.id DESC LIMIT 1",
-                            mark(1),
+                               AND ({current_stage}) \
+                             ORDER BY stage.expected_revision DESC, stage.id DESC LIMIT 1",
+                            mark(1), current_stage = current_publication_stage_exists_sql(ModulePublicationArtifactOrigin::PlatformBuilt, "stage"),
                         ),
                         vec![command.request_id.clone().into()],
                     ))
@@ -191,28 +189,29 @@ pub(crate) async fn verify_publish_request_prerequisites(
         }
         ModulePublicationArtifactOrigin::ExternalPrebuilt => {
             let external_prebuilt_staged = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT 1 FROM registry_publish_external_staging AS stage \
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM registry_publish_external_staging AS stage \
                              WHERE stage.request_id = {} \
                                AND stage.artifact_digest = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
+                               AND ({current_stage}) \
                              LIMIT 1",
-                            mark(1),
-                            mark(2),
+                        mark(1),
+                        mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                            "stage"
                         ),
-                        vec![
-                            command.request_id.clone().into(),
-                            format!("sha256:{checksum_sha256}").into(),
-                        ],
-                    ))
-                    .await
-                    .map_err(store_error)?
-                    .is_some();
+                    ),
+                    vec![
+                        command.request_id.clone().into(),
+                        format!("sha256:{checksum_sha256}").into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some();
             if !external_prebuilt_staged {
                 return Err(ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage);
             }
@@ -220,28 +219,29 @@ pub(crate) async fn verify_publish_request_prerequisites(
         }
         ModulePublicationArtifactOrigin::AlloyAuthored => {
             let alloy_authored_staged = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT 1 FROM registry_publish_alloy_staging AS stage \
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM registry_publish_alloy_staging AS stage \
                              WHERE stage.request_id = {} \
                                AND stage.artifact_digest = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
+                               AND ({current_stage}) \
                              LIMIT 1",
-                            mark(1),
-                            mark(2),
+                        mark(1),
+                        mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::AlloyAuthored,
+                            "stage"
                         ),
-                        vec![
-                            command.request_id.clone().into(),
-                            format!("sha256:{checksum_sha256}").into(),
-                        ],
-                    ))
-                    .await
-                    .map_err(store_error)?
-                    .is_some();
+                    ),
+                    vec![
+                        command.request_id.clone().into(),
+                        format!("sha256:{checksum_sha256}").into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some();
             if !alloy_authored_staged {
                 return Err(ModuleGovernanceError::PublishRequestMissingAlloyAuthoredStage);
             }

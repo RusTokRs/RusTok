@@ -594,8 +594,14 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   and the reaper retires queued/running obsolete attempts and opens only a
   latest required successor in the canonical origin-selected mode. Fresh
   evidence can repair unproven terminal history; exact replays do not repair
-  mutable stage state off-revision. Remaining: unify exact upload-generation
-  binding across stage and evidence producers/consumers instead of timestamps.
+  mutable stage state off-revision. All three stage owners and their validation, admission, source-loading,
+  publication and promotion consumers now use the unique latest committed
+  stage of the exact attachment generation. A current stage expected revision
+  is at least the current attachment revision and below the request revision.
+  Timestamp/digest fallback to earlier stages is forbidden. The request lock
+  precedes sampling the correlated receipt proof, including upload settlement.
+  Remaining: bind publication evidence and platform-admission receipts to
+  the exact attachment and stage identities instead of timestamps.
   The origin-selected validation-stage projection now exposes
   `owner_evidence` and non-runnable status for every current publication profile;
   no current gate can be completed by an operator report or local Cargo run.

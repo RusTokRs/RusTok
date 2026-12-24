@@ -181,7 +181,9 @@ where
             })
             .await
             .map_err(|error| match error {
-                conflict @ ModuleGovernanceError::AlloyAuthoredStageIdempotencyConflict => {
+                conflict @ (ModuleGovernanceError::AlloyAuthoredStageIdempotencyConflict
+                | ModuleGovernanceError::PublishRequestRevisionConflict { .. }
+                | ModuleGovernanceError::PublishRequestArtifactAttachmentUnproven) => {
                     AlloyReleaseError::GovernanceConflict(conflict.to_string())
                 }
                 not_found @ ModuleGovernanceError::PublishRequestNotFound => {
@@ -246,7 +248,9 @@ mod tests {
             Ok(ModuleAlloyAuthoredStageResult {
                 staging_id: "rpas_test".to_string(),
                 created: true,
-                request_revision: 2,
+                attachment_revision: 2,
+                stage_revision: 3,
+                request_revision: 3,
             })
         }
     }
@@ -321,7 +325,7 @@ mod tests {
                 script_id: script.id,
                 expected_revision: script.version,
                 publish_request_id: "request-imported-fork".to_string(),
-                expected_publish_request_revision: 1,
+                expected_publish_request_revision: 2,
                 artifact_digest: source_digest,
                 context: alloy_release_command_context(tenant_id, Uuid::new_v4(), Uuid::new_v4()),
                 actor_can_manage_modules: true,

@@ -795,6 +795,8 @@ pub struct RegistryPublishValidationRequest {
 /// explicit source-absence reason.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryExternalPrebuiltStageRequest {
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -823,6 +825,12 @@ pub struct RegistryExternalPrebuiltStageRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryExternalPrebuiltStageResponse {
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: Option<i64>,
+    #[serde(rename = "stageRevision")]
+    pub stage_revision: Option<i64>,
+    #[serde(rename = "requestRevision")]
+    pub request_revision: i64,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(rename = "requestId")]
@@ -843,6 +851,8 @@ pub struct RegistryExternalPrebuiltStageResponse {
 /// the authenticated session rather than accepted from this payload.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPlatformBuildStageRequest {
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -855,6 +865,12 @@ pub struct RegistryPlatformBuildStageRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPlatformBuildStageResponse {
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: Option<i64>,
+    #[serde(rename = "stageRevision")]
+    pub stage_revision: Option<i64>,
+    #[serde(rename = "requestRevision")]
+    pub request_revision: i64,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(rename = "requestId")]

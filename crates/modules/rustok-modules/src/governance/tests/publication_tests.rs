@@ -92,6 +92,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                 attempt_number INTEGER NOT NULL, created_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_build_staging (\
+                expected_revision INTEGER NOT NULL DEFAULT 2, \
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, source_reference TEXT NULL,\
                 source_digest TEXT NOT NULL, parent_release_slug TEXT NULL,\
                 parent_release_version TEXT NULL, parent_release_digest TEXT NULL, component_digest TEXT NOT NULL,\
@@ -130,9 +131,10 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
 
     let actor_id = Uuid::new_v4();
     let idempotency_key = Uuid::new_v4();
-    let command = ModulePublishRequestPublicationCommand {
+    seed_attachment_generation_fixture(&database, "request-1", 2, 3).await;
+    let mut command = ModulePublishRequestPublicationCommand {
         request_id: "request-1".to_string(),
-        expected_revision: 1,
+        expected_revision: 3,
         context: ModuleCommandContext {
             actor_id,
             tenant_id: None,
@@ -259,13 +261,19 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         ))
         .await
         .expect("reupload stage fixture");
+    seed_attachment_generation_fixture(&database, "request-1", 5, 6).await;
+    command.expected_revision = 6;
+    assert_eq!(
+        service.publish_request(command.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestMissingPlatformBuildStage)
+    );
     database
         .execute_raw(Statement::from_string(
             DbBackend::Sqlite,
             "INSERT INTO registry_publish_build_staging \
-                 (id, request_id, source_reference, source_digest, component_digest, \
+                 (id, request_id, expected_revision, source_reference, source_digest, component_digest, \
                   artifact_manifest_digest, staged_at) VALUES (\
-                 'stage-2', 'request-1', \
+                 'stage-2', 'request-1', 5, \
                  'https://source.example/sample-module.tar.gz', \
                  'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', \
                  'sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', \
@@ -430,12 +438,12 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         "failed publication must not advance authority"
     );
     let mut stale = command.clone();
-    stale.expected_revision = 2;
+    stale.expected_revision = 7;
     assert_eq!(
         service.publish_request(stale).await,
         Err(ModuleGovernanceError::PublishRequestRevisionConflict {
-            expected: 2,
-            current: 1
+            expected: 7,
+            current: 6
         })
     );
     let mut wrong_owner = command.clone();
@@ -716,7 +724,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
             .try_get::<String>("", "evidence_digest_sha256")
             .expect("exact approval digest")
     );
-    assert!(reference.ends_with("/revision/1"));
+    assert!(reference.ends_with("/revision/6"));
     let artifact_row = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,

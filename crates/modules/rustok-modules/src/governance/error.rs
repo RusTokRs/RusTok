@@ -241,6 +241,8 @@ pub enum ModuleGovernanceError {
         "registry publish artifact replay does not match the already attached immutable artifact"
     )]
     PublishRequestArtifactReplayConflict,
+    #[error("current publish attachment has no exact durable generation receipt")]
+    PublishRequestArtifactAttachmentUnproven,
     #[error(
         "registry publish-artifact idempotency key was reused for a different immutable command"
     )]
@@ -432,6 +434,7 @@ impl ModuleGovernanceError {
             | Self::PublishRequestCannotBePublished(_)
             | Self::PublishedRequestMissingRelease
             | Self::PublishRequestCannotAttachArtifact(_)
+            | Self::PublishRequestArtifactAttachmentUnproven
             | Self::PublishRequestArtifactReplayConflict
             | Self::PublishRequestArtifactIdempotencyConflict
             | Self::AuthorSignatureEvidenceIdempotencyConflict

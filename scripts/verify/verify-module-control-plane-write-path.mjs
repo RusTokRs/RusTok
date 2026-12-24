@@ -2306,6 +2306,16 @@ try {
     );
   }
   if (
+    !alloyOwnerSource.includes("current_publication_stage_sql") ||
+    !alloyOwnerSource.includes("require_current_attachment_for_stage") ||
+    !alloyOwnerSource.includes("require_current_publication_stage") ||
+    alloyOwnerSource.includes("stage.staged_at >= request.submitted_at") ||
+    !/RegistryExternalPrebuiltStageInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController) ||
+    !/RegistryPlatformBuildStageInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController)
+  ) {
+    fail("registry publication staging must use the latest stage of the exact attachment generation and the caller-reviewed revision");
+  }
+  if (
     !alloyOwnerSource.includes("ModuleAuthorSignatureEvidenceCommand") ||
     !alloyOwnerSource.includes("record_author_signature_evidence") ||
     !alloyOwnerSource.includes("author_signature_evidence_replay") ||

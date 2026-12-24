@@ -1165,8 +1165,14 @@ Still outside the owner boundary:
   000345 protects the immutable witness; the upload endpoint requires a
   caller-reviewed revision, rechecks live ownership under lock, and returns
   exact byte/generation settlement. Status and CLI carry the witness.
-  Timestamp-only stage/evidence admission still needs conversion, including
-  same-digest resubmissions.
+  All stage writers and readers now select the unique latest committed
+  origin stage of the exact attachment generation, not a digest-matched older
+  receipt or wall-clock timestamp. The stage command expected revision and
+  its successor are reused as immutable stage identity; the REST stage paths
+  require the reviewed revision without substitution. Source loading,
+  validation, release admission and static promotion share the owner predicate.
+  Publication evidence/platform-admission receipts still need the same
+  generation and stage binding, including same-digest resubmissions.
   All current origin-selected stages project `owner_evidence` rather than
   runnable manual/remote work. The manual report boundary rejects new reports
   for these stages, and the host does not replace the caller-reviewed revision.

@@ -186,7 +186,7 @@ impl RegistryGovernanceService {
         self.publication_service()
             .stage_external_prebuilt(ModuleExternalPrebuiltStageCommand {
                 request_id: request.request.id.clone(),
-                expected_revision: request.request.revision,
+                expected_revision: input.expected_revision,
                 context: input.context,
                 artifact_digest: input.artifact_digest,
                 source_evidence: input.source_evidence,
@@ -224,7 +224,7 @@ impl RegistryGovernanceService {
         self.publication_service()
             .stage_platform_build(ModulePublishPlatformBuildStageCommand {
                 request_id: request.request.id.clone(),
-                expected_revision: request.request.revision,
+                expected_revision: input.expected_revision,
                 context: input.context,
                 build_request_id: input.build_request_id,
                 actor_principal: authority.principal().to_json_value(),

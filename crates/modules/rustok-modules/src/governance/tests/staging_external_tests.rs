@@ -83,9 +83,10 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
             .await
             .expect("publish request fixture");
 
+    seed_attachment_generation_fixture(&database, "request-1", 2, 2).await;
     let command = ModuleExternalPrebuiltStageCommand {
         request_id: "request-1".to_string(),
-        expected_revision: 1,
+        expected_revision: 2,
         context: ModuleCommandContext {
             actor_id,
             tenant_id: None,
@@ -113,6 +114,8 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
         .await
         .expect("first stage");
     assert!(first.created);
+    assert_eq!(first.attachment_revision, 2);
+    assert_eq!(first.stage_revision, 3);
     let receipt = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
@@ -180,8 +183,64 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
         .await
         .expect("corrupt privilege receipt");
     assert_eq!(
-        service.stage_external_prebuilt(command).await,
+        service.stage_external_prebuilt(command.clone()).await,
         Err(ModuleGovernanceError::ExternalPrebuiltStageIdempotencyConflict)
+    );
+    database
+        .execute_unprepared(
+            "UPDATE registry_publish_external_staging SET actor_can_manage_modules=1",
+        )
+        .await
+        .unwrap();
+    // A later stage in this same generation is the only current stage.
+    let mut restage = command.clone();
+    restage.expected_revision = 3;
+    restage.context.idempotency_key = Uuid::new_v4();
+    let restaged = service
+        .stage_external_prebuilt(restage.clone())
+        .await
+        .unwrap();
+    assert_eq!(restaged.attachment_revision, 2);
+    assert_eq!(restaged.stage_revision, 4);
+    assert_eq!(
+        service.stage_external_prebuilt(command.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: 2,
+            current: 4
+        })
+    );
+    assert_eq!(
+        service
+            .stage_external_prebuilt(restage)
+            .await
+            .unwrap()
+            .staging_id,
+        restaged.staging_id
+    );
+    seed_attachment_generation_fixture(&database, "request-1", 5, 5).await;
+    let mut fresh = command.clone();
+    fresh.expected_revision = 5;
+    fresh.context.idempotency_key = Uuid::new_v4();
+    let replacement = service
+        .stage_external_prebuilt(fresh.clone())
+        .await
+        .unwrap();
+    assert_eq!(replacement.attachment_revision, 5);
+    assert_eq!(replacement.stage_revision, 6);
+    assert_eq!(
+        service.stage_external_prebuilt(command).await,
+        Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: 2,
+            current: 6
+        })
+    );
+    assert_eq!(
+        service
+            .stage_external_prebuilt(fresh)
+            .await
+            .unwrap()
+            .staging_id,
+        replacement.staging_id
     );
 }
 
@@ -197,6 +256,7 @@ async fn alloy_publication_source_requires_the_exact_owner_receipted_descriptor(
                 license TEXT NOT NULL, artifact_checksum_sha256 TEXT NOT NULL, submitted_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_alloy_staging (\
+                expected_revision INTEGER NOT NULL DEFAULT 2, \
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, alloy_tenant_id TEXT NOT NULL, \
                 alloy_script_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, source_digest TEXT NOT NULL, \
                 source_revision INTEGER NOT NULL, descriptor JSON NOT NULL, descriptor_digest TEXT NOT NULL, \
@@ -250,6 +310,7 @@ async fn alloy_publication_source_requires_the_exact_owner_receipted_descriptor(
             .await
             .expect("Alloy stage fixture");
 
+    seed_attachment_generation_fixture(&database, "request-1", 2, 4).await;
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     let source = service
         .load_alloy_publication_source("request-1")
@@ -348,9 +409,10 @@ async fn alloy_authored_stage_receipt_is_authority_scoped_and_idempotent() {
             ))
             .await
             .expect("publish request fixture");
+    seed_attachment_generation_fixture(&database, "request-1", 2, 2).await;
     let command = ModuleAlloyAuthoredStageCommand {
         request_id: "request-1".to_string(),
-        expected_revision: 1,
+        expected_revision: 2,
         context: ModuleCommandContext {
             actor_id,
             tenant_id: Some(tenant_id),
@@ -446,7 +508,7 @@ async fn alloy_authored_stage_receipt_is_authority_scoped_and_idempotent() {
 
     let unauthorized_actor_id = Uuid::new_v4();
     let unauthorized = ModuleAlloyAuthoredStageCommand {
-        expected_revision: 2,
+        expected_revision: 3,
         context: ModuleCommandContext {
             actor_id: unauthorized_actor_id,
             tenant_id: Some(tenant_id),

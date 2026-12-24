@@ -584,7 +584,11 @@ async fn stage_external_prebuilt(
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
     if request.dry_run {
+        validate_registry_stage_preview(&snapshot)?;
         return Ok(Json(RegistryExternalPrebuiltStageResponse {
+            attachment_revision: snapshot.attachment_revision,
+            stage_revision: None,
+            request_revision: snapshot.request.revision,
             schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
             request_id,
             slug: snapshot.request.slug,
@@ -594,7 +598,7 @@ async fn stage_external_prebuilt(
             created: false,
             dry_run: true,
             next_step: Some(
-                "Re-run with dry_run=false to persist the external provenance and quarantine stage."
+                "Re-run with dry_run=false and expectedRequestRevision from this preview to persist the external provenance and quarantine stage."
                     .to_string(),
             ),
         }));
@@ -605,6 +609,9 @@ async fn stage_external_prebuilt(
             &request_id,
             &authority,
             RegistryExternalPrebuiltStageInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 artifact_digest: request.artifact_digest,
                 source_evidence,
@@ -618,11 +625,14 @@ async fn stage_external_prebuilt(
         .await
         .map_err(map_registry_governance_error)?;
     Ok(Json(RegistryExternalPrebuiltStageResponse {
+        attachment_revision: Some(staged.attachment_revision),
+        stage_revision: Some(staged.stage_revision),
+        request_revision: staged.request_revision,
         schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
         request_id,
         slug: snapshot.request.slug,
         version: snapshot.request.version,
-        status: snapshot.request.status,
+        status: "staged".to_string(),
         staging_id: Some(staged.staging_id),
         created: staged.created,
         dry_run: false,
@@ -701,7 +711,11 @@ async fn stage_platform_build(
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
     if request.dry_run {
+        validate_registry_stage_preview(&snapshot)?;
         return Ok(Json(RegistryPlatformBuildStageResponse {
+            attachment_revision: snapshot.attachment_revision,
+            stage_revision: None,
+            request_revision: snapshot.request.revision,
             schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
             request_id,
             slug: snapshot.request.slug,
@@ -711,7 +725,7 @@ async fn stage_platform_build(
             created: false,
             dry_run: true,
             next_step: Some(
-                "Re-run with dry_run=false to bind the completed tenant-scoped platform build."
+                "Re-run with dry_run=false and expectedRequestRevision from this preview to bind the completed tenant-scoped platform build."
                     .to_string(),
             ),
         }));
@@ -722,6 +736,9 @@ async fn stage_platform_build(
             &request_id,
             &authority,
             RegistryPlatformBuildStageInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 build_request_id: request.build_request_id,
             },
@@ -729,11 +746,14 @@ async fn stage_platform_build(
         .await
         .map_err(map_registry_governance_error)?;
     Ok(Json(RegistryPlatformBuildStageResponse {
+        attachment_revision: Some(staged.attachment_revision),
+        stage_revision: Some(staged.stage_revision),
+        request_revision: staged.request_revision,
         schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
         request_id,
         slug: snapshot.request.slug,
         version: snapshot.request.version,
-        status: snapshot.request.status,
+        status: "staged".to_string(),
         staging_id: Some(staged.staging_id),
         created: staged.created,
         dry_run: false,
@@ -3011,6 +3031,22 @@ fn validate_yank_request(request: &RegistryYankRequest) -> Result<Vec<String>, E
 
 /// Review decisions must be bound to the revision supplied by the reviewer.
 /// The owner performs the actual CAS under lock, after replay lookup.
+fn validate_registry_stage_preview(
+    snapshot: &rustok_modules::ModuleGovernancePublishRequestStatusSnapshot,
+) -> Result<(), Error> {
+    if snapshot.attachment_revision.is_none()
+        || !matches!(
+            snapshot.request.status.as_str(),
+            "submitted" | "validating" | "approved"
+        )
+    {
+        return Err(Error::BadRequest(
+            "Registry staging requires a current proven attachment in a stageable request".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn required_upload_revision_header(headers: &HeaderMap) -> Result<i64, Error> {
     let all = headers.get_all("x-rustok-expected-request-revision");
     let mut values = all.iter();
@@ -3669,6 +3705,34 @@ mod marketplace_registry_tests {
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header::IF_NONE_MATCH};
     use rustok_modules::{ModuleGovernanceError, ModuleGovernanceErrorCategory};
+
+    #[test]
+    fn platform_stage_live_request_requires_reviewed_revision() {
+        let key = uuid::Uuid::new_v4();
+        let build_id = uuid::Uuid::new_v4();
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!(0),
+            serde_json::json!(i64::MAX),
+        ] {
+            let request: super::RegistryPlatformBuildStageRequest = serde_json::from_value(serde_json::json!({
+                "buildRequestId": build_id, "idempotencyKey": key, "expectedRequestRevision": invalid
+            })).unwrap();
+            assert!(
+                super::required_registry_expected_revision(request.expected_request_revision)
+                    .is_err()
+            );
+        }
+        let request: super::RegistryPlatformBuildStageRequest =
+            serde_json::from_value(serde_json::json!({
+                "buildRequestId": build_id, "idempotencyKey": key, "expectedRequestRevision": 5
+            }))
+            .unwrap();
+        assert_eq!(
+            super::required_registry_expected_revision(request.expected_request_revision).unwrap(),
+            5
+        );
+    }
 
     #[test]
     fn raw_artifact_upload_requires_one_reviewed_revision_header() {

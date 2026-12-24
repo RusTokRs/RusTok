@@ -520,10 +520,7 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
                 request_id: request_id.clone(),
                 // A stage retry returns the current aggregate revision;
                 // enqueue replay instead needs the original stage successor.
-                expected_revision: attached
-                    .attachment_revision
-                    .checked_add(1)
-                    .ok_or(ModuleAuthoringPublishError::InvalidCommand)?,
+                expected_revision: stage.stage_revision,
                 context: registry_context,
                 actor_principal,
                 actor_can_manage_modules: false,

@@ -5,6 +5,7 @@ use semver::Version;
 
 use super::evidence::*;
 use super::helpers::*;
+use super::receipts::current_publication_stage_exists_sql;
 use super::staging_alloy::*;
 use super::*;
 
@@ -89,17 +90,18 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                     format!(
                         "SELECT source_reference, source_digest, \
                                 parent_release_slug, parent_release_version, parent_release_digest \
-                         FROM registry_publish_build_staging \
+                         FROM registry_publish_build_staging stage \
                          WHERE request_id = {} AND component_digest = {} \
                            AND artifact_manifest_digest = {} \
-                           AND staged_at >= ( \
-                               SELECT submitted_at FROM registry_publish_requests \
-                               WHERE id = registry_publish_build_staging.request_id \
-                           ) \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                           AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
                         mark(3),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::PlatformBuilt,
+                            "stage"
+                        ),
                     ),
                     vec![
                         request_id.to_string().into(),
@@ -128,12 +130,16 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                     backend.db_backend(),
                     format!(
                         "SELECT source_reference, source_digest \
-                         FROM registry_publish_external_staging \
+                         FROM registry_publish_external_staging stage \
                          WHERE request_id = {} AND artifact_digest = {} \
-                           AND source_evidence_kind = 'reproducible' \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                           AND source_evidence_kind = 'reproducible' AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                            "stage"
+                        ),
                     ),
                     vec![request_id.to_string().into(), payload_digest.clone().into()],
                 ))
@@ -163,11 +169,15 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                          source_revision, source_digest, \
                          CAST(descriptor AS TEXT) AS descriptor, descriptor_digest, \
                          parent_release_slug, parent_release_version, parent_release_digest \
-                         FROM registry_publish_alloy_staging \
-                         WHERE request_id = {} AND artifact_digest = {} \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                         FROM registry_publish_alloy_staging stage \
+                         WHERE request_id = {} AND artifact_digest = {} AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::AlloyAuthored,
+                            "stage"
+                        ),
                     ),
                     vec![request_id.to_string().into(), payload_digest.clone().into()],
                 ))
