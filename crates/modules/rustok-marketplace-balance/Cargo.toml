@@ -23,6 +23,7 @@ server = [
     "dep:chrono",
     "dep:hex",
     "dep:rustok-accounting",
+    "dep:rustok-marketplace-balance-ports",
     "dep:rustok-api",
     "dep:rustok-marketplace-commission-ports",
     "dep:sea-orm",
@@ -39,6 +40,7 @@ async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 rustok-accounting = { workspace = true, optional = true }
+rustok-marketplace-balance-ports = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-marketplace-commission-ports = { workspace = true, optional = true }

@@ -28,7 +28,11 @@ use crate::receipts::{
     rollback_receipt,
 };
 
-const SOURCE_KIND_COMMISSION_BATCH: &str = "commission_assessment_batch";
+use rustok_marketplace_balance_ports::{
+    commission_assessment_set_hash, verify_ledger_assessment_postings,
+};
+const SOURCE_KIND_COMMISSION_BATCH: &str =
+    rustok_marketplace_balance_ports::COMMISSION_BATCH_SOURCE_KIND;
 
 pub struct MarketplaceLedgerService {
     db: DatabaseConnection,
@@ -64,10 +68,29 @@ impl MarketplaceLedgerService {
             ));
         }
         let key = normalize_idempotency_key(idempotency_key)?;
-        let hash = posting_request_hash(actor_id, &input)?;
+        // Keep the original receipt identity stable across the additive verification field.
+        // The expected hash is a precondition, checked separately even for replay.
+        let expected = input.expected_assessment_set_hash.as_deref();
+        let expected_currency = input.expected_currency_code.as_deref();
+        if expected.is_some() != expected_currency.is_some() {
+            return Err(MarketplaceLedgerError::Validation(
+                "expected assessment hash and currency must be supplied together".into(),
+            ));
+        }
+        let mut receipt_input = input.clone();
+        receipt_input.expected_assessment_set_hash = None;
+        receipt_input.expected_currency_code = None;
+        let hash = posting_request_hash(actor_id, &receipt_input)?;
         if let Some(response) =
             replay_existing(&self.db, tenant_id, key.as_str(), hash.as_str()).await?
         {
+            verify_expected(
+                &response,
+                tenant_id,
+                input.order_id,
+                expected,
+                expected_currency,
+            )?;
             return Ok(response);
         }
 
@@ -82,9 +105,28 @@ impl MarketplaceLedgerService {
             .await
             .map_err(map_commission_port_error)?;
         let batch = validate_assessment_batch(tenant_id, input.order_id, assessments)?;
+        let batch_hash = commission_assessment_set_hash(&batch.assessments);
+        if expected.is_some_and(|hash| hash != batch_hash)
+            || expected_currency.is_some_and(|currency| currency != batch.currency_code)
+        {
+            return Err(MarketplaceLedgerError::Validation(
+                "commission assessment set does not match expected posting evidence".into(),
+            ));
+        }
 
+        let batch_currency = batch.currency_code.clone();
         match admit_receipt(&self.db, tenant_id, actor_id, key, hash.as_str()).await? {
-            LedgerReceiptAdmission::Replay(receipt) => replay_receipt(receipt, hash.as_str()),
+            LedgerReceiptAdmission::Replay(receipt) => {
+                let response = replay_receipt(receipt, hash.as_str())?;
+                verify_expected(
+                    &response,
+                    tenant_id,
+                    input.order_id,
+                    expected,
+                    expected_currency,
+                )?;
+                Ok(response)
+            }
             LedgerReceiptAdmission::New(receipt) => {
                 let result = post_in_transaction(
                     &receipt,
@@ -95,7 +137,18 @@ impl MarketplaceLedgerService {
                 )
                 .await;
                 match result {
-                    Ok(response) => complete_receipt(receipt, &response).await,
+                    Ok(response) => {
+                        match verify_expected(
+                            &response,
+                            tenant_id,
+                            input.order_id,
+                            Some(&batch_hash),
+                            Some(&batch_currency),
+                        ) {
+                            Ok(()) => complete_receipt(receipt, &response).await,
+                            Err(error) => rollback_receipt(receipt, error).await,
+                        }
+                    }
                     Err(error) => rollback_receipt(receipt, error).await,
                 }
             }
@@ -176,6 +229,23 @@ impl MarketplaceLedgerService {
             per_page,
         })
     }
+}
+
+fn verify_expected(
+    response: &MarketplaceLedgerTransactionResponse,
+    tenant_id: Uuid,
+    order_id: Uuid,
+    expected: Option<&str>,
+    expected_currency: Option<&str>,
+) -> MarketplaceLedgerResult<()> {
+    if expected_currency.is_some_and(|currency| currency != response.currency_code) {
+        return Err(MarketplaceLedgerError::ReceiptCorrupt);
+    }
+    if let Some(expected) = expected {
+        verify_ledger_assessment_postings(tenant_id, order_id, response, expected)
+            .map_err(|_| MarketplaceLedgerError::ReceiptCorrupt)?;
+    }
+    Ok(())
 }
 
 struct AssessmentBatch {
@@ -352,9 +422,10 @@ async fn insert_entry(
         seller_id: Set(input.seller_id),
         account_code: Set(input.account_code.as_str().to_string()),
         direction: Set(input.direction.as_str().to_string()),
-        currency_code: Set(input.assessment.currency_code.clone()),
+        currency_code: Set(input.assessment.currency_code.trim().to_ascii_uppercase()),
         amount: Set(input.amount),
         metadata: Set(serde_json::json!({
+            "listing_id": input.assessment.listing_id,
             "rule_id": input.assessment.rule_id,
             "rule_key": input.assessment.rule_key,
             "rule_version": input.assessment.rule_version,

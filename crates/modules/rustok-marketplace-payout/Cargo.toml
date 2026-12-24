@@ -23,7 +23,7 @@ server = [
     "dep:chrono",
     "dep:hex",
     "dep:rustok-api",
-    "dep:rustok-marketplace-balance",
+    "dep:rustok-marketplace-balance-ports",
     "dep:sea-orm",
     "dep:serde",
     "dep:serde_json",
@@ -39,7 +39,7 @@ chrono = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-balance-ports = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

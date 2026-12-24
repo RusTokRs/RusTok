@@ -246,7 +246,6 @@ pub fn build_marketplace_economics_evidence(
         ));
     }
 
-    let mut assessment_rows = Vec::with_capacity(commission.assessments.len());
     let mut assessed_allocation_ids = Vec::with_capacity(commission.assessments.len());
     let mut commission_total_amount = 0_i64;
     let mut seller_proceeds_total_amount = 0_i64;
@@ -298,18 +297,6 @@ pub fn build_marketplace_economics_evidence(
                 )
             })?;
         assessed_allocation_ids.push(item.allocation_id);
-        assessment_rows.push(format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}",
-            item.id,
-            item.allocation_id,
-            item.order_line_item_id,
-            item.seller_id,
-            item.listing_id,
-            item.rule_id,
-            item.rule_version,
-            item.commission_amount,
-            item.seller_proceeds_amount,
-        ));
     }
 
     allocation_ids.sort_unstable();
@@ -339,7 +326,9 @@ pub fn build_marketplace_economics_evidence(
         assessment_count: count_to_i32(commission.assessments.len(), "assessment_count")?,
         commission_total_amount,
         seller_proceeds_total_amount,
-        assessment_set_hash: hash_rows(assessment_rows),
+        assessment_set_hash: rustok_marketplace_balance_ports::commission_assessment_set_hash(
+            &commission.assessments,
+        ),
     })
 }
 

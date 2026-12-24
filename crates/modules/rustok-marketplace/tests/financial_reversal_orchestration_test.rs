@@ -7,7 +7,7 @@ use rustok_marketplace::{
     MarketplaceFinancialOrchestrationError, MarketplaceFinancialOrchestrationService,
     ProcessMarketplaceFinancialReversalInput,
 };
-use rustok_marketplace_balance::{
+use rustok_marketplace_balance_ports::{
     MarketplaceLedgerCommandPort, MarketplaceLedgerReversalKind,
     MarketplaceLedgerReversalLineInput, MarketplaceLedgerReversalResponse,
     MarketplaceLedgerTransactionResponse, MarketplaceLedgerTransactionStatus,

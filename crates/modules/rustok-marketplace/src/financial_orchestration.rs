@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset};
 use rustok_api::{PortCallPolicy, PortContext, PortError};
-use rustok_marketplace_balance::{
+use rustok_marketplace_balance_ports::{
     MarketplaceLedgerCommandPort, MarketplaceLedgerReversalResponse,
     MarketplaceLedgerTransactionResponse, PostMarketplaceLedgerReversalInput,
     PostMarketplaceOrderLedgerInput,
@@ -160,11 +160,22 @@ impl MarketplaceFinancialOrchestrationService {
                 PostMarketplaceOrderLedgerInput {
                     order_id: input.order_id,
                     posted_at: input.posted_at,
+                    expected_assessment_set_hash: Some(
+                        rustok_marketplace_balance_ports::commission_assessment_set_hash(
+                            &commission.assessments,
+                        ),
+                    ),
+                    expected_currency_code: Some(
+                        commission.assessments[0]
+                            .currency_code
+                            .trim()
+                            .to_ascii_uppercase(),
+                    ),
                 },
             )
             .await
             .map_err(map_ledger_error)?;
-        validate_ledger_result(input.order_id, &commission, &ledger)?;
+        validate_ledger_result(tenant_id, input.order_id, &commission, &ledger)?;
 
         Ok(ProcessMarketplaceOrderFinancialsResponse {
             order_id: input.order_id,
@@ -351,34 +362,27 @@ fn validate_commission_result(
 }
 
 fn validate_ledger_result(
+    tenant_id: Uuid,
     order_id: Uuid,
     commission: &AssessMarketplaceOrderCommissionsResponse,
     ledger: &MarketplaceLedgerTransactionResponse,
 ) -> MarketplaceFinancialOrchestrationResult<()> {
-    if ledger.order_id != order_id || ledger.source_id != order_id {
-        return Err(MarketplaceFinancialOrchestrationError::Invariant(format!(
-            "ledger result does not belong to requested order {order_id}"
-        )));
-    }
-    if ledger.debit_total_amount != ledger.credit_total_amount {
+    if ledger.currency_code
+        != commission.assessments[0]
+            .currency_code
+            .trim()
+            .to_ascii_uppercase()
+    {
         return Err(MarketplaceFinancialOrchestrationError::Invariant(
-            "ledger transaction is not balanced".to_string(),
+            "ledger currency differs from commission assessment currency".into(),
         ));
     }
-    let expected_total = commission
-        .commission_total_amount
-        .checked_add(commission.seller_proceeds_total_amount)
-        .ok_or_else(|| {
-            MarketplaceFinancialOrchestrationError::Invariant(
-                "financial total overflow".to_string(),
-            )
-        })?;
-    if ledger.debit_total_amount != expected_total {
-        return Err(MarketplaceFinancialOrchestrationError::Invariant(format!(
-            "ledger total {} does not match commission-derived total {expected_total}",
-            ledger.debit_total_amount
-        )));
-    }
+    let hash =
+        rustok_marketplace_balance_ports::commission_assessment_set_hash(&commission.assessments);
+    rustok_marketplace_balance_ports::verify_ledger_assessment_postings(
+        tenant_id, order_id, ledger, &hash,
+    )
+    .map_err(|error| MarketplaceFinancialOrchestrationError::Invariant(error.message))?;
     Ok(())
 }
 

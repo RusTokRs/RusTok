@@ -40,7 +40,7 @@ for (const dependency of [
   "dep:rustok-marketplace",
   "dep:rustok-marketplace-allocation-ports",
   "dep:rustok-marketplace-commission-ports",
-  "dep:rustok-marketplace-balance",
+  "dep:rustok-marketplace-balance-ports",
 ]) {
   if (!commerceFeature.includes(dependency)) {
     fail(`marketplace-financial must enable ${dependency}`);
@@ -50,7 +50,7 @@ for (const dependency of [
   "rustok-marketplace",
   "rustok-marketplace-allocation-ports",
   "rustok-marketplace-commission-ports",
-  "rustok-marketplace-balance",
+  "rustok-marketplace-balance-ports",
 ]) {
   requireMatch(
     commerceCargo,
@@ -197,7 +197,7 @@ requireMatch(
 );
 
 const providerRuntime = read("apps/server/src/services/commerce_provider_runtime.rs");
-requireMatch(providerRuntime, /compose_marketplace_financial_runtime[\s\S]*in_process_marketplace_commission_runtime[\s\S]*allocation\.read_port\(\)[\s\S]*MarketplaceLedgerService::new[\s\S]*from_selected_ports\(\s*allocation\.command_port\(\)/,
+requireMatch(providerRuntime, /compose_marketplace_financial_runtime[\s\S]*in_process_marketplace_commission_runtime[\s\S]*allocation\.read_port\(\)[\s\S]*in_process_marketplace_ledger_runtime[\s\S]*from_selected_ledger_runtime\(\s*allocation\.command_port\(\)/,
   "server composition must use one selected Allocation read and command chain");
 forbidMatch(runtime.split("#[cfg(test)]")[0], /MarketplaceAllocationService::new|in_process_marketplace_allocation_runtime/,
   "production Commerce runtime must not construct Allocation");
@@ -206,6 +206,21 @@ requireMatch(
   /#\[cfg\(feature = "commerce-marketplace-financial"\)\][\s\S]*MarketplaceFinancialRuntime/,
   "server MarketplaceFinancialRuntime composition must be capability-gated",
 );
+
+const hardened = read("crates/modules/rustok-commerce/src/services/checkout_marketplace_financial_hardened.rs");
+requireMatch(hardened, /expected_assessment_set_hash: Some\(checkpoint\.assessment_set_hash\.clone\(\)\)[\s\S]*expected_currency_code: Some\(checkpoint\.currency_code\.clone\(\)\)/,
+  "checkout must bind ledger admission to the exact pre-capture assessment set and currency");
+requireMatch(hardened, /validate_ledger\(&ledger, tenant_id, captured, &checkpoint\)[\s\S]*complete_with_ledger\(/,
+  "checkout must validate the selected ledger before completing its financial journal");
+requireMatch(hardened, /verify_ledger_assessment_postings\([\s\S]*&checkpoint\.assessment_set_hash/,
+  "checkout must validate exact ledger posting evidence rather than aggregate totals alone");
+const balancePortsManifest = read("crates/modules/rustok-marketplace-balance/ports/Cargo.toml");
+forbidMatch(balancePortsManifest, /sea-orm|rustok-core|rustok-accounting|rustok-marketplace-balance\s*=/,
+  "published Balance contracts must not depend on storage or an owner runtime");
+for (const manifest of [commerceCargo, read("crates/modules/rustok-marketplace/Cargo.toml"), read("crates/modules/rustok-marketplace-payout/Cargo.toml")]) {
+  forbidMatch(manifest.split("[dev-dependencies]")[0], /^rustok-marketplace-balance\s*=|^rustok-marketplace-balance\.workspace|dep:rustok-marketplace-balance"/m,
+    "production Balance consumers must use the published package");
+}
 
 const dispatcher = read("apps/server/src/services/module_event_dispatcher.rs");
 requireMatch(

@@ -60,8 +60,8 @@ pub use error::{MarketplaceLedgerError, MarketplaceLedgerResult};
 pub use module::{Marketplace_balanceModule, MarketplaceBalanceModule};
 #[cfg(feature = "server")]
 pub use ports::{
-    MarketplaceLedgerCommandPort, MarketplaceLedgerReadPort,
-    in_process_marketplace_ledger_command_port,
+    MarketplaceLedgerCommandPort, MarketplaceLedgerReadPort, MarketplaceLedgerRuntime,
+    in_process_marketplace_ledger_command_port, in_process_marketplace_ledger_runtime,
 };
 #[cfg(feature = "server")]
 pub use service::MarketplaceLedgerService;

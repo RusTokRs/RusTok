@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
-use rustok_marketplace_balance::{
+use rustok_marketplace_balance_ports::{
     MarketplaceLedgerCommandPort, MarketplaceLedgerTransactionResponse,
     MarketplaceLedgerTransactionStatus, PostMarketplaceOrderLedgerInput,
 };
@@ -32,8 +32,9 @@ async fn financial_orchestration_uses_stable_child_keys_and_preserves_causation(
         order_id,
         assessed_at,
     )));
-    let ledger = Arc::new(FakeLedgerPort::success(ledger_response(
-        tenant_id, order_id, posted_at, 1_000,
+    let ledger = Arc::new(FakeLedgerPort::success(ledger_response_for(
+        &commission.response,
+        posted_at,
     )));
     let service = MarketplaceFinancialOrchestrationService::new(commission.clone(), ledger.clone());
 
@@ -88,8 +89,9 @@ async fn retry_after_ledger_unavailable_reuses_both_child_keys() {
     let commission = Arc::new(FakeCommissionPort::new(commission_response(
         tenant_id, order_id, now,
     )));
-    let ledger = Arc::new(FakeLedgerPort::fail_once(ledger_response(
-        tenant_id, order_id, now, 1_000,
+    let ledger = Arc::new(FakeLedgerPort::fail_once(ledger_response_for(
+        &commission.response,
+        now,
     )));
     let service = MarketplaceFinancialOrchestrationService::new(commission.clone(), ledger.clone());
     let input = ProcessMarketplaceOrderFinancialsInput {
@@ -318,7 +320,7 @@ async fn directory_services_reject_nil_identifiers_and_invalid_currency() {
         ledger_dir
             .list_seller_entries(
                 ctx.clone(),
-                rustok_marketplace_balance::ListMarketplaceSellerLedgerEntriesRequest {
+                rustok_marketplace_balance_ports::ListMarketplaceSellerLedgerEntriesRequest {
                     seller_id: Uuid::nil(),
                     currency_code: None,
                     page: 1,
@@ -465,29 +467,31 @@ impl rustok_marketplace_commission_ports::MarketplaceCommissionReadPort for Dumm
 
 struct DummyLedgerReader;
 #[async_trait]
-impl rustok_marketplace_balance::MarketplaceLedgerReadPort for DummyLedgerReader {
+impl rustok_marketplace_balance_ports::MarketplaceLedgerReadPort for DummyLedgerReader {
     async fn read_order_ledger(
         &self,
         _: PortContext,
-        _: rustok_marketplace_balance::ReadMarketplaceOrderLedgerRequest,
-    ) -> Result<rustok_marketplace_balance::MarketplaceLedgerTransactionResponse, PortError> {
+        _: rustok_marketplace_balance_ports::ReadMarketplaceOrderLedgerRequest,
+    ) -> Result<rustok_marketplace_balance_ports::MarketplaceLedgerTransactionResponse, PortError>
+    {
         unreachable!()
     }
     async fn list_seller_entries(
         &self,
         _: PortContext,
-        _: rustok_marketplace_balance::ListMarketplaceSellerLedgerEntriesRequest,
-    ) -> Result<rustok_marketplace_balance::MarketplaceLedgerEntryListResponse, PortError> {
+        _: rustok_marketplace_balance_ports::ListMarketplaceSellerLedgerEntriesRequest,
+    ) -> Result<rustok_marketplace_balance_ports::MarketplaceLedgerEntryListResponse, PortError>
+    {
         unreachable!()
     }
     async fn read_seller_balance(
         &self,
         _: PortContext,
-        req: rustok_marketplace_balance::ReadMarketplaceSellerBalanceRequest,
-    ) -> Result<rustok_marketplace_balance::MarketplaceSellerBalanceResponse, PortError> {
+        req: rustok_marketplace_balance_ports::ReadMarketplaceSellerBalanceRequest,
+    ) -> Result<rustok_marketplace_balance_ports::MarketplaceSellerBalanceResponse, PortError> {
         let now = chrono::Utc::now().fixed_offset();
         Ok(
-            rustok_marketplace_balance::MarketplaceSellerBalanceResponse {
+            rustok_marketplace_balance_ports::MarketplaceSellerBalanceResponse {
                 id: Uuid::new_v4(),
                 tenant_id: Uuid::new_v4(),
                 seller_id: req.seller_id,
@@ -678,6 +682,51 @@ fn ledger_response(
     }
 }
 
+fn ledger_response_for(
+    commission: &AssessMarketplaceOrderCommissionsResponse,
+    posted_at: chrono::DateTime<chrono::FixedOffset>,
+) -> MarketplaceLedgerTransactionResponse {
+    use rustok_marketplace_balance_ports::{
+        MarketplaceLedgerAccountCode as Account, MarketplaceLedgerEntryDirection as Direction,
+        MarketplaceLedgerEntryResponse,
+    };
+    let tenant = commission.assessments[0].tenant_id;
+    let total = commission.commission_total_amount + commission.seller_proceeds_total_amount;
+    let mut tx = ledger_response(tenant, commission.order_id, posted_at, total);
+    for item in &commission.assessments {
+        for (account_code, direction, seller_id, amount) in [
+            (
+                Account::MarketplaceClearing,
+                Direction::Debit,
+                None,
+                item.allocation_total_amount,
+            ),
+            (
+                Account::PlatformCommissionRevenue,
+                Direction::Credit,
+                None,
+                item.commission_amount,
+            ),
+            (
+                Account::SellerPayable,
+                Direction::Credit,
+                Some(item.seller_id),
+                item.seller_proceeds_amount,
+            ),
+        ] {
+            tx.entries.push(MarketplaceLedgerEntryResponse {
+                id: Uuid::new_v4(), tenant_id: tenant, transaction_id: tx.id,
+                order_id: tx.order_id, assessment_id: item.id, allocation_id: item.allocation_id,
+                order_line_item_id: item.order_line_item_id, seller_id, account_code, direction,
+                currency_code: item.currency_code.clone(), amount,
+                metadata: serde_json::json!({"listing_id": item.listing_id, "rule_id": item.rule_id, "rule_version": item.rule_version}),
+                created_at: posted_at,
+            });
+        }
+    }
+    tx
+}
+
 struct FakeCommissionPort {
     calls: Mutex<Vec<PortContext>>,
     response: AssessMarketplaceOrderCommissionsResponse,
@@ -804,5 +853,57 @@ async fn substituted_commission_response_is_rejected_before_ledger() {
         ));
         assert_eq!(selected.calls().len(), 1);
         assert!(ledger.calls().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn ledger_with_same_totals_but_substituted_postings_is_rejected() {
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let order = Uuid::new_v4();
+    let now = Utc::now().fixed_offset();
+    let commission = commission_response(tenant, order, now);
+    let good = ledger_response_for(&commission, now);
+    let hash =
+        rustok_marketplace_balance_ports::commission_assessment_set_hash(&commission.assessments);
+    assert!(
+        rustok_marketplace_balance_ports::verify_ledger_assessment_postings(
+            tenant, order, &good, &hash
+        )
+        .is_ok()
+    );
+    let mut seller = good.clone();
+    seller.entries[2].seller_id = Some(Uuid::new_v4());
+    let mut split = good.clone();
+    split.entries[1].amount += 1;
+    split.entries[2].amount -= 1;
+    let mut line = good.clone();
+    line.entries[2].order_line_item_id = Uuid::new_v4();
+    let mut duplicate = good.clone();
+    duplicate.entries.push(duplicate.entries[0].clone());
+    let mut currency = good.clone();
+    currency.currency_code = "EUR".into();
+    for entry in &mut currency.entries {
+        entry.currency_code = "EUR".into();
+    }
+    for bad in [seller, split, line, duplicate, currency] {
+        let service = MarketplaceFinancialOrchestrationService::new(
+            Arc::new(FakeCommissionPort::new(commission.clone())),
+            Arc::new(FakeLedgerPort::success(bad)),
+        );
+        let response = service
+            .process_order(
+                write_context(tenant, actor, "bad-ledger", "bad-ledger"),
+                ProcessMarketplaceOrderFinancialsInput {
+                    order_id: order,
+                    assessed_at: now,
+                    posted_at: now,
+                },
+            )
+            .await;
+        assert!(matches!(
+            response,
+            Err(MarketplaceFinancialOrchestrationError::Invariant(_))
+        ));
     }
 }

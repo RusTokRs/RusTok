@@ -6,7 +6,7 @@ use rustok_inventory_ports::InventoryReservationIdentityPort;
 #[cfg(feature = "marketplace-financial")]
 use rustok_marketplace_allocation_ports::MarketplaceAllocationCommandPort;
 #[cfg(feature = "marketplace-financial")]
-use rustok_marketplace_balance::MarketplaceLedgerCommandPort;
+use rustok_marketplace_balance_ports::MarketplaceLedgerCommandPort;
 #[cfg(feature = "marketplace-financial")]
 use rustok_marketplace_commission_ports::MarketplaceCommissionCommandPort;
 use rustok_payment::providers::PaymentProviderRegistry;

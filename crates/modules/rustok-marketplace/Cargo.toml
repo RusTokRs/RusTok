@@ -19,7 +19,7 @@ rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-marketplace-allocation-ports.workspace = true
 rustok-marketplace-commission-ports.workspace = true
-rustok-marketplace-balance = { workspace = true, features = ["server"] }
+rustok-marketplace-balance-ports.workspace = true
 rustok-marketplace-listing-ports.workspace = true
 rustok-marketplace-payout = { workspace = true, features = ["server"] }
 rustok-marketplace-seller-ports.workspace = true

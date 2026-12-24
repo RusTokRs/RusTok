@@ -46,6 +46,8 @@ async fn transfers_move_seller_payable_between_buckets_and_replay_exactly() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at,
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await
@@ -239,6 +241,8 @@ async fn cumulative_reference_capacity_rejects_reusing_an_original_credit() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at,
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await

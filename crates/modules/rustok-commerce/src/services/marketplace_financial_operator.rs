@@ -3,7 +3,7 @@ use std::sync::Arc;
 use chrono::{DateTime, FixedOffset, Utc};
 use rust_decimal::Decimal;
 use rustok_core::events::TransactionalEventBus;
-use rustok_marketplace_balance::MarketplaceLedgerCommandPort;
+use rustok_marketplace_balance_ports::MarketplaceLedgerCommandPort;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     TransactionTrait, sea_query::Expr,

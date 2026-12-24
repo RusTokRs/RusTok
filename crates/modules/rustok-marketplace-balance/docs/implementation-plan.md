@@ -11,6 +11,14 @@ Status: `in_progress`.
 FFA status: `not_started`.
 FBA status: `boundary_ready`.
 
+## Published contract cutover (2026-12-24)
+
+- Portable `rustok-marketplace-balance-ports` publishes DTOs, read and command ports, and the chosen read/command pair. Marketplace, Payout and Commerce consume the public package; native storage, receipt and projection code stays in this owner.
+- Commission-to-ledger admission now checks the exact immutable assessment-set hash and currency before acquiring a new receipt. Checkout and Marketplace verify every returned clearing/commission/payable posting, including tenant, order, assessment, allocation, line, seller, rule and economics. A mismatch cannot complete the Commerce financial journal. Existing receipt identity is stable; an old unverified receipt lacking listing evidence requires reconciliation rather than automatic completion.
+- The Accounting bridge still uses the actual raw journal/storno surface from Accounting runtime. Do not replace it with the unrelated document-posting API; move its real contracts separately before claiming strict FBA.
+- Payout scheduling remains separate from payout dispatch and settlement.
+- Verification: 103 scoped Rust tests passed, including two isolated PostgreSQL 16.13 cases (same-key Ledger posting and checkout compensation), 94 source regressions, exact Cargo inventory and the staged architecture gate. The locked full Commerce financial + Marketplace native server/SSR check passed (9m30s including build lock wait). A strict layout check identifies the still-tracked Accounting runtime edge for Balance.
+
 ## Release and Data Rollback Readiness
 
 - Runtime kind: Optional

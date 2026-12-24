@@ -76,7 +76,7 @@ marketplace-financial = [
     "dep:rustok-marketplace",
     "dep:rustok-marketplace-allocation-ports",
     "dep:rustok-marketplace-commission-ports",
-    "dep:rustok-marketplace-balance",
+    "dep:rustok-marketplace-balance-ports",
 ]
 
 [lints]
@@ -111,7 +111,7 @@ rustok-tenant-ports = { workspace = true, optional = true }
 rustok-marketplace = { path = "../rustok-marketplace", optional = true }
 rustok-marketplace-allocation-ports = { workspace = true, optional = true }
 rustok-marketplace-commission-ports = { workspace = true, optional = true }
-rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-balance-ports = { workspace = true, optional = true }
 flex = { workspace = true, optional = true, features = ["migrations"] }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
@@ -136,6 +136,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-marketplace-balance = { workspace = true, features = ["server"] }
 rustok-marketplace-commission = { workspace = true, features = ["server"] }
 rustok-marketplace-allocation = { workspace = true, features = ["server"] }
 rustok-product.workspace = true

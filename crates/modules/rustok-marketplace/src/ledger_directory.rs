@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
-use rustok_marketplace_balance::{
+use rustok_marketplace_balance_ports::{
     ListMarketplaceSellerLedgerEntriesRequest, MarketplaceLedgerEntryListResponse,
     MarketplaceLedgerReadPort, MarketplaceLedgerTransactionResponse,
     MarketplaceSellerBalanceResponse, ReadMarketplaceOrderLedgerRequest,

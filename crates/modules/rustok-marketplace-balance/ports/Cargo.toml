@@ -1,0 +1,24 @@
+[package]
+name = "rustok-marketplace-balance-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Storage-neutral Marketplace Balance ledger, projections and read/command contracts"
+readme = "README.md"
+
+[dependencies]
+async-trait.workspace = true
+rustok-api = { workspace = true, default-features = false }
+chrono.workspace = true
+hex.workspace = true
+sha2.workspace = true
+rustok-marketplace-commission-ports.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+utoipa = { workspace = true, features = ["uuid", "chrono"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

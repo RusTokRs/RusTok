@@ -3041,6 +3041,7 @@ mod lifecycle_tests {
                     ctx.db_clone(),
                 ),
                 None,
+                None,
             ),
         );
         spawn_marketplace_financial_worker_if_enabled(&ctx)

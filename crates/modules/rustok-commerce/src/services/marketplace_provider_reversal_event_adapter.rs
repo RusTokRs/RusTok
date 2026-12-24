@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, Utc};
 use rust_decimal::Decimal;
-use rustok_marketplace_balance::{
+use rustok_marketplace_balance_ports::{
     MarketplaceLedgerReversalKind, MarketplaceLedgerReversalLineInput,
 };
 use rustok_payment::{

@@ -47,6 +47,8 @@ async fn refund_and_chargeback_reversals_are_append_only_and_rebuildable() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at,
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await
@@ -221,6 +223,8 @@ async fn reversal_rejects_duplicate_source_and_cumulative_over_reversal() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at,
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await

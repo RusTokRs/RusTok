@@ -5,7 +5,7 @@ use rustok_marketplace::{
     MarketplaceFinancialCommandPort, MarketplaceFinancialOrchestrationService,
 };
 use rustok_marketplace_allocation_ports::MarketplaceAllocationCommandPort;
-use rustok_marketplace_balance::MarketplaceLedgerCommandPort;
+use rustok_marketplace_balance_ports::{MarketplaceLedgerCommandPort, MarketplaceLedgerRuntime};
 use rustok_marketplace_commission_ports::MarketplaceCommissionCommandPort;
 use rustok_payment::PaymentProviderEventObservers;
 use sea_orm::DatabaseConnection;
@@ -21,6 +21,7 @@ use super::{
 #[derive(Clone)]
 pub struct MarketplaceFinancialRuntime {
     ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
+    ledger_runtime: Option<MarketplaceLedgerRuntime>,
     financial_port: Option<Arc<dyn MarketplaceFinancialCommandPort>>,
     allocation_port: Option<Arc<dyn MarketplaceAllocationCommandPort>>,
     commission_port: Option<Arc<dyn MarketplaceCommissionCommandPort>>,
@@ -30,6 +31,7 @@ impl MarketplaceFinancialRuntime {
     pub fn new(ledger_port: Arc<dyn MarketplaceLedgerCommandPort>) -> Self {
         Self {
             ledger_port,
+            ledger_runtime: None,
             financial_port: None,
             allocation_port: None,
             commission_port: None,
@@ -56,10 +58,26 @@ impl MarketplaceFinancialRuntime {
         ));
         Self {
             ledger_port: ledger,
+            ledger_runtime: None,
             financial_port: Some(financial),
             allocation_port: Some(allocation),
             commission_port: Some(commission),
         }
+    }
+
+    /// Preserve the selected Ledger pair for directories and Payout consumers.
+    pub fn from_selected_ledger_runtime(
+        allocation: Arc<dyn MarketplaceAllocationCommandPort>,
+        commission: Arc<dyn MarketplaceCommissionCommandPort>,
+        ledger: MarketplaceLedgerRuntime,
+    ) -> Self {
+        let mut runtime = Self::from_selected_ports(allocation, commission, ledger.command_port());
+        runtime.ledger_runtime = Some(ledger);
+        runtime
+    }
+
+    pub fn ledger_runtime(&self) -> Option<MarketplaceLedgerRuntime> {
+        self.ledger_runtime.clone()
     }
 
     pub(crate) fn bind_checkout(

@@ -7,6 +7,8 @@ It records balanced debit/credit transactions for marketplace orders, append-onl
 
 ## Public surface
 
+Portable consumers use `rustok-marketplace-balance-ports`; native owner re-exports maintain compatibility.
+
 ### Primary Public Types
 
 - `MarketplaceBalanceModule`: Native module struct implementing `RusToKModule` and `MigrationSource`.
@@ -42,7 +44,7 @@ It records balanced debit/credit transactions for marketplace orders, append-onl
 
 ### Input DTOs/Commands
 
-- `PostMarketplaceOrderLedgerInput`: `order_id`, `idempotency_key`.
+- `PostMarketplaceOrderLedgerInput`: `order_id`, `posted_at`, optional paired `expected_assessment_set_hash` and `expected_currency_code` preconditions; the idempotency key is carried in `PortContext`.
 - `PostMarketplaceLedgerReversalInput`: `order_id`, `reversal_kind`, `source_id`, `idempotency_key`, `lines: Vec<MarketplaceLedgerReversalLineInput>`.
 - `PostMarketplaceSellerBalanceTransferInput`: `seller_id`, `transfer_kind`, `source_id`, `currency`, `idempotency_key`, `lines: Vec<MarketplaceSellerBalanceTransferLineInput>`.
 - `ReadMarketplaceSellerBalanceRequest`: `seller_id`, `currency`.

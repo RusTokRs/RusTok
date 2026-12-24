@@ -143,3 +143,16 @@ level on PostgreSQL, SQLite, and MySQL.
 - clean/upgraded migration, replay, contention, restart, and provider evidence.
 
 See [CRATE_API.md](CRATE_API.md) for public contracts, invariants, and capability bindings.
+
+
+## Published boundary
+
+Consumers import `rustok-marketplace-balance-ports`; native storage adapters
+are constructed only by the owner/composition root. Ledger command callers can
+supply the canonical Commission assessment-set hash and currency as an admission
+precondition. Exact response evidence includes one clearing debit, commission
+credit and seller payable credit per assessment. Historical receipts without
+the required listing evidence fail closed on verified requests and require
+reconciliation; unbound legacy replay remains supported. The raw Accounting
+journal/storno API still resides in Accounting runtime and is a tracked strict
+FBA blocker, not a document-posting contract.

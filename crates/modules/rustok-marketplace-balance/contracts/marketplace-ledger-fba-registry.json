@@ -5,6 +5,12 @@
   "role": "provider",
   "status": "in_progress",
   "contract_version": "marketplace.ledger.v3",
+  "public_contract_package": "rustok-marketplace-balance-ports",
+  "selected_runtime": {
+    "type": "MarketplaceLedgerRuntime",
+    "read": "MarketplaceLedgerReadPort",
+    "command": "MarketplaceLedgerCommandPort"
+  },
   "ownership": {
     "transaction_table": "marketplace_ledger_transactions",
     "entry_table": "marketplace_ledger_entries",
@@ -34,6 +40,13 @@
       "provider_read_before_owner_transaction": true,
       "completed_receipt_replay_before_provider_read": true,
       "required_assessment_status": "assessed"
+    },
+    {
+      "module": "accounting",
+      "port": "AccountingJournalPort",
+      "usage": ["post_transaction", "post_storno_reversal"],
+      "declaration_location": "owner_runtime",
+      "strict_fba_blocker": true
     }
   ],
   "ports": [
@@ -62,6 +75,8 @@
   "posting": {
     "source_kind": "commission_assessment_batch",
     "atomic_order_batch": true,
+    "optional_precondition": ["expected_assessment_set_hash", "expected_currency_code"],
+    "verified_replay_requires_exact_posting_evidence": true,
     "partial_posting_allowed": false,
     "single_currency_required": true,
     "receipt_identity_scope": ["tenant_id", "idempotency_key"],
