@@ -88,6 +88,33 @@ pub struct Finding {
     pub evidence: Evidence,
 }
 
+// Use the same retained-payload accounting before native materialization
+// and after CLI selection. Record slots include the inline String/Option
+// handles; only the dynamically owned text is charged separately.
+fn finding_bytes(file: &str, content: &str, message: &str, fix: Option<&str>) -> usize {
+    std::mem::size_of::<Finding>()
+        .saturating_add(file.len())
+        .saturating_add(content.len())
+        .saturating_add(message.len())
+        .saturating_add(fix.map_or(0, str::len))
+}
+
+impl Finding {
+    pub(crate) fn accounted_bytes(&self) -> usize {
+        let code_bytes = match &self.evidence {
+            Evidence::Lexical | Evidence::Ast => 0,
+            Evidence::Rustc { code, .. } | Evidence::Clippy { code, .. } => code.len(),
+        };
+        finding_bytes(
+            &self.file,
+            &self.content,
+            &self.message,
+            self.suggested_fix.as_deref(),
+        )
+        .saturating_add(code_bytes)
+    }
+}
+
 // One public diagnostic contract per migrated rule variant. Detection and
 // evidence selection remain independent between legacy and dataflow.
 mod flow_diagnostics {
@@ -268,11 +295,7 @@ impl<'a> Scan<'a> {
         }
         // Charge retained payload and record slots before cloning the source
         // line or file name. Saturating arithmetic fails closed on overflow.
-        let cost = std::mem::size_of::<Finding>()
-            .saturating_add(self.file.len())
-            .saturating_add(content.len())
-            .saturating_add(message.len())
-            .saturating_add(fix.len());
+        let cost = finding_bytes(&self.file, content, message, Some(fix));
         let Some(remaining) = self.remaining_finding_bytes.checked_sub(cost) else {
             self.finding_limit_line = Some(line);
             return Err(ScanFailure::FindingEvidenceLimit { line });

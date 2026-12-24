@@ -105,9 +105,24 @@ with the target, current/baseline phase and offending line, before writing
 stdout or any requested report. There is no truncated content or silently
 successful partial report. The finding-only library API returns no findings
 for a rejected version, just as with source admission; it does not establish
-complete coverage. This is per-version accounted storage, not a total
-process RSS or aggregate report size cap. Compiler import has its separate
-record and retained-evidence limits.
+complete coverage. Compiler import has its separate record and retained-
+evidence limits.
+
+The CLI also admits completed hygiene results against a shared 128 MiB
+accounted report retention budget, after scope selection, baseline matching
+and all report filters. Charge result slots, native and imported finding
+records (including compiler evidence codes), coverage-failure text, and
+selected patch source/path bytes before retaining a result. An exhausted
+budget is sticky across workers; successful result records are discarded,
+and remaining source checks establish the same earliest target-specific
+failure independent of worker completion order. If source processing
+otherwise succeeds, exhaustion returns exit 2 before any stdout or report
+write, including summary-only mode. No partial report is emitted. Neither
+this nor the per-version budget accounts for total process RSS, allocator
+caches, transient current/baseline scans, thread stacks or serialized report
+size. In a memory-constrained environment use smaller requested worker
+counts; the aggregate bound does not guarantee arbitrary address-space
+limits are sufficient.
 
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional

@@ -5048,6 +5048,126 @@ fn pagination_review_rejects_flat_recursive_source_and_dto() {
 }
 
 #[test]
+fn aggregate_report_budget_is_deterministic_and_preserves_earliest_source_error() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = format!("{}\n", "include!(\"local.rs\");".repeat(1000));
+    // Each individual version is admitted; only the retained sum is too big.
+    for index in 0..7 {
+        fs::write(root.join(format!("finding_{index:02}.rs")), &source).unwrap();
+    }
+    for index in 0..14 {
+        fs::write(root.join(format!("clean_{index:02}.rs")), "fn clean() {}\n").unwrap();
+    }
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let args = [
+        "--path",
+        ".",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+        "--patch",
+        "report.patch",
+        "--summary-only",
+    ];
+    let serial = doctor(root, &[&args[..], &["--threads", "1"]].concat());
+    let parallel = doctor(root, &[&args[..], &["--threads", "4", "--strict"]].concat());
+    for output in [&serial, &parallel] {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("retained report evidence exceeds 134217728 byte budget"),
+            "{output:?}"
+        );
+    }
+    assert_eq!(serial.stderr, parallel.stderr);
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+    assert!(!root.join("report.patch").exists());
+    // Filtering happens before aggregate admission, not before the separate
+    // per-source native finding budget.
+    let ignored = doctor(
+        root,
+        &[
+            "--path",
+            ".",
+            "--ignore-rule",
+            "P-ZERO-INCLUDE",
+            "--strict",
+            "--json",
+            "--threads",
+            "4",
+        ],
+    );
+    assert!(ignored.status.success(), "{ignored:?}");
+    let report: Value = serde_json::from_slice(&ignored.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["scanned_files"], 21);
+    // Even when all earlier good sources exceed the retention budget, a
+    // later source error must not be masked by a completion-order race.
+    fs::write(root.join("zz_invalid.rs"), [0xff]).unwrap();
+    let serial = doctor(root, &["--path", ".", "--threads", "1", "--json"]);
+    let parallel = doctor(root, &["--path", ".", "--threads", "4", "--json"]);
+    assert_eq!(serial.status.code(), Some(2), "{serial:?}");
+    assert_eq!(parallel.status.code(), Some(2), "{parallel:?}");
+    assert_eq!(serial.stderr, parallel.stderr);
+    assert!(serial.stdout.is_empty() && parallel.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&serial.stderr).contains("zz_invalid.rs"),
+        "{serial:?}"
+    );
+}
+
+#[test]
+fn aggregate_report_budget_excludes_canceled_baseline_findings() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = format!("{}\n", "include!(\"local.rs\");".repeat(1000));
+    for index in 0..7 {
+        fs::write(root.join(format!("finding_{index:02}.rs")), &source).unwrap();
+    }
+    git(root, &["add", "--all"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for index in 0..7 {
+        fs::write(
+            root.join(format!("finding_{index:02}.rs")),
+            format!("{source}\n"),
+        )
+        .unwrap();
+    }
+    for index in 0..14 {
+        fs::write(root.join(format!("clean_{index:02}.rs")), "fn clean() {}\n").unwrap();
+    }
+    let flags = ["--changed", "--only-new", "--strict", "--json"];
+    let serial = doctor(root, &[&flags[..], &["--threads", "1"]].concat());
+    let parallel = doctor(root, &[&flags[..], &["--threads", "4"]].concat());
+    assert!(serial.status.success(), "{serial:?}");
+    assert!(parallel.status.success(), "{parallel:?}");
+    assert_eq!(serial.stdout, parallel.stdout);
+    let report: Value = serde_json::from_slice(&parallel.stdout).unwrap();
+    assert_eq!(report["baseline"]["existing_findings"], 7000);
+    assert_eq!(report["total_findings"], 0);
+    assert_eq!(report["scanned_files"], 21);
+}
+
+#[test]
 fn native_evidence_budget_rejects_overflow_before_any_partial_report() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

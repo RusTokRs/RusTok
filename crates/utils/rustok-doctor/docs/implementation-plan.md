@@ -1842,6 +1842,76 @@ full CI dispatch. Main refreshed to `ac4f83655d0fab3319e85409e7413b3ca30c91bb`;
 Doctor, pinned build inputs, verification configuration and selected owner
 inputs are unchanged. D09 remains open.
 
+### D09: aggregate retained-report admission — 2026-12-24
+
+Input main `f900fd1adec0a8e9d2a079637952e76089b340d6`. The prior 32 MiB
+native finding budget independently bounded each source version but not the
+completed results retained for a single report. In an isolated Debug replay
+with 21 files of 1,000 same-line include occurrences each (441,021 source
+bytes total), every file fits the native finding envelope individually.
+Under a 384 MiB process address-space cap the baseline still aborted from
+allocation failure with one and four requested workers. The smaller five-
+and twelve-file fixtures completed but retained the full accumulated result.
+This is an analyzer resource defect, not a new owner code finding.
+
+Introduce a 128 MiB shared accounted completed-report budget, separate from
+active source admission and per-version native/optional import bounds. A
+worker first filters scope, cancels matching baseline occurrences and
+applies report filters. Charge retained result slots, full native/imported
+finding record and payload lengths (including compiler evidence-code text),
+current/baseline coverage failure text, and patch source snapshots and path
+keys if retained. Reuse the native finding byte-accounting helper so both
+paths preserve the same full evidence semantics. Atomic reservation either
+admits the entire result or marks the report budget irreversibly exhausted.
+Workers discard retained successes and continue remaining source checks
+without accumulating more report payloads so the same earliest target
+error and Git reader cleanup semantics survive an exhaustion race. An
+otherwise successful scan returns operational exit 2 before any report or
+stdout; no partial aggregate, content shortening, new ID or report schema
+change. Canceled baseline and filtered-out findings do not consume this
+completed-report budget.
+
+Same-input, one-run locked Debug replays with the same 384 MiB virtual
+address-space limit and wait4 peak RSS (KiB):
+
+| Files / requested workers | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 5 / 1 | 1 / 124,656 | 1 / 124,528 |
+| 5 / 4 (serial) | 1 / 124,720 | 1 / 124,584 |
+| 12 / 1 | 1 / 274,920 | 2 / 167,356 |
+| 12 / 4 (serial) | 1 / 274,944 | 2 / 167,032 |
+| 21 / 1 | abort / 383,936 | 2 / 168,640 |
+| 21 / 4 | abort / 312,580 | 2 / 240,852 |
+
+Admitted five-file summaries are byte-identical. Both over-limit workloads
+return the same explicit resource error and no partial report at 1/4
+workers. These observed bounds concern accounted retained results, not a
+portable RSS limit, throughput threshold or guarantee against arbitrary
+process limits. Additional probes at 8/16/32 requested workers under that
+same artificial address-space cap still abort on the 21-file stress case;
+32 requested workers (21 actually used) can also fail on 21 clean files.
+Transient finding/source work, allocator arenas, regex state and thread
+stacks are not controlled by the aggregate retained-result budget. Record
+this unresolved high-concurrency limitation separately; do not claim all
+D09 resource exhaustion resolved. Use lower worker counts for tightly
+constrained environments pending further measured active-work admission.
+
+Two new scoped unit tests verify exact-limit concurrent reservation, sticky
+exhaustion, and accounting of compiler/patch/failure data. Two new CLI tests
+verify real over-limit report rejection and existing report preservation,
+filter/baseline-cancellation controls, and identical earliest source error
+at workers 1/4 despite concurrent accumulation. The two prior per-source
+finding budget controls and weighted source/index/baseline control also
+passed (seven focused tests total). Strict Doctor package Clippy,
+formatting, diff remediation and architecture checks passed. Strict three-file delta returned 0, three baseline matches, zero new
+findings/AST failures, byte-identical worker 1/4 JSON (small scan serial).
+Seven non-Product real selections (1,172 Rust files, 319 findings, 257,960
+JSON bytes) remain byte-identical at workers 4 without AST failures.
+No rule/owner/Product change, manual full CI or package-wide tests. D09 stays
+open; this is a completed retention slice, not overall resource acceptance.
+Main refreshed to `67bb17cfda8e240fd0c94bd3b507f95050bcf8e5`; Doctor,
+pinned build/verification inputs and selected owner inputs are unchanged.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
