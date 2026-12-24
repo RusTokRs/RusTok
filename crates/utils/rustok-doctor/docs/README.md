@@ -156,9 +156,18 @@ code do not redact the JSON message. File-local Axum response types
 are also selected when their visible constructor stores the explicit 500
 status and raw message and the IntoResponse implementation passes the
 message directly or through a single envelope with identified Serde
-serialized fields. Custom redaction, unmodeled carrier projections,
-ordinary non-500 validation/conflict responses and arbitrary strings
-are outside this selector.
+serialized fields. The same ID also covers a file-local typed RusToK
+backend error mapper returning Leptos `ServerFnError`, if an identified
+default HTTP `#[server]` endpoint returns that mapper through a direct
+`.map_err` tail (including an explicit SSR/non-SSR branch pair). The
+standard server-function error encoder retains the raw message in the
+HTTP 500 body. Only a matching conventional internal variant, a direct
+raw argument or its formatted diagnostic, and the canonical Leptos
+prelude are selected; generic `ServerFnError` and custom encoders,
+unreturned intermediates, ordinary validation and classified messages
+remain outside the selector. Custom redaction, unmodeled carrier
+projections, ordinary non-500 validation/conflict responses and
+arbitrary strings are not inferred.
 
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector

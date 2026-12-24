@@ -2141,6 +2141,82 @@ and owner disposition of dependency advisories remain operational
 follow-ups, not grounds for duplicate native rules. D08 remains
 conditional on actual CodeQL Rust evidence.
 
+### D07.8: Leptos server-function error message boundary — 2026-12-24
+
+Input main `8b5475d6`. The existing canonical HTTP/GraphQL checks do
+not model Leptos' separate server-function transport. The concrete
+remaining SEO witness is a typed `rustok_seo::SeoError::Configuration(msg)`
+arm in `crates/modules/rustok-seo/admin/src/transport/native_server_adapter.rs`
+(line 40): it passes the raw diagnostic to
+`ServerFnError::new(format!("Configuration error: {msg}"))`.
+The same mapper is returned directly through `.map_err(map_seo_error)`
+by the explicit `/api/fn` sitemap-status and generate-sitemaps SSR
+endpoints (with permission checks). The owner creates configuration
+diagnostics from URL parsing / public-origin validation reasons in
+`src/services/sitemaps.rs`, among other sites. These are operational
+configuration failures rather than input validation by the owner's
+`SeoError::failure_class`. The adjacent Database arm logs the error
+internally and returns a bounded static message; Validation intentionally
+returns its public message. Those controls remain excluded. This is a
+review candidate, not a claim of actual secret content or unauthenticated
+reachability. The two gRPC module-build serde serialization mappings were
+not selected for this slice: they are mTLS worker contracts with separate
+diagnostic policy; the presence of a raw .to_string() alone does not
+establish a public error leak.
+
+Extend the existing `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` ID instead
+of adding a transport-count rule. For this additional producer require
+canonical file-level `leptos::prelude::*`, a unique unshadowed local
+error adapter with exactly one explicit qualified RusToK owner error type
+and a matching direct internal variant of that same type, and a direct
+`ServerFnError::new` or `ServerError` message carrying the raw binding
+or its formatted text. Reuse the existing conventional backend-variant
+and HTTP direct-format selectors. The mapper must be returned from an
+identified default HTTP server endpoint's direct `.map_err(mapper)`
+tail, including the exact `cfg(feature = "ssr")` and complementary
+non-SSR tail blocks. An endpoint must have the default `Result<...,
+ServerFnError>` contract; custom protocol/encoder settings, other
+globs, ambiguous or shadowed names, guard patterns, unrelated types,
+unreturned/intermediately redacted mappings, arbitrary server functions
+and intentionally public validation variants remain unassessed. No
+interprocedural graph, arbitrary type inference or default gate change.
+
+**Comparison/evidence:** locked workspace `server_fn=0.8.13` defines
+`new` as a ServerError message conversion and its standard
+`FromServerFnError::ser` plus Axum `Res::error_response` preserves
+that text in HTTP 500. Verified the crate archive against the workspace
+checksum `be8559dd05af1b5b7e363a150616589d5a88af5187273f7f331ba0dae8922812`.
+An isolated fixture using that exact server_fn release, Axum 0.8.9
+and Tokio 1.54.1 uses the same Configuration arm and a fixed public
+message. Both real response-construction tests passed: the raw
+synthetic marker occurs in the encoded 500 body and the bounded
+variant has the same status without the marker. Pinned Clippy accepts
+both; it does not establish the owner message policy. This is testing
+the actual encoder/response implementation, not a deployed endpoint
+or full application composition. CodeQL's
+[cleartext transmission](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-transmission/)
+and [sensitive logging](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-logging/)
+queries address sensitive-data flows, not the specific classification of
+an owner Configuration error as an internal public-message contract.
+No assertion is made about actual CodeQL alerts: the configured
+Advanced workflow still has no December run observed, and the previous
+managed Rust run failed. The generic sensitive-data and D08 comparison
+remain independent and conditional; no new CodeQL configuration or
+heavy job was launched.
+
+**Verification:** four targeted HTTP/GraphQL source tests, twenty
+security CLI tests and two isolated encoder/response tests passed,
+including pinned Clippy on the fixture and Doctor; fmt, documentation
+and staged remediation gate. Compare the original 19 scopes plus
+apps/admin and apps/storefront: 3,864 parsed files, all 1,405 previous
+full finding records retained, exactly one new SEO Leptos message
+candidate and no AST parse failures. Security coverage remains 54 IDs
+(53 source, one compiler). No owner source, CI or default gate changed.
+Full workspace/package and actual owner SSR integration tests remain
+with the maintainer. Further native work requires another distinct
+live contract; do not clone generic data-flow checks merely because
+other transports use an error constructor.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

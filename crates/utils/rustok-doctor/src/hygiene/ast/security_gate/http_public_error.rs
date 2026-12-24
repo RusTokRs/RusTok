@@ -177,7 +177,7 @@ fn block_tail(block: &syn::Block) -> Option<&Expr> {
     }
 }
 
-fn direct(mut expr: &Expr) -> Option<&Expr> {
+pub(super) fn direct(mut expr: &Expr) -> Option<&Expr> {
     loop {
         if conditional_attributes(expression_attributes(expr)) {
             return None;
@@ -225,7 +225,7 @@ fn implicit_capture(format: &str, target: &syn::Ident) -> bool {
     false
 }
 
-fn raw_message(expr: &Expr, target: &syn::Ident) -> bool {
+pub(super) fn raw_message(expr: &Expr, target: &syn::Ident) -> bool {
     let Some(expr) = direct(expr) else {
         return false;
     };

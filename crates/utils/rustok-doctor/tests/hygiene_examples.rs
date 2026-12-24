@@ -8992,3 +8992,105 @@ fn generic<LocalHttpError>(error: OwnerError) -> LocalHttpError {
             .contains("// DETECT_DIRECT")
     );
 }
+
+#[test]
+fn server_fn_internal_error_disclosure_requires_visible_endpoint_return() {
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("crates/module/admin/src/transport.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+fn map_owner(err: rustok_demo::OwnerError) -> ServerFnError {
+    match err {
+        rustok_demo::OwnerError::Configuration(msg) => ServerFnError::new(format!("Configuration error: {msg}")),
+        rustok_demo::OwnerError::Database(inner) => { tracing::warn!(%inner); ServerFnError::ServerError(inner.to_string()) },
+        rustok_demo::OwnerError::Validation(msg) => ServerFnError::new(msg),
+        rustok_demo::OwnerError::Storage(inner) => ServerFnError::new("bounded"),
+        rustok_demo::OwnerError::Internal(inner) => ServerFnError::new(format!("{{inner}}")),
+        rustok_demo::OwnerError::Backend(inner) => ServerFnError::new(format!("{inner}", inner = "bounded")),
+        rustok_demo::OwnerError::Serialization(inner) if safe(&inner) => ServerFnError::new(inner.to_string()),
+        _ => ServerFnError::new("unavailable"),
+    }
+}
+#[server(prefix = "/api/fn", endpoint = "demo/read")]
+async fn read() -> Result<Record, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        service().read().await.map_err(map_owner)
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        Err(ServerFnError::new("SSR required"))
+    }
+}
+#[server]
+async fn repeated() -> Result<Record, ServerFnError> {
+    service().read().await.map_err(map_owner)
+}
+"#;
+    let hits = selected(source);
+    assert_eq!(
+        hits.iter().map(|hit| hit.line).collect::<Vec<_>>(),
+        [5, 6],
+        "{hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .all(|hit| hit.confidence == rustok_doctor::Confidence::Heuristic)
+    );
+
+    // No recognized caller, custom encoding, non-SSR, and discarded or
+    // transformed results must not be treated as a returned endpoint error.
+    for variant in [
+        source
+            .replace(
+                "#[server(prefix = \"/api/fn\", endpoint = \"demo/read\")]",
+                "#[cfg(feature = \"ssr\")]",
+            )
+            .replace("#[server]", ""),
+        source
+            .replace(
+                "endpoint = \"demo/read\"",
+                "endpoint = \"demo/read\", output = CustomCodec",
+            )
+            .replace("#[server]", "#[server(output = CustomCodec)]"),
+        source.replace(
+            "service().read().await.map_err(map_owner)",
+            "service().read().await.map_err(map_owner); Ok(record)",
+        ),
+        source.replace(
+            "service().read().await.map_err(map_owner)",
+            "service().read().await.map_err(map_owner).or_else(redact)",
+        ),
+        source.replace(
+            "service().read().await.map_err(map_owner)",
+            "{ let map_owner = redact; service().read().await.map_err(map_owner) }",
+        ),
+        source.replace("use leptos::prelude::*;", "use unrelated::prelude::*;"),
+        source.replace(
+            "use leptos::prelude::*;",
+            "use leptos::prelude::*; use unrelated::*;",
+        ),
+        source.replace(
+            "use leptos::prelude::*;",
+            "use leptos::prelude::*; use unrelated::ServerFnError;",
+        ),
+        source.replace(
+            "use leptos::prelude::*;",
+            "use leptos::prelude::*; use unrelated::format;",
+        ),
+        source.replace(
+            "use leptos::prelude::*;",
+            "use leptos::prelude::*; use unrelated as rustok_demo;",
+        ),
+        source.replace("rustok_demo::OwnerError)", "unrelated::OwnerError)"),
+        source.replace("fn map_owner(err", "fn map_unused(err"),
+        source.replace("fn map_owner(err", "fn map_owner<ServerFnError>(err"),
+        source.replace("fn map_owner(err", "#[cfg(test)]\nfn map_owner(err"),
+    ] {
+        assert!(selected(&variant).is_empty(), "{variant}");
+    }
+}

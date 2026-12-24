@@ -5,6 +5,7 @@ mod graphql_public_error;
 mod http_local_carrier;
 mod http_public_error;
 mod public_error_common;
+mod server_fn_public_error;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
@@ -227,6 +228,12 @@ pub(in crate::hygiene) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding
         || (source.contains("IntoResponse") && source.contains("INTERNAL_SERVER_ERROR"))
     {
         findings.extend(http_public_error::scan(file));
+    }
+    if source.contains("ServerFnError")
+        && source.contains("leptos::prelude")
+        && source.contains("map_err")
+    {
+        findings.extend(server_fn_public_error::scan(file));
     }
     for item in &file.items {
         let Item::Impl(implementation) = item else {
