@@ -54,6 +54,7 @@ pub fn InstallerPage() -> impl IntoView {
 
     let (composition_catalog, set_composition_catalog) =
         signal(None::<Result<transport::InstallerCompositionCatalog, String>>);
+    let (selected_distribution_profiles, set_selected_distribution_profiles) = signal(Vec::<String>::new());
     let (selected_presets, set_selected_presets) = signal(Vec::<String>::new());
     let (selected_options, set_selected_options) = signal(Vec::<String>::new());
     let (preset_mode, set_preset_mode) = signal(false);
@@ -165,24 +166,21 @@ pub fn InstallerPage() -> impl IntoView {
         spawn_local(async move {
             let result = transport::composition_catalog(token).await;
             if let Ok(response) = &result {
-                set_selected_presets.set(
-                    response
-                        .catalog
-                        .presets
-                        .iter()
+                // Named build selection has explicit roots: Core is mandatory,
+                // Content is the standard site, and functional presets are opt-in.
+                if response.distribution_profiles.is_empty() {
+                    set_selected_distribution_profiles.set(Vec::new());
+                    set_selected_presets.set(response.catalog.presets.iter()
                         .filter(|preset| preset.default_selected)
-                        .map(|preset| preset.id.clone())
-                        .collect(),
-                );
-                set_selected_options.set(
-                    response
-                        .catalog
-                        .options
-                        .iter()
+                        .map(|preset| preset.id.clone()).collect());
+                    set_selected_options.set(response.catalog.options.iter()
                         .filter(|option| option.default_selected)
-                        .map(|option| option.slug.clone())
-                        .collect(),
-                );
+                        .map(|option| option.slug.clone()).collect());
+                } else {
+                    set_selected_distribution_profiles.set(vec!["content".to_owned()]);
+                    set_selected_presets.set(Vec::new());
+                    set_selected_options.set(Vec::new());
+                }
                 set_preset_mode.set(true);
                 set_composition_preview.set(None);
                 set_preset_review.set(None);
@@ -205,9 +203,20 @@ pub fn InstallerPage() -> impl IntoView {
     };
 
     let preview_selection = move |_| {
+        // The policy endpoint receives an explicit deduplicated root set, not
+        // an unverified profile label or a second dependency graph.
+        let mut include = selected_options.get_untracked();
+        if let Some(Ok(catalog)) = composition_catalog.get_untracked() {
+            let selected = selected_distribution_profiles.get_untracked();
+            include.extend(catalog.distribution_profiles.into_iter()
+                .filter(|profile| selected.contains(&profile.id))
+                .flat_map(|profile| profile.optional_roots));
+        }
+        include.sort();
+        include.dedup();
         let selection = transport::InstallerPresetSelection {
             presets: selected_presets.get_untracked(),
-            include: selected_options.get_untracked(),
+            include,
             exclude: Vec::new(),
         };
         let token = setup_token.get_untracked();
@@ -527,13 +536,37 @@ pub fn InstallerPage() -> impl IntoView {
                     <section class="rounded-lg border border-border bg-card p-5 shadow-sm">
                         <h2 class="mb-4 text-base font-semibold text-card-foreground">"Build and module selection"</h2>
                         <div class="mb-4 space-y-3">
-                            <p class="text-sm text-muted-foreground">"Core is mandatory. Select functional presets or use the exact native build admitted by this host. A different build must be prepared and admitted before installation."</p>
+                            <p class="text-sm text-muted-foreground">"Core is mandatory. Select Content, Digital Case, or both, optionally extending them with functional presets. A different build must be prepared and admitted before installation."</p>
                             <button type="button" class="rounded border px-3 py-1 text-sm" disabled=busy on:click=load_composition_catalog>
                                 "Load build and presets"
                             </button>
                             {move || match composition_catalog.get() {
                                 Some(Ok(response)) => {
                                     let admitted = response.admitted_modules.join(", ");
+                                    let profiles = response.distribution_profiles.into_iter().map(|profile| {
+                                        let id = profile.id;
+                                        let mandatory = id == "core";
+                                        let checked_id = id.clone();
+                                        let toggle_id = id;
+                                        view! {
+                                            <label class="flex items-center gap-2 text-sm">
+                                                <input type="checkbox" disabled=mandatory
+                                                    prop:checked=move || mandatory || selected_distribution_profiles.get().contains(&checked_id)
+                                                    on:change=move |event| {
+                                                        if mandatory { return; }
+                                                        set_selected_distribution_profiles.update(|ids| {
+                                                            ids.retain(|id| id != &toggle_id);
+                                                            if event_target_checked(&event) { ids.push(toggle_id.clone()); }
+                                                        });
+                                                        set_preset_mode.set(true);
+                                                        set_preset_review.set(None);
+                                                        set_composition_preview.set(None);
+                                                        set_reviewed_plan.set(None);
+                                                    } />
+                                                {profile.label}
+                                            </label>
+                                        }
+                                    }).collect_view();
                                     let presets = response.catalog.presets.into_iter().map(|preset| {
                                         let checked_id = preset.id.clone();
                                         let toggle_id = preset.id;
@@ -582,7 +615,9 @@ pub fn InstallerPage() -> impl IntoView {
                                             <button type="button" class="rounded border px-3 py-1 text-sm" disabled=busy on:click=use_admitted_build>
                                                 "Use this build"
                                             </button>
-                                            <p class="text-sm font-medium">"Functional presets"</p>
+                                            <p class="text-sm font-medium">"Distribution builds"</p>
+                                            <div class="grid gap-2 md:grid-cols-2">{profiles}</div>
+                                            <p class="text-sm font-medium">"Additional functional presets"</p>
                                             <div class="grid gap-2 md:grid-cols-2">{presets}</div>
                                             <div class="grid gap-2 md:grid-cols-2">{options}</div>
                                             <button type="button" class="rounded border px-3 py-1 text-sm" disabled=busy on:click=preview_selection>
@@ -607,6 +642,18 @@ pub fn InstallerPage() -> impl IntoView {
                                         <div class="rounded border border-border p-3 text-sm">
                                             <p>{message}</p>
                                             <p class="break-words text-xs">{preview.modules.join(", ")}</p>
+                                            {preview.candidate_build_error.map(|error| view! {
+                                                <p class="text-sm text-destructive">{error}</p>
+                                            })}
+                                            {preview.candidate_manifest_toml.map(|manifest| view! {
+                                                <details class="mt-3">
+                                                    <summary class="cursor-pointer font-medium">"Reviewed native build input (TOML)"</summary>
+                                                    <p class="mt-2 text-xs text-muted-foreground">
+                                                        "Save as a separate modules manifest and pass it to the existing release composition resolver. Build and admit the signed release, then review again. This is not an admitted artifact or installation receipt."
+                                                    </p>
+                                                    <textarea readonly rows="10" class="mt-2 w-full rounded border border-border bg-background p-2 font-mono text-xs" prop:value=manifest />
+                                                </details>
+                                            })}
                                         </div>
                                     }.into_any()
                                 }

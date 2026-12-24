@@ -19,7 +19,6 @@ workspace = true
 default = []
 hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
 ssr = [
-    "dep:tokio",
     "leptos/ssr",
     "rustok-auth-ui/ssr",
     "dep:leptos_axum",
@@ -30,7 +29,6 @@ ssr = [
 ]
 
 [dependencies]
-tokio = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true
 rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true

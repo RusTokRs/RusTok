@@ -55,6 +55,8 @@ struct InstallCompositionPreviewResponse {
     build_blocked: bool,
     missing_from_admitted_build: Vec<String>,
     additional_in_admitted_build: Vec<String>,
+    candidate_manifest_toml: Option<String>,
+    candidate_build_error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -256,6 +258,60 @@ async fn plan(
     }))
 }
 
+/// Named distribution inputs are distinct from functional presets. Read the
+/// checked-in build manifests rather than maintaining a second owner roster.
+#[derive(Debug, Serialize)]
+struct InstallerDistributionProfile {
+    id: &'static str,
+    label: &'static str,
+    optional_roots: Vec<String>,
+}
+
+fn installer_distribution_profiles()
+-> std::result::Result<Vec<InstallerDistributionProfile>, toml::de::Error> {
+    [
+        (
+            "core",
+            "Core",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../modules.browser-smoke.toml"
+            )),
+        ),
+        (
+            "content",
+            "Content",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../modules.content.toml"
+            )),
+        ),
+        (
+            "digital_case",
+            "Digital Case",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../modules.digital-case.toml"
+            )),
+        ),
+    ]
+    .into_iter()
+    .map(|(id, label, source)| {
+        let manifest: rustok_manifest::ModulesManifest = toml::from_str(source)?;
+        Ok(InstallerDistributionProfile {
+            id,
+            label,
+            optional_roots: manifest
+                .modules
+                .into_iter()
+                .filter(|(_, spec)| !spec.required)
+                .map(|(slug, _)| slug)
+                .collect(),
+        })
+    })
+    .collect()
+}
+
 /// The single functional preset catalog and the native build already admitted
 /// by this host. A wizard must not invent a second graph or imply a download.
 async fn composition_catalog(
@@ -285,6 +341,8 @@ async fn composition_catalog(
     }
     Ok(Json(serde_json::json!({
         "catalog": rustok_modules::module_preset_catalog(),
+        "distribution_profiles": installer_distribution_profiles()
+            .map_err(|error| installer_storage_failure("load distribution profiles", error))?,
         "admitted_modules": admitted_modules,
         "optional_modules": optional_modules,
     })))
@@ -311,6 +369,18 @@ fn composition_preview_response(
         .filter(|(slug, spec)| !spec.required && !registry.is_core(slug))
         .map(|(slug, _)| slug.clone())
         .collect();
+    // Export only an independently valid build candidate; matching the running
+    // artifact remains a separate, mandatory gate for Apply.
+    let (candidate_manifest_toml, candidate_build_error) = match &preview.build_blocker {
+        Some(error) => (None, Some(error.to_string())),
+        None => match toml::to_string_pretty(&preview.candidate_manifest) {
+            Ok(manifest) => (Some(manifest), None),
+            Err(_) => (
+                None,
+                Some("Could not export reviewed build manifest".to_owned()),
+            ),
+        },
+    };
     InstallCompositionPreviewResponse {
         modules: selected.into_iter().collect(),
         optional_modules,
@@ -320,6 +390,8 @@ fn composition_preview_response(
             || !additional_in_admitted_build.is_empty(),
         missing_from_admitted_build,
         additional_in_admitted_build,
+        candidate_manifest_toml,
+        candidate_build_error,
     }
 }
 
@@ -1497,6 +1569,20 @@ mod tests {
     use super::*;
     use chrono::Utc;
     use uuid::Uuid;
+
+    #[test]
+    fn named_install_profiles_follow_checked_in_build_inputs() {
+        let profiles = installer_distribution_profiles().unwrap();
+        assert_eq!(profiles.len(), 3);
+        assert!(profiles[0].optional_roots.is_empty());
+        assert_eq!(profiles[1].optional_roots.len(), 17);
+        assert!(profiles[1].optional_roots.iter().any(|slug| slug == "page_builder"));
+        assert!(profiles[1].optional_roots.iter().any(|slug| slug == "blog"));
+        assert!(profiles[1].optional_roots.iter().any(|slug| slug == "forum"));
+        assert_eq!(profiles[2].optional_roots.len(), 5);
+        assert!(profiles[2].optional_roots.iter().any(|slug| slug == "digital_key"));
+        assert!(!profiles[2].optional_roots.iter().any(|slug| slug == "blog"));
+    }
 
     #[tokio::test]
     async fn unavailable_rollout_is_a_stable_http_service_unavailable_error() {
