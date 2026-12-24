@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  admitsModuleCommand,
   isModuleRefreshCurrent,
+  moduleOrchestrationAvailability,
   readModuleOrchestration,
   reconcileModuleRegistry,
   requireAcknowledgedModuleRevisions
@@ -114,4 +116,67 @@ test('acknowledged toggle rejects a stale registry without inventing effective s
     effective
   );
   assert.deepEqual(requireAcknowledgedModuleRevisions([], acknowledged), []);
+});
+
+test('tenant registry remains actionable when host-global build reads are forbidden', async () => {
+  const rejectHostRead = async () => {
+    throw new Error('Host-global read authority is required');
+  };
+  const observed = await readModuleOrchestration(
+    rejectHostRead,
+    rejectHostRead,
+    async () => [{ moduleSlug: 'forum' }],
+    async () => ['forum']
+  );
+  const state = moduleOrchestrationAvailability(observed);
+  assert.deepEqual(state, {
+    tenantStateKnown: true,
+    activeBuildKnown: false,
+    buildHistoryKnown: false
+  });
+  const command = {
+    tenantKnown: state.tenantStateKnown,
+    buildKnown: state.activeBuildKnown,
+    active: false
+  };
+  assert.equal(admitsModuleCommand(command, 'tenant'), true);
+  assert.equal(admitsModuleCommand(command, 'platform'), false);
+});
+
+test('platform commands require composition and confirmed idle build, not build history', () => {
+  for (const tenantKnown of [false, true]) {
+    for (const buildKnown of [false, true]) {
+      for (const active of [false, true]) {
+        const observation = { tenantKnown, buildKnown, active };
+        assert.equal(admitsModuleCommand(observation, 'tenant'), tenantKnown);
+        assert.equal(
+          admitsModuleCommand(observation, 'platform'),
+          tenantKnown && buildKnown && !active
+        );
+      }
+    }
+  }
+  const unavailableHistory = moduleOrchestrationAvailability({
+    build: { status: 'fulfilled', value: null },
+    history: { status: 'rejected', reason: new Error('unavailable') },
+    modules: { status: 'fulfilled', value: [] }
+  });
+  assert.equal(unavailableHistory.buildHistoryKnown, false);
+  assert.equal(unavailableHistory.activeBuildKnown, true);
+  assert.equal(unavailableHistory.tenantStateKnown, true);
+});
+
+test('failed tenant reconciliation blocks tenant writes even with an idle platform', () => {
+  const state = moduleOrchestrationAvailability({
+    build: { status: 'fulfilled', value: null },
+    history: { status: 'fulfilled', value: [] },
+    modules: { status: 'rejected', reason: new Error('stale registry') }
+  });
+  const observation = {
+    tenantKnown: state.tenantStateKnown,
+    buildKnown: state.activeBuildKnown,
+    active: false
+  };
+  assert.equal(admitsModuleCommand(observation, 'tenant'), false);
+  assert.equal(admitsModuleCommand(observation, 'platform'), false);
 });

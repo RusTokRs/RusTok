@@ -96,6 +96,11 @@ independently of embedded or standalone Leptos results.
   authority in both native and GraphQL paths; tenant Modules permissions
   do not grant global build access. This is an authorization contract,
   not a new UI parity claim.
+  Next Admin keeps tenant registry confirmation independent from global
+  build observation: a denied host read cannot disable otherwise admitted
+  tenant lifecycle commands. Platform commands still require confirmed
+  composition and an idle build; unsuccessful build/history reads are
+  displayed as unavailable rather than confirmed empty results.
   Digital Keys also uses existing
   owner HTTP operations. Its Leptos journal still needs native parity
   before [dual-path acceptance](../UI/module-package-architecture.md).

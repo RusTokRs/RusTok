@@ -8,7 +8,12 @@ import * as jsx from 'react/jsx-runtime';
 const require = createRequire(import.meta.url);
 const { transformSync } = require('next/dist/compiled/babel/core');
 
-async function dashboard({ enabledModules = [], error, profile = null } = {}) {
+async function dashboard({
+  enabledModules = [],
+  error,
+  profile = null,
+  usersDecision
+} = {}) {
   const calls = [];
   let request;
   let result = { status: 'loading' };
@@ -67,6 +72,15 @@ async function dashboard({ enabledModules = [], error, profile = null } = {}) {
     '@/widgets/app-shell': { PageContainer: component },
     '@/widgets/stats-card': { StatCard: component },
     '@/modules': { getAdminComponentsForSlot: () => [] },
+    '@rustok/auth-admin': { usersDirectoryCapability: 'auth.users.directory' },
+    '@/shared/lib/admin-capability-access': {
+      useAdminCapabilityDecisions: () =>
+        new Map(
+          usersDecision
+            ? [['auth.users.directory', { status: usersDecision }]]
+            : []
+        )
+    },
     '@tabler/icons-react': {
       IconArrowUpRight: component,
       IconPackage: component,
@@ -166,4 +180,16 @@ test('dashboard falls back to email while the profile has not been observed', as
     (await page()).props.pageTitle,
     'Welcome back, admin@example.test'
   );
+});
+
+test('users quick action requires both the enabled module and owner capability', async () => {
+  for (const [enabledModules, usersDecision, expected] of [
+    [['auth'], 'allowed', true],
+    [['auth'], 'denied', false],
+    [['auth'], undefined, false],
+    [[], 'allowed', false]
+  ]) {
+    const { page } = await dashboard({ enabledModules, usersDecision });
+    assert.equal(text(await page()).includes('Manage users'), expected);
+  }
 });
