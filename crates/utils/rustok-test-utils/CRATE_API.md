@@ -24,6 +24,12 @@
   - `MockEventBus`: Implements `rustok_core::EventBus`.
   - `mock_event_bus() -> Arc<MockEventBus>`
   - `mock_transactional_event_bus() -> TransactionalEventBus`
+- `response::ResponseCheck`: dependency-neutral HTTP response assertions. Supply
+  the expected and actual status, content type, bounded body collection result
+  and byte limit. Check scalar/typed JSON, JSON pointers, explicit null or
+  absence, empty bodies, UTF-8 text and binary media types. Diagnostics contain
+  only static operation labels, assertions and expected pointers, never decoder
+  messages or response bytes. Collection must enforce the limit before buffering.
 - `fixtures`: Builder patterns for domain entities.
   - `UserFixture`: Creates test users (`admin`, `super_admin`, `customer`, `manager`).
   - `TenantFixture`: Creates multi-tenant workspace records.
@@ -46,7 +52,7 @@
 ## 3. Error Contracts & Edge Case Guarantees
 
 - **Migration Isolation:** SQLite in-memory connections enforce single-connection configuration (`max_connections = 1`) to eliminate multi-connection "table not found" race conditions.
-- **Fail-Closed Database Cleanup:** PostgreSQL dynamic test database helpers drop transient databases via `DROP DATABASE IF EXISTS` with active connection termination.
+- **PostgreSQL Fixture Ownership:** Names use fresh UUID suffixes within the 63-byte identifier limit. Exclusive successful creation establishes ownership; force-drop only an owned database. Do not drop before creation.
 - **Deterministic Event Ordering:** `MockEventTransport` preserves event insertion order under thread-safe mutex locks.
 
 ---
@@ -74,8 +80,8 @@
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- Fixture builders provide fluent methods (`with_*`) that validate preconditions before building domain DTOs.
-- Helpers create strictly valid `SecurityContext` models matching RBAC role requirements.
+- Fixture builders construct values, including explicit overrides for negative tests. The owning domain validates them.
+- User-role helpers construct authenticated actor contexts; `super_admin_context()` has a fresh user ID. Use Core’s `SecurityContext::system()` or `public_read()` for distinct trusted-system or anonymous authority.
 
 ### Domain Invariants
 - Multi-tenant boundary invariants (tenant/resource isolation, auth context) are preserved in test contexts.

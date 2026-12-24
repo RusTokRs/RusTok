@@ -60,6 +60,37 @@ for (const file of ['apps/server/src/graphql/queries.rs', 'apps/storefront/src/s
     fail(`Module Manager/Tenant module list must not be filtered by Channel: ${file}`);
   }
 }
+const storefrontPolicy = read('apps/storefront/src/shared/context/enabled_modules_native_server_adapter.rs');
+for (const marker of [
+  'use_context::<rustok_api::HostRuntimeContext>()',
+  'tenant.id.is_nil()',
+  'tenant.id != request.tenant_id',
+  'auth.tenant_id != tenant.id',
+  'reader.0.resolve(tenant.id)',
+  'effective module policy verification timed out',
+]) {
+  if (!storefrontPolicy.includes(marker)) fail(`Storefront policy admission is missing ${marker}`);
+}
+const navigationManifest = read('crates/modules/rustok-navigation/Cargo.toml');
+const navigationServer = navigationManifest.match(/server\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? '';
+const navigationDeps = navigationManifest.split('[dependencies]')[1]?.split('[dev-dependencies]')[0] ?? '';
+if (!navigationServer.includes('"dep:tokio"') || !/^tokio\s*=.*optional\s*=\s*true/m.test(navigationDeps)) {
+  fail('Navigation deadlines require a normal server dependency on Tokio, not just a dev dependency');
+}
+const forumStorefrontManifest = read('crates/modules/rustok-forum/storefront/Cargo.toml');
+const forumStorefrontSsr = forumStorefrontManifest.match(/ssr\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? '';
+const forumStorefrontDeps = forumStorefrontManifest.split('[dependencies]')[1]?.split('[target.')[0] ?? '';
+if (!forumStorefrontSsr.includes('"dep:tokio"') || !/^tokio\s*=.*optional\s*=\s*true/m.test(forumStorefrontDeps)) {
+  fail('Forum native policy deadline requires Tokio in the SSR dependency graph');
+}
+const navigation = read('crates/modules/rustok-navigation/src/services/channel_availability.rs');
+for (const marker of [
+  'tokio::time::timeout(Duration::from_secs(2), reader.0.resolve(tenant_id))',
+  'navigation.module_policy_timeout',
+  'public_menu_refuses_unresponsive_policy_even_without_channel',
+]) {
+  if (!navigation.includes(marker)) fail(`Navigation policy deadline missing ${marker}`);
+}
 if (ports.includes('require_write_semantics()?')) fail('channel read port must not require write idempotency');
 if (!ports.includes('Serialize, Deserialize')) fail('channel FBA DTOs must be serializable');
 if (!plan.includes('- FBA status: `boundary_ready`') || !plan.includes(registryPath) || !plan.includes('ChannelReadPort') || !plan.includes('channel-contract-test-static-matrix.json') || !plan.includes('channel-runtime-fallback-smoke.json')) fail('local plan FBA evidence drift');

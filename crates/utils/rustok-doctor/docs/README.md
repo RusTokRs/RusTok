@@ -87,7 +87,8 @@ remain operational failures. Required Cargo manifests use a 1 MiB read
 limit and cannot establish dependency context when over limit. A malformed
 or over-limit historical manifest in a current-only comparison still
 selects affected sources for review. Hotspots uses its separate streaming
-source reader without the hygiene full-source cap.
+source reader without the hygiene full-source cap; only the retained
+generated-file header is byte-bounded.
 
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional
@@ -502,8 +503,14 @@ first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
 not hide the comment. Text in a string literal, a trailing comment after
 code, or a marker after line 20 does not count. The check uses the selected
-snapshot, including index blobs for `--staged`. Staged reads share one Git
-batch; a read failure stops the command before it emits a ranking.
+snapshot, including index blobs for `--staged`. Classification requires the
+complete first 20 physical lines (or EOF if shorter) within 2 MiB. An
+over-limit header is an operational exit 2, not a guessed classification.
+The body is streamed in fixed 8 KiB chunks, carrying at most three pending
+UTF-8 bytes across chunks, and has no full-source byte or line cap. Physical
+line counts include a nonempty unterminated last line, and invalid UTF-8
+anywhere, including a generated file body, remains an error. Staged reads
+share one Git batch; a read failure stops the command before it emits a ranking.
 JSON reports include the
 selected and ranked file counts, exclusion
 counts, and each returned file's path, line count, and source or test label.

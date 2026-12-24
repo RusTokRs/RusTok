@@ -174,6 +174,27 @@ execution distinct from HTTP authentication and middleware coverage.
   Keep separate real PostgreSQL clock, locking, restart, delivery and
   explicitly configured external adapter checks.
 
+## Execution evidence
+
+Initial implementation based on main `7ff3260a70ffce8b0848e3ba86e6720a5c3439b4`:
+
+- Added public transport-neutral response assertions and synthetic negative
+  controls. No new HTTP or GraphQL dependencies. Stream collection is still the
+  consumer's responsibility. Mounted and GraphQL adoption remains open.
+- Added UUID-suffixed PostgreSQL names, aligned plain SQLite setup with migrated
+  single-connection setup, and enabled the SQLite smoke test. Added local fixture
+  contract tests; real PostgreSQL collision, cleanup, and rollback evidence is pending.
+- Distinguished authenticated SuperAdmin from system authority; changed polling
+  to Tokio time and a bounded remaining sleep. Authored paused-time tests
+  for success, deadline, expiry, zero timeout and cancellation. Event tests
+  remain open.
+- A manifest scan with Python TOML parsing (including nested manifests and target
+  dependencies) found 27 direct declarations, all dev dependencies. Cargo
+  metadata and feature graph verification remain required.
+- Cargo and rustfmt were not installed in the initial execution environment.
+  Tests authored but not executed there; CI evidence must be recorded against
+  the integrated revision before checking any acceptance item.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
@@ -182,7 +203,7 @@ unavailable service leaves the corresponding check open.
 
 | When | Scoped checks |
 | --- | --- |
-| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly. |
+| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures`. |
 | Feature isolation | `cargo test --locked -p rustok-test-utils --lib --features jwt`. Compare the default and opt-in dependency graphs. |
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |

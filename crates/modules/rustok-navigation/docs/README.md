@@ -22,7 +22,9 @@ The module owns `menus`, localized menu copies, nested items and active location
 GraphQL, HTTP and native storefront use tenant and channel contexts resolved
 by the host. Public menu reads require effective tenant enablement; channel-scoped reads also ask the host-supplied
 `ActiveChannelSelectionPort`. A disabled, inactive or foreign channel cannot
-expose the menu, and a missing provider fails closed. Requests without a
+expose the menu, and a missing provider fails closed. Both the tenant-policy
+read and Channel identity read have a two-second deadline; an unavailable
+policy cannot be converted into an empty successful menu. Requests without a
 resolved channel retain tenant-scoped reads by menu ID. Navigation admits
 only its own public read scope; writes still require their existing grants.
 Administrative menu binding in HTTP and GraphQL requires Navigation update

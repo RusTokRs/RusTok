@@ -81,7 +81,8 @@ supplied Cargo capture also returns exit 2 if current source admission
 prevents span verification, even without a gate. Relevant
 Cargo manifests are limited to 1 MiB; an oversized required current or
 baseline manifest is an operational error rather than a guessed context.
-Hotspots retains its independent streaming reader. Findings include both potential
+Hotspots retains its independent streaming reader, with a bounded generated-file
+header and fixed-size UTF-8-validated body chunks. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
 findings meet a failure threshold.
 The worker pool claims the next selected file when idle instead of assigning
@@ -255,7 +256,11 @@ are not a synchronization defect. See the [capture workflow](docs/README.md#impo
 
 `hotspots` ranks Rust files by line count and labels test files. Generated
 and vendored files are counted separately in the exclusions. Use `--json`
-for a machine-readable ranking. File size is a review signal.
+for a machine-readable ranking. File size is a review signal. Only the first
+20 physical lines are retained for generated-file classification, with a
+2 MiB byte limit. An oversized header returns exit 2 without a partial
+ranking. The remaining body has no full-source byte or line limit; its
+UTF-8 is checked through EOF in fixed-size chunks, even for generated files.
 
 The library exposes `scan_source`, `Finding`, `Severity`, `Confidence`, `Evidence`,
 and the CLI entry point `run`. See [the local contract](docs/README.md) for

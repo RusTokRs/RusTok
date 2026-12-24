@@ -7,7 +7,7 @@ use sea_orm::{
     TransactionTrait,
 };
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -39,20 +39,7 @@ pub async fn setup_test_db() -> DatabaseConnection {
         .await;
     let _guard = lock.lock().await;
 
-    let db_url = format!(
-        "sqlite:file:rustok_test_{}?mode=memory&cache=shared",
-        Uuid::new_v4()
-    );
-    let mut opts = ConnectOptions::new(db_url);
-    // In-memory SQLite schema state is connection-scoped enough that
-    // migrations can observe inconsistent DDL across pooled connections.
-    // Keep test databases on a single connection for deterministic schema
-    // visibility during migrations and test execution.
-    opts.max_connections(5)
-        .min_connections(1)
-        .sqlx_logging(false);
-
-    let db = Database::connect(opts)
+    let db = Database::connect(in_memory_sqlite_options())
         .await
         .expect("Failed to connect to test database");
 
@@ -157,6 +144,8 @@ pub async fn create_postgres_database(
 }
 
 /// Force-drops an isolated PostgreSQL test database when it exists.
+/// Call only after successful exclusive creation by this fixture; a name alone
+/// is not evidence of ownership. Never call before creation to clear a collision.
 pub async fn drop_postgres_database_if_exists(
     admin: &DatabaseConnection,
     database_name: &str,
@@ -199,16 +188,12 @@ pub fn postgres_database_url(admin_url: &str, database_name: &str) -> String {
     )
 }
 
-/// Generates a process-unique PostgreSQL test database name.
+/// Generates a fresh UUID-suffixed PostgreSQL test database name.
+/// Only successful exclusive creation establishes ownership.
 pub fn unique_postgres_database_name(prefix: &str) -> String {
     assert_valid_postgres_database_name(prefix);
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock must be after UNIX_EPOCH")
-        .as_millis();
-    let pid = std::process::id();
-    let suffix = format!("_{millis}_{pid}");
-    let max_prefix_len = 63usize.saturating_sub(suffix.len());
+    let suffix = format!("_{}", Uuid::new_v4().simple());
+    let max_prefix_len = 63 - suffix.len();
     let prefix = if prefix.len() > max_prefix_len {
         &prefix[..max_prefix_len]
     } else {
@@ -359,23 +344,20 @@ fn quoted_identifier(identifier: &str) -> String {
 ///
 /// #[tokio::test]
 /// async fn test_with_transaction() {
-///     with_test_transaction(|txn| async move {
-///         // Perform database operations...
-///         // Changes are automatically rolled back
+///     with_test_transaction(async |txn| {
+///         use sea_orm::ConnectionTrait;
+///         txn.execute_unprepared("CREATE TABLE example (id INTEGER)").await.unwrap();
 ///     }).await;
 /// }
 /// ```
-pub async fn with_test_transaction<F, Fut, R>(f: F) -> R
+pub async fn with_test_transaction<F, R>(f: F) -> R
 where
-    F: FnOnce(&sea_orm::DatabaseTransaction) -> Fut,
-    Fut: std::future::Future<Output = R>,
+    F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
 {
     let db = setup_test_db().await;
     let txn = db.begin().await.expect("Failed to begin transaction");
-
     let result = f(&txn).await;
-
-    // Transaction is dropped here, causing rollback
+    txn.rollback().await.expect("Failed to roll back transaction");
     result
 }
 
@@ -384,7 +366,6 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    #[ignore = "requires sqlite driver feature in SeaORM"]
     async fn test_setup_test_db() {
         let db = setup_test_db().await;
 

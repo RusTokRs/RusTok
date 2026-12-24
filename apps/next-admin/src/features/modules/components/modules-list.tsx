@@ -21,7 +21,9 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 import {
+  admitsModuleCommand,
   isModuleRefreshCurrent,
+  moduleOrchestrationAvailability,
   moduleOrchestrationErrors,
   readModuleOrchestration,
   reconcileModuleRegistry,
@@ -127,7 +129,9 @@ interface ModulesListProps {
   marketplaceRegistryFreshness: MarketplaceRegistryFreshness[];
   installedModules: InstalledModule[];
   activeBuild: BuildJob | null;
-  platformStateKnown: boolean;
+  tenantStateKnown: boolean;
+  activeBuildKnown: boolean;
+  buildHistoryKnown: boolean;
   buildHistory: BuildJob[];
   loadErrors?: string[];
   orchestrationErrors?: string[];
@@ -269,7 +273,9 @@ export function ModulesList({
   marketplaceRegistryFreshness: initialMarketplaceRegistryFreshness,
   installedModules: initialInstalledModules,
   activeBuild: initialActiveBuild,
-  platformStateKnown: initialPlatformStateKnown,
+  tenantStateKnown: initialTenantStateKnown,
+  activeBuildKnown: initialActiveBuildKnown,
+  buildHistoryKnown: initialBuildHistoryKnown,
   buildHistory: initialBuildHistory,
   loadErrors = [],
   orchestrationErrors: initialOrchestrationErrors = []
@@ -286,23 +292,38 @@ export function ModulesList({
     initialInstalledModules
   );
   const [activeBuild, setActiveBuild] = useState(initialActiveBuild);
-  const [platformStateKnown, setPlatformStateKnown] = useState(
-    initialPlatformStateKnown
+  const [tenantStateKnown, setTenantStateKnown] = useState(
+    initialTenantStateKnown
   );
+  const [activeBuildKnown, setActiveBuildKnown] = useState(
+    initialActiveBuildKnown
+  );
+  const platformStateKnown = tenantStateKnown && activeBuildKnown;
   const platformObservation = useRef({
-    known: initialPlatformStateKnown,
+    tenantKnown: initialTenantStateKnown,
+    buildKnown: initialActiveBuildKnown,
     active: initialActiveBuild !== null
   });
   const publishActiveBuild = useCallback((build: BuildJob | null) => {
-    platformObservation.current = { known: true, active: build !== null };
+    platformObservation.current.buildKnown = true;
+    platformObservation.current.active = build !== null;
     setActiveBuild(build);
-    setPlatformStateKnown(true);
+    setActiveBuildKnown(true);
   }, []);
-  const invalidatePlatformObservation = useCallback(() => {
-    platformObservation.current.known = false;
-    setPlatformStateKnown(false);
+  const invalidateBuildObservation = useCallback(() => {
+    platformObservation.current.buildKnown = false;
+    platformObservation.current.active = false;
+    setActiveBuild(null);
+    setActiveBuildKnown(false);
+  }, []);
+  const publishTenantObservation = useCallback((known: boolean) => {
+    platformObservation.current.tenantKnown = known;
+    setTenantStateKnown(known);
   }, []);
   const [buildHistory, setBuildHistory] = useState(initialBuildHistory);
+  const [buildHistoryKnown, setBuildHistoryKnown] = useState(
+    initialBuildHistoryKnown
+  );
   const [orchestrationErrors, setOrchestrationErrors] = useState(
     initialOrchestrationErrors
   );
@@ -803,12 +824,19 @@ export function ModulesList({
           setInstalledModules(installed);
           acknowledgedLifecycleRevisions.current.clear();
         }
-        // Do not release platform controls while the installed projection
-        // is stale or the absence of an active build is unconfirmed.
-        if (build.status === 'fulfilled' && composition.status === 'fulfilled')
-          publishActiveBuild(build.value);
-        else invalidatePlatformObservation();
-        if (history.status === 'fulfilled') setBuildHistory(history.value);
+        // Tenant writes depend on the tenant registry and its acknowledged
+        // revisions, never on a host-global build read. Platform commands
+        // require both observations; a failed build read is not an empty build.
+        const availability = moduleOrchestrationAvailability({
+          build,
+          history,
+          modules: composition
+        });
+        publishTenantObservation(availability.tenantStateKnown);
+        if (build.status === 'fulfilled') publishActiveBuild(build.value);
+        else invalidateBuildObservation();
+        setBuildHistory(history.status === 'fulfilled' ? history.value : []);
+        setBuildHistoryKnown(availability.buildHistoryKnown);
 
         setOrchestrationErrors(
           moduleOrchestrationErrors({ build, history, modules: composition })
@@ -822,7 +850,8 @@ export function ModulesList({
       apiOpts,
       refreshMarketplaceCatalog,
       publishActiveBuild,
-      invalidatePlatformObservation
+      invalidateBuildObservation,
+      publishTenantObservation
     ]
   );
 
@@ -937,7 +966,7 @@ export function ModulesList({
       activeScope.current !== apiOpts ||
       tenantToggleScope.current === apiOpts ||
       platformCommandScope.current === apiOpts ||
-      !platformObservation.current.known
+      !admitsModuleCommand(platformObservation.current, 'tenant')
     ) {
       return;
     }
@@ -981,7 +1010,7 @@ export function ModulesList({
         // A receipt confirms recorded intent, not the effective policy shown
         // in the registry. Preserve the last confirmed rows and block further
         // edits until the owner read reaches the acknowledged revision.
-        invalidatePlatformObservation();
+        publishTenantObservation(false);
         await refreshOrchestrationState();
         if (activeScope.current === apiOpts) router.refresh();
       }
@@ -1052,8 +1081,7 @@ export function ModulesList({
       activeScope.current !== preview.scope ||
       platformCommandScope.current !== null ||
       tenantToggleScope.current !== null ||
-      !platformObservation.current.known ||
-      platformObservation.current.active ||
+      !admitsModuleCommand(platformObservation.current, 'platform') ||
       hasDependencyBlockers(preview.plan)
     ) {
       return;
@@ -1109,8 +1137,7 @@ export function ModulesList({
       activeScope.current !== apiOpts ||
       platformCommandScope.current !== null ||
       tenantToggleScope.current !== null ||
-      !platformObservation.current.known ||
-      platformObservation.current.active
+      !admitsModuleCommand(platformObservation.current, 'platform')
     )
       return;
     platformCommandScope.current = apiOpts;
@@ -1399,7 +1426,7 @@ export function ModulesList({
               <Switch
                 checked={tenantEnabled}
                 disabled={
-                  !platformStateKnown ||
+                  !tenantStateKnown ||
                   Boolean(loading) ||
                   Boolean(platformLoading) ||
                   !isInstalled
@@ -1463,6 +1490,7 @@ export function ModulesList({
     [
       activeBuild,
       platformStateKnown,
+      tenantStateKnown,
       handleInspect,
       handleToggle,
       handleUninstall,
@@ -1566,9 +1594,11 @@ export function ModulesList({
                 )}
                 <Progress value={latestBuild.progress} />
                 <p className='text-muted-foreground text-xs'>
-                  {activeBuild
-                    ? 'Platform actions stay locked until the current build finishes.'
-                    : 'No active build. The latest completed job is shown for context.'}
+                  {!activeBuildKnown
+                    ? 'Active platform build is unavailable. The last returned history entry is shown for context.'
+                    : activeBuild
+                      ? 'Platform actions stay locked until the current build finishes.'
+                      : 'No active build. The latest history entry is shown for context.'}
                 </p>
                 {isBuildActive(activeBuild) && (
                   <p className='text-muted-foreground text-xs'>
@@ -1579,8 +1609,11 @@ export function ModulesList({
               </>
             ) : (
               <p className='text-muted-foreground text-sm'>
-                No platform builds yet. The first install, uninstall, or upgrade
-                will queue one.
+                {!activeBuildKnown
+                  ? 'Active platform build is unavailable.'
+                  : !buildHistoryKnown
+                    ? 'No active build. Build history is unavailable.'
+                    : 'No platform builds yet. The first install, uninstall, or upgrade will queue one.'}
               </p>
             )}
           </CardContent>
@@ -1914,7 +1947,7 @@ export function ModulesList({
                 newRevision
               )
             );
-            invalidatePlatformObservation();
+            publishTenantObservation(false);
             void refreshOrchestrationState();
           }}
           apiOpts={apiOpts}
@@ -1979,7 +2012,7 @@ export function ModulesList({
                   revision
                 )
               );
-              invalidatePlatformObservation();
+              publishTenantObservation(false);
               void refreshOrchestrationState();
             }}
             onRefresh={() => {
@@ -1991,17 +2024,23 @@ export function ModulesList({
             <CardHeader>
               <CardTitle className='text-base'>Build history</CardTitle>
               <CardDescription>
-                Recent rebuild jobs visible to both admin applications.
+                Recent rebuild jobs requiring host-global read authority.
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <DataTableStatic
-                rows={buildHistory}
-                columns={buildHistoryColumns}
-                getRowKey={(build: BuildJob) => build.id}
-                density='compact'
-                emptyState={<DataTableEmptyState message='No builds yet.' />}
-              />
+              {buildHistoryKnown ? (
+                <DataTableStatic
+                  rows={buildHistory}
+                  columns={buildHistoryColumns}
+                  getRowKey={(build: BuildJob) => build.id}
+                  density='compact'
+                  emptyState={<DataTableEmptyState message='No builds yet.' />}
+                />
+              ) : (
+                <p role='status' className='text-muted-foreground text-sm'>
+                  Build history is unavailable.
+                </p>
+              )}
             </CardContent>
           </Card>
 
@@ -2045,7 +2084,13 @@ export function ModulesList({
                   sort={moduleSort}
                   onSort={handleModuleSort}
                   emptyState={
-                    <DataTableEmptyState message='No modules installed.' />
+                    <DataTableEmptyState
+                      message={
+                        tenantStateKnown
+                          ? 'No modules installed.'
+                          : 'Installed modules could not be confirmed.'
+                      }
+                    />
                   }
                 />
               </CardContent>
@@ -2106,7 +2151,7 @@ export function ModulesList({
                         }
                         loading={Boolean(loading)}
                         tenantToggleBlocked={
-                          !platformStateKnown || Boolean(platformLoading)
+                          !tenantStateKnown || Boolean(platformLoading)
                         }
                         platformLoading={platformLoading === module.moduleSlug}
                         platformInstalled
@@ -2128,7 +2173,7 @@ export function ModulesList({
                   <Card>
                     <CardContent className='pt-6'>
                       <p className='text-muted-foreground text-sm'>
-                        {platformStateKnown
+                        {tenantStateKnown
                           ? 'No optional modules are installed yet. Use the Marketplace tab to queue the first install.'
                           : 'Installed modules could not be confirmed.'}
                       </p>

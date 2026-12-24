@@ -17,6 +17,7 @@ import {
 } from '@/shared/api/modules';
 import { ModulesList } from '@/features/modules/components/modules-list';
 import {
+  moduleOrchestrationAvailability,
   moduleOrchestrationErrors,
   readModuleOrchestration
 } from './module-refresh';
@@ -90,8 +91,7 @@ async function loadModules(opts: GqlOpts) {
     installedModules:
       composition.status === 'fulfilled' ? composition.value[1] : [],
     activeBuild: build.status === 'fulfilled' ? build.value : null,
-    platformStateKnown:
-      build.status === 'fulfilled' && composition.status === 'fulfilled',
+    ...moduleOrchestrationAvailability(orchestration),
     buildHistory: history.status === 'fulfilled' ? history.value : [],
     deployment,
     loadErrors,

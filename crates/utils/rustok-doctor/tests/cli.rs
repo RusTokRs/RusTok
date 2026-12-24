@@ -4338,6 +4338,50 @@ fn hotspots_validate_working_file_bodies_and_count_physical_lines() {
 }
 
 #[test]
+fn hotspots_stream_long_body_lines_and_fail_closed_on_large_headers() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let source = root.join("large.rs");
+    // The body exceeds the hygiene byte limit but does not need lexical views.
+    // The multibyte character straddles a body-read boundary in a fixed chunk.
+    let content = format!(
+        "{}{}🦀{}\r\n// @generated",
+        "\n".repeat(20),
+        "x".repeat(8191),
+        "y".repeat(4 * 1024 * 1024),
+    );
+    fs::write(&source, &content).unwrap();
+    git(root, &["add", "--", "large.rs"]);
+    let working = doctor(root, &["hotspots", "--path", ".", "--json"]);
+    assert!(working.status.success(), "{working:?}");
+    let report: Value = serde_json::from_slice(&working.stdout).unwrap();
+    assert_eq!(report["excluded_generated"], 0);
+    assert_eq!(report["files"][0]["lines"], 22);
+
+    // An incomplete/oversized header cannot establish generated-file status.
+    fs::write(
+        &source,
+        format!("//{} @generated", "x".repeat(2 * 1024 * 1024)),
+    )
+    .unwrap();
+    let working = doctor(root, &["hotspots", "--path", ".", "--json"]);
+    assert_eq!(working.status.code(), Some(2), "{working:?}");
+    assert!(working.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&working.stderr).contains("hotspots generated header exceeds"));
+    let staged = doctor(root, &["hotspots", "--staged", "--json"]);
+    assert!(staged.status.success(), "{staged:?}");
+    let report: Value = serde_json::from_slice(&staged.stdout).unwrap();
+    assert_eq!(report["files"][0]["lines"], 22);
+
+    git(root, &["add", "--", "large.rs"]);
+    let staged = doctor(root, &["hotspots", "--staged", "--json"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(staged.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&staged.stderr).contains("hotspots generated header exceeds"));
+}
+
+#[test]
 fn hotspots_measure_staged_contents() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

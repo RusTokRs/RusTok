@@ -16,7 +16,7 @@ const evidence = JSON.parse(
 );
 const harness = read("crates/modules/rustok-pages/tests/outbox_relay_restart_postgres.rs");
 const relay = read("crates/modules/rustok-outbox/src/relay.rs");
-const transactionalBus = read("crates/libs/rustok-outbox-storage/src/transactional.rs");
+const transactionalBus = read("crates/libs/rustok-core/src/events/transactional.rs");
 const cacheOwner = read("crates/modules/rustok-pages/src/cache_invalidation.rs");
 const failures = [];
 
@@ -195,8 +195,8 @@ requireOrder(
   relayProcess,
   [
     "self.target.publish(envelope).await",
-    "self.mark_dispatched(model).await?",
-    "self.record_processed(elapsed_ms, true)",
+    "self.mark_dispatched(model, attempt_id).await?",
+    "self.record_processed(&model.event_type, elapsed_ms, true)",
   ],
   "target delivery before durable acknowledgement",
 );
@@ -204,38 +204,71 @@ requireOrder(
   relayProcess,
   [
     "Err(err) =>",
-    "self.record_processed(elapsed_ms, false)",
-    "self.mark_failed_attempt(model, err).await",
+    ".recover_or_settle_attempt(model, Some((attempt_id, err)))",
+    ".await?",
+    "self.record_processed(",
+    "matches!(&outcome, DispatchOutcome::Succeeded)",
   ],
   "delivery failure retry ordering",
 );
 
 const relayFailure = sliceBetween(
   relay,
-  "async fn mark_failed_attempt(&self, model: &entity::Model, error: Error)",
-  "fn backoff_duration(&self, retry_count: i32)",
+  "async fn mark_failed_attempt_locked(",
+  "fn ensure_claim_owned(",
   "outbox relay failed-attempt persistence",
 );
 for (const marker of [
   "retry_count: Set(retry_count)",
-  "last_error: Set(Some(error.to_string()))",
+  "last_error: Set(Some(last_error.clone())),",
   "claimed_by: Set(None)",
   "claimed_at: Set(None)",
-  "status: Set(status)",
-  "next_attempt_at: Set(next_attempt_at)",
+  "status: Set(status.clone()),",
+  ".schedule_retry_locked(&txn, model, retry_count, &last_error, now, delay)",
+  "Self::verify_event_state(&txn, &expected).await?",
+  "txn.commit().await?;",
 ]) {
   requireText(relayFailure, marker, "failed-attempt retry state");
 }
 
+const retryUpdate = sliceBetween(
+  relay,
+  "async fn schedule_retry_locked(",
+  "fn backoff_duration(",
+  "outbox retry scheduling",
+);
+for (const marker of [
+  "UPDATE sys_events SET retry_count =",
+  "claimed_by = NULL, claimed_at = NULL",
+  "WHERE id =",
+  "AND status = 'pending' AND claimed_by =",
+  "RETURNING next_attempt_at",
+]) {
+  requireText(retryUpdate, marker, "claim-scoped retry update");
+}
+const recovery = sliceBetween(
+  relay,
+  "async fn recover_or_settle_attempt(",
+  "async fn release_unpublished_claim(",
+  "outbox delivery recovery",
+);
+requireOrder(
+  recovery,
+  ["self.mark_failed_attempt_locked(", ".await", ".map(Some)"],
+  "failed delivery must settle durably before returning",
+);
+
 const relayAck = sliceBetween(
   relay,
-  "async fn mark_dispatched(&self, model: &entity::Model)",
-  "async fn mark_failed_attempt(&self, model: &entity::Model, error: Error)",
+  "async fn mark_dispatched_locked(",
+  "async fn mark_failed_attempt(",
   "outbox relay acknowledgement persistence",
 );
 for (const marker of [
   "status: Set(SysEventStatus::Dispatched)",
-  "dispatched_at: Set(Some(Utc::now()))",
+  "dispatched_at: Set(Some(now)),",
+  "Self::verify_event_state(&txn, &expected).await?",
+  "txn.commit().await?;",
   "claimed_by: Set(None)",
   "claimed_at: Set(None)",
   "last_error: Set(None)",
@@ -247,7 +280,7 @@ for (const marker of [
 for (const marker of [
   "pub async fn publish_in_tx_with_envelope_id",
   "let envelope_id = envelope.id;",
-  "outbox.write_to_outbox(txn, envelope).await?;",
+  "transport.write_root_in_transaction(txn, envelope).await?;",
   "Ok(envelope_id)",
 ]) {
   requireText(transactionalBus, marker, "transactional event bus");

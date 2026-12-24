@@ -30,6 +30,42 @@ export async function readModuleOrchestration<
   return { build, history, modules };
 }
 
+/** Tenant module decisions and host-global build evidence have distinct authority.
+ * Only platform composition commands need both observations. */
+export function moduleOrchestrationAvailability({
+  build,
+  history,
+  modules
+}: {
+  build: PromiseSettledResult<unknown>;
+  history: PromiseSettledResult<unknown>;
+  modules: PromiseSettledResult<unknown>;
+}) {
+  return {
+    tenantStateKnown: modules.status === 'fulfilled',
+    activeBuildKnown: build.status === 'fulfilled',
+    buildHistoryKnown: history.status === 'fulfilled'
+  };
+}
+
+export interface ModuleCommandObservation {
+  tenantKnown: boolean;
+  buildKnown: boolean;
+  active: boolean;
+}
+
+/** A tenant change is fenced by the tenant lifecycle revision; a platform
+ * change additionally requires a confirmed absence of an active build. */
+export function admitsModuleCommand(
+  observation: ModuleCommandObservation,
+  kind: 'tenant' | 'platform'
+): boolean {
+  return (
+    observation.tenantKnown &&
+    (kind === 'tenant' || (observation.buildKnown && !observation.active))
+  );
+}
+
 export function moduleOrchestrationErrors({
   build,
   history,
@@ -77,8 +113,8 @@ export function reconcileModuleRegistry<
 export function requireAcknowledgedModuleRevisions<
   T extends { moduleSlug: string; lifecycleRevision: number }
 >(modules: T[], acknowledged: ReadonlyMap<string, number>): T[] {
-  for (const module of modules) {
-    if (module.lifecycleRevision < (acknowledged.get(module.moduleSlug) ?? 0)) {
+  for (const row of modules) {
+    if (row.lifecycleRevision < (acknowledged.get(row.moduleSlug) ?? 0)) {
       throw new Error('Module registry is behind an acknowledged write');
     }
   }

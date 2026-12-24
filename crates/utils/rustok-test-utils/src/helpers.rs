@@ -17,7 +17,7 @@ use uuid::Uuid;
 /// assert!(matches!(ctx.role, UserRole::SuperAdmin));
 /// ```
 pub fn super_admin_context() -> SecurityContext {
-    SecurityContext::system()
+    user_context(UserRole::SuperAdmin, Uuid::new_v4())
 }
 
 /// Creates a security context for an admin user.
@@ -183,14 +183,20 @@ pub async fn wait_for<F>(condition: F, timeout: std::time::Duration)
 where
     F: Fn() -> bool,
 {
-    let start = std::time::Instant::now();
+    let start = tokio::time::Instant::now();
     let check_interval = std::time::Duration::from_millis(10);
 
-    while !condition() {
-        if start.elapsed() > timeout {
-            panic!("Timeout waiting for condition");
+    if condition() {
+        return;
+    }
+    loop {
+        let remaining = timeout.saturating_sub(start.elapsed());
+        assert!(!remaining.is_zero(), "Timeout waiting for condition");
+        tokio::time::sleep(check_interval.min(remaining)).await;
+        assert!(start.elapsed() <= timeout, "Timeout waiting for condition");
+        if condition() {
+            return;
         }
-        tokio::time::sleep(check_interval).await;
     }
 }
 

@@ -124,7 +124,7 @@ const publishBody = sliceBetween(
 requireOrder(
   publishBody,
   [
-    "let txn = self.begin_page_write_transaction().await?;",
+    "let txn = self.begin_page_settings_write_transaction().await?;",
     "DomainEvent::NodePublished",
     "insert_publish_operation_in_tx(",
     "txn.commit().await?;",
