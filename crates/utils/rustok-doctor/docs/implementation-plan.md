@@ -3071,6 +3071,28 @@ reconcile the fresh full Doctor CI suite on this revision before the
 maintainer's release decision. The earlier green run certifies only
 its tested SHA.
 
+### D09.5: self-contained acceptance evidence — 2026-12-24
+
+Input main `fa918d19d5025afe55dcbcefa78cdd1aa26de1ab`. The
+standalone acceptance workflow previously verified the package suite
+and corpus, but still relied on separate local/whole-workspace checks
+for formatting, Clippy and catalog evidence. Make it independently
+sufficient for the shipped quality-scope release check: scoped format
+and strict locked Doctor Clippy, full locked package and selected corpus
+on main, the PR-base checks, and a revision-bound summary and JSON
+artifact of the reconciled catalog inventory. The scheduled aggregate
+CI calls the same workflow with scoped formatting/Clippy skipped only
+because its existing required workspace jobs already perform them.
+Neither gate is weakened. No new workflow trigger or scheduled/PR
+package-suite frequency is added. The existing workflow-definition
+change path starts this one fresh acceptance run. Record the actual
+result against its checked-out commit after execution; do not
+automatically mark the entire future redesign accepted. Local Actionlint
+and immutable action-pin checks (three verifier tests), scoped format,
+four PR-base microtests, positive and rejected inventory-summary
+microfixtures, remediation/architecture and documentation checks pass.
+The full package and strict CI Clippy remain for the actual run.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

@@ -684,10 +684,13 @@ The ranking is advisory and exits with 0 on successful inspection.
 ## Verification
 
 The [Doctor Acceptance workflow](../../../../.github/workflows/doctor-acceptance.yml)
-runs the full locked package tests, selected repository corpus on main, and
-PR-base selector tests independently of the platform CI. Use manual dispatch
+runs scoped format/strict Clippy, full locked package tests, selected
+repository corpus on main, and PR-base selector tests independently of
+platform CI. The job summary identifies the exact revision and catalog
+counts; the coverage JSON is available as an artifact. Use manual dispatch
 on main for release acceptance; ordinary source commits and PRs do not start
-this package suite. Full scheduled CI calls the same workflow.
+this package suite. Full scheduled CI calls the same workflow without repeating
+its workspace formatting and Clippy jobs.
 
 ```text
 cargo test -p rustok-doctor

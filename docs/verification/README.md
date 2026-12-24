@@ -254,10 +254,14 @@ workflows run on relevant main-branch and PR file changes or manual dispatch:
 The same jobs run within full CI through `workflow_call`, without duplicating
 their commands. [Doctor Acceptance](../../.github/workflows/doctor-acceptance.yml)
 can also be dispatched independently (Actions → RusToK Doctor Acceptance
-→ Run workflow, main). It runs the complete locked Doctor package tests,
-the observation-only selected repository corpus on main, and the PR-base
-selector tests; it does not start the rest of platform CI. Full CI calls
-the same workflow and still requires its success. The standalone workflow
+→ Run workflow, main). It runs scoped format and strict Clippy checks,
+the complete locked Doctor package tests, the observation-only selected
+repository corpus on main, and the PR-base selector tests; it records the
+exact revision and reconciled rule inventory in the job summary and saves
+the catalog coverage JSON artifact. It does not start the rest of platform
+CI. Full CI calls the same workflow and still requires its success, but
+skips the duplicate scoped format/Clippy checks because its workspace
+jobs already run them. The standalone workflow
 also runs when its own definition changes on main, not on ordinary source
 pushes or PRs. The focused
 [Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate remains
