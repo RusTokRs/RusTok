@@ -71,6 +71,175 @@ or security-engine expansion in the older work breakdown and checkpoints.
   coverage or owner verification instead of counting it as active Doctor
   coverage.
 
+### Post-MVP security comparison — 2026-12-24
+
+Maintainer accepted the shipped Doctor MVP and authorized the next security
+development stage. D06–D08 are active **evaluation** work, not accepted
+scanner capabilities. Keep the 691-test D09 acceptance separate. Start with
+D07.1 (unsafe memory), then D07.3 (SQL/injection) and D07.4
+(RusToK authorization and tenant authority) as the next high-value slices.
+Retain independent scheduled tool runs and the current default Doctor gate.
+
+Input main: `ab17f6cf884e22848657c2ab542c7e23063dbe0b`.
+The existing CodeQL Advanced workflow runs Rust in build mode `none`,
+with no query-suite override, at 03:17/15:17 UTC and on manual dispatch.
+At this checkpoint its newly configured scheduled Rust run is not yet
+evidenced. Do not treat old workflow results or a synthetic database as
+workspace coverage.
+
+**External analysis eligibility and version.** GitHub documents CodeQL code
+scanning for public repositories ([availability](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning)).
+The downloaded CLI's LICENSE.md separately restricts free local analysis
+to an OSI-approved open-source codebase (or specified demonstration/query
+testing uses); RusToK currently uses BSL 1.1, not an OSI-approved license.
+Check entitlement/terms before a direct standalone analysis of RusToK.
+This checkpoint ran only an independently authored synthetic query-test
+crate, not the RusToK source with the CLI. The existing GitHub-managed
+workflow is unchanged. See [CLI setup and license notice](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/scan-from-the-command-line/set-up-codeql-cli).
+
+Rust-only CodeQL bundle 2.27.7, SHA-256
+`dd26c2b3ac35582b6001b67a55165fc335f4678ca01634bf050688d3f4ed5ed9`
+([release](https://github.com/github/codeql-action/releases/tag/codeql-bundle-v2.27.7)),
+contains `codeql/rust-queries@0.1.48` and
+`codeql/rust-all@0.2.27`. Resolving bundled suites gave 38 default
+queries (18 in security directories) versus 40 security-extended queries
+(20 in security directories). The two additional query files are
+`AccessAfterLifetime.ql` and `LogInjection.ql`. The default suite already
+contains `AccessInvalidPointer.ql`, SQL injection, command and path
+injection, TLS certificate disabling, and uncontrolled allocation size.
+These are capabilities of this pinned pack, not evidence that the
+scheduled workflow uses this exact pack or that its models cover RusToK.
+
+**Initial ownership and gap map (not a complete D07 inventory):**
+
+| Family | Existing native / owner evidence | Independent tool candidate and unresolved boundary |
+| --- | --- | --- |
+| D07.1 unsafe memory | `P-RUST-MAYBEUNINIT-PROOF`, `P-RUST-UNSAFE-BLOCK-INVARIANT`, `P-RUST-UNSAFE-SEND-SYNC-CONTRACT`, `P-UNSAFE-VEC-SETLEN`, raw ownership and layout review | Compiler/Clippy for resolved validity diagnostics; CodeQL invalid-pointer and lifetime queries; Miri/Kani selectively, not universal proof. |
+| D07.2 FFI | `P-RUST-FFI-UNWIND-BOUNDARY` | No standalone dedicated FFI ABI contract query identified in the resolved suites. Foreign allocator, callback and ownership contracts remain owner review; compare before adding rules. |
+| D07.3 injection | `P-RAW-SQL-INTERP`, historical static identifier allowlist false positive | SQL/command/path/XSS queries. Need to validate source, sink and parameter binding models for actual owner APIs. |
+| D07.4 authorization / tenant | `P-FAIL-CLOSED`, `P-RUST-TENANT-FIELD-IDENTITY-MISMATCH`, `P-RUST-FORWARDING-AUTHORITY-OMITTED` (contract review), `P-TOKEN-CEILING` (owner review) | General data flow is not a tenant/RBAC policy proof. Require concrete owner authority, identity and effect contracts. |
+| D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
+| D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
+| D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND` (last two contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
+
+Source inspection of the pinned Rust model pack found explicit Axum remote
+handler sources and SQLx SQL sinks, but no SeaORM or async-graphql model
+entries by those library paths. RusToK uses SeaORM 2.0.2 and async-graphql
+7.2.1 (workspace manifest). This is a model-inventory observation, not a
+demonstration of missed alerts: interprocedural framework traversal or
+other models may still cover a particular call. For D07.3 the next
+comparative test should distinguish a modeled SQLx control from SeaORM
+`ConnectionTrait::execute_unprepared`, parameterized statements, a static
+identifier allowlist, and an actual owner witness. Do not convert the
+historical parked SQL/validation corpus into vulnerabilities just because
+a query name matches.
+
+**D07.1 first controlled replay.** Create an independent Rust 2024 library
+with no dependencies, named `doctor-codeql-smoke`, version 0.1.0, license
+MIT. Its following source is deliberately unsafe static-analysis test data:
+never execute the positive cases.
+
+```rust
+// SPDX-License-Identifier: MIT
+// Synthetic static-analysis controls only; never execute positive cases.
+pub fn null_across_call() -> u32 {
+    read_value(std::ptr::null())
+}
+
+fn read_value(pointer: *const u32) -> u32 {
+    // SAFETY: deliberately false claim to test that a comment is not proof.
+    unsafe { *pointer }
+}
+
+pub fn checked_null() -> Option<u32> {
+    let pointer = std::ptr::null::<u32>();
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: this branch cannot be reached for this known null pointer.
+    Some(unsafe { *pointer })
+}
+
+pub fn live_pointer() -> u32 {
+    let value = 13u32;
+    let pointer = &raw const value;
+    // SAFETY: value remains live and initialized.
+    unsafe { *pointer }
+}
+
+pub fn lifetime_ended() -> u32 {
+    let pointer = {
+        let local = 42u32;
+        &raw const local
+    };
+    // SAFETY: deliberately false claim to test scope/lifetime reasoning.
+    unsafe { *pointer }
+}
+
+pub fn immediate_uninit() -> u32 {
+    // SAFETY: deliberately false claim; this value is uninitialized.
+    unsafe { std::mem::MaybeUninit::<u32>::uninit().assume_init() }
+}
+
+pub fn initialized() -> u32 {
+    // SAFETY: initialized explicitly.
+    unsafe { std::mem::MaybeUninit::new(42u32).assume_init() }
+}
+```
+
+Run on Rust 1.100.1: `cargo clippy --locked --all-targets --message-format=json
+-- --force-warn clippy::undocumented_unsafe_blocks`, and Doctor
+`hygiene --path <fixture>/src/lib.rs --json` at the input commit.
+Build a CodeQL database in `none` mode and analyze only
+`queries/security/CWE-825/AccessInvalidPointer.ql` and
+`queries/security/CWE-825/AccessAfterLifetime.ql` with the pinned bundle.
+Use separate reports; do not merge or upload the synthetic results as
+RusToK code-scanning alerts.
+
+| Fixture observation | Doctor source | rustc/Clippy | CodeQL (two selected queries) |
+| --- | --- | --- | --- |
+| Null passed across a call, dereferenced (line 9) | no finding | no diagnostic | `rust/access-invalid-pointer`, path evidence |
+| Null check with rejecting branch (line 18) | no finding | no diagnostic | no finding |
+| Live initialized pointee (line 25) | no finding | no diagnostic | no finding |
+| Pointee lifetime ended (line 34) | no finding | no diagnostic | `rust/access-after-lifetime-ended`, path evidence |
+| Immediate uninitialized `u32` (line 39) | `P-RUST-MAYBEUNINIT-PROOF`, heuristic | `clippy::uninit_assumed_init` error and `invalid_value` warning | no finding from these two queries |
+| Initialized `u32` (line 44) | same ID, general audit candidate, not a defect | no diagnostic | no finding |
+
+Doctor scanned one file with zero parse failures; Clippy intentionally failed
+on the uninitialized value (normal and test builds each reported it).
+CodeQL database creation succeeded in 82.21 s, including first-time Rust
+component installation; query analysis and SARIF export succeeded in
+65.69 s, two threads, 2048 MiB requested RAM. SARIF contains exactly the
+two expected pointer findings; both negative pointer controls are clean.
+Sampled process-tree RSS was not reliable in this environment, so peak
+RSS and repository-scale time/precision are unmeasured. The two query
+results demonstrate actual extra signal beyond the current Doctor and
+Clippy, even against misleading SAFETY comments. The compiler/Clippy
+already owns the immediate invalid-value signal on this concrete type;
+the native general initialization audit is not equivalent. Do not add
+native generic pointer/taint machinery for the demonstrated external
+coverage or infer an owner vulnerability from this synthetic test.
+
+On unchanged real owner source
+`crates/modules/rustok-modules/src/storage_process.rs`, Doctor scans one
+file, zero AST parse failures, and two heuristic review findings at lines
+54 (`P-RUST-ZEROED-INVALID-TYPE`) and 68 (`P-RUST-MAYBEUNINIT-PROOF`).
+The source has a documented initialized writable buffer and successful
+FFI return guard before the initialization assumption. This demonstrates
+an existing audit candidate, not a confirmed owner defect. ABI and
+platform-specific initialization validity require owner proof. No CodeQL
+CLI run on this owner file was performed.
+
+Next: review the existing scheduled Rust job and actual extraction/model
+evidence; compare default versus extended on the relevant workload before
+changing its query configuration. Then test explicit SeaORM/Axum and
+async-graphql/tenant/RBAC boundaries. Keep uncovered cases visible, and
+only implement a Doctor-owned diagnostic if a current or historical real
+owner witness plus safe controls and tool comparison justify it.
+No D06–D08 exit is closed by this checkpoint.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
