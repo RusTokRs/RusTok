@@ -10,6 +10,9 @@ use super::{AstFinding, Severity};
 use crate::catalog::rule::{AUTH_CREDENTIAL_WORK_ADMISSION, OCI_REQUEST_PERMIT_REENTRY};
 use crate::syntax::conditional_attributes;
 
+mod deadline_media;
+use deadline_media::{media_raw_delivery, media_unowned_bytes, queue_deadline};
+
 fn path_is(path: &syn::Path, names: &[&str]) -> bool {
     path.segments.len() == names.len()
         && path
@@ -337,8 +340,16 @@ pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding>
                 for item in &implementation.items {
                     if let syn::ImplItem::Fn(method) = item {
                         findings.extend(worker_permit(method));
+                        findings.extend(queue_deadline(method));
                     }
                 }
+            }
+        }
+    } else if path.ends_with("crates/modules/rustok-media/src/controllers/mod.rs") {
+        for item in &file.items {
+            if let Item::Fn(function) = item {
+                findings.extend(media_raw_delivery(function));
+                findings.extend(media_unowned_bytes(function));
             }
         }
     } else if path.ends_with("crates/modules/rustok-modules/src/oci_transport.rs")
