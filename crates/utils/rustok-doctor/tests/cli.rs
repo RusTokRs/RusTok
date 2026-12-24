@@ -2283,6 +2283,103 @@ fn git_snapshot_reports_keep_rule_batches_and_baselines_in_sync() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn staged_git_metadata_budget_rejects_large_index_output_before_report_writes() {
+    use std::io::{BufWriter, Write};
+    use std::process::Stdio;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(root.join("blob"), "x").unwrap();
+    let oid = command(root, "git", &["hash-object", "-w", "blob"]);
+    assert!(oid.status.success(), "{oid:?}");
+    let oid = std::str::from_utf8(&oid.stdout).unwrap().trim();
+    let prefix = vec!["d".repeat(245); 10].join("/");
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    // Index-only non-Rust paths exercise actual Git metadata output, not
+    // the source, manifest, or report-retention admission limits.
+    for i in 0..14_000 {
+        write!(input, "100644 {oid}\t{prefix}/doc_{i:05}.txt\0").unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let output = doctor(
+        root,
+        &[
+            "--staged",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("git stdout exceeds 33554432 byte limit")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn git_root_capture_failure_is_not_treated_as_a_non_git_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let git = bin.join("git");
+    fs::write(&git, "#!/bin/sh\nexec head -c 1048577 /dev/zero >&2\n").unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
+        .current_dir(root)
+        .env("PATH", path)
+        .args(["--path", ".", "--json", "--markdown-report", "report.md"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("git stderr exceeds 1048576 byte limit")
+    );
+    assert!(!root.join("report.md").exists());
+}
+
 #[test]
 fn git_selectors_reject_unmerged_rust_and_manifests_even_with_clean_working_content() {
     for (name, base, ours, theirs) in [

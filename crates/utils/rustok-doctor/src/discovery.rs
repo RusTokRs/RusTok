@@ -16,23 +16,193 @@ pub(crate) struct Target {
     pub blob: Option<String>,
 }
 
-pub(crate) fn git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, String> {
-    let output = Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .map_err(|error| format!("cannot run git: {error}"))?;
+// Metadata queries return complete byte records, never partial Git selections.
+// The actual Git process may use additional memory independently.
+const MAX_GIT_STDOUT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_GIT_STDERR_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug)]
+enum GitCommandFailure {
+    Unavailable(String),
+    Exited(String),
+    Operational(String),
+}
+
+impl GitCommandFailure {
+    fn message(self) -> String {
+        match self {
+            Self::Unavailable(message) | Self::Exited(message) | Self::Operational(message) => {
+                message
+            }
+        }
+    }
+}
+
+fn bounded_git_stream(mut input: impl Read, name: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 16 * 1024];
+    loop {
+        let count = match input.read(&mut buffer) {
+            Ok(0) => return Ok(output),
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(format!("cannot read git {name}: {error}")),
+        };
+        if count > limit - output.len() {
+            return Err(format!("git {name} exceeds {limit} byte limit"));
+        }
+        let needed = output.len() + count;
+        if needed > output.capacity() {
+            let capacity = needed.max(output.capacity().saturating_mul(2)).min(limit);
+            output
+                .try_reserve_exact(capacity - output.len())
+                .map_err(|error| format!("cannot reserve git {name}: {error}"))?;
+        }
+        output.extend_from_slice(&buffer[..count]);
+    }
+}
+
+fn capture_git_command(
+    command: &mut Command,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> Result<std::process::Output, GitCommandFailure> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            let message = format!("cannot run git: {error}");
+            if error.kind() == ErrorKind::NotFound {
+                GitCommandFailure::Unavailable(message)
+            } else {
+                GitCommandFailure::Operational(message)
+            }
+        })?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(GitCommandFailure::Operational(with_cleanup_context(
+            "missing Git command output pipe".to_owned(),
+            stop_git_child(&mut child),
+        )));
+    };
+    // Drain both streams concurrently. Either reader can report overflow
+    // before the other reaches EOF, so terminate and reap the child before
+    // joining on the error path rather than waiting for a blocked pipe.
+    let captures = std::thread::scope(|scope| {
+        // Exactly one result per pipe, even when cancellation stops receiving.
+        let (sender, receiver) = std::sync::mpsc::sync_channel(2);
+        let pipes: [(&str, usize, Box<dyn Read + Send>); 2] = [
+            ("stdout", stdout_limit, Box::new(stdout)),
+            ("stderr", stderr_limit, Box::new(stderr)),
+        ];
+        let mut workers = Vec::new();
+        let mut failure = None;
+        for (index, (name, limit, pipe)) in pipes.into_iter().enumerate() {
+            let sender = sender.clone();
+            match std::thread::Builder::new().spawn_scoped(scope, move || {
+                sender.send((index, bounded_git_stream(pipe, name, limit)))
+            }) {
+                Ok(worker) => workers.push(worker),
+                Err(error) => {
+                    failure = Some(format!("cannot start git {name} capture: {error}"));
+                    break;
+                }
+            }
+        }
+        drop(sender);
+        let mut captures = [None, None];
+        if failure.is_none() {
+            for _ in 0..2 {
+                match receiver.recv() {
+                    Ok((index, Ok(bytes))) => captures[index] = Some(bytes),
+                    Ok((_, Err(error))) => {
+                        failure = Some(error);
+                        break;
+                    }
+                    Err(error) => {
+                        failure = Some(format!("Git output capture ended early: {error}"));
+                        break;
+                    }
+                }
+            }
+        }
+        let stopped = failure.is_some();
+        if let Some(error) = failure.take() {
+            failure = Some(with_cleanup_context(error, stop_git_child(&mut child)));
+        }
+        for worker in workers {
+            match worker.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    failure
+                        .get_or_insert_with(|| format!("Git output capture result lost: {error}"));
+                }
+                Err(_) => {
+                    failure.get_or_insert_with(|| "Git output capture panicked".to_owned());
+                }
+            }
+        }
+        if let Some(error) = failure {
+            return Err(if stopped {
+                error
+            } else {
+                with_cleanup_context(error, stop_git_child(&mut child))
+            });
+        }
+        let [Some(stdout), Some(stderr)] = captures else {
+            return Err(with_cleanup_context(
+                "Git output capture was incomplete".to_owned(),
+                stop_git_child(&mut child),
+            ));
+        };
+        Ok((stdout, stderr))
+    })
+    .map_err(GitCommandFailure::Operational)?;
+    let status = child.wait().map_err(|error| {
+        GitCommandFailure::Operational(with_cleanup_context(
+            format!("cannot wait for git: {error}"),
+            stop_git_child(&mut child),
+        ))
+    })?;
+    Ok(std::process::Output {
+        status,
+        stdout: captures.0,
+        stderr: captures.1,
+    })
+}
+
+fn run_git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, GitCommandFailure> {
+    let output = capture_git_command(
+        Command::new("git").current_dir(root).args(args),
+        MAX_GIT_STDOUT_BYTES,
+        MAX_GIT_STDERR_BYTES,
+    )?;
     if !output.status.success() {
-        return Err(format!(
+        return Err(GitCommandFailure::Exited(format!(
             "git {} failed: {}",
             args.iter()
                 .map(|arg| arg.as_ref().to_string_lossy())
                 .collect::<Vec<_>>()
                 .join(" "),
             String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        )));
     }
     Ok(output.stdout)
+}
+
+pub(crate) fn git(root: &Path, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>, String> {
+    run_git(root, args).map_err(GitCommandFailure::message)
+}
+
+// Non-Git directory scans may use cwd, but a failed/bounded capture is
+// not evidence that the current directory is outside a repository.
+pub(crate) fn git_root(cwd: &Path) -> Result<Option<PathBuf>, String> {
+    match run_git(cwd, &["rev-parse", "--show-toplevel"]) {
+        Ok(bytes) => path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes)).map(Some),
+        Err(GitCommandFailure::Unavailable(_) | GitCommandFailure::Exited(_)) => Ok(None),
+        Err(error) => Err(error.message()),
+    }
 }
 
 #[cfg(unix)]
@@ -878,16 +1048,16 @@ fn stop_git_child(child: &mut Child) -> Result<(), String> {
     if let Err(error) = child.kill() {
         return match child.try_wait() {
             Ok(Some(_)) => Ok(()), // The child exited before the stop request.
-            Ok(None) => Err(format!("cannot stop Git batch reader: {error}")),
+            Ok(None) => Err(format!("cannot stop Git child: {error}")),
             Err(poll_error) => Err(format!(
-                "cannot stop Git batch reader: {error}; cannot check exit: {poll_error}"
+                "cannot stop Git child: {error}; cannot check exit: {poll_error}"
             )),
         };
     }
     child
         .wait()
         .map(|_| ())
-        .map_err(|error| format!("cannot reap Git batch reader: {error}"))
+        .map_err(|error| format!("cannot reap Git child: {error}"))
 }
 
 fn with_cleanup_context(primary: String, cleanup: Result<(), String>) -> String {
@@ -911,6 +1081,68 @@ impl Drop for GitBlobBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_git_stream_admits_exact_binary_records_and_rejects_extra_byte() {
+        let data = b"a\0b\0";
+        assert_eq!(
+            bounded_git_stream(data.as_slice(), "stdout", 4).unwrap(),
+            data
+        );
+        assert!(
+            bounded_git_stream(data.as_slice(), "stdout", 3)
+                .unwrap_err()
+                .contains("git stdout exceeds 3 byte limit")
+        );
+        assert!(
+            bounded_git_stream(&b""[..], "stderr", 0)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn git_command_capture_keeps_both_streams_and_stops_either_overflow() {
+        let output = capture_git_command(
+            Command::new("sh").args(["-c", "printf 'abc'; printf 'de' >&2"]),
+            3,
+            2,
+        )
+        .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"abc");
+        assert_eq!(output.stderr, b"de");
+        let output = capture_git_command(
+            Command::new("sh").args([
+                "-c",
+                "head -c 131072 /dev/zero >&2; exec head -c 131072 /dev/zero",
+            ]),
+            131072,
+            131072,
+        )
+        .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout.len(), 131072);
+        assert_eq!(output.stderr.len(), 131072);
+        // After emitting a limit violation, the child remains alive with
+        // both pipes open. The capture must stop/reap it before joining.
+        for (script, stream) in [
+            ("printf 'abcd'; exec sleep 5", "stdout"),
+            ("printf 'abc' >&2; exec sleep 5", "stderr"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("pid");
+            let script = format!("printf '%s' \"$$\" > \"$1\"; {script}");
+            let mut command = Command::new("sh");
+            command.args(["-c", &script, "sh"]).arg(&pid_file);
+            let failure = capture_git_command(&mut command, 3, 2).unwrap_err();
+            assert!(matches!(failure, GitCommandFailure::Operational(_)));
+            assert!(failure.message().contains(&format!("git {stream} exceeds")));
+            let pid = std::fs::read_to_string(pid_file).unwrap();
+            assert!(!Path::new("/proc").join(pid).exists());
+        }
+    }
 
     #[test]
     fn git_batch_stop_reaps_live_and_already_exited_children() {

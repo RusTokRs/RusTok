@@ -295,11 +295,7 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
 
 fn root() -> Result<PathBuf, String> {
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
-    let bytes = match discovery::git(&cwd, &["rev-parse", "--show-toplevel"]) {
-        Ok(bytes) => bytes,
-        Err(_) => return Ok(cwd),
-    };
-    discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))
+    Ok(discovery::git_root(&cwd)?.unwrap_or(cwd))
 }
 
 fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, String), String> {

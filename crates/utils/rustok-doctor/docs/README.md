@@ -62,8 +62,16 @@ index Rust sources whose nearest manifest context may have changed through a
 staged Cargo.toml addition, removal or dev-only dependency change. An unchanged
 nested manifest shields its sources; version-only dependency edits do not
 expand the scan. Staged hotspots still ranks only changed Rust files. Git
-selectors require Git. All Git
-selectors reject unresolved index stages for Rust sources and Cargo manifests
+selectors require Git. Each non-batch Git metadata command admits up to
+32 MiB of stdout and 1 MiB of stderr, including NUL-delimited path records.
+Capture both streams concurrently to avoid pipe backpressure deadlocks;
+overflow stops and reaps the command, returning an operational error
+without parsing a partial response. A root probe can fall back to the
+working directory when Git is unavailable or returns a nonzero status,
+but not when its output capture failed. The Git process's own memory,
+aggregate selection storage and expanded metadata structures are separate
+costs; Git blob reads retain their existing independent framed limits.
+All Git selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
 

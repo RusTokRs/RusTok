@@ -130,6 +130,12 @@ walk, retaining pending paths rather than an open directory handle per
 ancestor. Descendant symlinks and `target`, `node_modules`, and `.git`
 directories are not traversed; selected Rust paths remain sorted. Discovery
 errors stop the command instead of emitting a partial selection.
+Git metadata queries admit up to 32 MiB of stdout and 1 MiB of stderr
+per command. Both pipes are captured concurrently; an overflow terminates
+and reaps the command and returns exit 2 without a partial selection or
+report. A failed root-probe capture is not interpreted as a non-Git
+directory. These are Doctor-side capture limits, not bounds on Git's own
+memory or the expanded selected-path set.
 The scanner selects full files in Git modes and
 reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots
