@@ -16132,6 +16132,7 @@ dependencies = [
  "rustok-build-source",
  "rustok-module-build-transport",
  "rustok-modules",
+ "rustok-runtime",
  "rustok-sandbox",
  "rustok-worker-transport",
  "serde",

@@ -1,21 +1,13 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Stdio,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
+    process::Command,
 };
 
+use crate::process::{ProcessError, run_process};
 use rustok_modules::{ModuleBuildDependencyPolicy, ModuleBuildRequest};
 use sha2::{Digest, Sha256};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-    time::timeout,
-};
+use tokio::time::Instant;
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_MANIFEST_COUNT: usize = 256;
@@ -83,58 +75,32 @@ impl CargoMetadataInspector {
         source_dir: &Path,
         request: &ModuleBuildRequest,
         cargo_home: &Path,
-        execution_timeout: Duration,
+        deadline: Instant,
     ) -> Result<(), CargoMetadataError> {
         validate_offline_cargo_home(cargo_home).map_err(CargoMetadataError::Internal)?;
-        if execution_timeout.is_zero() {
-            return Err(CargoMetadataError::ResourceLimit);
-        }
-        let output_budget = Arc::new(MetadataOutputBudget::new(request.limits.output_bytes));
-        let mut child = Command::new(&self.cargo_path)
+        let mut command = Command::new(&self.cargo_path);
+        command
             .current_dir(source_dir)
             .env_clear()
             .env("CARGO_HOME", cargo_home)
             .env("CARGO_NET_OFFLINE", "true")
             .env("CARGO_TERM_COLOR", "never")
             .env("RUSTUP_TOOLCHAIN", &request.toolchain.rust_toolchain)
-            .args(["metadata", "--format-version", "1", "--locked", "--offline"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| CargoMetadataError::Internal(error.to_string()))?;
-        let stdout = child.stdout.take().ok_or_else(|| {
-            CargoMetadataError::Internal("Cargo metadata stdout is unavailable".to_string())
-        })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
-            CargoMetadataError::Internal("Cargo metadata stderr is unavailable".to_string())
-        })?;
-        let stdout_task = tokio::spawn(read_metadata_stream(
-            stdout,
-            Arc::clone(&output_budget),
-            true,
-        ));
-        let stderr_task = tokio::spawn(read_metadata_stream(stderr, output_budget, false));
-        let status = match timeout(execution_timeout, child.wait()).await {
-            Ok(status) => {
-                status.map_err(|error| CargoMetadataError::Internal(error.to_string()))?
-            }
-            Err(_) => {
-                if let Err(error) = child.kill().await {
-                    tracing::warn!(%error, "failed to kill metadata process on timeout");
-                }
-                stdout_task.abort();
-                stderr_task.abort();
-                return Err(CargoMetadataError::ResourceLimit);
-            }
-        };
-        let stdout = collect_metadata_output(stdout_task).await?;
-        collect_metadata_output(stderr_task).await?;
-        if !status.success() {
-            return Err(CargoMetadataError::DependencyPolicyDenied);
+            .args(["metadata", "--format-version", "1", "--locked", "--offline"]);
+        let output = run_process(&mut command, None, deadline, request.limits.output_bytes)
+            .await
+            .map_err(|error| match error {
+                ProcessError::ResourceLimit => CargoMetadataError::ResourceLimit,
+                ProcessError::Unavailable(message) => CargoMetadataError::Internal(message.into()),
+            })?;
+        if !output.status.success() {
+            // A nonzero Cargo exit can mean an unavailable offline cache or
+            // tool failure. It is not resolved dependency-policy evidence.
+            return Err(CargoMetadataError::Internal(
+                "Cargo metadata exited unsuccessfully".into(),
+            ));
         }
-        inspect_metadata_document(&stdout, source_dir, request)
+        inspect_metadata_document(&output.stdout, source_dir, request)
     }
 
     pub fn default_cargo_home(&self) -> &Path {
@@ -192,72 +158,13 @@ pub(crate) fn validate_offline_cargo_home(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-struct MetadataOutputBudget {
-    limit: u64,
-    consumed: AtomicU64,
-}
-
-impl MetadataOutputBudget {
-    fn new(limit: u64) -> Self {
-        Self {
-            limit,
-            consumed: AtomicU64::new(0),
-        }
-    }
-
-    fn reserve(&self, bytes: usize) -> bool {
-        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-        let previous = self.consumed.fetch_add(bytes, Ordering::Relaxed);
-        previous.saturating_add(bytes) <= self.limit
-    }
-}
-
-async fn read_metadata_stream<R>(
-    mut reader: R,
-    budget: Arc<MetadataOutputBudget>,
-    retain: bool,
-) -> Result<Vec<u8>, CargoMetadataError>
-where
-    R: AsyncRead + Unpin,
-{
-    let mut output = Vec::new();
-    let mut buffer = [0_u8; 8 * 1024];
-    let mut exceeded = false;
-    loop {
-        let read = reader
-            .read(&mut buffer)
-            .await
-            .map_err(|error| CargoMetadataError::Internal(error.to_string()))?;
-        if read == 0 {
-            return if exceeded {
-                Err(CargoMetadataError::ResourceLimit)
-            } else {
-                Ok(output)
-            };
-        }
-        if !budget.reserve(read) {
-            exceeded = true;
-        } else if retain {
-            output.extend_from_slice(&buffer[..read]);
-        }
-    }
-}
-
-async fn collect_metadata_output(
-    task: tokio::task::JoinHandle<Result<Vec<u8>, CargoMetadataError>>,
-) -> Result<Vec<u8>, CargoMetadataError> {
-    task.await.map_err(|error| {
-        CargoMetadataError::Internal(format!("Cargo metadata output reader failed: {error}"))
-    })?
-}
-
 fn inspect_metadata_document(
     output: &[u8],
     source_dir: &Path,
     request: &ModuleBuildRequest,
 ) -> Result<(), CargoMetadataError> {
-    let document: serde_json::Value =
-        serde_json::from_slice(output).map_err(|_| CargoMetadataError::DependencyPolicyDenied)?;
+    let document: serde_json::Value = serde_json::from_slice(output)
+        .map_err(|_| CargoMetadataError::Internal("Cargo metadata returned invalid JSON".into()))?;
     let packages = document
         .get("packages")
         .and_then(serde_json::Value::as_array)

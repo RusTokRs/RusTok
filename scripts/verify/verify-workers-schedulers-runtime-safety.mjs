@@ -27,7 +27,7 @@ const buildRunner = fs.readFileSync(
 );
 requirePattern(
   buildRunner,
-  /tokio::fs::create_dir_all[\s\S]*?tokio::fs::read/,
+  /tokio::fs::create_dir\([\s\S]*?tokio::fs::File::open\(&path\)[\s\S]*?\.take\(MAX_OCI_JOB_RECEIPT_BYTES \+ 1\)/,
   "CC-09.01: rustok-module-build-worker must use tokio::fs for asynchronous filesystem I/O",
 );
 

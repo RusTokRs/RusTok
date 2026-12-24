@@ -156,8 +156,9 @@ Build admission is process-wide across all authenticated connections and waits
 only for the bounded admission timeout; saturation returns
 `RESOURCE_EXHAUSTED` without consuming a build slot. Readiness does not require
 a permit. SIGTERM or Ctrl+C starts tonic graceful shutdown, while every Cargo,
-materializer, launcher, registry-broker, signer, and inspection subprocess is
-configured to be killed when its owning future is cancelled.
+materializer, launcher, registry-broker, signer, and inspection subprocess
+uses the shared Linux native process owner. Cancellation requests forced
+cleanup, not proof of remote job or escaped-descendant termination.
 
 The fixed OCI job launcher receives canonical request JSON on standard input
 and must launch one job with the supplied `RUSTOK_MODULE_BUILD_OCI_RUNTIME` and
@@ -177,9 +178,54 @@ request-scoped source/output/target/home paths, the fixed
 must not clear or override offline mode. Cargo homes containing config or
 credential files are rejected. The worker uses a fixed image-owned workdir,
 caps aggregate stdout/stderr by the request output limit while reading it,
-derives execution timeout from both deployment and request limits, kills the
-launcher on timeout, and validates the terminal result against the immutable
-request before it crosses gRPC. The launcher path cannot be a symlink.
+uses one original absolute monotonic deadline derived from deployment and
+request limits across extraction, tool execution, inspection, publication
+and terminal-result admission, and validates the terminal result against
+the immutable request before it crosses gRPC. The launcher path cannot be a
+symlink. The attestation is refreshed immediately before launch and both
+attestation and OCI receipt reads recheck their byte bounds while reading.
+
+All four fixed local tools and launchers share a single process helper. It
+joins optional stdin/EOF, bounded stdout, stderr accounting (not retained or
+returned), and non-reaping exit observation before final reap. No detached
+pipe-reading task survives cancellation. Oversized output or timeout requests
+forced cleanup; unconfirmed local settlement is transport failure. An
+interrupted remote launcher/materializer is likewise infrastructure
+unavailability, not a definitive source or endpoint-policy denial. A nonzero
+Cargo or wasm-tools exit does not prove semantic dependency/WIT rejection;
+only actual returned policy evidence can establish that.
+
+### Local attempt ownership and terminal replay
+
+The worker reserves `<request-id>-attempt-<attempt>/job` under the fixed
+workspace root by create-only directory creation, syncing the parent before
+launch. The private attempt root (0700, with job permissions provisioned for
+the worker/launcher identity) is not an OCI job output mount. Do not mount it
+into an untrusted build. A duplicate delivery cannot remove or recreate an
+existing attempt. A different attempt receives a separate directory; legacy
+bare request-ID directories are never adopted or removed. Stop old workers
+and reconcile legacy paths before rolling out this layout.
+
+A returned, fully settled **preflight** error before invoking any external
+tool can release its own attempt directory for retry. Cancellation does not
+take this cleanup path. A validated terminal result writes a bounded local
+versioned receipt with the exact canonical request digest, launcher/runtime/
+image and publication-target scope, and result; the worker syncs
+a create-new temporary file, publishes it under a create-only final name,
+and requires the same request and valid result when replaying. Successful
+results also require their publication receipt. An existing attempt without
+a complete matching terminal receipt rejects replay rather than launching
+again. Terminal preflight results may remove just their unused job directory
+while preserving the fence/receipt. Externally started workspaces remain
+until deployment reconciliation, including on failure/cancellation; do not
+delete them merely because a gRPC call returned or a lease expired.
+
+This is a local replay cache, not a second owner ledger. Across replicas,
+volume loss or deployment reconfiguration, the owner claim and external OCI
+job/provider idempotency and quiescence still need independent proof.
+The bounded ephemeral work volume needs explicit operational reconciliation
+and safe cleanup after external settlement; this worker has no automatic
+sweeper for started attempts.
 
 Before the worker accepts any terminal result, the launched job must write the
 regular non-symlink `oci-job-receipt.json` file in its output directory. Its

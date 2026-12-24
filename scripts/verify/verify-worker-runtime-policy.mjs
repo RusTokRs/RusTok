@@ -156,9 +156,12 @@ forbidMarkers("crates/workers/rustok-module-build-worker/src/main.rs", [
 forbidMarkers("crates/workers/rustok-module-build-worker/src/lib.rs", ["mod admission;"]);
 
 requireMarkers("crates/workers/rustok-module-build-worker/src/runner.rs", [
-  "let mut child = Command::new(&self.job_launcher_path)",
-  ".kill_on_drop(true)",
-  "timeout(job_timeout, child.wait())",
+  "let mut command = Command::new(&self.job_launcher_path)",
+  "timeout_at(",
+  "run_process(",
+  "persist_terminal_receipt(",
+  "load_terminal_receipt(",
+  "workspace.external_started = true",
 ]);
 
 for (const subprocessFile of [
@@ -167,8 +170,28 @@ for (const subprocessFile of [
   "crates/workers/rustok-module-build-worker/src/policy.rs",
   "crates/workers/rustok-module-build-worker/src/runner.rs",
 ]) {
-  requireMatchedCount(subprocessFile, "Command::new(", "kill_on_drop(true)");
+  requireMatchedCount(subprocessFile, "Command::new(", "run_process(");
+  forbidMarkers(subprocessFile, [".kill_on_drop(", ".spawn()", "tokio::spawn("]);
 }
+requireMarkers("crates/workers/rustok-module-build-worker/src/process.rs", [
+  "timeout_at(deadline, OwnedNativeChild::spawn_with_stderr(command))",
+  ".observe_exit()",
+  "timeout_at(deadline, child.wait())",
+  "child.terminate().await",
+  "tokio::try_join!(",
+  "previous",
+  ".checked_add(count as u64)",
+]);
+requireMarkers("crates/workers/rustok-module-build-worker/src/source.rs", [
+  "create_private_directory(&root)",
+  "ErrorKind::AlreadyExists",
+  "self.external_started",
+  "cleanup_unstarted",
+]);
+forbidMarkers("crates/workers/rustok-module-build-worker/src/source.rs", [
+  "impl Drop for MaterializedSource",
+  "remove_owned_job_directory",
+]);
 
 // Publication and verification helpers have migrated from the direct Tokio kill-on-drop
 // pattern to the runtime's exact OS child owner. Keep the check specific

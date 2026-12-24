@@ -3,6 +3,7 @@
 pub mod artifact;
 pub mod materializer;
 pub mod policy;
+mod process;
 pub mod runner;
 pub mod source;
 

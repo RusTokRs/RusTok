@@ -5126,6 +5126,18 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
   to the raw validated receipt digest. An interrupted attempt cannot rerun or
   delete its earlier workspace; a new owner claim receives a different path.
   [Launcher settlement regressions](../../crates/workers/rustok-static-distribution-worker/src/executor.rs).
+- **Dynamic module build workspaces:** A duplicate delivery that removes a
+  request-ID directory can erase an incumbent's live inputs and replace
+  its output path. Reserve a create-only request/attempt directory before
+  extraction; never clean an existing or externally started workspace
+  on Drop. Only conclusively returned prelaunch errors may release their
+  own reservation. Keep the validated terminal result in a synced,
+  create-only bounded receipt bound to the request digest outside the job
+  mount; replay exact results without new external work. Join optional
+  stdin and aggregate stdout/stderr with non-reaping exit observation
+  under the original deadline. A local receipt is neither distributed
+  idempotency nor a remote-container stop proof.
+  [Dynamic worker regressions](../../crates/workers/rustok-module-build-worker/src/runner.rs).
 - **Signing cache and credential ceiling:** Releasing an async cache lock
   after dropping a child future does not establish that the old updater
   stopped. Take the cache generation out of the reusable slot before

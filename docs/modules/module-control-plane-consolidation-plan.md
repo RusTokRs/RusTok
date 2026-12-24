@@ -2403,8 +2403,10 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   `rustok-module-build-worker` now provides the separately deployable process:
   its process-wide admission bound applies across all authenticated connections,
   readiness remains permit-free, and SIGTERM/Ctrl+C starts bounded tonic
-  graceful shutdown. Cancellation drops and kills every worker-owned child
-  process rather than leaving a build running after its RPC future ends. The
+  graceful shutdown. The four fixed launcher/metadata/materializer/WIT
+  commands use the shared Linux exact native process owner with joined stdin,
+  combined bounded output, non-reaping observation and final reap. Cancellation
+  requests forced settlement; no remote OCI or escaped-child stop is inferred. The
   worker invokes only a fixed image-owned non-symlink OCI job launcher whose
   SHA-256 digest is configured and rehashed at construction, readiness, and
   immediately before spawning in a fixed workdir with a cleared environment,
@@ -2415,8 +2417,15 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   source contract is a digest-addressed `cas://sha256:<hex>` archive from a
   deployment-mounted read-only root. The worker rehashes and materializes it
   through the shared `rustok-build-source` strict USTAR parser into a
-  request-scoped directory
-  before the runner starts. Source digest, archive-safety, and extraction-limit
+  create-only request/attempt workspace before the runner starts. A synced
+  private fence prevents duplicate local deletion/relaunch; a complete
+  validated terminal receipt binds the exact request digest and result for
+  local replay. Prelaunch settled failures can release their own empty
+  reservation; externally started or cancelled attempts are retained for
+  reconciliation. Across worker replicas, pod loss and external OCI/registry
+  effects, distributed idempotency and physical settlement remain unproven;
+  bounded workspace GC is an explicit operational gap. Source digest,
+  archive-safety, and extraction-limit
   violations become terminal owner-validated build results rather than
   retryable broker transport failures. The delivery host must consume the
   outbox-published event through a real external broker consumer group, perform

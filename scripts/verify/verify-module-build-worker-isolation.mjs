@@ -8,6 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const workerRoot = path.join(root, 'crates/workers/rustok-module-build-worker');
 const workerManifest = path.join(workerRoot, 'Cargo.toml');
 const jobLauncherPath = path.join(workerRoot, 'src/runner.rs');
+const processOwnerPath = path.join(workerRoot, 'src/process.rs');
 const readinessProbePath = path.join(workerRoot, 'src/bin/rustok-module-build-worker-probe.rs');
 const artifactPath = path.join(workerRoot, 'src/artifact.rs');
 const artifactContractPath = path.join(root, 'crates/modules/rustok-modules/src/artifact.rs');
@@ -268,8 +269,15 @@ try {
   ) {
     fail('worker execution must not expose an attestation-free constructor or bypass readiness revalidation');
   }
-  if (!jobLauncher.includes('.env_clear()') || !jobLauncher.includes('.kill_on_drop(true)')) {
-    fail('untrusted OCI job launcher must clear its environment and be killed on drop');
+  const processOwner = fs.readFileSync(processOwnerPath, 'utf8');
+  if (
+    !jobLauncher.includes('.env_clear()') ||
+    !jobLauncher.includes('run_process(') ||
+    !processOwner.includes('OwnedNativeChild::spawn_with_stderr(command)') ||
+    !processOwner.includes('.observe_exit()') ||
+    !processOwner.includes('child.terminate().await')
+  ) {
+    fail('untrusted OCI job launcher must clear its environment and use the exact owned process lifecycle');
   }
   if (
     !readinessProbe.includes('GrpcModuleBuildWorker::connect_with_tls') ||
@@ -287,7 +295,7 @@ try {
     !artifact.includes('.validate_build_request(request)') ||
     !artifact.includes('.create_new(true)') ||
     !artifact.includes('.finalize(component_digest)') ||
-    !jobLauncher.includes('ArtifactDescriptorFinalizer::load(source.source_dir(), &request)') ||
+    !jobLauncher.includes('ArtifactDescriptorFinalizer::load(source.source_dir(), request)') ||
     !jobLauncher.includes('artifact_descriptor.finalize(&output_dir, &result)') ||
     !jobLauncher.includes('ModuleBuildFailureCode::SourceManifestInvalid') ||
     !jobLauncher.includes('ModuleBuildFailureCode::ArtifactDescriptorInvalid')
@@ -295,7 +303,7 @@ try {
     fail('worker must own source-manifest validation and one-time final descriptor creation');
   }
   const manifestLoad = jobLauncher.indexOf('ArtifactDescriptorFinalizer::load(');
-  const launcherExecution = jobLauncher.indexOf('let mut child = Command::new(&self.job_launcher_path)');
+  const launcherExecution = jobLauncher.indexOf('let mut command = Command::new(&self.job_launcher_path)');
   const witInspection = jobLauncher.indexOf('.wit_contract');
   const descriptorFinalization = jobLauncher.indexOf('artifact_descriptor.finalize(');
   const evidenceInspection = jobLauncher.indexOf('BuildEvidenceInspector::inspect(');
@@ -343,8 +351,8 @@ try {
   ) {
     fail('worker must validate its fixed publication target and credential lease before OCI publication');
   }
-  const spawnStart = jobLauncher.indexOf('let mut child = Command::new(&self.job_launcher_path)');
-  const spawnEnd = jobLauncher.indexOf('.spawn()', spawnStart);
+  const spawnStart = jobLauncher.indexOf('let mut command = Command::new(&self.job_launcher_path)');
+  const spawnEnd = jobLauncher.indexOf('run_process(', spawnStart);
   if (spawnStart < 0 || spawnEnd < 0) {
     fail('fixed OCI job-launcher spawn contract is missing');
   }

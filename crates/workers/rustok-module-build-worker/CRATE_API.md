@@ -22,7 +22,7 @@ It materializes source from read-only CAS tarballs, verifies dependency graphs a
 
 - `OciJobBuildWorker`: Main build execution daemon binding gRPC transport, OCI launcher, signer, and readiness gates.
 - `OciJobRuntime`: Hardened execution runtime enum (`Gvisor`, `Kata`).
-- `SourceMaterializer`: Read-only CAS archive materializer ensuring digest binding and symlink safety.
+- `SourceMaterializer`: Read-only CAS archive materializer; the worker reserves a create-only private request/attempt workspace before extraction. Existing attempts cannot be removed/recreated by another delivery.
 - `MaterializedSource`: RAII guard managing ephemeral job workspace directory lifecycle.
 - `CargoMetadataInspector`: Offline `cargo metadata` inspector enforcing locked dependency graphs.
 - `SourcePolicyPreflight`: Static preflight analyzer inspecting `Cargo.lock` digests and manifests.
@@ -58,6 +58,8 @@ The worker initializes exclusively via `OciJobBuildWorker::from_env(request_time
 - `ModuleBuildNetworkPolicy`: `Denied` (strict offline) or `ScopedDependencyMaterialization` (controlled endpoint list).
 
 ### Domain Invariants
+
+- **Local execution and retry:** Linux exact process-group ownership, one original deadline, joined stdin and combined bounded stdout/stderr, and no detached readers. The worker replays only a complete local terminal result bound to the exact request digest after owner validation; missing receipts are unavailable. Local replay is not a distributed ledger or remote job termination proof.
 1. **Zero Attestation-Free Initialization**: Worker constructor and readiness gate reload and verify the isolation attestation before every build request.
 2. **Immutable Digest Pinning**: All executables (launcher, cosign, credential broker) and container images must match their SHA-256 digests.
 3. **No Direct Cargo Network Egress**: Cargo operates exclusively with `--offline` and `CARGO_NET_OFFLINE=true`.

@@ -44,21 +44,39 @@ impl SourceMaterializer {
         })
     }
 
-    pub async fn materialize(
+    pub(crate) async fn reserve(
         &self,
         request: &ModuleBuildRequest,
-    ) -> Result<MaterializedSource, SourceMaterializationError> {
-        let source_store = self.source_store.clone();
+    ) -> Result<AttemptWorkspace, String> {
         let workspace_root = self.workspace_root.clone();
         let request_id = request.request_id;
+        let attempt = request.attempt;
+        tokio::task::spawn_blocking(move || {
+            AttemptWorkspace::reserve(&workspace_root, request_id, attempt)
+        })
+        .await
+        .map_err(|_| "module build attempt reservation unconfirmed".to_string())?
+    }
+
+    pub(crate) async fn materialize(
+        &self,
+        request: &ModuleBuildRequest,
+        workspace: &AttemptWorkspace,
+    ) -> Result<MaterializedSource, SourceMaterializationError> {
+        if !workspace.is_new {
+            return Err(SourceMaterializationError::Internal(
+                "existing build attempt cannot materialize source again".into(),
+            ));
+        }
+        let source_store = self.source_store.clone();
+        let job_dir = workspace.job_dir.clone();
         let source_reference = request.source.reference.clone();
         let source_digest = request.source.digest.clone();
         let disk_limit = request.limits.disk_bytes;
         tokio::task::spawn_blocking(move || {
             materialize_archive(
                 source_store,
-                workspace_root,
-                request_id,
+                job_dir,
                 &source_reference,
                 &source_digest,
                 disk_limit,
@@ -71,62 +89,127 @@ impl SourceMaterializer {
     }
 }
 
-/// Job-scoped source directory. Dropping it removes all materialized source so
-/// a worker process does not retain an untrusted workspace between requests.
+/// Exclusive local request/attempt fence. The job path is distinct from the
+/// worker-owned terminal replay record and is never recreated or removed by
+/// cancellation, concurrent delivery, or a later attempt.
 #[derive(Debug)]
-pub struct MaterializedSource {
-    workspace_root: PathBuf,
+pub(crate) struct AttemptWorkspace {
+    pub(crate) root: PathBuf,
+    pub(crate) job_dir: PathBuf,
+    pub(crate) is_new: bool,
+    pub(crate) external_started: bool,
+}
+
+impl AttemptWorkspace {
+    pub(crate) fn cleanup_unstarted(&self, retain_fence: bool) -> Result<(), String> {
+        if !self.is_new || self.external_started {
+            return Err("cannot clean an existing or externally started build attempt".into());
+        }
+        let path = if retain_fence {
+            &self.job_dir
+        } else {
+            &self.root
+        };
+        fs::remove_dir_all(path)
+            .map_err(|_| "could not clean unstarted module build attempt".into())
+    }
+
+    pub(crate) fn reserve(
+        workspace_root: &Path,
+        request_id: uuid::Uuid,
+        attempt: u32,
+    ) -> Result<Self, String> {
+        // An older worker used the bare request UUID and could remove it
+        // while another process was running. Never adopt that directory.
+        match fs::symlink_metadata(workspace_root.join(request_id.to_string())) {
+            Ok(_) => return Err("legacy module build workspace requires reconciliation".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("could not inspect legacy module build workspace".into()),
+        }
+        let root = workspace_root.join(format!("{request_id}-attempt-{attempt}"));
+        let job_dir = root.join("job");
+        let is_new = match create_private_directory(&root) {
+            Ok(()) => {
+                fs::File::open(workspace_root)
+                    .and_then(|directory| directory.sync_all())
+                    .map_err(|_| "could not persist module build attempt fence".to_string())?;
+                create_private_directory(&job_dir)
+                    .map_err(|_| "could not create module build job directory".to_string())?;
+                fs::File::open(&root)
+                    .and_then(|directory| directory.sync_all())
+                    .map_err(|_| "could not persist module build job directory".to_string())?;
+                true
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let metadata = fs::symlink_metadata(&root)
+                    .map_err(|_| "could not inspect existing module build attempt".to_string())?;
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err("module build attempt fence is not a directory".into());
+                }
+                false
+            }
+            Err(_) => return Err("could not reserve module build attempt directory".into()),
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = fs::symlink_metadata(&root)
+                .map_err(|_| "module build attempt fence cannot be inspected".to_string())?;
+            if !metadata.is_dir() || metadata.permissions().mode() & 0o777 != 0o700 {
+                return Err("module build attempt fence must be private (0700)".into());
+            }
+        }
+        Ok(Self {
+            root,
+            job_dir,
+            is_new,
+            external_started: false,
+        })
+    }
+}
+
+fn create_private_directory(path: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
+/// One newly materialized source. No destructive Drop: a cancelled future
+/// cannot prove the container, materializer or other child stopped writing.
+#[derive(Debug)]
+pub(crate) struct MaterializedSource {
     job_dir: PathBuf,
     source_dir: PathBuf,
 }
 
 impl MaterializedSource {
-    pub fn source_dir(&self) -> &Path {
+    pub(crate) fn source_dir(&self) -> &Path {
         &self.source_dir
     }
 
-    pub fn job_dir(&self) -> &Path {
+    pub(crate) fn job_dir(&self) -> &Path {
         &self.job_dir
-    }
-}
-
-impl Drop for MaterializedSource {
-    fn drop(&mut self) {
-        remove_owned_job_directory(&self.workspace_root, &self.job_dir);
     }
 }
 
 fn materialize_archive(
     source_store: CasArchiveStore,
-    workspace_root: PathBuf,
-    request_id: uuid::Uuid,
+    job_dir: PathBuf,
     source_reference: &str,
     source_digest: &str,
     disk_limit: u64,
 ) -> Result<MaterializedSource, SourceMaterializationError> {
     let limits = ArchiveLimits::new(disk_limit, disk_limit, MAX_SOURCE_ARCHIVE_ENTRIES)
         .map_err(classify_materialization_error)?;
-    let job_dir = workspace_root.join(request_id.to_string());
-    if path_entry_exists(&job_dir).map_err(SourceMaterializationError::Internal)? {
-        remove_owned_job_directory(&workspace_root, &job_dir);
-        if path_entry_exists(&job_dir).map_err(SourceMaterializationError::Internal)? {
-            return Err(SourceMaterializationError::UnsafeArchive);
-        }
-    }
-    fs::create_dir(&job_dir).map_err(|error| {
-        SourceMaterializationError::Internal(format!(
-            "materialized job directory could not be created: {error}"
-        ))
-    })?;
     let source_dir = job_dir.join("source");
-    if let Err(error) =
-        source_store.materialize(source_reference, source_digest, &source_dir, limits)
-    {
-        remove_owned_job_directory(&workspace_root, &job_dir);
-        return Err(classify_materialization_error(error));
-    }
+    source_store
+        .materialize(source_reference, source_digest, &source_dir, limits)
+        .map_err(classify_materialization_error)?;
     Ok(MaterializedSource {
-        workspace_root,
         job_dir,
         source_dir,
     })
@@ -164,23 +247,4 @@ fn canonical_directory(path: PathBuf, label: &str) -> Result<PathBuf, String> {
             path.display()
         )
     })
-}
-
-fn path_entry_exists(path: &Path) -> Result<bool, String> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-fn remove_owned_job_directory(workspace_root: &Path, job_dir: &Path) {
-    if job_dir.is_absolute()
-        && job_dir.parent() == Some(workspace_root)
-        && fs::symlink_metadata(job_dir)
-            .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
-        && let Err(error) = fs::remove_dir_all(job_dir)
-    {
-        tracing::warn!(%error, path = %job_dir.display(), "failed to remove owned job directory");
-    }
 }

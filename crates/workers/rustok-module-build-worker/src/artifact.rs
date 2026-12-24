@@ -3,14 +3,10 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    process::Stdio,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
+    process::Command,
 };
 
+use crate::process::{ProcessError, run_process};
 use rustok_modules::{
     ArtifactAdmissionLimits, MAX_MODULE_ARTIFACT_SOURCE_MANIFEST_BYTES,
     MODULE_ARTIFACT_SOURCE_MANIFEST_FILE, ModuleArtifactDescriptor, ModuleArtifactSourceManifest,
@@ -18,11 +14,7 @@ use rustok_modules::{
     OciArtifactPublicationBundle,
 };
 use sha2::{Digest, Sha256};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-    time::timeout,
-};
+use tokio::time::Instant;
 use wasmparser::{Encoding, Parser, Payload, Validator};
 use wit_parser::{Resolve, WorldKey};
 
@@ -308,7 +300,7 @@ impl WitContractInspector {
         output_dir: &Path,
         request: &ModuleBuildRequest,
         result: &ModuleBuildResult,
-        execution_timeout: Duration,
+        deadline: Instant,
     ) -> Result<(), WitContractError> {
         let output_dir = output_dir.to_path_buf();
         let component_interface = result
@@ -328,7 +320,7 @@ impl WitContractInspector {
             &self.wasm_tools_path,
             &component_path,
             request.limits.output_bytes,
-            execution_timeout,
+            deadline,
         )
         .await?;
         tokio::task::spawn_blocking(move || {
@@ -560,111 +552,32 @@ async fn run_wasm_tools_wit(
     wasm_tools_path: &Path,
     component_path: &Path,
     output_limit: u64,
-    execution_timeout: Duration,
+    deadline: Instant,
 ) -> Result<String, WitContractError> {
-    if execution_timeout.is_zero() {
-        return Err(WitContractError::ResourceLimit);
-    }
-    let output_limit =
-        usize::try_from(output_limit).map_err(|_| WitContractError::ResourceLimit)?;
-    let budget = Arc::new(WitOutputBudget::new(output_limit));
-    let mut child = Command::new(wasm_tools_path)
+    let mut command = Command::new(wasm_tools_path);
+    command
         .env_clear()
         .args(["component", "wit"])
-        .arg(component_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| WitContractError::Internal(error.to_string()))?;
-    let stdout = child.stdout.take().ok_or_else(|| {
-        WitContractError::Internal("wasm-tools WIT stdout is unavailable".to_string())
-    })?;
-    let stderr = child.stderr.take().ok_or_else(|| {
-        WitContractError::Internal("wasm-tools WIT stderr is unavailable".to_string())
-    })?;
-    let stdout_task = tokio::spawn(read_wit_output(stdout, Arc::clone(&budget), true));
-    let stderr_task = tokio::spawn(read_wit_output(stderr, budget, false));
-    let status = match timeout(execution_timeout, child.wait()).await {
-        Ok(status) => status.map_err(|error| WitContractError::Internal(error.to_string()))?,
-        Err(_) => {
-            if let Err(error) = child.kill().await {
-                tracing::warn!(%error, "failed to kill child wasm-tools process on timeout");
-            }
-            stdout_task.abort();
-            stderr_task.abort();
-            return Err(WitContractError::ResourceLimit);
-        }
-    };
-    let stdout = collect_wit_output(stdout_task).await?;
-    collect_wit_output(stderr_task).await?;
-    if !status.success() {
-        return Err(WitContractError::Mismatch);
+        .arg(component_path);
+    let output = run_process(&mut command, None, deadline, output_limit)
+        .await
+        .map_err(|error| match error {
+            ProcessError::ResourceLimit => WitContractError::ResourceLimit,
+            ProcessError::Unavailable(message) => WitContractError::Internal(message.into()),
+        })?;
+    if !output.status.success() {
+        return Err(WitContractError::Internal(
+            "wasm-tools WIT inspection exited unsuccessfully".into(),
+        ));
     }
-    let wit = std::str::from_utf8(&stdout).map_err(|_| WitContractError::Mismatch)?;
+    let wit = std::str::from_utf8(&output.stdout)
+        .map_err(|_| WitContractError::Internal("wasm-tools WIT output is not UTF-8".into()))?;
     if wit.trim().is_empty() {
-        return Err(WitContractError::Mismatch);
+        return Err(WitContractError::Internal(
+            "wasm-tools WIT output is empty".into(),
+        ));
     }
     Ok(wit.to_owned())
-}
-
-struct WitOutputBudget {
-    limit: usize,
-    consumed: AtomicUsize,
-}
-
-impl WitOutputBudget {
-    fn new(limit: usize) -> Self {
-        Self {
-            limit,
-            consumed: AtomicUsize::new(0),
-        }
-    }
-
-    fn reserve(&self, bytes: usize) -> bool {
-        let previous = self.consumed.fetch_add(bytes, Ordering::Relaxed);
-        previous.saturating_add(bytes) <= self.limit
-    }
-}
-
-async fn read_wit_output<R>(
-    mut reader: R,
-    budget: Arc<WitOutputBudget>,
-    retain: bool,
-) -> Result<Vec<u8>, WitContractError>
-where
-    R: AsyncRead + Unpin,
-{
-    let mut output = Vec::new();
-    let mut buffer = [0_u8; 8 * 1024];
-    let mut exceeded = false;
-    loop {
-        let read = reader
-            .read(&mut buffer)
-            .await
-            .map_err(|error| WitContractError::Internal(error.to_string()))?;
-        if read == 0 {
-            return if exceeded {
-                Err(WitContractError::ResourceLimit)
-            } else {
-                Ok(output)
-            };
-        }
-        if !budget.reserve(read) {
-            exceeded = true;
-        } else if retain {
-            output.extend_from_slice(&buffer[..read]);
-        }
-    }
-}
-
-async fn collect_wit_output(
-    task: tokio::task::JoinHandle<Result<Vec<u8>, WitContractError>>,
-) -> Result<Vec<u8>, WitContractError> {
-    task.await.map_err(|error| {
-        WitContractError::Internal(format!("wasm-tools WIT output reader failed: {error}"))
-    })?
 }
 
 fn inspect_component(
@@ -1223,5 +1136,23 @@ mod tests {
             finalize_descriptor(duplicate, &output.0, digest('d')),
             Err(ArtifactDescriptorError::Invalid)
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn failed_wasm_tools_exit_is_not_a_proven_wit_mismatch() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = TestDirectory::create();
+        let executable = root.0.join("wasm-tools");
+        fs::write(&executable, b"#!/bin/sh\nexit 7\n").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = super::run_wasm_tools_wit(
+            &executable,
+            &root.0.join("module.wasm"),
+            1024,
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+        )
+        .await;
+        assert!(matches!(result, Err(super::WitContractError::Internal(_))));
     }
 }

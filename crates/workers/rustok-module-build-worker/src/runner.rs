@@ -1,13 +1,11 @@
 use std::{
     path::{Path, PathBuf},
-    process::Stdio,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::{Duration, Instant},
+    process::Command,
+    sync::Arc,
+    time::Duration,
 };
 
+use crate::{process::run_process, source::AttemptWorkspace};
 use async_trait::async_trait;
 use rustok_build_publication::{
     CommandRegistryCredentialBroker, CosignArtifactSigner, RegistryCredentialBroker,
@@ -21,13 +19,9 @@ use rustok_modules::{
     OciArtifactPublicationTarget,
 };
 use rustok_sandbox::LocalSandboxScenario;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::Command,
-    time::timeout,
-};
+use tokio::time::{Instant, timeout_at};
 
 use crate::{
     ArtifactDescriptorError, ArtifactDescriptorFinalizer, BuildEvidenceError,
@@ -45,6 +39,9 @@ const MAX_OCI_JOB_PID_LIMIT: u32 = 1_024;
 const MAX_OCI_JOB_FILE_LIMIT: u32 = 65_536;
 const MAX_OCI_JOB_RECEIPT_BYTES: u64 = 8 * 1024;
 const MAX_SCENARIO_BYTES: u64 = 512 * 1024;
+const MAX_TERMINAL_RECEIPT_BYTES: u64 = 2 * 1024 * 1024;
+const TERMINAL_RECEIPT_FILE: &str = "terminal-result.json";
+const LOCAL_TERMINAL_RECEIPT_VERSION: u32 = 1;
 /// External receipt contract emitted by the independently deployed OCI-job
 /// launcher. A new version is required whenever a launcher claim becomes part
 /// of the worker's acceptance decision.
@@ -310,6 +307,9 @@ impl OciJobBuildWorker {
         request_timeout: Duration,
         isolation_attestation_path: PathBuf,
     ) -> Result<Self, String> {
+        if !cfg!(target_os = "linux") {
+            return Err("module build worker requires Linux process-group ownership".into());
+        }
         if !workdir.is_absolute()
             || !isolation_attestation_path.is_absolute()
             || !is_sha256_digest(&job_image_digest)
@@ -360,39 +360,162 @@ impl ModuleBuildWorker for OciJobBuildWorker {
         &self,
         request: ModuleBuildRequest,
     ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+        request.validate()?;
+        let execution_timeout = self
+            .request_timeout
+            .min(Duration::from_millis(request.limits.wall_clock_ms));
+        let execution_deadline = Instant::now()
+            .checked_add(execution_timeout)
+            .ok_or(ModuleBuildProtocolError::InvalidLimits)?;
+        let result = timeout_at(
+            execution_deadline,
+            self.execute_build_until(request, execution_deadline),
+        )
+        .await
+        .map_err(|_| {
+            ModuleBuildProtocolError::Transport(
+                "module build deadline elapsed; settlement unconfirmed".into(),
+            )
+        })?;
+        if Instant::now() >= execution_deadline {
+            return Err(ModuleBuildProtocolError::Transport(
+                "module build result arrived after deadline".into(),
+            ));
+        }
+        result
+    }
+}
+
+impl OciJobBuildWorker {
+    async fn execute_build_until(
+        &self,
+        request: ModuleBuildRequest,
+        execution_deadline: Instant,
+    ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
         if !self.is_ready() {
             return Err(ModuleBuildProtocolError::Transport(
                 "module build worker isolation boundary is not ready".to_string(),
             ));
         }
-        request.validate()?;
         let request_json = serde_json::to_vec(&request)
             .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         let request_digest = oci_job_request_digest(&request_json);
-        let output_limit = usize::try_from(request.limits.output_bytes)
-            .map_err(|_| ModuleBuildProtocolError::InvalidLimits)?;
-        let execution_timeout = self
-            .request_timeout
-            .min(Duration::from_millis(request.limits.wall_clock_ms));
-        let execution_deadline = Instant::now() + execution_timeout;
-        let output_budget = Arc::new(OutputBudget::new(output_limit));
-        let source = match self.source_materializer.materialize(&request).await {
+        let local_scope = self.local_receipt_scope()?;
+        let mut workspace = self
+            .source_materializer
+            .reserve(&request)
+            .await
+            .map_err(ModuleBuildProtocolError::Transport)?;
+        if !workspace.is_new {
+            return tokio::task::spawn_blocking(move || {
+                load_terminal_receipt(&workspace, &request, &request_digest, &local_scope)
+            })
+            .await
+            .map_err(|_| {
+                ModuleBuildProtocolError::Transport(
+                    "local terminal receipt read unconfirmed".into(),
+                )
+            })?;
+        }
+        let result = match self
+            .execute_build_job(
+                &request,
+                &request_json,
+                &request_digest,
+                &mut workspace,
+                execution_deadline,
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                // A returned preflight error with no external invocation is
+                // safe to retry. Cancellation does not enter this branch.
+                if !workspace.external_started {
+                    tokio::task::spawn_blocking(move || workspace.cleanup_unstarted(false))
+                        .await
+                        .map_err(|_| {
+                            ModuleBuildProtocolError::Transport(
+                                "unstarted build cleanup unconfirmed".into(),
+                            )
+                        })?
+                        .map_err(ModuleBuildProtocolError::Transport)?;
+                }
+                return Err(error);
+            }
+        };
+        validate_terminal_result(&result, &request)?;
+        if Instant::now() >= execution_deadline {
+            return Err(ModuleBuildProtocolError::Transport(
+                "module build deadline elapsed before terminal receipt".into(),
+            ));
+        }
+        tokio::task::spawn_blocking(move || {
+            persist_terminal_receipt(
+                &workspace,
+                &result,
+                &request_digest,
+                &local_scope,
+                execution_deadline,
+            )?;
+            if !workspace.external_started
+                && let Err(error) = workspace.cleanup_unstarted(true)
+            {
+                tracing::warn!(%error, "terminal preflight workspace cleanup failed");
+            }
+            Ok(result)
+        })
+        .await
+        .map_err(|_| {
+            ModuleBuildProtocolError::Transport("local terminal receipt write unconfirmed".into())
+        })?
+    }
+
+    fn local_receipt_scope(&self) -> Result<String, ModuleBuildProtocolError> {
+        let bytes = serde_json::to_vec(&(
+            self.job_runtime.as_str(),
+            &self.job_image_digest,
+            &self.job_launcher_digest,
+            &self.publication_target,
+        ))
+        .map_err(|_| {
+            ModuleBuildProtocolError::Transport("local receipt scope encoding failed".into())
+        })?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"rustok.module.build.local-receipt-scope.v1\0");
+        hasher.update(bytes);
+        Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
+    }
+
+    async fn execute_build_job(
+        &self,
+        request: &ModuleBuildRequest,
+        request_json: &[u8],
+        request_digest: &str,
+        workspace: &mut AttemptWorkspace,
+        execution_deadline: Instant,
+    ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+        let source = match self
+            .source_materializer
+            .materialize(request, workspace)
+            .await
+        {
             Ok(source) => source,
             Err(SourceMaterializationError::DigestMismatch) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::SourceDigestMismatch,
                 ));
             }
             Err(SourceMaterializationError::UnsafeArchive) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::UnsafeArchive,
                 ));
             }
             Err(SourceMaterializationError::ResourceLimit) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::ResourceLimitExceeded,
                 ));
             }
@@ -401,17 +524,17 @@ impl ModuleBuildWorker for OciJobBuildWorker {
             }
         };
         let artifact_descriptor =
-            match ArtifactDescriptorFinalizer::load(source.source_dir(), &request).await {
+            match ArtifactDescriptorFinalizer::load(source.source_dir(), request).await {
                 Ok(descriptor) => descriptor,
                 Err(ArtifactDescriptorError::Invalid) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::SourceManifestInvalid,
                     ));
                 }
                 Err(ArtifactDescriptorError::ResourceLimit) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::ResourceLimitExceeded,
                     ));
                 }
@@ -429,13 +552,13 @@ impl ModuleBuildWorker for OciJobBuildWorker {
             Ok(()) => {}
             Err(ScenarioContractError::Invalid) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::ScenarioContractInvalid,
                 ));
             }
             Err(ScenarioContractError::ResourceLimit) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::ResourceLimitExceeded,
                 ));
             }
@@ -443,23 +566,23 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                 return Err(ModuleBuildProtocolError::Transport(error));
             }
         }
-        match SourcePolicyPreflight::inspect(source.source_dir(), &request).await {
+        match SourcePolicyPreflight::inspect(source.source_dir(), request).await {
             Ok(()) => {}
             Err(SourcePolicyError::DependencyPolicyDenied) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::DependencyPolicyDenied,
                 ));
             }
             Err(SourcePolicyError::BuildScriptDenied) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::BuildScriptDenied,
                 ));
             }
             Err(SourcePolicyError::NativeLinkDenied) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::NativeLinkDenied,
                 ));
             }
@@ -476,35 +599,30 @@ impl ModuleBuildWorker for OciJobBuildWorker {
             } => {
                 let Some(materializer) = &self.dependency_materializer else {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::NetworkPolicyDenied,
                     ));
                 };
-                let Some(materialization_timeout) = remaining_timeout(execution_deadline) else {
-                    return Ok(failed_result(
-                        &request,
-                        ModuleBuildFailureCode::ResourceLimitExceeded,
-                    ));
-                };
+                workspace.external_started = true;
                 match materializer
                     .materialize(
                         source.source_dir(),
                         source.job_dir(),
-                        &request,
-                        materialization_timeout,
+                        request,
+                        execution_deadline,
                     )
                     .await
                 {
                     Ok(cargo_home) => cargo_home,
                     Err(DependencyMaterializationError::EndpointDenied) => {
                         return Ok(failed_result(
-                            &request,
+                            request,
                             ModuleBuildFailureCode::NetworkPolicyDenied,
                         ));
                     }
                     Err(DependencyMaterializationError::ResourceLimit) => {
                         return Ok(failed_result(
-                            &request,
+                            request,
                             ModuleBuildFailureCode::ResourceLimitExceeded,
                         ));
                     }
@@ -514,45 +632,45 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                 }
             }
         };
-        let Some(metadata_timeout) = remaining_timeout(execution_deadline) else {
-            return Ok(failed_result(
-                &request,
-                ModuleBuildFailureCode::ResourceLimitExceeded,
-            ));
-        };
+        workspace.external_started = true;
         match self
             .cargo_metadata
-            .inspect(source.source_dir(), &request, &cargo_home, metadata_timeout)
+            .inspect(
+                source.source_dir(),
+                request,
+                &cargo_home,
+                execution_deadline,
+            )
             .await
         {
             Ok(()) => {}
             Err(CargoMetadataError::DependencyPolicyDenied) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::DependencyPolicyDenied,
                 ));
             }
             Err(CargoMetadataError::BuildScriptDenied) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::BuildScriptDenied,
                 ));
             }
             Err(CargoMetadataError::NativeLinkDenied) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::NativeLinkDenied,
                 ));
             }
             Err(CargoMetadataError::ResourceLimit) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::ResourceLimitExceeded,
                 ));
             }
             Err(CargoMetadataError::NetworkPolicyDenied) => {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::NetworkPolicyDenied,
                 ));
             }
@@ -563,22 +681,30 @@ impl ModuleBuildWorker for OciJobBuildWorker {
         let output_dir = source.job_dir().join("output");
         let target_dir = source.job_dir().join("target");
         let home_dir = source.job_dir().join("home");
-        tokio::fs::create_dir_all(&output_dir)
+        tokio::fs::create_dir(&output_dir)
             .await
             .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        tokio::fs::create_dir_all(&target_dir)
+        tokio::fs::create_dir(&target_dir)
             .await
             .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        tokio::fs::create_dir_all(&home_dir)
+        tokio::fs::create_dir(&home_dir)
             .await
             .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        load_isolation_attestation(
+            &self.isolation_attestation_path,
+            self.job_runtime,
+            &self.job_image_digest,
+            &self.job_launcher_digest,
+        )
+        .map_err(ModuleBuildProtocolError::Transport)?;
         validate_fixed_program(
             &self.job_launcher_path,
             &self.job_launcher_digest,
             "module build OCI job launcher",
         )
         .map_err(ModuleBuildProtocolError::Transport)?;
-        let mut child = Command::new(&self.job_launcher_path)
+        let mut command = Command::new(&self.job_launcher_path);
+        command
             .current_dir(source.job_dir())
             .env_clear()
             .env("RUSTOK_MODULE_BUILD_OCI_RUNTIME", self.job_runtime.as_str())
@@ -586,7 +712,7 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                 "RUSTOK_MODULE_BUILD_JOB_IMAGE_DIGEST",
                 &self.job_image_digest,
             )
-            .env("RUSTOK_MODULE_BUILD_REQUEST_DIGEST", &request_digest)
+            .env("RUSTOK_MODULE_BUILD_REQUEST_DIGEST", request_digest)
             .env(
                 "RUSTOK_MODULE_BUILD_PROTOCOL_VERSION",
                 request.protocol_version.to_string(),
@@ -606,65 +732,26 @@ impl ModuleBuildWorker for OciJobBuildWorker {
             .env("CARGO_TARGET_DIR", &target_dir)
             .env("CARGO_TERM_COLOR", "never")
             .env("HOME", &home_dir)
-            .env("RUSTUP_TOOLCHAIN", &request.toolchain.rust_toolchain)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        let mut stdin = child.stdin.take().ok_or_else(|| {
-            ModuleBuildProtocolError::Transport("runner stdin is unavailable".to_string())
-        })?;
-        stdin
-            .write_all(&request_json)
-            .await
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        drop(stdin);
-        let stdout = child.stdout.take().ok_or_else(|| {
-            ModuleBuildProtocolError::Transport("runner stdout is unavailable".to_string())
-        })?;
-        let stderr = child.stderr.take().ok_or_else(|| {
-            ModuleBuildProtocolError::Transport("runner stderr is unavailable".to_string())
-        })?;
-        let stdout_task = tokio::spawn(read_with_budget(stdout, Arc::clone(&output_budget)));
-        let stderr_task = tokio::spawn(read_with_budget(stderr, output_budget));
-        let Some(job_timeout) = remaining_timeout(execution_deadline) else {
-            return Ok(failed_result(
-                &request,
-                ModuleBuildFailureCode::ResourceLimitExceeded,
+            .env("RUSTUP_TOOLCHAIN", &request.toolchain.rust_toolchain);
+        let output = run_process(
+            &mut command,
+            Some(request_json),
+            execution_deadline,
+            request.limits.output_bytes,
+        )
+        .await
+        .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        if !output.status.success() {
+            return Err(ModuleBuildProtocolError::Transport(
+                "module build OCI job launcher exited unsuccessfully".into(),
             ));
-        };
-        let status = match timeout(job_timeout, child.wait()).await {
-            Ok(status) => {
-                status.map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?
-            }
-            Err(_) => {
-                if let Err(error) = child.kill().await {
-                    tracing::warn!(%error, "failed to kill OCI job launcher child process on timeout");
-                }
-                stdout_task.abort();
-                stderr_task.abort();
-                return Err(ModuleBuildProtocolError::Transport(
-                    "module build OCI job launcher timed out".to_string(),
-                ));
-            }
-        };
-        let stdout = collect_job_output(stdout_task).await?;
-        let stderr = collect_job_output(stderr_task).await?;
-        if !status.success() {
-            let stderr_text = String::from_utf8_lossy(&stderr);
-            let diagnostic = if stderr_text.trim().is_empty() {
-                String::new()
-            } else {
-                format!(": {}", stderr_text.trim())
-            };
-            return Err(ModuleBuildProtocolError::Transport(format!(
-                "module build OCI job launcher exited with {status}{diagnostic}"
-            )));
         }
-        let mut result: ModuleBuildResult = serde_json::from_slice(&stdout)
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        let mut result: ModuleBuildResult =
+            serde_json::from_slice(&output.stdout).map_err(|_| {
+                ModuleBuildProtocolError::Transport(
+                    "OCI launcher returned malformed build result".into(),
+                )
+            })?;
         if result.publication.is_some() {
             return Err(ModuleBuildProtocolError::Transport(
                 "module build OCI job launcher must not supply publication identity".to_string(),
@@ -672,25 +759,25 @@ impl ModuleBuildWorker for OciJobBuildWorker {
         }
         verify_oci_job_receipt(
             &output_dir,
-            &request,
+            request,
             self.job_runtime,
             &self.job_image_digest,
-            &request_digest,
+            request_digest,
         )
         .await?;
-        result.validate_against(&request)?;
+        result.validate_against(request)?;
         if matches!(&result.outcome, ModuleBuildOutcome::Succeeded) {
-            match ComponentArtifactInspector::inspect(&output_dir, &request, &result).await {
+            match ComponentArtifactInspector::inspect(&output_dir, request, &result).await {
                 Ok(()) => {}
                 Err(ComponentArtifactError::InspectionFailed) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::ComponentInspectionFailed,
                     ));
                 }
                 Err(ComponentArtifactError::ResourceLimit) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::ResourceLimitExceeded,
                     ));
                 }
@@ -698,27 +785,21 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                     return Err(ModuleBuildProtocolError::Transport(error));
                 }
             }
-            let Some(wit_timeout) = remaining_timeout(execution_deadline) else {
-                return Ok(failed_result(
-                    &request,
-                    ModuleBuildFailureCode::ResourceLimitExceeded,
-                ));
-            };
             match self
                 .wit_contract
-                .inspect(&output_dir, &request, &result, wit_timeout)
+                .inspect(&output_dir, request, &result, execution_deadline)
                 .await
             {
                 Ok(()) => {}
                 Err(WitContractError::Mismatch) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::WitContractMismatch,
                     ));
                 }
                 Err(WitContractError::ResourceLimit) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::ResourceLimitExceeded,
                     ));
                 }
@@ -730,13 +811,13 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                 Ok(()) => {}
                 Err(ArtifactDescriptorError::Invalid) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::ArtifactDescriptorInvalid,
                     ));
                 }
                 Err(ArtifactDescriptorError::ResourceLimit) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::ResourceLimitExceeded,
                     ));
                 }
@@ -744,23 +825,23 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                     return Err(ModuleBuildProtocolError::Transport(error));
                 }
             }
-            match BuildEvidenceInspector::inspect(&output_dir, &request, &result).await {
+            match BuildEvidenceInspector::inspect(&output_dir, request, &result).await {
                 Ok(()) => {}
                 Err(BuildEvidenceError::SbomInvalid) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::SbomGenerationFailed,
                     ));
                 }
                 Err(BuildEvidenceError::ProvenanceInvalid) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::ProvenanceGenerationFailed,
                     ));
                 }
                 Err(BuildEvidenceError::ResourceLimit) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::ResourceLimitExceeded,
                     ));
                 }
@@ -769,17 +850,17 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                 }
             }
             let publication_bundle =
-                match PublicationBundleCollector::collect(&output_dir, &request, &result).await {
+                match PublicationBundleCollector::collect(&output_dir, request, &result).await {
                     Ok(bundle) => bundle,
                     Err(PublicationBundleError::Invalid) => {
                         return Ok(failed_result(
-                            &request,
+                            request,
                             ModuleBuildFailureCode::PublicationFailed,
                         ));
                     }
                     Err(PublicationBundleError::ResourceLimit) => {
                         return Ok(failed_result(
-                            &request,
+                            request,
                             ModuleBuildFailureCode::ResourceLimitExceeded,
                         ));
                     }
@@ -791,13 +872,13 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                 .map(|timeout| timeout.min(MAX_PUBLICATION_WINDOW))
             else {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::ResourceLimitExceeded,
                 ));
             };
             if publication_timeout.is_zero() {
                 return Ok(failed_result(
-                    &request,
+                    request,
                     ModuleBuildFailureCode::ResourceLimitExceeded,
                 ));
             }
@@ -823,7 +904,7 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                 Ok(receipt) => receipt,
                 Err(SignedOciArtifactPublicationError::Rejected) => {
                     return Ok(failed_result(
-                        &request,
+                        request,
                         ModuleBuildFailureCode::PublicationFailed,
                     ));
                 }
@@ -843,10 +924,143 @@ impl ModuleBuildWorker for OciJobBuildWorker {
                 signature_manifest: receipt.signature_manifest,
                 signature_authority: ModuleBuildSignatureAuthority::BuildService,
             });
-            result.validate_against(&request)?;
+            result.validate_against(request)?;
         }
         Ok(result)
     }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalTerminalReceipt {
+    protocol_version: u32,
+    request_digest: String,
+    scope_digest: String,
+    result: ModuleBuildResult,
+}
+
+fn validate_terminal_result(
+    result: &ModuleBuildResult,
+    request: &ModuleBuildRequest,
+) -> Result<(), ModuleBuildProtocolError> {
+    result.validate_against(request)?;
+    if matches!(result.outcome, ModuleBuildOutcome::Succeeded) && result.publication.is_none() {
+        return Err(ModuleBuildProtocolError::InvalidResult);
+    }
+    Ok(())
+}
+
+fn persist_terminal_receipt(
+    workspace: &AttemptWorkspace,
+    result: &ModuleBuildResult,
+    request_digest: &str,
+    scope_digest: &str,
+    deadline: Instant,
+) -> Result<(), ModuleBuildProtocolError> {
+    use std::io::Write;
+    let bytes = serde_json::to_vec(&LocalTerminalReceipt {
+        protocol_version: LOCAL_TERMINAL_RECEIPT_VERSION,
+        request_digest: request_digest.into(),
+        scope_digest: scope_digest.into(),
+        result: result.clone(),
+    })
+    .map_err(|_| {
+        ModuleBuildProtocolError::Transport("could not encode local terminal receipt".into())
+    })?;
+    if bytes.len() as u64 > MAX_TERMINAL_RECEIPT_BYTES {
+        return Err(ModuleBuildProtocolError::Transport(
+            "local terminal receipt exceeds limit".into(),
+        ));
+    }
+    let temporary = workspace.root.join("terminal-result.pending");
+    let final_path = workspace.root.join(TERMINAL_RECEIPT_FILE);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    // The final name is never visible until the complete file has synced.
+    // A create-only hard link cannot replace a prior result.
+    options
+        .open(&temporary)
+        .and_then(|mut file| {
+            file.write_all(&bytes)?;
+            file.sync_all()
+        })
+        .map_err(|_| {
+            ModuleBuildProtocolError::Transport(
+                "local terminal receipt preparation unconfirmed".into(),
+            )
+        })?;
+    if Instant::now() >= deadline {
+        return Err(ModuleBuildProtocolError::Transport(
+            "local terminal receipt deadline elapsed".into(),
+        ));
+    }
+    std::fs::hard_link(&temporary, &final_path)
+        .and_then(|()| std::fs::File::open(&workspace.root)?.sync_all())
+        .map_err(|_| {
+            ModuleBuildProtocolError::Transport(
+                "local terminal receipt persistence unconfirmed".into(),
+            )
+        })
+}
+
+fn load_terminal_receipt(
+    workspace: &AttemptWorkspace,
+    request: &ModuleBuildRequest,
+    request_digest: &str,
+    scope_digest: &str,
+) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+    use std::io::Read;
+    let path = workspace.root.join(TERMINAL_RECEIPT_FILE);
+    let unavailable = || {
+        ModuleBuildProtocolError::Transport(
+            "existing build attempt has no valid terminal receipt; reconcile before retry".into(),
+        )
+    };
+    let metadata = std::fs::symlink_metadata(&path).map_err(|_| unavailable())?;
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.len() == 0
+        || metadata.len() > MAX_TERMINAL_RECEIPT_BYTES
+    {
+        return Err(unavailable());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root_metadata =
+            std::fs::symlink_metadata(&workspace.root).map_err(|_| unavailable())?;
+        if !root_metadata.is_dir()
+            || root_metadata.permissions().mode() & 0o777 != 0o700
+            || metadata.uid() != root_metadata.uid()
+            || metadata.permissions().mode() & 0o777 != 0o600
+        {
+            return Err(unavailable());
+        }
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .map_err(|_| unavailable())?
+        .take(MAX_TERMINAL_RECEIPT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    if bytes.len() as u64 > MAX_TERMINAL_RECEIPT_BYTES {
+        return Err(unavailable());
+    }
+    let receipt: LocalTerminalReceipt =
+        serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    if receipt.protocol_version != LOCAL_TERMINAL_RECEIPT_VERSION
+        || receipt.request_digest != request_digest
+        || receipt.scope_digest != scope_digest
+    {
+        return Err(unavailable());
+    }
+    validate_terminal_result(&receipt.result, request)?;
+    Ok(receipt.result)
 }
 
 impl ModuleBuildWorkerReadiness for OciJobBuildWorker {
@@ -916,8 +1130,14 @@ fn load_isolation_attestation(
     let mut file = std::fs::File::open(path)
         .map_err(|error| format!("module build isolation attestation cannot be read: {error}"))?;
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut file, &mut bytes)
-        .map_err(|error| format!("module build isolation attestation cannot be read: {error}"))?;
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(&mut file, MAX_ISOLATION_ATTESTATION_BYTES + 1),
+        &mut bytes,
+    )
+    .map_err(|error| format!("module build isolation attestation cannot be read: {error}"))?;
+    if bytes.len() as u64 > MAX_ISOLATION_ATTESTATION_BYTES {
+        return Err("module build isolation attestation exceeds its size limit".into());
+    }
     let attestation: OciJobIsolationAttestation = serde_json::from_slice(&bytes)
         .map_err(|error| format!("module build isolation attestation is invalid JSON: {error}"))?;
     if !is_sha256_digest(&attestation.image_digest)
@@ -952,11 +1172,27 @@ async fn verify_oci_job_receipt(
             "OCI job receipt is invalid".to_string(),
         ));
     }
-    let bytes = tokio::fs::read(&path)
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    tokio::fs::File::open(&path)
         .await
-        .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-    let receipt: OciJobReceipt = serde_json::from_slice(&bytes)
-        .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        .map_err(|_| {
+            ModuleBuildProtocolError::Transport("OCI job receipt cannot be opened".into())
+        })?
+        .take(MAX_OCI_JOB_RECEIPT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| {
+            ModuleBuildProtocolError::Transport("OCI job receipt cannot be read".into())
+        })?;
+    if bytes.len() as u64 > MAX_OCI_JOB_RECEIPT_BYTES {
+        return Err(ModuleBuildProtocolError::Transport(
+            "OCI job receipt exceeds limit".into(),
+        ));
+    }
+    let receipt: OciJobReceipt = serde_json::from_slice(&bytes).map_err(|_| {
+        ModuleBuildProtocolError::Transport("OCI job receipt has invalid JSON".into())
+    })?;
     if !receipt.matches_request(request, runtime, image_digest, request_digest) {
         return Err(ModuleBuildProtocolError::Transport(
             "OCI job receipt does not match the immutable build request".to_string(),
@@ -1082,60 +1318,6 @@ fn failed_result(
         retryable: false,
         next_action: ModuleBuildNextAction::ReviseSource,
     }
-}
-
-struct OutputBudget {
-    limit: usize,
-    consumed: AtomicUsize,
-}
-
-impl OutputBudget {
-    fn new(limit: usize) -> Self {
-        Self {
-            limit,
-            consumed: AtomicUsize::new(0),
-        }
-    }
-
-    fn reserve(&self, bytes: usize) -> Result<(), ModuleBuildProtocolError> {
-        let previous = self.consumed.fetch_add(bytes, Ordering::Relaxed);
-        if previous.saturating_add(bytes) > self.limit {
-            return Err(ModuleBuildProtocolError::Transport(
-                "module build runner exceeded its aggregate output limit".to_string(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-async fn read_with_budget<R>(
-    mut reader: R,
-    budget: Arc<OutputBudget>,
-) -> Result<Vec<u8>, ModuleBuildProtocolError>
-where
-    R: AsyncRead + Unpin,
-{
-    let mut output = Vec::new();
-    let mut buffer = [0_u8; 8 * 1024];
-    loop {
-        let read = reader
-            .read(&mut buffer)
-            .await
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        if read == 0 {
-            return Ok(output);
-        }
-        budget.reserve(read)?;
-        output.extend_from_slice(&buffer[..read]);
-    }
-}
-
-async fn collect_job_output(
-    task: tokio::task::JoinHandle<Result<Vec<u8>, ModuleBuildProtocolError>>,
-) -> Result<Vec<u8>, ModuleBuildProtocolError> {
-    task.await.map_err(|error| {
-        ModuleBuildProtocolError::Transport(format!("module build output reader failed: {error}"))
-    })?
 }
 
 #[cfg(test)]
@@ -1347,9 +1529,8 @@ mod tests {
         assert!(serde_json::from_value::<OciJobReceipt>(with_unknown_field).is_err());
     }
 
-    #[test]
-    fn oci_job_receipt_rejects_a_different_component_target() {
-        let request = ModuleBuildRequest {
+    fn fixture_request() -> ModuleBuildRequest {
+        ModuleBuildRequest {
             protocol_version: MODULE_BUILD_PROTOCOL_VERSION,
             request_id: Uuid::parse_str("8ba1a4e8-229e-4a94-93d7-2a16c4b69f26")
                 .expect("request id"),
@@ -1399,16 +1580,21 @@ mod tests {
             },
             limits: ModuleBuildLimits {
                 cpu_cores: 1,
-                memory_bytes: 1,
-                disk_bytes: 1,
+                memory_bytes: 512 * 1024 * 1024,
+                disk_bytes: 2 * 1024 * 1024,
                 process_limit: 1,
-                output_bytes: 1,
-                wall_clock_ms: 1,
+                output_bytes: 1024 * 1024,
+                wall_clock_ms: 30_000,
             },
             network_policy: ModuleBuildNetworkPolicy::Denied,
             validation_profiles: vec![ModuleBuildValidationProfile::Test],
             attempt: 1,
-        };
+        }
+    }
+
+    #[test]
+    fn oci_job_receipt_rejects_a_different_component_target() {
+        let request = fixture_request();
         let image_digest = format!("sha256:{}", "c".repeat(64));
         let request_digest = format!("sha256:{}", "d".repeat(64));
         let receipt = OciJobReceipt {
@@ -1454,5 +1640,170 @@ mod tests {
             &image_digest,
             &request_digest,
         ));
+    }
+
+    #[test]
+    fn local_attempt_replay_requires_exact_completed_receipt_and_never_recreates_workspace() {
+        use super::{
+            AttemptWorkspace, failed_result, load_terminal_receipt, oci_job_request_digest,
+            persist_terminal_receipt,
+        };
+        let request = fixture_request();
+        request.validate().expect("owner-valid request fixture");
+        let digest = oci_job_request_digest(&serde_json::to_vec(&request).unwrap());
+        let root = env::temp_dir().join(format!("rustok-build-attempt-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let first = AttemptWorkspace::reserve(&root, request.request_id, request.attempt).unwrap();
+        assert!(first.is_new);
+        fs::write(first.job_dir.join("in-progress"), b"retain").unwrap();
+        let second = AttemptWorkspace::reserve(&root, request.request_id, request.attempt).unwrap();
+        assert!(!second.is_new);
+        assert!(load_terminal_receipt(&second, &request, &digest, "scope").is_err());
+        assert_eq!(
+            fs::read(first.job_dir.join("in-progress")).unwrap(),
+            b"retain"
+        );
+        let result = failed_result(
+            &request,
+            rustok_modules::ModuleBuildFailureCode::UnsafeArchive,
+        );
+        result.validate_against(&request).unwrap();
+        persist_terminal_receipt(
+            &first,
+            &result,
+            &digest,
+            "scope",
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(
+            load_terminal_receipt(&second, &request, &digest, "scope").unwrap(),
+            result
+        );
+        assert!(load_terminal_receipt(&second, &request, "wrong", "scope").is_err());
+        assert!(load_terminal_receipt(&second, &request, &digest, "foreign-scope").is_err());
+        assert!(
+            persist_terminal_receipt(
+                &first,
+                &result,
+                &digest,
+                "scope",
+                tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+            )
+            .is_err()
+        );
+        let successor =
+            AttemptWorkspace::reserve(&root, request.request_id, request.attempt + 1).unwrap();
+        assert!(successor.is_new);
+        assert_ne!(successor.job_dir, first.job_dir);
+        assert!(first.job_dir.join("in-progress").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn simultaneous_attempt_reservations_have_exactly_one_creator() {
+        use super::AttemptWorkspace;
+        let root = env::temp_dir().join(format!("rustok-build-race-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let id = Uuid::new_v4();
+        let (a, b) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| AttemptWorkspace::reserve(&root, id, 1).unwrap());
+            let b = scope.spawn(|| AttemptWorkspace::reserve(&root, id, 1).unwrap());
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_ne!(a.is_new, b.is_new);
+        assert_eq!(a.root, b.root);
+        assert!(a.job_dir.is_dir());
+        fs::create_dir(root.join(id.to_string())).unwrap();
+        assert!(AttemptWorkspace::reserve(&root, id, 2).is_err());
+        assert!(root.join(id.to_string()).is_dir());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn worker_retries_unstarted_source_failure_and_replays_exact_terminal_result() {
+        use rustok_build_publication::{CommandRegistryCredentialBroker, CosignArtifactSigner};
+        use rustok_modules::{
+            ModuleBuildFailureCode, ModuleBuildOutcome, ModuleBuildWorker,
+            OciArtifactPublicationTarget,
+        };
+        use sha2::{Digest, Sha256};
+        use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+        let request = fixture_request();
+        request.validate().unwrap();
+        let root = env::temp_dir().join(format!("rustok-build-entrypoint-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        for name in ["source", "work", "cargo"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        let executable = root.join("pinned-tool");
+        let script = b"#!/bin/sh\nexit 99\n";
+        fs::write(&executable, script).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let tool_digest = format!("sha256:{}", hex::encode(Sha256::digest(script)));
+        let image_digest = format!("sha256:{}", "f".repeat(64));
+        let isolation = root.join("isolation.json");
+        fs::write(&isolation, serde_json::to_vec(&serde_json::json!({
+            "protocol_version": 1, "runtime":"gvisor", "image_digest":image_digest,
+            "launcher_digest":tool_digest, "privileged":false, "host_mounts":false,
+            "container_socket":false, "host_pid":false, "host_network":false,
+            "tenant_database_access":false, "general_platform_secret_access":false,
+            "network_mode":"none", "resource_limits":true, "pid_limit":64, "file_limit":4096, "ephemeral_job":true
+        })).unwrap()).unwrap();
+        let metadata =
+            crate::CargoMetadataInspector::new(executable.clone(), root.join("cargo")).unwrap();
+        assert!(matches!(
+            metadata
+                .inspect(
+                    &root.join("source"),
+                    &request,
+                    &root.join("cargo"),
+                    tokio::time::Instant::now() + Duration::from_secs(5)
+                )
+                .await,
+            Err(crate::CargoMetadataError::Internal(_))
+        ));
+        let worker = super::OciJobBuildWorker::new(
+            executable.clone(),
+            tool_digest.clone(),
+            OciJobRuntime::Gvisor,
+            image_digest,
+            root.join("work"),
+            root.join("source"),
+            executable.clone(),
+            root.join("cargo"),
+            None,
+            executable.clone(),
+            OciArtifactPublicationTarget {
+                registry: "registry.example".into(),
+                repository: "modules/sample".into(),
+            },
+            Arc::new(
+                CommandRegistryCredentialBroker::new(executable.clone(), tool_digest.clone())
+                    .unwrap(),
+            ),
+            CosignArtifactSigner::new(executable, tool_digest, "awskms://fixture".into()).unwrap(),
+            Duration::from_secs(5),
+            isolation,
+        )
+        .unwrap();
+        assert!(worker.execute_build(request.clone()).await.is_err());
+        assert_eq!(fs::read_dir(root.join("work")).unwrap().count(), 0);
+        let blob = root
+            .join("source")
+            .join(format!("{}.tar", &request.source.digest[7..]));
+        fs::write(&blob, b"wrong archive").unwrap();
+        let result = worker.execute_build(request.clone()).await.unwrap();
+        assert_eq!(
+            result.outcome,
+            ModuleBuildOutcome::Failed(ModuleBuildFailureCode::SourceDigestMismatch)
+        );
+        fs::remove_file(blob).unwrap();
+        assert_eq!(worker.execute_build(request.clone()).await.unwrap(), result);
+        let mut changed = request;
+        changed.context.trace_id = "changed".into();
+        assert!(worker.execute_build(changed).await.is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 }
