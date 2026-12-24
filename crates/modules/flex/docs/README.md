@@ -425,12 +425,19 @@ if !errors.is_empty() {
 
 | Module | Table | entity_type | donor payload |
 |--------|---------|-------------|---------------|
-| apps/server | `user_field_definitions` | `"user"` | `users.metadata` + `flex_attached_localized_values` |
-| apps/server + `crates/modules/flex` | `product_field_definitions` | `"product"` | `products.metadata` + `flex_attached_localized_values` |
-| apps/server + `crates/modules/flex` | `order_field_definitions` | `"order"` | `orders.metadata` + `flex_attached_localized_values` |
-| apps/server + `crates/modules/flex` | `topic_field_definitions` | `"topic"` | `forum_topics.metadata` + `flex_attached_localized_values` |
+| Auth (host adapter) | `user_field_definitions` | `"user"` | `users.metadata` + `flex_attached_localized_values` |
+| Product | `product_field_definitions` / versioned schema projection | `"product"` | `products.metadata` + Product-owned `product_attached_localized_values` |
+| Order | `order_field_definitions` | `"order"` | `orders.metadata` + `flex_attached_localized_values`, selected native storage port |
+| Forum | `topic_field_definitions` | `"topic"` | `forum_topics.metadata` + `flex_attached_localized_values`, selected admin storage port; ordinary CRUD migration pending |
+| Taxonomy | `flex_attached_field_definitions` | `"taxonomy.category"` | `flex_attached_values` + `flex_attached_localized_values`, with Taxonomy identity/revision |
+| Accounting | `flex_attached_field_definitions` | `"accounting.document"` | Accounting-owned `accounting_document_fields`, not shared Flex value storage |
 
-All definitions tables are structurally identical, physically isolated in their own module. For attached localized values, canonical shared storage now lives in `flex_attached_localized_values`, and shared entity/helpers are moved to `crates/modules/flex`; `user`, `product`, `order` and `topic` already use this path in the live read/write flow.
+Historical definition tables use identical shapes and are adapted by the host
+registry; generic donors share the Flex definitions table. Product's localized
+data was moved to its owner table by its historical migration, and Accounting's
+document annotations are owner-local. Order now selects Flex's transaction
+storage port; Forum ordinary operations and the other donor/host boundaries
+remain under review. See the [Flex cross-owner inventory](implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation).
 
 ---
 

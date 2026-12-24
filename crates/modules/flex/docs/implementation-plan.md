@@ -50,6 +50,100 @@ Localized authoring accepts only a valid normalized locale and starts from its e
 attached and standalone updates. Presentation fallback is confined to explicit read resolution and
 never becomes input to an authoring write.
 
+## Cross-owner Flex inventory — 2026-12-24 CodeGraph investigation
+
+Discovery baseline: local main `1921ce4f7e`. This is an owner-specific
+investigation before the mandatory second round, not a certification of all
+modules. Automation/Workflow are excluded. No production code, Cargo imports,
+DDL, or deployment profiles changed in this investigation.
+
+### Evidence and coverage
+
+- CodeGraph's existing database contained 1,606 Flex nodes and 3,739 edges
+  crossing the Flex directory in either direction (calls, imports, references,
+  implements and instantiates). The inventory was obtained by joining both
+  ends of every indexed edge to its source file; the directional edge TSV
+  (`target/flex-codegraph-cross-owner-edges.tsv`) and CLI caller excerpts
+  (`target/flex-codegraph-audit-callers.log`) are in the main target. Queries included
+  `callers delete_generic_attached_values`, `prepare_attached_values_update`,
+  `resolve_attached_payloads`, `FieldDefinitionService`, `FlexStandaloneService`,
+  and `read_attached_schema`. Counts are **graph candidates, not FBA debts**:
+  unqualified `as_str`, `db`, `new`, `clone` etc. produce name-resolution
+  matches in unrelated modules (including Index, AI, Comments and UI crates).
+- Graph index health: the initial index was stale and had 33,170 unresolved
+  references from an interrupted sync. Bounded incremental attempts parsed the
+  current files and partially resolved references; a retry hit CodeGraph's WAL
+  valve because a reader pinned frames, and the final bounded resolution did not
+  complete. Final `codegraph status --strict` says files are up to date but warns
+  of 959,760 pending global references (5,649 pending in Flex files).
+  The final partial graph has 1,667 Flex nodes and only 984 resolved external
+  edges, exported in `target/flex-codegraph-cross-owner-edges-current-incomplete.tsv`.
+  This reduction is an incomplete resolver, **not removal of architecture links**.
+  Repair the graph/WAL and allow resolution to finish separately; do not raise
+  memory/disk bounds blindly. **Do not mark the official second-round Flex
+  review complete** until a successful sync and zero interrupted-run pending
+  references are confirmed, irrespective of a green file-index status.
+  The discovery results
+  below were independently verified against the current source, all tracked
+  Cargo manifests (normal/dev/build, feature flags), module manifests, host
+  routes/registrations, storage tables, migrations, triggers, events and
+  transaction paths; no conclusion depends solely on a stale graph edge.
+- The portable package has five operational traits: schema read, versioned
+  schema read, attached-field policy read, native scoped localized-value read
+  and native transactional localized-value write. The latter two deliberately
+  admit only `Order` and `Topic` through `FlexHistoricalDonor`. Pure value
+  preparation/validation in Core and DTO mapping are not additional FBA
+  operations. Do not force Product's or Accounting's owner-local storage into
+  the historical shared-value table.
+- There are six explicit attached donors, not just the two migrated ones:
+  [entity_type.rs](../src/entity_type.rs) maps User→Auth, Product→Product,
+  Order→Order, Topic→Forum, Category→Taxonomy and Document→Accounting.
+  The registry registers all six only for their selected profiles. Root Flex
+  itself imports shared API/Core/Events/Translation contracts, not another
+  domain runtime. Most domain coupling occurs in host and Distribution
+  adapters, so a passing Flex Cargo layout alone misses it.
+
+### Operation-level inventory and migration queue
+
+| Priority / boundary | Actual current path and authority | Classification / next action |
+| --- | --- | --- |
+| **P1 Forum → Flex (ordinary Topic)** | [topic.rs](../../rustok-forum/src/services/topic.rs): import preparation/persistence (33, 81, 166), batch list (1320), create/update preparation (1494, 1507), detail resolution (1561), create/update writes (2012, 2325). Three admitted admin operations already accept the native Flex transaction port (592–738); ordinary operations still invoke Flex runtime helpers. | **Open.** Complete selected native participant for ordinary list/detail/create/update/import, with bounded batch chunks, exact locale, donor snapshot and same transaction. Keep soft-deleted Topic retention/reversal semantics; reject deleted-topic reads. Registry, REST, GraphQL, event/import callers must use the same binding. When only the Forum historical trigger remains, classify it under MP-05, not as runtime FBA debt. |
+| **P1 Auth/User ↔ Flex** | [host attached adapter](../../../../apps/server/src/services/flex_attached_values.rs) reads/writes users.metadata and localized rows directly (177–277, 325–357, 449–477); [Auth administrator](../../../../apps/server/src/services/auth_admin_mutation_provider/user_admin.rs) calls Flex preparation/persistence in create (1480, 1524, 1627) and update (1841, 2110). [User GraphQL custom fields](../../../../apps/server/src/graphql/types.rs) resolves through the same raw helper (515). Auth's root [UserAdminMutationPort](../../rustok-auth/src/admin_mutations.rs) is not equivalent to a portable selected donor participant. | **Open, newly inventoried.** Select a User historical storage participant and owner command/read binding, not a second local user owner. Retain exact tenant/user, Auth/RBAC/Modules lock order, reserved metadata, receipts, locale fallback, and event rollback. Ordinary User reads should keep their admitted snapshot. Auth's Cargo Flex root remains migration-only; that did not prove the host boundary was closed. |
+| **P1 Taxonomy ↔ Flex (generic Category and deletion)** | [host adapter](../../../../apps/server/src/services/flex_attached_values.rs): native Category existence/revision calls, shared and localized generic values, schema barrier, update/delete (399–425, 540–634), cleanup (1471). [Distribution ProductCategoryFlexCleanup](../../rustok-distribution/src/product_taxonomy_port.rs) duplicates deletion/tombstone calls (563, 762–790). [Blog adapter](../../rustok-content-orchestration/src/blog_taxonomy.rs) passes the host cleanup through a selected Blog port without a Flex Cargo edge (127, 633–660). Translation Category apply/list/read/progress also reach concrete Taxonomy owner APIs in [owner](../../../../apps/server/src/services/flex_attached_translation_owner.rs) and [progress](../../../../apps/server/src/services/flex_attached_translation_progress_owner.rs). | **Open, high-priority hidden lifecycle.** Reuse one selected generic Flex storage + deletion/tombstone participant and portable native Taxonomy identity/revision/cleanup contract for Product, Blog, direct Category and Translation. The historical scoped port is not a generic shared-value store. Preserve schema barrier → Category lock → write/receipt/outbox ordering, and cleanup even when tenant Flex is disabled. Taxonomy's [native generic delete_term](../../rustok-taxonomy/src/services.rs#L451) accepts global Categories and performs Media, not Flex, cleanup. No mounted production call to that entry was found; tests do call it for Categories. The generic Flex storage is polymorphic with no donor FK, so this is a **latent bypass**, not a claim that a live request has orphaned data. Route or reject generic Category delete; add a real PostgreSQL proof for orphan/tombstone prevention. |
+| **P1 Accounting ↔ Flex (document annotations)** | [host adapter](../../../../apps/server/src/services/flex_attached_values.rs#L382) invokes concrete [AccountingDocument](../../rustok-accounting/src/services/document_fields.rs) read/update/clear (also 852–873, 908–922). Accounting owns `accounting_document_fields`, journal identity and posted-document annotations, not Flex localized storage. Host obtains generic Flex schema lease before write. No annotation contract in [Accounting ports](../../rustok-accounting/ports/src/lib.rs); posting/journal ports already exist. | **Open, newly inventoried.** Publish a narrow Accounting annotations native read/write contract, select the owner and supply verified Flex schema within the same transaction. Preserve immutable journal accounting facts, actor attribution, bounded locale/data limits and fail-closed Accounting+Flex admission. Digital Keys supplier-workspace [GraphQL adapter](../../rustok-digital-key/admin/src/transport/graphql_adapter.rs) reads/edits `accounting.document` through Flex; [HTTP capability flags](../../rustok-digital-key/src/controllers/mod.rs#L293) check both owners. The Next Admin counterpart is `apps/next-admin/packages/digital-key/src/accounting-api.ts`. Both are FFA/permission composition, not a new Digital Keys FBA port. |
+| **P1/P2 Definition control plane, all six donors** | [registry bootstrap](../../../../apps/server/src/services/field_definition_registry_bootstrap.rs#L252) adapts four almost parallel SeaORM CRUD services (`user_field_service`, `product_field_service`, `order_field_service`, `topic_field_service`); Accounting/Category use the generic Flex definitions service. [FieldDefinitionService and write admission](../src/registry.rs#L265) reside in Flex root and accept concrete DB/transaction. The public schema read port is already present; schema/definition commands still live in owner/root/host code. | **Open standardization.** Preserve physical historical donor tables and MP-05 cache triggers, but consolidate the owner-neutral create/update/deactivate/reorder operations and selected native schema admission instead of copying CRUD for each new donor. Move storage implementations to their owners or explicit host adapters as appropriate; if needed publish one clean command DTO/contract, not one per type. Prove max-field/count locks, duplicate keys, tenant/donor scope, event/receipt rollback and stale-definition races. Ordinary Forum prepares outside the donor transaction; Order now writes on its transaction but schema-change/write serialization and existing historical definition authority still need the uniform review. |
+| **P2 Product ↔ Flex (profile distinction)** | [Product attached values](../../rustok-product/src/services/catalog/attached_values.rs) use the selected Product read/write ports and Product-local `product_attached_localized_values`; Flex schema read/versioned gRPC ports are used for [catalog projection](../../rustok-product/src/services/catalog/projection.rs) and [refresh](../../rustok-product/src/services/flex_schema_projection.rs). Shared native schema mode deliberately reads the historical Product definition table; projected external mode requires a seeded snapshot. [Flex standalone Product reader](../src/product_schema_read.rs) reads historical `product_field_definitions` plus the revision table. Two host composition paths construct `FlexAttachedFieldReadService` separately ([HTTP/GraphQL](../../../../apps/server/src/services/commerce_provider_runtime.rs#L790), [event startup](../../../../apps/server/src/services/module_event_dispatcher.rs#L1115)). | **Partial; not a new Product storage migration.** Consolidate selected Flex schema binding (honor explicit provider overrides and absence), preserve native transaction profile and separately test projection freshness/remote mode. [Projection load](../../rustok-product/src/services/flex_schema_projection.rs#L104) and [catalog fallback](../../rustok-product/src/services/catalog/projection.rs#L1562) distinguish shared from projected; reject missing schema authority in profiles that require it rather than silently opening another local reader. Product's direct Flex root remains migration-only. |
+| **Order ↔ Flex (values closed, schema follow-up)** | [Order](../../rustok-order/src/services/order.rs) ordinary and admitted admin paths now use the scoped selected native localized storage port, and Commerce selected composition wires it. No normal/build Flex owner dependency; dev Flex fixtures remain. Historical schema definitions still have a host CRUD adapter, and direct Tenant default-locale SQL is noted in Order's plan. | **Values migrated** at `1921ce4f7e`: 505 successful Rust tests including PostgreSQL; server/SSR compiled. Do not redo Order value cutover. Revisit only shared definition/locale authority and cross-owner lifecycle under the uniform standard. |
+| **P2 Flex ↔ Translation (policy and owner implementation)** | [host registration](../../../../apps/server/src/services/mod.rs#L437) selects neutral `flex/schema_copy`, `flex/standalone_localized_value` and (with Taxonomy) `flex/attached_localized_value`. Translation consumes the shared `rustok-translation-targets` contract, not Flex runtime. Schema and standalone exact owner/progress implementations currently live in host adapters; Category joins concrete Taxonomy calls above. The attached [policy resolver](../src/attached_field_policy.rs#L235) and standalone policy store are root-local types, while the portable attached-policy read trait already exists. | **Neutral cross-owner target contract exists.** Unify selected policy resolution/admission with published read contract where applicable (keep explicit/default provenance, private-by-default classification). Move owner persistence/translation implementation to the correct owner boundary without duplicating neutral target API or inventing an AI-specific API. Category is the only currently registered generic attached Translation donor; do not claim the other five have full Translation value projection support. Verify required owner-specific targets only with real consumers and exact ChangeCursor/revision evidence. |
+| **P2 Flex ↔ Tenant / standalone linked entities** | [standalone SeaORM adapter](../../../../apps/server/src/services/flex_standalone_service.rs#L738) reads Tenant default_locale directly on its transaction. The host also owns standalone CRUD (`FlexStandaloneService` root trait); [create_entry](../../../../apps/server/src/services/flex_standalone_service.rs#L540) persists optional entity_type/entity_id pair after shape checks [standalone.rs](../src/standalone.rs#L127). There is no target owner existence/tenant proof or polymorphic owner FK in that entry create path. | **Open.** Select the Tenant locale authority and retain same-snapshot semantics. Clarify whether standalone references are merely opaque annotations or authoritative owner links. If authoritative, require selected owner identity/tenant proof and explicit delete/withdrawal semantics; forbid unknown/foreign targets, don't add arbitrary FKs. The source establishes unverified reference storage, not an observed cross-tenant disclosure. Standalone CRUD is currently a native owner/host concern; publish storage-neutral commands only for real backend consumers. |
+| **P2/P3 Docs, Events/cache, composition and lifecycle edges** | [Docs manifest](../../rustok-docs/rustok-module.toml) requires `flex`; [Docs implementation plan](../../rustok-docs/docs/implementation-plan.md) DOCS-04 is in progress. No current Docs direct Flex Cargo import or structured database runtime call found. Flex [events](../src/events.rs), [registry events](../src/registry.rs#L150), shared Events/outbox and [host cache reconciliation](../../../../apps/server/src/services/field_definition_cache_reconciliation.rs#L304) already provide event invalidation + durable database generation. Native Flex migrations share the cache singleton/trigger across historical definition tables. Search/SEO and Starter Flex uses are dev fixture migrations; Distribution retains composition/registry and the real Category cleanup above. | **Planned/legitimate edges distinguished.** Docs should use the public schema/standalone contracts when DOCS-04 actually needs them; don't create empty ports now. Keep shared Event envelopes and schema DDL as existing neutral contracts; no duplicate event port per consumer. Review durable generation read/registration as part of owner consolidation. Graph Index/Search/SEO/AI generic-method matches did not establish direct owner runtime calls; native search and translation adapters should remain selected. Generic shared attached tables lack donor FK; explicit hard-delete/tenant-retention coverage belongs to lifecycle verification. User admin delete and Topic deletion are reversible/deactivation, not evidence of a required destructive cleanup. |
+
+### Verification of this documentation/discovery checkpoint
+
+The focused Flex multilingual and standalone source verifiers, strict Flex owner
+layout lint, Cargo-derived FBA table guard and remediation diff/architecture
+gate pass. The pre-existing Taxonomy category-Flex source verifier still fails
+on the old literal cleanup call shape in `category_delete.rs`; do not treat that
+guard as deletion lifecycle evidence until reconciled with the current code and
+a real PostgreSQL regression. No Rust/runtime test suite was run for these
+documentation-only changes. Inventory counters remain 84 public, 33 root
+(3 approved historical migration-only), 33/38 strict reviewed layouts.
+
+### Sequencing
+
+1. Complete Forum ordinary paths, including the import aggregate and bounded
+   list, as one coherent batch. The existing historical storage port suffices.
+2. Close Auth/User and the selected generic Category storage/Taxonomy cleanup
+   (including Product and indirect Blog consumers), then Accounting document
+   annotations. Use exact owner and provider selection for every native
+   transaction; do not add independent transactions or reconstruct values.
+3. Align schema/definition authority, Product profile bindings, selected
+   Tenant locale, Translation/policy and standalone relation semantics; start
+   Docs backend contracts only when its actual database consumer is ready.
+4. Refresh a reliable CodeGraph index and re-run this owner and affected
+   consumers during the mandatory all-owner second pass. Source and Cargo
+   review only is not a completed second-pass certificate.
+
 ## Platform donor rule
 
 Flex support is explicit product opt-in. A metadata/JSON column is not an extension contract by
