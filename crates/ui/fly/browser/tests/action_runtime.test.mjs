@@ -33,8 +33,10 @@ function fixture(reducedMotion) {
   const target = {
     nodeType: 1,
     ownerDocument: document,
+    parentElement: root,
     closest() { return root; },
     getAttribute(attribute) { return attribute === 'id' ? 'destination' : null; },
+    querySelectorAll() { return []; },
     contains(element) { return element === target; },
     scrollIntoView(options) { calls.push(['scroll', { ...options }]); },
     focus(options) { calls.push(['focus', { ...options }]); },
