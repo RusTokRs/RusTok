@@ -34,7 +34,7 @@ default = ["composition"]
 iggy-schema = ["composition"]
 # Keep the full historical plan for existing server/installer callers. A
 # narrower plan is selected explicitly, never by dropping journal entries.
-composition = ["composition-base", "accounting-schema", "ai-schema", "alloy-schema", "blog-schema", "catalog-schema", "checkout-schema", "comments-schema", "content-schema", "customer-schema", "forms-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "media-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "profiles-schema", "region-schema", "seo-schema", "taxonomy-schema", "workflow-schema"]
+composition = ["composition-base", "accounting-schema", "ai-schema", "alloy-schema", "blog-schema", "catalog-schema", "checkout-schema", "comments-schema", "content-schema", "customer-schema", "digital-key-schema", "forms-schema", "forum-schema", "marketplace-balance-schema", "marketplace-payout-schema", "mcp-schema", "media-schema", "moderation-schema", "navigation-schema", "pages-schema", "product-relations-schema", "profiles-schema", "region-schema", "seo-schema", "taxonomy-schema", "workflow-schema"]
 accounting-schema = ["composition-base", "dep:rustok-accounting"]
 ai-schema = ["composition-base", "dep:rustok-ai"]
 alloy-schema = ["composition-base", "dep:alloy"]
@@ -44,6 +44,7 @@ checkout-schema = ["catalog-schema", "customer-schema", "dep:rustok-cart", "dep:
 comments-schema = ["composition-base", "dep:rustok-comments"]
 content-schema = ["composition-base", "dep:rustok-content"]
 customer-schema = ["composition-base", "dep:rustok-customer"]
+digital-key-schema = ["composition-base", "dep:rustok-digital-key"]
 forms-schema = ["composition-base", "dep:rustok-forms"]
 forum-schema = ["taxonomy-schema", "dep:rustok-forum"]
 marketplace-seller-schema = ["composition-base", "dep:rustok-marketplace-seller"]
@@ -54,7 +55,7 @@ marketplace-balance-schema = ["accounting-schema", "marketplace-commission-schem
 marketplace-payout-schema = ["composition-base", "dep:rustok-marketplace-payout"]
 mcp-schema = ["composition-base", "dep:rustok-mcp"]
 media-schema = ["composition-base", "dep:rustok-media"]
-moderation-schema = ["checkout-schema", "dep:rustok-moderation"]
+moderation-schema = ["composition-base", "dep:rustok-moderation"]
 navigation-schema = ["composition-base", "dep:rustok-navigation"]
 newsletter-schema = ["composition-base", "dep:rustok-newsletter"]
 pages-schema = ["composition-base", "dep:rustok-pages"]
@@ -73,7 +74,6 @@ composition-base = [
     "dep:rustok-auth",
     "dep:rustok-rbac",
     "dep:rustok-channel",
-    "dep:rustok-digital-key",
     "dep:rustok-index",
     "dep:rustok-search",
     "dep:rustok-translation",

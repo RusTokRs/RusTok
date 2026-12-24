@@ -198,9 +198,21 @@ migrations 000334 and 000335 before using these versions on an existing
 target.
 
 The stock activation boundary can be tested separately on a disposable
-loopback PostgreSQL cluster. Build the Digital Case server, stock CLI and
-artifact node controller first. Set `RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY`
-to the server and `RUSTOK_NATIVE_STOCK_ACTIVATION_FIXTURE` to a temporary
+loopback PostgreSQL cluster. Use the Content server and matching
+Content CLI by default, with the independent artifact node controller.
+The exact Content preparation can be checked without linking via
+`--plan-only --verify-content-boundary`. The scope excludes e-commerce and
+Digital Key owner schemas, while Digital Case retains Digital Key. A database
+created using an older broader Content/Core inventory is deliberately not
+rebound to the narrower journal; use a newly provisioned disposable database
+or a separate approved transfer plan for persistent data.
+Reuse the already-linked pair rather than building every release profile.
+Set `RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY`
+to the server. To test a different build, explicitly set
+`RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST` to its matching TOML; the
+incompatible version-migration scenario defaults to Digital Case. The
+fixture resolves one canonical manifest path for baseline, predecessor,
+successor and Recovery. Set `RUSTOK_NATIVE_STOCK_ACTIVATION_FIXTURE` to a temporary
 directory containing `rustok-cli`, `rustok-artifact-node-controller`,
 `ca.crt`, `server.crt` (SAN `localhost`), `server.key`,
 `allowed.crt`, `allowed.key` and the client's DER SHA-256 fingerprint
@@ -208,7 +220,12 @@ directory containing `rustok-cli`, `rustok-artifact-node-controller`,
 `RUSTOK_MODULES_TEST_DATABASE_URL` pointing to the disposable cluster:
 
 ```sh
-cargo test -p rustok-modules --lib postgres_native_drain_requires_an_exact_maintenance_decision -- --ignored
+# Once per revision, if the exact scoped test artifact is not already available:
+cargo test --locked -p rustok-modules --no-default-features --lib --no-run
+# Run the reported rustok_modules test executable, not another server build:
+/absolute/path/to/rustok_modules-test-executable \
+  distribution_rollout::tests::postgres_native_drain_requires_an_exact_maintenance_decision \
+  --ignored --exact
 ```
 
 This mode runs the real CLI, mTLS installer identity controller, database
@@ -238,7 +255,7 @@ schema/recovery evidence are still fixture inputs. These commands are
 not a single `install apply` run.
 
 To additionally verify a real predecessor exit, set
-`RUSTOK_NATIVE_STOCK_PREDECESSOR_BINARY` to a compatible Digital Case artifact
+`RUSTOK_NATIVE_STOCK_PREDECESSOR_BINARY` to a compatible artifact of the selected profile
 with a different digest and `RUSTOK_NATIVE_STOCK_TEST_PG_DUMP` to the test
 cluster's `pg_dump`. Add a third peer `drainer.crt`, `drainer.key` and
 `drainer.sha256`. This starts a real managed predecessor, calls

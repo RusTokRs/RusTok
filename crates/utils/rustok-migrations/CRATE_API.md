@@ -36,6 +36,10 @@
   metadata and owner slugs. Alloy and Flex use `ModuleMigrationSource::new`
   with their module descriptors; Flex retains dependency and safety declarations
   and shared cache-generation DDL.
+  Moderation explicitly selects the independent or Checkout-history source
+  according to the compiled checkout schema; its four migrations stay intact.
+  Digital Key registers only under `digital-key-schema`; scoped journal
+  bindings reject a different historical owner set.
 - `MigrationEntry`, `MigrationOwner`: platform/module ownership, declared
   dependency edges, optional `MigrationSafetyMetadata`, and exact optional
   transaction policy. Missing safety is unknown; declarations are not safety

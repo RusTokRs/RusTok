@@ -60,6 +60,30 @@ database before booting the matching server with automatic migration disabled.
 It does not use a full historical migration plan to provision a scoped host.
 The full-plan PostgreSQL migration smoke remains separate.
 
+### Independent stock schema boundaries
+
+`moderation-schema` selects Moderation and platform prerequisites only.
+Moderation's DDL does not reference Checkout/Fulfillment tables. When
+`checkout-schema` is independently selected, the composer uses the owner's
+historical Checkout predecessor so the complete historical plan and its
+declarations are unchanged. Without Checkout it uses the independent owner
+chain; all four migration identities and DDL remain unchanged.
+
+`digital-key-schema` explicitly selects the Digital Key owner migrations.
+Digital Case and the full historical composition retain them; Core and Content
+omit them. The standard journal binding includes the absent Digital Key owner
+and all other omitted schema owners. Old Core/Content databases created with
+the previous broader compiled inventory retain their original marker, history
+and tables; the narrower build rejects these rather than relabeling the
+database, dropping tables or marking migrations applied. Use a fresh
+disposable database for new scoped tests; persisted installations require a
+separately governed transfer or compatible retained composition.
+
+The exact Content server and CLI dependency graphs are checked by the
+installer preparation `--verify-content-boundary` option against the shipped
+owner catalogs. Transport-neutral ports are not owner implementations.
+
+
 The crate does not depend on `apps/server`. The HTTP host owns request runtime
 only; operational schema changes are invoked through the platform CLI or the
 installer workflow.

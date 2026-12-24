@@ -4778,8 +4778,38 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn sqlite_native_staging_keeps_old_lease_until_drain_or_loss_of_health() {
+    // The unoptimized native drain state machine includes the launch, serving
+    // and Recovery branches even in database-only cases. Give only these
+    // tests a bounded stack budget; do not change production thread defaults
+    // or depend on RUST_MIN_STACK being set by a particular CI runner.
+    fn run_native_drain_fixture<F, Fut>(run: F)
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()>,
+    {
+        let result = std::thread::Builder::new()
+            .name("native-drain-fixture".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("native drain fixture runtime")
+                    .block_on(run());
+            })
+            .expect("native drain fixture thread")
+            .join();
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[test]
+    fn sqlite_native_staging_keeps_old_lease_until_drain_or_loss_of_health() {
+        run_native_drain_fixture(verify_sqlite_native_staging);
+    }
+
+    async fn verify_sqlite_native_staging() {
         for scenario in [
             "update-stage",
             "maintenance-window",
@@ -4794,20 +4824,18 @@ mod tests {
             "workers-active-expired",
         ] {
             let db = Database::connect("sqlite::memory:").await.unwrap();
-            verify_native_drain_gate(&db, scenario, None).await;
+            Box::pin(verify_native_drain_gate(&db, scenario, None)).await;
         }
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE and schema privileges"]
-    async fn postgres_native_drain_requires_an_exact_maintenance_decision() {
+    fn postgres_native_drain_requires_an_exact_maintenance_decision() {
+        run_native_drain_fixture(verify_postgres_native_drain_with_stock);
+    }
+
+    async fn verify_postgres_native_drain_with_stock() {
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("test database URL");
-        let mut options = sea_orm::ConnectOptions::new(url.clone());
-        options
-            .max_connections(1)
-            .min_connections(1)
-            .sqlx_logging(false);
-        let db = Database::connect(options).await.unwrap();
         let scenarios = [
             "update-stage",
             "maintenance-window",
@@ -4871,35 +4899,162 @@ mod tests {
                     | "stock-agent-paused"
             ) && let Some(binary) = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_BOOT_TEST_BINARY")
             {
-                let database = format!("native_boot_test_{}", Uuid::new_v4().simple());
-                db.execute_unprepared(&format!("CREATE DATABASE {database}"))
-                    .await
-                    .unwrap();
-                let mut endpoint = url::Url::parse(&url).unwrap();
-                endpoint.set_path(&format!("/{database}"));
-                let child_db = Database::connect(endpoint.as_str()).await.unwrap();
-                let boot = SuccessorBootFixture::new(std::path::PathBuf::from(binary), endpoint);
-                if scenario != "unapproved-pipe" {
-                    boot.prepare_existing_runtime().await;
-                } else {
-                    child_db
-                        .execute_unprepared(
-                            "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
-                         CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
-                        )
-                        .await
-                        .unwrap();
-                }
-                verify_native_drain_gate(&child_db, scenario, Some(&boot)).await;
-                drop(child_db);
-                db.execute_unprepared(&format!("DROP DATABASE {database} WITH (FORCE)"))
-                    .await
-                    .unwrap();
+                let update_rehearsal = scenario == "stock-agent-paused"
+                    && stock_activation::predecessor_binary().is_some();
+                let recovery_rehearsal = update_rehearsal && stock_activation::with_recovery_cli();
+                with_owned_native_boot_databases(
+                    &url,
+                    update_rehearsal,
+                    recovery_rehearsal,
+                    move |database, update, recovery| async move {
+                        let child_db = database.connection();
+                        let boot = SuccessorBootFixture::new(
+                            std::path::PathBuf::from(binary),
+                            database,
+                            update,
+                            recovery,
+                        );
+                        // The native owner internally owns processes and tasks
+                        // that are not direct children of this test. Retain
+                        // the entire group if their existing drain protocol
+                        // does not reach its successful terminal assertions.
+                        let completion = boot.database.require_external_completion();
+                        if scenario != "unapproved-pipe" {
+                            boot.prepare_existing_runtime().await;
+                        } else {
+                            child_db
+                                .execute_unprepared(
+                                    "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
+                                 CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
+                                )
+                                .await?;
+                        }
+                        Box::pin(verify_native_drain_gate(&child_db, scenario, Some(&boot))).await;
+                        assert!(
+                            tokio::net::TcpStream::connect(("127.0.0.1", boot.port))
+                                .await
+                                .is_err(),
+                            "native successor listener remained after owner completion"
+                        );
+                        completion.confirm();
+                        Ok(())
+                    },
+                )
+                .await;
                 continue;
             }
             verify_owned_native_drain_database_only(&url, scenario).await;
         }
-        db.close().await.unwrap();
+    }
+
+    // The update and recovery rehearsal each restore a distinct fresh
+    // database. Acquire the exact complete group before launching any native
+    // process; never allow one cleanup to race another store's owner.
+    async fn with_owned_native_boot_databases<F, Fut, R>(
+        admin_url: &str,
+        update_rehearsal: bool,
+        recovery_rehearsal: bool,
+        run: F,
+    ) -> R
+    where
+        F: FnOnce(
+                rustok_test_utils::postgres_fixture::PostgresDatabase,
+                Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+                Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+            ) -> Fut
+            + Send
+            + 'static,
+        Fut: std::future::Future<Output = Result<R, sea_orm::DbErr>> + Send + 'static,
+        R: Send + 'static,
+    {
+        use rustok_test_utils::{
+            postgres_fixture::{with_postgres_database, with_postgres_databases},
+            unique_postgres_database_name,
+        };
+        assert!(!recovery_rehearsal || update_rehearsal);
+        let primary = unique_postgres_database_name("native_boot_test");
+        match (update_rehearsal, recovery_rehearsal) {
+            (false, false) => {
+                with_postgres_database(admin_url, &primary, move |db| run(db, None, None))
+                    .await
+                    .unwrap()
+            }
+            (true, false) => {
+                let update = unique_postgres_database_name("native_boot_test_rehearsal");
+                with_postgres_databases(admin_url, [&primary, &update], move |[db, update]| {
+                    run(db, Some(update), None)
+                })
+                .await
+                .unwrap()
+            }
+            (true, true) => {
+                let update = unique_postgres_database_name("native_boot_test_rehearsal");
+                let recovery = unique_postgres_database_name("native_boot_test_rehearsal");
+                with_postgres_databases(
+                    admin_url,
+                    [&primary, &update, &recovery],
+                    move |[db, update, recovery]| run(db, Some(update), Some(recovery)),
+                )
+                .await
+                .unwrap()
+            }
+            (false, true) => unreachable!("recovery requires an update rehearsal"),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE"]
+    async fn postgres_native_boot_database_group_ownership() {
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("disposable URL");
+        let admin = Database::connect(url.as_str()).await.unwrap();
+        for (update, recovery, count) in [(false, false, 1), (true, false, 2), (true, true, 3)] {
+            let names = with_owned_native_boot_databases(
+                &url,
+                update,
+                recovery,
+                move |primary, update, recovery| async move {
+                    #[cfg(unix)]
+                    if count == 1 {
+                        stock_activation::assert_registered_stock_cli_contract(&primary).await;
+                    }
+                    let mut names = Vec::new();
+                    for store in std::iter::once(primary).chain(update).chain(recovery) {
+                        let db = store.connection();
+                        let row = db
+                            .query_one_raw(Statement::from_string(
+                                DbBackend::Postgres,
+                                "SELECT current_database() AS name",
+                            ))
+                            .await?
+                            .unwrap();
+                        let name: String = row.try_get("", "name")?;
+                        assert!(!names.contains(&name));
+                        names.push(name);
+                        // Creating the same table in each store proves isolation.
+                        db.execute_unprepared(
+                            "CREATE TABLE fixture_native_group (id INT PRIMARY KEY)",
+                        )
+                        .await?;
+                    }
+                    assert_eq!(names.len(), count);
+                    Ok(names)
+                },
+            )
+            .await;
+            for name in names {
+                let row = admin
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1) AS present",
+                        [name.into()],
+                    ))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(!row.try_get::<bool>("", "present").unwrap());
+            }
+        }
+        admin.close().await.unwrap();
     }
 
     // All database-only scenarios use an exclusively acquired physical database.
@@ -4923,7 +5078,7 @@ mod tests {
                      CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
                      CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
                 ).await?;
-                verify_native_drain_gate(&db, scenario, None).await;
+                Box::pin(verify_native_drain_gate(&db, scenario, None)).await;
             } else {
                 let db = fixture.connect_single_session().await?;
                 let schema = format!("native_drain_test_{}", Uuid::new_v4().simple());
@@ -4936,16 +5091,20 @@ mod tests {
                     "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
                      CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
                 ).await?;
-                verify_native_drain_gate(&db, scenario, None).await;
+                Box::pin(verify_native_drain_gate(&db, scenario, None)).await;
                 db.execute_unprepared("RESET search_path").await?;
             }
             Ok::<_, sea_orm::DbErr>(())
         }).await.unwrap();
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires explicit disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE"]
-    async fn postgres_native_drain_database_only_ownership() {
+    fn postgres_native_drain_database_only_ownership() {
+        run_native_drain_fixture(verify_postgres_native_drain_database_only);
+    }
+
+    async fn verify_postgres_native_drain_database_only() {
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL")
             .expect("disposable test database URL");
         // These two owner cases exercise both the one-session schema path
@@ -5845,11 +6004,13 @@ mod tests {
         };
         if scenario == "stock-agent-paused" {
             let (fixture, proof) = (boot.unwrap(), signed_boot.as_ref().unwrap());
-            stock_activation::StockActivation::start(db, fixture, proof)
+            let stock = stock_activation::StockActivation::start(db, fixture, proof)
                 .await
-                .unwrap()
+                .unwrap();
+            stock
                 .verify_agent_update(db, fixture, proof, &launch, drain_receipt, operator)
                 .await;
+            stock.stop_controller().await;
             return;
         }
         let mut command = ModuleStaticNativeLaunchAuthorizationCommand {
@@ -8118,7 +8279,63 @@ mod tests {
         );
     }
 
+    // Resolve once for all native children in this fixture. A compatible
+    // rehearsal uses the Content distribution by default; the specialized
+    // incompatible Channel journal scenario retains its Digital Case input.
+    fn native_stock_manifest(
+        explicit: Option<std::path::PathBuf>,
+        version_migration: bool,
+    ) -> std::path::PathBuf {
+        let path = explicit.unwrap_or_else(|| {
+            let name = if version_migration {
+                "modules.digital-case.toml"
+            } else {
+                "modules.content.toml"
+            };
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../..")
+                .join(name)
+        });
+        std::fs::canonicalize(path).expect("native stock composition manifest")
+    }
+
+    #[test]
+    fn native_stock_manifest_defaults_to_content_for_compatible_rehearsal() {
+        let content = native_stock_manifest(None, false);
+        let digital_case = native_stock_manifest(None, true);
+        assert_eq!(content.file_name().unwrap(), "modules.content.toml");
+        assert_eq!(
+            digital_case.file_name().unwrap(),
+            "modules.digital-case.toml"
+        );
+        assert_ne!(content, digital_case);
+        assert_eq!(
+            native_stock_manifest(Some(digital_case.clone()), false),
+            digital_case
+        );
+        assert_eq!(native_stock_manifest(Some(content.clone()), true), content);
+        let manifest: toml::Value =
+            toml::from_str(&std::fs::read_to_string(content).unwrap()).unwrap();
+        let modules = manifest["modules"].as_table().unwrap();
+        for slug in ["auth", "modules", "channel", "content", "blog", "forum"] {
+            assert!(
+                modules.contains_key(slug),
+                "Content composition lacks {slug}"
+            );
+        }
+        for slug in ["product", "digital_key", "marketplace"] {
+            assert!(
+                !modules.contains_key(slug),
+                "Content composition unexpectedly includes {slug}"
+            );
+        }
+    }
+
     struct SuccessorBootFixture {
+        database: rustok_test_utils::postgres_fixture::PostgresDatabase,
+        update_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+        recovery_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+        manifest: std::path::PathBuf,
         binary: std::path::PathBuf,
         endpoint: url::Url,
         artifact_digest: String,
@@ -8136,7 +8353,18 @@ mod tests {
     }
 
     impl SuccessorBootFixture {
-        fn new(binary: std::path::PathBuf, endpoint: url::Url) -> Self {
+        fn new(
+            binary: std::path::PathBuf,
+            database: rustok_test_utils::postgres_fixture::PostgresDatabase,
+            update_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+            recovery_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+        ) -> Self {
+            let endpoint = url::Url::parse(database.url()).unwrap();
+            let manifest = native_stock_manifest(
+                std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
+                    .map(std::path::PathBuf::from),
+                stock_activation::with_version_migration(),
+            );
             use sha2::{Digest, Sha256};
             use std::io::Read;
             let binary = std::fs::canonicalize(binary).unwrap();
@@ -8151,6 +8379,10 @@ mod tests {
                 hash.update(&buffer[..n]);
             }
             Self {
+                database,
+                update_rehearsal,
+                recovery_rehearsal,
+                manifest,
                 binary,
                 endpoint,
                 artifact_digest: format!("sha256:{}", hex::encode(hash.finalize())),
@@ -8168,12 +8400,6 @@ mod tests {
         }
 
         fn runtime_command_for(&self, binary: &std::path::Path) -> tokio::process::Command {
-            let manifest = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../../modules.digital-case.toml")
-                });
             let mut command = tokio::process::Command::new(binary);
             command
                 .env_clear()
@@ -8181,10 +8407,7 @@ mod tests {
                 .env("RUSTOK_INSTANCE_ROOT", self.config.path())
                 .env("RUSTOK_ENV", "browser-smoke")
                 .env("RUSTOK_CONFIG_DIR", self.config.path())
-                .env(
-                    "RUSTOK_MODULES_MANIFEST",
-                    std::fs::canonicalize(manifest).unwrap(),
-                )
+                .env("RUSTOK_MODULES_MANIFEST", &self.manifest)
                 .env(
                     "RUSTOK_JWT_KEYRING_FILE",
                     self.config.path().join("jwt.json"),
@@ -8232,12 +8455,22 @@ mod tests {
             } else {
                 self.binary.clone()
             };
-            let output = std::process::Command::new("python3")
+            let mut keyring = tokio::process::Command::new("python3");
+            keyring
                 .arg(root.join("scripts/dev/provision-jwt-keyring.py"))
                 .arg("--output")
                 .arg(self.config.path().join("jwt.json"))
-                .output()
-                .unwrap();
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            let keyring = self.database.spawn_child(&mut keyring).unwrap();
+            let output = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                keyring.wait_with_output_bounded(1024 * 1024),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert!(
                 output.status.success(),
                 "fixture keyring: {}",
@@ -8248,20 +8481,21 @@ mod tests {
             // host/migration path, not a special successor startup flag.
             let baseline_log =
                 std::fs::File::create(self.config.path().join("baseline.log")).unwrap();
-            let mut child = self
-                .runtime_command_for(&baseline)
+            let mut command = self.runtime_command_for(&baseline);
+            command
                 .arg("native-managed")
                 .env("DATABASE_AUTO_MIGRATE", "true")
-                .stdout(std::process::Stdio::from(baseline_log))
-                .spawn()
-                .unwrap();
-            self.wait_for_application_ready(&mut child).await;
-            drop(child.stdin.take().unwrap());
-            let outcome =
-                tokio::time::timeout(std::time::Duration::from_secs(15), child.wait_with_output())
-                    .await
-                    .unwrap()
-                    .unwrap();
+                .stdout(std::process::Stdio::from(baseline_log));
+            let child = self.database.spawn_child(&mut command).unwrap();
+            self.wait_for_application_ready(&child).await;
+            drop(child.take_stdin().await.unwrap());
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                child.wait_with_output_bounded(4 * 1024 * 1024),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert!(
                 outcome.status.success(),
                 "fixture baseline shutdown: {}",
@@ -8269,8 +8503,10 @@ mod tests {
             );
         }
 
-        async fn wait_for_application_ready(&self, child: &mut tokio::process::Child) {
-            use tokio::io::AsyncReadExt;
+        async fn wait_for_application_ready(
+            &self,
+            child: &rustok_test_utils::postgres_fixture::PostgresChild,
+        ) {
             let client = reqwest::Client::builder()
                 .no_proxy()
                 .timeout(std::time::Duration::from_secs(3))
@@ -8279,16 +8515,18 @@ mod tests {
             let mut last = String::from("not listening");
             let until = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
             loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    let mut error = String::new();
-                    child
-                        .stderr
-                        .take()
-                        .unwrap()
-                        .read_to_string(&mut error)
-                        .await
-                        .unwrap();
-                    panic!("managed fixture exited {status} before readiness: {error}");
+                if let Some(status) = child.try_wait().await.unwrap() {
+                    let output = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        child.wait_with_output_bounded(4 * 1024 * 1024),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    panic!(
+                        "managed fixture exited {status} before readiness: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
                 }
                 if let Ok(reply) = client
                     .get(format!("http://127.0.0.1:{}/health/ready", self.port))
@@ -8444,23 +8682,23 @@ mod tests {
             let mut wrong = self.endpoint.clone();
             assert!(wrong.path().starts_with("/native_boot_test_"));
             wrong.set_path("/postgres");
-            let mut child = self
-                .command(
-                    proof,
-                    &wrong,
-                    plan.candidate.rollout_id,
-                    &plan.node_id,
-                    Uuid::new_v4(),
-                )
-                .spawn()
-                .unwrap();
+            let mut command = self.command(
+                proof,
+                &wrong,
+                plan.candidate.rollout_id,
+                &plan.node_id,
+                Uuid::new_v4(),
+            );
+            let child = self.database.spawn_child(&mut command).unwrap();
             // Do not allow early EOF to bypass the database identity assertion.
-            let pipe = child.stdin.take().unwrap();
-            let outcome =
-                tokio::time::timeout(std::time::Duration::from_secs(20), child.wait_with_output())
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let pipe = child.take_stdin().await.unwrap();
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                child.wait_with_output_bounded(4 * 1024 * 1024),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             drop(pipe);
             assert!(!outcome.status.success());
             assert!(outcome.stdout.is_empty());
@@ -8493,18 +8731,16 @@ mod tests {
                 None
             };
             use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-            let mut child = self
-                .command(
-                    proof,
-                    &self.endpoint,
-                    work.candidate.rollout_id,
-                    &work.drain_receipt.node_id,
-                    work.dispatch_key,
-                )
-                .spawn()
-                .unwrap();
-            let pid = child.id().unwrap();
-            let stdout = child.stdout.take().unwrap();
+            let mut command = self.command(
+                proof,
+                &self.endpoint,
+                work.candidate.rollout_id,
+                &work.drain_receipt.node_id,
+                work.dispatch_key,
+            );
+            let child = self.database.spawn_child(&mut command).unwrap();
+            let pid = child.id().await.unwrap();
+            let (mut pipe, stdout) = child.take_piped_io().await.unwrap();
             let mut reader = BufReader::new(stdout).take(4097);
             let mut reply = Vec::new();
             tokio::time::timeout(
@@ -8515,7 +8751,13 @@ mod tests {
             .unwrap()
             .unwrap();
             if reply.is_empty() {
-                let output = child.wait_with_output().await.unwrap();
+                let output = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    child.wait_with_output_bounded(4 * 1024 * 1024),
+                )
+                .await
+                .unwrap()
+                .unwrap();
                 panic!(
                     "successor did not acknowledge boot: {}",
                     String::from_utf8_lossy(&output.stderr)
@@ -8528,7 +8770,7 @@ mod tests {
             assert_eq!(receipt.dispatch_key, work.dispatch_key);
             assert_eq!(receipt.signed_evidence_digest, work.signed_evidence_digest);
             assert_eq!(receipt.artifact_digest, self.artifact_digest);
-            assert!(child.try_wait().unwrap().is_none());
+            assert!(child.try_wait().await.unwrap().is_none());
             assert!(
                 tokio::net::TcpStream::connect(("127.0.0.1", self.port))
                     .await
@@ -8580,7 +8822,6 @@ mod tests {
                     plan
                 );
             }
-            let mut pipe = child.stdin.take().unwrap();
             let request = frame.encode().unwrap();
             pipe.write_all(&request).await.unwrap();
             pipe.flush().await.unwrap();
@@ -8594,8 +8835,8 @@ mod tests {
             .unwrap();
             if approved {
                 assert_eq!(ack, request);
-                assert_eq!(child.id(), Some(pid));
-                assert!(child.try_wait().unwrap().is_none());
+                assert_eq!(child.id().await, Some(pid));
+                assert!(child.try_wait().await.unwrap().is_none());
                 assert!(matches!(
                     consume_native_worker_admission(
                         db,
@@ -8609,7 +8850,7 @@ mod tests {
                     .await,
                     Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
                 ));
-                self.wait_for_application_ready(&mut child).await;
+                self.wait_for_application_ready(&child).await;
                 let client = reqwest::Client::builder()
                     .no_proxy()
                     .timeout(std::time::Duration::from_secs(3))
@@ -8773,14 +9014,18 @@ mod tests {
                     reqwest::StatusCode::OK,
                     "diagnostics stay available with business closed"
                 );
-                assert_eq!(child.id(), Some(pid));
+                assert_eq!(child.id().await, Some(pid));
                 drop(pipe);
                 assert!(
-                    tokio::time::timeout(std::time::Duration::from_secs(15), child.wait())
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .success()
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(15),
+                        child.wait_with_output_bounded(4 * 1024 * 1024),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status
+                    .success()
                 );
                 assert!(
                     tokio::net::TcpStream::connect(("127.0.0.1", self.port))
@@ -8792,7 +9037,7 @@ mod tests {
                 assert!(ack.is_empty());
                 let failed = tokio::time::timeout(
                     std::time::Duration::from_secs(5),
-                    child.wait_with_output(),
+                    child.wait_with_output_bounded(4 * 1024 * 1024),
                 )
                 .await
                 .unwrap()
@@ -8803,6 +9048,9 @@ mod tests {
                     String::from_utf8_lossy(&failed.stderr)
                         .contains("no current matching worker admission")
                 );
+            }
+            if let Some(stock) = stock {
+                stock.stop_controller().await;
             }
         }
         async fn assert_serving_handoff(
@@ -10043,7 +10291,7 @@ mod tests {
     async fn postgres_concurrent_rollout_request_replays_under_owner_fence() {
         use sea_orm::ConnectOptions;
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
-        let admin = Database::connect(&url).await.unwrap();
+        let admin = Database::connect(url.as_str()).await.unwrap();
         let schema = format!("rollout_request_{}", Uuid::new_v4().simple());
         admin
             .execute_unprepared(&format!("CREATE SCHEMA {schema}"))

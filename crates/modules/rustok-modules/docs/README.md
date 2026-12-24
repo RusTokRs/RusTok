@@ -779,9 +779,24 @@ Schema-local cases retain a registered one-session search_path, while the
 active-worker case retains the public journal. The dev dependency explicitly
 disables the test transport fallback; no owner transaction evidence relies
 on a mock transport. Scoped CI selects the maintenance-window and active-worker
-cases with a disposable database, not stock CLI/native binaries. The remaining
-successor boot and rollback rehearsal process scopes have their distinct
-manual lifetime contract and are not claimed as supervised yet.
+cases with a disposable database, not stock CLI/native binaries. Stock
+successor boot and rollback rehearsal now acquire an exclusive group of one,
+two or three independent stores. Direct keyring, baseline, successor,
+wrong-database negative, archive/restore, controller and rehearsal/restart
+processes are registered; EOF and direct PID/exit evidence remain explicit.
+Every stock CLI call uses bounded output on the registered direct process.
+The predecessor and successor agent subprocesses require successful exit
+and explicit owner drain evidence; the recovery fault case separately
+checks the expected failed exit, exact booted PID absence and closed listener.
+An opaque obligation retains the entire group on uncertain native-agent
+settlement. Compatible rehearsal defaults to the Content composition;
+the incompatible Channel journal case defaults to Digital Case. Native
+stock binaries and mTLS/runtime acceptance remain separate owner evidence,
+not implied by the database-only test results.
+The native drain tests use a fixture-local current-thread runtime with a
+16 MiB stack and a boxed gate future, including the SQLite and database-only
+variants. The test thread is joined and panics are propagated; no production
+stack settings or CI-wide environment override are involved.
 
 The stock native-rollout test fixtures use a single narrowly justified stdout
 sink for their 17 existing `PASS:` evidence markers. Fixture bridge shutdown

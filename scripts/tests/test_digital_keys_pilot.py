@@ -50,6 +50,26 @@ class StockInstallPilotTests(unittest.TestCase):
             )
             return run.call_args
 
+    def test_core_excludes_digital_key_owner_and_its_journal(self):
+        graph = ["rustok-digital-key v0.1.0|"]
+        self.assertTrue(pilot.optional_graph_violations(
+            graph, {"RUSTOK_MODULES_MANIFEST": pilot.MANIFESTS["core"]}
+        ))
+        self.assertFalse(pilot.optional_graph_violations(
+            graph, {"RUSTOK_MODULES_MANIFEST": pilot.MANIFESTS["digital_case"]}
+        ))
+        with (
+            patch.object(pilot, "pilot_sql", return_value="t") as sql,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            pilot.check_scoped_schema(None, self.work, None, "core")
+            core_statement = sql.call_args.args[-1]
+            pilot.check_scoped_schema(None, self.work, None, "digital_case")
+            digital_statement = sql.call_args.args[-1]
+        self.assertIn("to_regclass('public.digital_key_batches') IS NULL", core_statement)
+        self.assertIn("to_regclass('public.digital_key_batches') IS NOT NULL", digital_statement)
+        self.assertNotEqual(core_statement, digital_statement)
+
     def test_zero_discovered_tests_is_not_a_successful_install(self):
         with self.assertRaisesRegex(RuntimeError, "did not report the expected installation"):
             self.run_stock("running 0 tests\ntest result: ok. 0 passed")

@@ -121,7 +121,7 @@ jobs:
           python3 scripts/build/prepare-installer-build.py \
             --manifest modules.content.toml --manifest-sha256 "$digest" \
             --target-dir "$RUNNER_TEMP/content-build" --discard-intermediates \
-            --output-dir "$RUNNER_TEMP/content-pair"
+            --output-dir "$RUNNER_TEMP/content-pair" --verify-content-boundary
           test -s "$RUNNER_TEMP/content-pair/unsigned-build-evidence.json"
 
       - name: Link the independent controller, agent and PostgreSQL fixture

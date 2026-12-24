@@ -10,12 +10,15 @@
 
 ## Platform Capability Bindings
 - **CLI Runtime Dispatch**: Integrates into the host operator CLI runtime through `CommandProvider`.
-- **Tenant & Identity Composition**: Composes user identity resolution across Auth, Customer, and Tenant domain services.
+- **Tenant & Identity Composition**: Composes Auth and Tenant identity resolution, with optional Customer enrichment.
 
 ## Domain Collaborations
 - **`rustok-profiles`**: Core profile domain module providing `ProfileService`, `ProfileMutationService`, and `ProfilesReader`.
 - **`rustok-auth`**: Reads authentication user records via `AuthUserBackfillReadPort`.
-- **`rustok-customer`**: Reads customer profile enrichment data.
+- **`rustok-customer-ports`**: Optional host-provided `CustomerReadPort` enriches
+  profiles in batches of at most 500. Without the provider, Auth name and
+  Tenant default locale are used; a present provider's errors fail closed.
+  The Profiles CLI does not link the Customer owner implementation.
 - **`rustok-tenant`**: Validates tenant scope and resolves tenant boundaries via `TenantReadPort`.
 - **Events**: Resolves the transactional publisher for profile backfill.
 
