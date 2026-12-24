@@ -7,6 +7,6 @@
   "types": "./src/index.tsx",
   "dependencies": {
     "@rustok/cart-frontend": "file:../rustok-cart",
-    "parse5": "7.3.0"
+    "parse5": "8.1.1"
   }
 }

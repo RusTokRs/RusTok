@@ -7,11 +7,15 @@ on:
       - ".github/workflows/content-next-live-harness.yml"
       - "apps/next-frontend/playwright.content-demo-live.config.ts"
       - "apps/next-frontend/tests/content-demo-live/**"
+      - "apps/next-frontend/packages/rustok-pages/package.json"
+      - "apps/next-frontend/package-lock.json"
   pull_request:
     paths:
       - ".github/workflows/content-next-live-harness.yml"
       - "apps/next-frontend/playwright.content-demo-live.config.ts"
       - "apps/next-frontend/tests/content-demo-live/**"
+      - "apps/next-frontend/packages/rustok-pages/package.json"
+      - "apps/next-frontend/package-lock.json"
   workflow_dispatch:
 
 permissions:
@@ -47,6 +51,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Typecheck storefront and browser harness
         run: npm run typecheck
+      - name: Verify Pages parser, marker and landing boundaries
+        run: npm run test:pages
       - name: List four live-install scenarios without connecting to any server
         shell: bash
         run: |

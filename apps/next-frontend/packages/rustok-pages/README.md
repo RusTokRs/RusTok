@@ -9,7 +9,7 @@
 - Read a published page together with its published landing in one GraphQL request (`fetchPublishedPage`: id, status, locale, SEO fields and `landing { locale html css artifactHash }`).
 
 Published Blog homepages created from **Editorial Blog** can mount scoped live
-Blog cards into three inert slots. Next.js uses the same authored order as
+Blog cards into inert owner slots. Next.js uses the same authored order as
 Leptos. The Blog host supplies published posts; editor preview data is not used
 on public pages. Archive routes still use the standard Blog view.
 
@@ -19,11 +19,13 @@ Published Page Builder landing artifacts in RusToK are pre-compiled and sanitize
 
 The published landing is the only source of markup the storefront renders. It is read as the typed GraphQL field `pageBySlug.landing`: body markup and stylesheet as separate fields, taken from the artifact that the reviewed publish bound to the page. The page body (`pageBySlug.body`) is the authoring document (`format: "grapesjs"`): it is not sanitized for rendering, the server returns it only to callers that may save or publish it, the storefront query does not request it, and no code path turns it into markup. A successful read with no published page or no eligible landing results in `notFound()`. Transport, GraphQL and invalid-response failures go to the storefront error screen, where **Try again** fetches the route again.
 
+The Blog, Forum and Shop marker plans parse the published fragment using parse5 8.1.1 (the security-fix release also used in Next Admin). The parser identifies inert owner slots; it does not replace the backend's reviewed publication or sanitizer. The locked Pages owner tests cover marker semantics and HTML/CSS boundaries.
+
 Rather than isolating the public storefront within a sandboxed `<iframe>`, `@rustok/pages-frontend` performs direct SSR HTML and CSS injection:
 
 1. **Server Component (`PageBuilderContent`):**
    - Automatically scopes the stylesheet via `scopeLandingCss` using modern CSS `@scope (.fly-page-container)` and remaps root selectors (`body`, `html`) to `:scope`.
-   - Applies `style={{ isolation: "isolate", contain: "style layout" }}` to the container: its own stacking context, and `position: fixed`/`absolute` content of the landing is laid out against the container instead of the viewport. Keeping landing *styles* off the host shell, navbar and footer is the job of the `@scope` wrapper above, not of `contain`.
+   - Applies `isolation: isolate; contain: style layout` via the nonce-bearing stylesheet (not a style attribute) to the container: its own stacking context, and `position: fixed`/`absolute` content of the landing is laid out against the container instead of the viewport. Keeping landing *styles* off the host shell, navbar and footer is the job of the `@scope` wrapper above, not of `contain`.
    - `@scope` requires Chrome/Edge 118+, Safari 17.4+ or Firefox 128+; older browsers ignore the block and render the landing unstyled (the host is unaffected).
    - Injects the scoped stylesheet `<style>` into the document render stream.
    - Injects the sanitized HTML into `<div className="fly-page-body" dangerouslySetInnerHTML={{ __html: html }} />`.
