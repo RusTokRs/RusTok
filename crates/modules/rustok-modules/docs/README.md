@@ -1935,7 +1935,13 @@ read a publish-request persistence model or recreate lifecycle policy. The
 REST GET/HEAD status handler requires the live direct user scope and the
 snapshot's management authorization before returning private, non-cacheable
 status. Actor-less owner status is an internal projection, never anonymous
-HTTP authority.
+HTTP authority. Request-scoped previews use the same owner action list and
+any supplied reviewed revision. Staging/signature previews validate command
+shape and current origin/attachment, not external execution or trust.
+Owner transfer authorizes the exact current binding or immutable replay before
+host target IO; write locks and CAS remain mandatory. Creation and validation
+enqueue responses confirm their original owner command status rather than a
+subsequent lifecycle read.
 The browser-visible status and generic governance mutation envelopes are the
 strict shared `rustok_api::RegistryPublishStatus` and `RegistryMutationResult`
 contracts. The server carries the owner-issued gate, action, and complete

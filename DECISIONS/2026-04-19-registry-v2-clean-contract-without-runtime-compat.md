@@ -58,7 +58,25 @@ At the same time, the platform is still at an early stage, so maintaining runtim
    proof of an unbound namespace. Actions use the same actor-aware request and
    release policy as commands. Candidate slugs bound registry catalog queries,
    so unrelated malformed releases cannot poison an otherwise valid detail.
-6. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
+6. **2026-12-24 preview and receipt clarification:** request-scoped dry-runs
+   are authorized read-point decisions: live direct credential scope, exact
+   current owner management/review, actor-visible action, and any supplied
+   reviewed revision must agree. Approval also requires independent
+   publication authority; staging and signature previews validate owner
+   command shape and current origin/attachment, not actual external evidence.
+   No preview writes or reserves an idempotency key. Publish creation and
+   release yank/unyank retain stateless input-contract-only previews (no
+   existence, namespace authority or release readiness assertion);
+   OpenAPI describes conditional authentication. Owner-transfer preview
+   requires current owner authority before a tenant target lookup; fresh live
+   transfer likewise proves authority and reviewed revision before target IO,
+   and exact historical replay never depends on the target's current active
+   state. Actual writes settle under the existing owner lock and CAS.
+   Target availability is a host read-point, not a cross-owner user-lifecycle
+   transaction. Creation/enqueue success returns the original owner
+   command identity and settled status; later lifecycle is a separate
+   authorized GET, not retroactively substituted into a receipt.
+7. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
 
 ## Consequences
 

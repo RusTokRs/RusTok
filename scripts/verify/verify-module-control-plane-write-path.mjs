@@ -1893,7 +1893,7 @@ try {
       "anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot>",
     ) ||
     !registryGovernancePublishingAdapterSource.includes(
-      "anyhow::Result<ModuleGovernanceRequestSnapshot>",
+      "anyhow::Result<String>",
     ) ||
     /\bschema_version\b/.test(
       [registryMutationResponseSource, registryPublishStatusResponseSource].join(
@@ -1910,6 +1910,45 @@ try {
     fail(
       "registry publish-status and mutation responses must preserve the owner-issued complete validation-stage snapshot through one strict rustok-api browser contract, without server/Admin-local DTOs or response-version fallbacks",
     );
+  }
+  const registryValidationAdapterSource = read("apps/server/src/services/registry_governance/validation.rs");
+  const creationAdapterStart = registryGovernancePublishingAdapterSource.indexOf("pub async fn create_publish_request(");
+  const creationAdapterEnd = registryGovernancePublishingAdapterSource.indexOf("pub fn publish_request_warnings(", creationAdapterStart);
+  const creationAdapter = registryGovernancePublishingAdapterSource.slice(creationAdapterStart, creationAdapterEnd);
+  const enqueueAdapterStart = registryValidationAdapterSource.indexOf("pub async fn validate_publish_request(");
+  const enqueueAdapterEnd = registryValidationAdapterSource.indexOf("pub async fn report_validation_stage(", enqueueAdapterStart);
+  const enqueueAdapter = registryValidationAdapterSource.slice(enqueueAdapterStart, enqueueAdapterEnd);
+  const privatePreviewStart = registryPublishStatusControllerSource.indexOf("async fn authorized_registry_preview(");
+  const privatePreview = registryPublishStatusControllerSource.slice(privatePreviewStart, registryPublishStatusControllerSource.indexOf("fn validate_registry_stage_preview(", privatePreviewStart));
+  if (
+    creationAdapter.includes("publish_request_status_snapshot_for_authority(") ||
+    enqueueAdapter.includes("publish_request_status_snapshot_for_authority(") ||
+    !enqueueAdapter.includes("request_status: result.request_status") ||
+    !privatePreview.includes("authorized_publish_request_status_snapshot(") ||
+    !privatePreview.includes("validate_registry_preview_revision(") ||
+    !privatePreview.includes("require_registry_preview_action(") ||
+    !privatePreview.includes("ensure_registry_preview_scope_still_live(") ||
+    !registryPublishStatusControllerSource.includes("live_authority_from_auth(") ||
+    /\.publish_request_status_snapshot_for_authority\(/.test(registryPublishStatusControllerSource)
+  ) {
+    fail("private registry previews must use live direct authority and the exact action/revision, and create/validation replies must carry original owner receipts rather than later status reads");
+  }
+  const transferAdapterStart = registryGovernanceReleaseAdapterSource.indexOf("pub(crate) async fn transfer_registry_slug_owner(");
+  const transferAdapterEnd = registryGovernanceReleaseAdapterSource.indexOf("pub(crate) async fn preview_registry_slug_owner_transfer(", transferAdapterStart);
+  const transferAdapter = registryGovernanceReleaseAdapterSource.slice(transferAdapterStart, transferAdapterEnd);
+  const transferPreviewStart = transferAdapterEnd;
+  const transferPreviewEnd = registryGovernanceReleaseAdapterSource.indexOf("async fn require_active_owner_transfer_target(", transferPreviewStart);
+  const transferPreview = registryGovernanceReleaseAdapterSource.slice(transferPreviewStart, transferPreviewEnd);
+  const transferMiddleware = read("apps/server/src/middleware/registry_artifact_access.rs");
+  if (
+    !transferAdapter.includes("owner_transfer_preflight_replay(") ||
+    !transferAdapter.includes("if !replay") ||
+    transferAdapter.indexOf("owner_transfer_preflight_replay(") >= transferAdapter.indexOf("require_active_owner_transfer_target(") ||
+    !transferPreview.includes("preview_owner_transfer(") ||
+    transferPreview.indexOf("preview_owner_transfer(") >= transferPreview.indexOf("require_active_owner_transfer_target(") ||
+    transferMiddleware.includes("users::Entity::find_by_id(")
+  ) {
+    fail("owner transfer must authorize current owner or exact historical replay before any tenant user target lookup");
   }
   const privateDownloadStart = registryPublishStatusControllerSource.indexOf("async fn download_publish_artifact(");
   const privateDownloadEnd = registryPublishStatusControllerSource.indexOf("/// POST /v2/catalog/publish/{request_id}/validate", privateDownloadStart);
@@ -2329,7 +2368,7 @@ try {
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_owner_transfer_operations",
     ) ||
-    !/\.transfer_registry_slug_owner\(\s*&request\.slug,\s*&new_owner,\s*expected_revision,\s*\(reason,\s*reason_code\),\s*&authority,\s*command_context,/s.test(
+    !/\.transfer_registry_slug_owner\(\s*&request\.slug,\s*auth\.0\.tenant_id,\s*&new_owner,\s*expected_revision,\s*\(reason,\s*reason_code\),\s*&authority,\s*command_context,/s.test(
       registryHttpController,
     )
   ) {

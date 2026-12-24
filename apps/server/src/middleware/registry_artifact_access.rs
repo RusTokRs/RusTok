@@ -1,5 +1,5 @@
 use axum::{
-    body::{Body, to_bytes},
+    body::Body,
     extract::State,
     http::{
         Method, Request, StatusCode,
@@ -9,17 +9,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use rustok_api::AuthContextExtension;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use subtle::ConstantTimeEq;
 
-use crate::models::users;
-use crate::services::marketplace_catalog::RegistryOwnerTransferRequest;
 use crate::services::registry_governance::RegistryGovernanceService;
-use crate::services::registry_principal::{RegistryAuthority, is_registry_session};
+use crate::services::registry_principal::is_registry_session;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 const ARTIFACT_CONTENT_TYPE: &str = "application/octet-stream";
-const MAX_REGISTRY_MUTATION_BODY_BYTES: usize = 64 * 1024;
 
 /// Internal proof that the host-only runner credential was validated before
 /// its header was stripped from the request.
@@ -29,9 +25,10 @@ pub(crate) struct VerifiedRegistryRunnerAccess;
 /// Enforce registry publish-request, artifact, ownership and remote-runner
 /// access before the controller executes.
 ///
-/// Every request-specific read and dry-run is authorized from the exact owner
-/// projection before resolver/body business logic. Remote runner routes use the
-/// host shared token with constant-time comparison.
+/// Private request mutations check the exact live scope and owner projection.
+/// Status/download and owner transfer admit a direct-user session here and
+/// perform the relevant owner read in the handler before private IO. Remote
+/// runner control routes use the host shared token with constant-time comparison.
 pub async fn enforce(
     State(ctx): State<ServerRuntimeContext>,
     mut request: Request<Body>,
@@ -51,7 +48,14 @@ pub async fn enforce(
     );
 
     if method == Method::POST && path == "/v2/catalog/owner-transfer" {
-        return validate_owner_transfer(&ctx, request, next).await;
+        let Some(auth) = request.extensions().get::<AuthContextExtension>() else {
+            return unauthorized("Registry owner transfer requires authentication");
+        };
+        if !is_registry_session(&auth.0) {
+            return forbidden("Registry owner transfer requires a user session");
+        }
+        // The controller checks owner authority/exact replay before target IO.
+        return next.run(request).await;
     }
 
     if method == Method::POST && is_remote_runner_path(path) {
@@ -135,61 +139,6 @@ pub async fn enforce(
     }
 }
 
-async fn validate_owner_transfer(
-    ctx: &ServerRuntimeContext,
-    request: Request<Body>,
-    next: Next,
-) -> Response {
-    tracing::debug!("registry_artifact_access::validate_owner_transfer entry");
-    let (parts, body) = request.into_parts();
-    let auth = match parts.extensions.get::<AuthContextExtension>() {
-        Some(extension) => &extension.0,
-        None => return unauthorized("Registry owner transfer requires authentication"),
-    };
-    if !is_registry_session(auth) {
-        return forbidden("Registry owner transfer requires a user session");
-    }
-
-    let bytes = match to_bytes(body, MAX_REGISTRY_MUTATION_BODY_BYTES).await {
-        Ok(bytes) => bytes,
-        Err(_) => return bad_request("Registry owner transfer body is invalid or too large"),
-    };
-    let transfer = match serde_json::from_slice::<RegistryOwnerTransferRequest>(&bytes) {
-        Ok(transfer) => transfer,
-        Err(_) => return bad_request("Registry owner transfer body must be valid JSON"),
-    };
-
-    let target = match users::Entity::find_by_id(transfer.new_owner_user_id)
-        .filter(users::Column::TenantId.eq(auth.tenant_id))
-        .one(ctx.db())
-        .await
-    {
-        Ok(Some(user)) if user.is_active() => user,
-        Ok(Some(_)) => return bad_request("Registry owner transfer target must be active"),
-        Ok(None) => {
-            return bad_request(
-                "Registry owner transfer target does not exist in the authenticated tenant",
-            );
-        }
-        Err(_error) => {
-            tracing::error!(
-                error_code = "registry_owner_transfer_target_lookup_failed",
-                "Failed to validate registry owner transfer target"
-            );
-            return internal_error("Failed to validate registry owner transfer target");
-        }
-    };
-
-    tracing::debug!(
-        target_user_id = %target.id,
-        tenant_id = %target.tenant_id,
-        dry_run = transfer.dry_run,
-        "Validated registry owner transfer target"
-    );
-    next.run(Request::from_parts(parts, Body::from(bytes)))
-        .await
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PublishAccess {
     Manage,
@@ -205,8 +154,21 @@ async fn authorize_user_access(
     let auth_extension = auth_extension
         .ok_or_else(|| unauthorized("Registry publish request access requires authentication"))?;
     let auth = &auth_extension.0;
-    let authority = RegistryAuthority::from_session(auth)
-        .ok_or_else(|| forbidden("Registry publish request access requires a user session"))?;
+    let viewer = rustok_modules::ModuleMarketplaceViewer::from_authenticated_facts(
+        auth.tenant_id,
+        auth.user_id,
+        auth.session_id,
+        &auth.grant_type,
+        auth.client_id,
+        &auth.permissions,
+    )
+    .ok_or_else(|| forbidden("Registry publish request access requires a user session"))?;
+    let authority =
+        crate::services::registry_principal::live_registry_read_authority(ctx.db(), &viewer)
+            .await
+            .ok_or_else(|| {
+                forbidden("Registry publish request access requires live direct user authority")
+            })?;
     let snapshot = RegistryGovernanceService::new(ctx.db_clone())
         .publish_request_status_snapshot_for_authority(request_id, &authority)
         .await
@@ -348,10 +310,6 @@ fn response(status: StatusCode, code: &str, message: &str) -> Response {
         })),
     )
         .into_response()
-}
-
-fn bad_request(message: &str) -> Response {
-    response(StatusCode::BAD_REQUEST, "bad_request", message)
 }
 
 fn unauthorized(message: &str) -> Response {

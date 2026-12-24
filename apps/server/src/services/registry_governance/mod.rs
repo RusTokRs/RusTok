@@ -139,7 +139,11 @@ pub struct RegistryGovernanceService {
 
 #[derive(Debug, Clone)]
 pub struct RegistryValidationQueueResult {
-    pub status: ModuleGovernancePublishRequestStatusSnapshot,
+    pub request_id: String,
+    pub slug: String,
+    pub version: String,
+    /// Original immutable enqueue/replay result, not current request status.
+    pub request_status: String,
     pub queued: bool,
     pub validation_job_id: Option<String>,
 }

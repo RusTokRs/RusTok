@@ -775,8 +775,6 @@ mod tests {
             ),
             ("/v2/catalog/publish/{request_id}/hold", HttpMethod::Post),
             ("/v2/catalog/publish/{request_id}/resume", HttpMethod::Post),
-            ("/v2/catalog/yank", HttpMethod::Post),
-            ("/v2/catalog/unyank", HttpMethod::Post),
             ("/v2/catalog/owner-transfer", HttpMethod::Post),
         ] {
             let operation = openapi
@@ -801,24 +799,28 @@ mod tests {
             }
         }
 
-        assert!(
-            openapi
+        // Stateless schema-only previews are anonymous. Any live command
+        // needs the same direct-user bearer authority as the private routes.
+        for path in [
+            "/v2/catalog/publish",
+            "/v2/catalog/yank",
+            "/v2/catalog/unyank",
+        ] {
+            let operation = openapi
                 .paths
-                .get_path_operation("/v2/catalog/publish", HttpMethod::Post)
-                .and_then(|operation| operation.security.as_ref())
-                .is_none(),
-            "publish dry-run remains anonymously documented"
-        );
-
-        let publish = openapi
-            .paths
-            .get_path_operation("/v2/catalog/publish", HttpMethod::Post)
-            .expect("publish operation must exist");
-        for status in ["401", "403", "409"] {
-            assert!(
-                publish.responses.responses.contains_key(status),
-                "live publish must document HTTP {status}"
+                .get_path_operation(path, HttpMethod::Post)
+                .unwrap_or_else(|| panic!("registry operation missing: {path}"));
+            assert_eq!(
+                serde_json::to_value(operation.security.as_ref().expect("conditional auth"))
+                    .expect("security serializes"),
+                serde_json::json!([{}, {"bearer_auth": []}]),
             );
+            for code in ["401", "403", "409"] {
+                assert!(
+                    operation.responses.responses.contains_key(code),
+                    "{path} live action must document HTTP {code}"
+                );
+            }
         }
 
         let status = openapi

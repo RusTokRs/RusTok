@@ -3,12 +3,11 @@ use crate::services::marketplace_catalog::RegistryArtifactUploadResponse;
 use rustok_modules::{
     ModuleAuthorSignatureEvidenceCommand, ModuleCommandContext, ModuleExternalPrebuiltStageCommand,
     ModuleExternalPrebuiltStageResult, ModuleGovernancePublishRequestStatusSnapshot,
-    ModuleGovernanceRequestSnapshot, ModulePublicationArtifactOrigin,
-    ModulePublishArtifactAttachCommand, ModulePublishPlatformBuildStageCommand,
-    ModulePublishPlatformBuildStageResult, ModulePublishRequestChangesCommand,
-    ModulePublishRequestCreateCommand, ModulePublishRequestHoldCommand,
-    ModulePublishRequestPublicationCommand, ModulePublishRequestRejectCommand,
-    ModulePublishRequestResumeCommand,
+    ModulePublicationArtifactOrigin, ModulePublishArtifactAttachCommand,
+    ModulePublishPlatformBuildStageCommand, ModulePublishPlatformBuildStageResult,
+    ModulePublishRequestChangesCommand, ModulePublishRequestCreateCommand,
+    ModulePublishRequestHoldCommand, ModulePublishRequestPublicationCommand,
+    ModulePublishRequestRejectCommand, ModulePublishRequestResumeCommand,
 };
 
 impl RegistryGovernanceService {
@@ -65,21 +64,19 @@ impl RegistryGovernanceService {
         request: &RegistryPublishRequest,
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
-    ) -> anyhow::Result<ModuleGovernanceRequestSnapshot> {
+    ) -> anyhow::Result<String> {
         let command = module_publish_request_create_command(
             request,
             context,
             authority.principal().to_json_value(),
             authority.can_manage_modules(),
         )?;
-        let request_id = self
-            .publication_service()
+        // The owner confirms the original immutable create command and ID.
+        // A later lifecycle read is not part of this receipt.
+        self.publication_service()
             .create_publish_request(command)
-            .await?;
-        self.publish_request_status_snapshot_for_authority(&request_id, authority)
-            .await?
-            .map(|snapshot| snapshot.request)
-            .ok_or_else(|| anyhow!("owner-created registry publish request disappeared"))
+            .await
+            .map_err(anyhow::Error::new)
     }
 
     /// Validates platform-domain request facts and returns only owner-derived

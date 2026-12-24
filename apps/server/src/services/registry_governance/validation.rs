@@ -34,12 +34,16 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        let status = self
-            .publish_request_status_snapshot_for_authority(&result.request_id, authority)
-            .await?
-            .ok_or_else(|| anyhow!("owner-enqueued registry publish request disappeared"))?;
+        if result.request_id != request.request.id {
+            return Err(anyhow!(
+                "Owner validation receipt request identity mismatch"
+            ));
+        }
         Ok(RegistryValidationQueueResult {
-            status,
+            request_id: result.request_id,
+            slug: request.request.slug,
+            version: request.request.version,
+            request_status: result.request_status,
             queued: result.queued,
             validation_job_id: result.validation_job_id,
         })

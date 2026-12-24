@@ -269,6 +269,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   Status transport must enforce
   management authority from that snapshot and a live direct user session;
   actor-less status is internal. Snapshots do not authorize later writes.
+  `preview_owner_transfer` checks current UUID principal, exact binding and
+  optional reviewed revision before host target IO.
+  `owner_transfer_preflight_replay` separates an immutable exact replay
+  from a fresh currently authorized command; it performs no mutation and
+  does not replace the canonical locked transfer.
   `SeaOrmModuleGovernanceService::upload_publish_artifact_bytes` is the shared
   upload entrypoint: owner-issued key, create-only unattached slot,
   bounded byte verification and exact attachment receipt on every attempt.

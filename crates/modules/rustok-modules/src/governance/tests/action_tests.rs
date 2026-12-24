@@ -424,10 +424,63 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
         reason: "maintenance handoff".to_string(),
         reason_code: "maintenance_handoff".to_string(),
     };
+    assert!(
+        !service
+            .owner_transfer_preflight_replay(&command)
+            .await
+            .unwrap()
+    );
+    let mut unrelated = command.clone();
+    unrelated.actor_can_manage_modules = false;
+    unrelated.context.actor_id = unrelated_actor_id;
+    unrelated.actor_principal = serde_json::json!({"kind":"user","user_id":unrelated_actor_id});
+    unrelated.context.idempotency_key = Uuid::new_v4();
+    assert_eq!(
+        service.owner_transfer_preflight_replay(&unrelated).await,
+        Err(ModuleGovernanceError::OwnerTransferUnauthorized)
+    );
+    let preview_actor = ModuleGovernanceActorContext {
+        principal: command.actor_principal.clone(),
+        can_manage_modules: true,
+    };
+    let preview_target = serde_json::json!({"kind":"user","user_id":Uuid::new_v4()});
+    service
+        .preview_owner_transfer("sample_module", &preview_actor, &preview_target, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .preview_owner_transfer(
+                "sample_module",
+                &ModuleGovernanceActorContext {
+                    principal: unrelated.actor_principal.clone(),
+                    can_manage_modules: false,
+                },
+                &preview_target,
+                None
+            )
+            .await,
+        Err(ModuleGovernanceError::OwnerTransferUnauthorized)
+    );
+    assert_eq!(
+        service
+            .preview_owner_transfer("sample_module", &preview_actor, &preview_target, Some(2))
+            .await,
+        Err(ModuleGovernanceError::RegistryGovernanceRevisionConflict {
+            expected: 2,
+            current: 1
+        })
+    );
     service
         .transfer_owner(command.clone())
         .await
         .expect("transfer owner");
+    assert!(
+        service
+            .owner_transfer_preflight_replay(&command)
+            .await
+            .unwrap()
+    );
     service
         .transfer_owner(command.clone())
         .await
@@ -443,6 +496,12 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
     );
     let mut changed_revision = command.clone();
     changed_revision.expected_revision = 2;
+    assert_eq!(
+        service
+            .owner_transfer_preflight_replay(&changed_revision)
+            .await,
+        Err(ModuleGovernanceError::OwnerTransferIdempotencyConflict)
+    );
     assert_eq!(
         service.transfer_owner(changed_revision).await,
         Err(ModuleGovernanceError::OwnerTransferIdempotencyConflict)

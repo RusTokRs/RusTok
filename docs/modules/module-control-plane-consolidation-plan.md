@@ -3723,7 +3723,11 @@ multi-node reconciliation path consumed by those transports.
   exact-request history only; former publishers retain release management
   without access to a later owner's private request history. Admin detail
   paths discard stale private lifecycle on refresh; metadata queries bind
-  only candidate slugs.
+  only candidate slugs. Request-bound REST dry-runs now require live
+  direct-user scope, owner action authority and reviewed revision; public
+  schema-only previews do not assert readiness. Owner-transfer target
+  lookup follows exact owner/replay preflight, and create/enqueue replies
+  return the original owner command status instead of a subsequent read.
 - [x] Reuse canonical framework-neutral build/release snapshots across
   `SharedBuildControl`, GraphQL, and native admin. `rustok-api` owns the typed
   status/stage/profile contract, `rustok-build` alone maps SeaORM persistence,
