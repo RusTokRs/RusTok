@@ -166,8 +166,10 @@ async fn managed_drain_waits_for_exact_child_and_refuses_unclean_exit() {
         let port = port_holder.local_addr().unwrap().port();
         drop(port_holder);
         let release = root.0.join(format!("release-{clean}"));
-        let mut command =
-            tokio::process::Command::from(crate::native_process::command(&snapshot).unwrap());
+        let mut raw = crate::native_process::command(&snapshot).unwrap();
+        #[cfg(target_os = "linux")]
+        rustok_runtime::native_process::isolate_linux_command(&mut raw);
+        let mut command = tokio::process::Command::from(raw);
         command.kill_on_drop(true);
         command
             .args([
@@ -267,7 +269,9 @@ async fn managed_drain_refuses_zero_exit_with_residual_group_member() {
     drop(reserve);
     let witness = root.0.join("descendant");
     let release = root.0.join("release");
-    let child = tokio::process::Command::from(crate::native_process::command(&snapshot).unwrap())
+    let mut raw = crate::native_process::command(&snapshot).unwrap();
+    rustok_runtime::native_process::isolate_linux_command(&mut raw);
+    let child = tokio::process::Command::from(raw)
         .kill_on_drop(true)
         .args([
             "--exact",

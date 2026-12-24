@@ -524,6 +524,67 @@ async fn persist_verified_artifact(
     Ok(())
 }
 
+async fn read_publish_request_create_receipt(
+    tx: &sea_orm::DatabaseTransaction,
+    backend: SupportedBackend,
+    command: &ModulePublishRequestCreateCommand,
+    request_id: &str,
+    command_digest: &str,
+    require_current: bool,
+) -> Result<bool, ModuleGovernanceError> {
+    let mark = |n| backend.placeholder(n);
+    let existing = tx
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT o.command_digest, CAST(o.actor_id AS TEXT) AS actor_id, CAST(o.actor_principal AS TEXT) AS actor_principal, o.actor_can_manage_modules, r.slug, r.version, r.status, r.revision, CAST(r.requested_by_principal AS TEXT) AS requested_by_principal, (SELECT COUNT(*) FROM registry_publish_request_create_operations x WHERE x.request_id=o.request_id) AS receipt_count FROM registry_publish_request_create_operations o INNER JOIN registry_publish_requests r ON r.id=o.request_id WHERE o.request_id = {} AND o.idempotency_key = {}",
+                    mark(1), mark(2),
+                ),
+                vec![request_id.to_owned().into(), backend.uuid_value(command.context.idempotency_key)],
+            ))
+            .await
+            .map_err(store_error)?;
+    if let Some(existing) = existing {
+        let actor: serde_json::Value = serde_json::from_str(
+            &existing
+                .try_get::<String>("", "actor_principal")
+                .map_err(store_error)?,
+        )
+        .map_err(store_error)?;
+        if existing
+            .try_get::<String>("", "command_digest")
+            .map_err(store_error)?
+            != command_digest
+            || existing
+                .try_get::<String>("", "actor_id")
+                .map_err(store_error)?
+                != command.context.actor_id.to_string()
+            || actor != command.actor_principal
+            || existing
+                .try_get::<bool>("", "actor_can_manage_modules")
+                .map_err(store_error)?
+                != command.actor_can_manage_modules
+        {
+            return Err(ModuleGovernanceError::PublishRequestCreationConflict);
+        }
+        if required_column::<i64>(&existing, "receipt_count")? != 1
+            || required_column::<String>(&existing, "slug")? != command.slug
+            || required_column::<String>(&existing, "version")? != command.version
+            || required_json_text(&existing, "requested_by_principal")? != command.actor_principal
+            || (require_current
+                && (required_column::<String>(&existing, "status")? != "draft"
+                    || required_column::<i64>(&existing, "revision")? != 1))
+        {
+            return Err(ModuleGovernanceError::Store(
+                "registry create receipt has invalid or ambiguous outcome".into(),
+            ));
+        }
+        return Ok(true);
+    }
+
+    Ok(false)
+}
+
 #[cfg(test)]
 mod storage_tests {
     use super::*;
@@ -652,65 +713,4 @@ mod storage_tests {
             Err(object_store::Error::NotFound { .. })
         ));
     }
-}
-
-async fn read_publish_request_create_receipt(
-    tx: &sea_orm::DatabaseTransaction,
-    backend: SupportedBackend,
-    command: &ModulePublishRequestCreateCommand,
-    request_id: &str,
-    command_digest: &str,
-    require_current: bool,
-) -> Result<bool, ModuleGovernanceError> {
-    let mark = |n| backend.placeholder(n);
-    let existing = tx
-            .query_one_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT o.command_digest, CAST(o.actor_id AS TEXT) AS actor_id, CAST(o.actor_principal AS TEXT) AS actor_principal, o.actor_can_manage_modules, r.slug, r.version, r.status, r.revision, CAST(r.requested_by_principal AS TEXT) AS requested_by_principal, (SELECT COUNT(*) FROM registry_publish_request_create_operations x WHERE x.request_id=o.request_id) AS receipt_count FROM registry_publish_request_create_operations o INNER JOIN registry_publish_requests r ON r.id=o.request_id WHERE o.request_id = {} AND o.idempotency_key = {}",
-                    mark(1), mark(2),
-                ),
-                vec![request_id.to_owned().into(), backend.uuid_value(command.context.idempotency_key)],
-            ))
-            .await
-            .map_err(store_error)?;
-    if let Some(existing) = existing {
-        let actor: serde_json::Value = serde_json::from_str(
-            &existing
-                .try_get::<String>("", "actor_principal")
-                .map_err(store_error)?,
-        )
-        .map_err(store_error)?;
-        if existing
-            .try_get::<String>("", "command_digest")
-            .map_err(store_error)?
-            != command_digest
-            || existing
-                .try_get::<String>("", "actor_id")
-                .map_err(store_error)?
-                != command.context.actor_id.to_string()
-            || actor != command.actor_principal
-            || existing
-                .try_get::<bool>("", "actor_can_manage_modules")
-                .map_err(store_error)?
-                != command.actor_can_manage_modules
-        {
-            return Err(ModuleGovernanceError::PublishRequestCreationConflict);
-        }
-        if required_column::<i64>(&existing, "receipt_count")? != 1
-            || required_column::<String>(&existing, "slug")? != command.slug
-            || required_column::<String>(&existing, "version")? != command.version
-            || required_json_text(&existing, "requested_by_principal")? != command.actor_principal
-            || (require_current
-                && (required_column::<String>(&existing, "status")? != "draft"
-                    || required_column::<i64>(&existing, "revision")? != 1))
-        {
-            return Err(ModuleGovernanceError::Store(
-                "registry create receipt has invalid or ambiguous outcome".into(),
-            ));
-        }
-        return Ok(true);
-    }
-
-    Ok(false)
 }

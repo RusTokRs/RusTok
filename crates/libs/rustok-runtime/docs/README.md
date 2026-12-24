@@ -44,6 +44,10 @@ Current entry points:
   atomically written below `cache/module-runtime`, and bound to a runtime
   fingerprint preparation marker. The helpers do not contact CAS, a registry,
   the database, or a sandbox, select a release, or report owner readiness.
+- `native_process::OwnedNativeChild` for the shared local execution
+  lifecycle of trusted deployment roles and Modules' pinned storage tools;
+  each caller retains the reviewed executable, command, deadline and
+  authority. The primitive cannot attest remote effects.
 - `db_clone` for explicit DB handle cloning from host runtime context.
 - `require_shared` and `RuntimeHandleError` for typed shared-handle lookup.
 

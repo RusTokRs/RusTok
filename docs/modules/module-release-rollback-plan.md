@@ -3091,12 +3091,17 @@ or receipt-only), and denies new version dispatch or S3 finalization before
 cutover. The host completeness verifier, production issuer, process containment
 and actual IAM/provider exclusion remain uncomposed.
 
-The owner AWS CLI adapters share Linux process-group supervision with
-bounded output and cancellation/error/timeout termination before leader
-reaping. Successful completion also terminates residual group members.
-This does not establish remote terminal effects, escaped-process containment
-or abrupt host failure recovery; external supervision and IAM exclusion
-remain required.
+The owner AWS CLI and Python adapters share the canonical runtime native
+child owner with the deployment agent. Linux commands receive a private
+group and parent-death SIGKILL for their direct process; the original OS
+child is retained before async pipe registration. Bounded output is returned
+only after the expected leader code and observed group quiescence. A live
+residual member causes forced cleanup and an error, not accepted output.
+Leader observation runs concurrently with bounded I/O so inherited stdout
+does not postpone that rejection. Cancellation/error/timeout force exact stop and transfer abandonment to the
+prestarted reaper. This does not establish remote terminal effects,
+escaped-process containment or abrupt host failure recovery; external
+supervision and IAM exclusion remain required.
 
 The concrete restore STS issuer requires the reviewed S3 writer-fence plan.
 It binds the exact restore selection, role ARN/ID/trust, additive Denies and

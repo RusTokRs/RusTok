@@ -18,13 +18,13 @@ use tokio::{
 use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
 
 #[derive(Clone)]
-pub(crate) struct NativeStopHandle {
+pub struct NativeStopHandle {
     inner: Arc<Mutex<StopState>>,
 }
 
 /// The signal is intentionally drop-only. Its owner is the sole writer
 /// task, so close cannot be announced while a frame is still in flight.
-pub(crate) struct NativeEofEscalation {
+pub struct NativeEofEscalation {
     closed: Option<oneshot::Sender<Instant>>,
 }
 
@@ -119,7 +119,7 @@ impl NativeStopHandle {
     /// Arm before the writer task starts. Its sender is dropped when the
     /// sole writer closes, regardless of the supervisor's next poll.
     /// The independent actor signals only, never reaps or emits receipts.
-    pub(crate) fn watchdog(self, grace: Duration) -> NativeEofEscalation {
+    pub fn watchdog(self, grace: Duration) -> NativeEofEscalation {
         let (closed, wait) = oneshot::channel();
         // Deliberately detached: joining the writer must not cancel or wait
         // for this finite escalation task. The guarded owner remains sole reaper.

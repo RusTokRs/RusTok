@@ -61,9 +61,6 @@ toml.workspace = true
 url.workspace = true
 reqwest.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-libc.workspace = true
-
 [dev-dependencies]
 tempfile = "3.27"
 rustok-outbox.workspace = true

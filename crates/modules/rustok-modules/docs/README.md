@@ -3578,9 +3578,16 @@ fixed CLI path, bounded stdin/stdout and no automatic provider retry. It
 retains the local journal as an additional gate, not a substitute for the
 owner database. The host must independently authenticate the reviewed fence,
 credential/role/executor and immutable installation, reconcile prior offline
-attempts, and guarantee exclusive access to the cleanup role. Timeouts or
-process cancellation may leave subprocesses or provider effects alive;
-no outcome is settled automatically. The returned exact observation bytes
+attempts, and guarantee exclusive access to the cleanup role. The shared
+runtime native child owner retains the OS handle before async setup and
+requires expected exit plus cooperative Linux group quiescence before
+returning output. Live residual members force cleanup and reject the
+response, even on an expected leader exit. Concurrent leader observation
+rejects the failure even if a remaining group member holds stdout open. Timeouts and cancellation
+request exact group stop and transfer unreaped handles to the prestarted
+reaper. The direct tool has Linux parent-death SIGKILL; descendants do not
+inherit it. Unconfirmed cleanup, escaped subprocesses and provider effects
+remain uncertain; no outcome is settled automatically. The returned exact observation bytes
 are local evidence only; independent settlement remains mandatory.
 No serving composition or production deployment is claimed. Tests unrun.
 
