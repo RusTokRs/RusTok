@@ -1,5 +1,6 @@
 //! Bounded Leptos HTTP server-function error adapters. Only a visible typed
 //! internal error mapper returned by a concrete server endpoint is reviewed.
+mod region;
 use super::http_public_error::{direct, raw_message};
 use super::public_error_common::{ai_management_arity, error_arm};
 use super::{AstFinding, Severity, binding, ident, path_matches};
@@ -575,6 +576,7 @@ enum MapperKind {
     StorefrontWhole,
     SearchSettings,
     AiWhole,
+    Region,
 }
 
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
@@ -586,6 +588,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     );
     let ai_admin =
         path.ends_with("crates/modules/rustok-ai/admin/src/transport/native_server_adapter.rs");
+    let region_admin =
+        path.ends_with("crates/modules/rustok-region/admin/src/transport/native_server_adapter.rs");
     let mut imported = BTreeSet::new();
     let mut declarations = BTreeMap::new();
     let mut prelude = false;
@@ -621,6 +625,19 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
         && ["rustok_ai", "rustok_auth_ui"]
             .iter()
             .all(|root| !imported.contains(*root) && !declarations.contains_key(*root));
+    let region_lines = if region_admin
+        && ["rustok_region", "RegionService"]
+            .iter()
+            .all(|root| !imported.contains(*root) && !declarations.contains_key(*root))
+    {
+        region::lines(
+            file,
+            !imported.contains("load_region_detail")
+                && declarations.get("load_region_detail") == Some(&1),
+        )
+    } else {
+        Vec::new()
+    };
     let mut candidates = BTreeMap::new();
     for item in &file.items {
         let Item::Fn(function) = item else { continue };
@@ -656,7 +673,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             candidates.insert(name, candidate);
         }
     }
-    if candidates.is_empty() && !(search_admin && search_roots) {
+    if candidates.is_empty() && region_lines.is_empty() && !(search_admin && search_roots) {
         return Vec::new();
     }
     let mut selected = BTreeSet::new();
@@ -722,6 +739,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     selected.into_iter().flat_map(|name| {
         candidates.remove(&name).into_iter().flat_map(|(lines, kind)| lines.into_iter().map(move |line| (line, kind)))
     }).chain(settings_lines.into_iter().map(|line| (line, MapperKind::SearchSettings)))
+    .chain(region_lines.into_iter().map(|line| (line, MapperKind::Region)))
     .map(|(line, kind)| AstFinding {
         line,
         pattern_id: RUST_HTTP_INTERNAL_ERROR_DISCLOSURE,
@@ -733,6 +751,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             "The recognized Search storefront Display mapper forwards an entire error to ServerFnError; an admitted audience-search endpoint immediately propagates the reviewed core result."
         } else if kind == MapperKind::AiWhole {
             "The recognized AI admin Display mapper forwards an entire AiError to ServerFnError, and an admitted management endpoint immediately propagates it. Runtime and other internal variants retain the backing diagnostic."
+        } else if kind == MapperKind::Region {
+            "The recognized Region admin endpoint propagates a database-backed RegionService result via ServerFnError::new. The RegionError Database variant transparently retains the underlying diagnostic."
         } else if kind == MapperKind::SearchSettings {
             "The recognized Search admin endpoint directly maps the database-backed settings result to ServerFnError::new and propagates it. The constructor formats the DbErr without a bounded public message."
         } else {

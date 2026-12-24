@@ -11583,3 +11583,117 @@ async fn detail() -> Result<Payload, ServerFnError> {
         assert!(selected(path, &clean).is_empty(), "{clean}");
     }
 }
+
+#[test]
+fn region_native_raw_errors_require_direct_typed_service_and_returned_helper() {
+    let path = "crates/modules/rustok-region/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+async fn load_region_detail(region_service: &rustok_region::RegionService, tenant: Tenant, id: Id, locale: Locale) -> Result<Payload, ServerFnError> {
+    let region = region_service.get_region(tenant, id, locale, fallback).await.map_err(ServerFnError::new)?;
+    Ok(payload(region))
+}
+#[server(prefix = "/api/fn", endpoint = "region/create")]
+async fn create() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_region::{RegionService, CreateRegionInput};
+        let service = RegionService::new(db);
+        let created = service.create_region(tenant, input).await.map_err(ServerFnError::new)?;
+        load_region_detail(&service, tenant, created.id, locale).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+#[server(prefix = "/api/fn", endpoint = "region/list")]
+async fn list() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_region::RegionService;
+        let service = RegionService::new(db);
+        let items = service.list_regions(tenant, locale, fallback).await.map_err(ServerFnError::new)?.into_iter().map(map_region_list_item).collect();
+        Ok(payload(items))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [4, 13, 25]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("rustok_region::", "other::"),
+        source.replace(
+            "ServerFnError::new)?",
+            "|_| ServerFnError::new(\"unavailable\"))?",
+        ),
+        source.replace("RegionService::new(db)", "OtherService::new(db)"),
+        source.replace("let service =", "let mut service ="),
+        format!("use other as rustok_region;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    for (replacement, expected) in [
+        (
+            source.replace(
+                "load_region_detail(&service, tenant, created.id, locale).await",
+                "Ok(payload(created))",
+            ),
+            vec![13, 25],
+        ),
+        (
+            source.replace(
+                "region_service: &rustok_region::RegionService",
+                "region_service: &other::RegionService",
+            ),
+            vec![13, 25],
+        ),
+        (
+            source.replace(
+                "let region = region_service",
+                "let region_service = other; let region = region_service",
+            ),
+            vec![13, 25],
+        ),
+        (
+            source.replace(
+                "let created = service",
+                "let service = other; let created = service",
+            ),
+            vec![25],
+        ),
+        (
+            source.replace("create_region(tenant, input)", "create_region(tenant)"),
+            vec![4, 25],
+        ),
+        (
+            source.replace("map(map_region_list_item)", "map(other_projection)"),
+            vec![4, 13],
+        ),
+        (
+            source
+                .replace("let items = service", "let items = async { service")
+                .replace(
+                    ".map(map_region_list_item).collect();",
+                    ".map(map_region_list_item).collect() }.await;",
+                ),
+            vec![4, 13],
+        ),
+        (
+            source.replace(
+                "endpoint = \"region/create\"",
+                "endpoint = \"region/create\", output = CustomCodec",
+            ),
+            vec![25],
+        ),
+    ] {
+        assert_eq!(selected(path, &replacement), expected, "{replacement}");
+    }
+}

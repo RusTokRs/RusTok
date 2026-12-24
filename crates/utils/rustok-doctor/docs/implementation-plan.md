@@ -3778,6 +3778,53 @@ No owner runtime changes, new dependencies or gate changes.
 Full workspace/runtime tests remain with maintainer; D07.8 remains
 evidence-led, D08 conditional on managed Rust CodeQL evidence.
 
+### D07.8: Region native SSR database error propagation — 2026-12-25
+
+Input main `a11dbfe02c0e0222bba1eb1f4635653f2aceeaa4`.
+The Region admin native adapter directly propagates results from
+RegionService::list_regions, create_region and update_region
+via .await.map_err(ServerFnError::new)? (lines 310,420,492).
+Each endpoint constructs its imported owner RegionService with
+the host database. The list endpoint then projects successful
+rows through into_iter/map(map_region_list_item)/collect. The
+file-local load_region_detail helper at line 232 takes an explicit
+&rustok_region::RegionService and propagates get_region via the
+same constructor; the detail/create/update endpoints directly
+return its awaited result. All four owner methods return
+RegionResult and perform database reads or writes with ?.
+RegionError::Database is transparent over DbErr, and the locked
+server_fn constructor preserves the supplied Display text. The
+Region read-port sibling explicitly classifies Database into a
+fixed unavailable message; it is a clean control.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. At this exact native
+owner only, require the canonical owner import, immutable unique
+local service constructor, visible SSR block, reviewed method and
+arity plus immediate propagation to the standard ServerFnError
+constructor. Recognize the exact successful list projection.
+Review the shared detail helper only if its typed service parameter
+is unshadowed and an admitted endpoint directly returns the helper
+with that service. Deduplicate the helper, exclude unrelated
+services, arbitrary chains, custom encoders, deferred or discarded
+results and safe public messages. No general type resolution or
+call graph is inferred. Forum's Database and Internal Display
+variants intentionally emit static bounded public text, so
+similarly named Forum storefront mappers are not added. MCP
+persistence's conventional InternalServerError read path is also
+bounded; generic MCP mapper names alone are not evidence.
+
+**Verification:** one focused source hygiene test (positive,
+shadowing, wrong owner/arity, uncalled helper, bounded mapping and
+custom codec controls) and 48 security CLI tests passed (49 targeted
+tests). Strict scoped Clippy, formatting, documentation, remediation
+gate and strict new-hygiene delta pass. Expanded corpus with Region
+(69 files, 13 prior findings) covers 45 owner scopes, 4,983 Rust
+files; all 1,899 previous findings preserved plus four Region
+candidates, zero AST parse failures. Security coverage JSON
+unchanged (56 IDs). Owner code, dependencies and default gates
+unchanged. Full workspace/runtime tests remain with maintainer.
+D07.8 remains evidence-led; D08 conditional on Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
