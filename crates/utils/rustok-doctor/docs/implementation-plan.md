@@ -51,8 +51,9 @@ or security-engine expansion in the older work breakdown and checkpoints.
   [Kani](https://model-checking.github.io/kani/) is a candidate for selective
   proof harnesses, not a substitute for ordinary linting. These are evaluation
   candidates, not integrations already shipped or claims of complete coverage.
-- D09 remains the immediate stabilization track for the existing Doctor.
-  D00 retains baseline/inventory evidence; D01–D03 may reuse the existing
+- D09 stabilization of the shipped Doctor is now accepted at the
+  [final tested revision](#d095-self-contained-acceptance-evidence--2026-12-24).
+  Preserve that quality scope and evidence. D00 retains baseline/inventory evidence; D01–D03 may reuse the existing
   local core only for measured uncovered Doctor-owned witnesses, without
   rebuilding general parsing, type resolution, borrowing or interprocedural
   infrastructure. D04–D05 remain deferred and are not automatic bulk
@@ -3093,6 +3094,45 @@ four PR-base microtests, positive and rejected inventory-summary
 microfixtures, remediation/architecture and documentation checks pass.
 The full package and strict CI Clippy remain for the actual run.
 
+**Final acceptance result:** [Doctor Acceptance run 51578086255](https://github.com/RusTokRs/RusTok/actions/runs/51578086255/job/159413014766)
+completed successfully on exact checked-out main
+`f0ba9d7f3af93b9a6609025779de66a01ddcae6c` (2026-12-24).
+Both standalone scoped formatting and warnings-denied Clippy steps
+executed and succeeded (neither skipped). Normal locked Doctor tests:
+370 library, 127 CLI, 163 hygiene examples, 31 logic tests;
+**691 passed / 0 failed / 6 ignored**. Explicit selected corpus:
+1 passed in 19.09 seconds (21 sources, no incomplete files or
+full-record handoff deltas); four PR-base selector tests passed.
+The nine corpus comparison rows remain observation-only: raw SQL
+interpolation (one non-control shared positive) and ignored validation
+result (37) are ready for owner review; the other seven lack a
+non-control shared positive. This does not authorize producer
+migration or assert runtime defect coverage. Catalog reconciliation
+passed: **833 = 218 native + 12 compiler + 603 owner review**,
+including 70 contract-review native IDs (148 ordinary source IDs).
+The uploaded `doctor-catalog-coverage` JSON artifact
+(id 17765485824, SHA-256
+`1876793dbaf939715cc97d266c42b46ee093296f3cff0c8f13dce418ab28f580`)
+belongs to this exact run/head. No workspace-wide CI dispatch or
+external publication was performed.
+
+The previous D09.1–D09.4 work and the recorded local remediation,
+architecture, documentation and benchmark evidence, plus all
+successful independent acceptance steps above, close **D09.5 and
+D09 for the shipped quality scope** at the tested revision. No
+known unresolved defects within the tested stabilization slice
+remain; this is not a universal resource, parser, or analysis
+coverage guarantee. The crate's documented resource/coverage
+limitations and conditional owner-review advisories remain in force.
+On refresh `16e4fbbb646267a159ae2906a78b19c3d142aee7` the Doctor
+source/tests/workflow, root manifest/lock, catalog, PR-base scripts,
+and fixed 21-source comparison corpus are unchanged. Separate
+registry/Modules work landed; no claims are made about unrelated
+owner code or overall platform CI. Maintainer publication/release
+decision is distinct; no version bump or external release is made.
+Continue ordinary evidence-driven maintenance and external-tool
+comparison before any expansion of D01–D08.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -3902,7 +3942,7 @@ Product scans or manually dispatched full CI.
 | D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
 | D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
 | D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
-| D09 | D09.1–D09.4 quality scope accepted; full package and corpus passed at `b6dd566`. Four parser failures and two quadratic searches were fixed after that run. D09.5 fresh package evidence and maintainer release decision remain. Broader future-redesign stress/security checks are distinct. |
+| D09 | D09.1–D09.5 shipped quality scope accepted at `f0ba9d7`: [final CI](#d095-self-contained-acceptance-evidence--2026-12-24) 691 passed/0 failed/6 ignored, corpus, scoped fmt/Clippy, PR-base and catalog receipt passed. Maintainer release decision is separate; future-redesign stress/security remains conditional. |
 
 ### Next actions, in order
 
@@ -3913,17 +3953,21 @@ Product scans or manually dispatched full CI.
 2. Keep the active quality rule set frozen for the recorded acceptance revision.
    The named, reproducible packet above already covers catalog and compiler
    overlap accounting;
-   scoped format/Clippy and remediation gate (full Doctor package suite
-   passed at `b6dd566`);
+   scoped format/Clippy and remediation gate (final Doctor package suite
+   passed at `f0ba9d7`);
    standalone/xtask/library and Git selector parity; JSON/CSV/Markdown/
    annotations/advisory-patch behavior, PR 0/1/2 outcomes, positive/negative
    controls, malformed and large-source cases, plus release wall time and peak
    RSS on representative non-Product inputs at 1/2/4 workers. Preserve evidence
    on matching inputs.
    Reuse existing fixtures, not the parked discovery sweeps.
-3. The deferred package result is recorded at `b6dd566`; reconcile
-   remaining stress/inventory coverage, without equating this result
-   with the full redesign. Stay in ordinary maintenance: only confirmed misses, false
+3. Quality-scope D09 acceptance is recorded at `f0ba9d7`; retain
+   the independent CI and exact-revision evidence. Do not equate this
+   result with the full redesign. The next investigation is the external
+   analysis coverage comparison (especially the configured Rust CodeQL
+   run): compare concrete Rustok witnesses and controls, record tool
+   ownership and gaps, and prioritize only Doctor-specific uncovered
+   contracts. Ordinary maintenance continues for confirmed misses, false
    positives, reliability and measured performance cases; no duplicated
    rustc/Clippy/formatting checks or unproven domain assumptions.
 4. Resume D01–D03 common flow acceptance and specific D04/D05 migrations
@@ -8057,12 +8101,14 @@ auditable evidence, negative fixtures, and no whole-program proof claims.
   input/output safety. Verify optional compiler/external evidence semantics.
   Accepted for the shipped quality scope by the recorded report matrix and
   focused controls; no new security mode is shipped.
-- [ ] D09.5 — Run scoped verification, catalog coverage and remediation gate.
+- [x] D09.5 — Run scoped verification, catalog coverage and remediation gate.
   Resolve all known in-scope defects, record actual verification gaps rather
   than mark complete. Update local README and owner contract to match code,
   archive/remove obsolete implementation paths, and document remaining limits.
+  [Final independent CI evidence](#d095-self-contained-acceptance-evidence--2026-12-24)
+  closes this item for shipped quality scope.
 
-Exit: all required checks executed successfully, benchmark results recorded,
+Exit (shipped quality scope, accepted at `f0ba9d7`): all required checks executed successfully, benchmark results recorded,
 no known unresolved in-scope defects, all inventory entries accounted for, and
 the maintainer can make a production-readiness decision based on evidence.
 Do not keep adding rules indefinitely after the agreed scope is complete.
