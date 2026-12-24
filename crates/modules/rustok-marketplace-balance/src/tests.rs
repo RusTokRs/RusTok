@@ -573,6 +573,58 @@ async fn postgres_verified_ledger_same_key_posts_once()
             .await?
         );
         assert_eq!(reader.read_count(), before);
+        use rustok_marketplace_balance_ports::{
+            MarketplaceLedgerReversalKind, MarketplaceLedgerReversalLineInput,
+            MarketplaceSellerBalanceBucket, PostMarketplaceLedgerReversalInput,
+            verify_ledger_reversal_response,
+        };
+        let payable = left
+            .entries
+            .iter()
+            .find(|e| e.account_code == MarketplaceLedgerAccountCode::SellerPayable)
+            .unwrap();
+        let reversal_input = PostMarketplaceLedgerReversalInput {
+            kind: MarketplaceLedgerReversalKind::Refund,
+            source_id: Uuid::new_v4(),
+            order_id: order,
+            currency_code: " usd ".into(),
+            reversed_at: Utc::now().fixed_offset(),
+            lines: vec![MarketplaceLedgerReversalLineInput {
+                assessment_id: payable.assessment_id,
+                allocation_id: payable.allocation_id,
+                order_line_item_id: payable.order_line_item_id,
+                seller_id: payable.seller_id.unwrap(),
+                commission_amount: 100,
+                seller_amount: 900,
+                seller_balance_bucket: MarketplaceSellerBalanceBucket::Pending,
+            }],
+            metadata: serde_json::json!({}),
+        };
+        let posted = a
+            .post_reversal_with_receipt(
+                port_context(tenant, actor, "rev"),
+                tenant,
+                actor,
+                "rev",
+                reversal_input.clone(),
+            )
+            .await?;
+        verify_ledger_reversal_response(tenant, &reversal_input, &posted)?;
+        let replay = b
+            .post_reversal_with_receipt(
+                port_context(tenant, actor, "rev"),
+                tenant,
+                actor,
+                "rev",
+                reversal_input,
+            )
+            .await?;
+        assert_eq!(posted, replay);
+        assert_eq!(receipt::Entity::find().count(&first).await?, 2);
+        assert_eq!(transaction::Entity::find().count(&first).await?, 2);
+        assert_eq!(entry::Entity::find().count(&first).await?, 9);
+        assert_eq!(reader.read_count(), before);
+
         Ok(())
     }
     .await;

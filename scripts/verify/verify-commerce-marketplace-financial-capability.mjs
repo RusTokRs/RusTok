@@ -37,7 +37,7 @@ function featureBody(source, feature) {
 const commerceCargo = read("crates/modules/rustok-commerce/Cargo.toml");
 const commerceFeature = featureBody(commerceCargo, "marketplace-financial");
 for (const dependency of [
-  "dep:rustok-marketplace",
+  "dep:rustok-marketplace-ports",
   "dep:rustok-marketplace-allocation-ports",
   "dep:rustok-marketplace-commission-ports",
   "dep:rustok-marketplace-balance-ports",
@@ -47,7 +47,7 @@ for (const dependency of [
   }
 }
 for (const dependency of [
-  "rustok-marketplace",
+  "rustok-marketplace-ports",
   "rustok-marketplace-allocation-ports",
   "rustok-marketplace-commission-ports",
   "rustok-marketplace-balance-ports",
@@ -110,6 +110,8 @@ if (/marketplace/i.test(serverBase)) {
 const serverCapability = featureBody(serverCargo, "commerce-marketplace-financial");
 for (const dependency of [
   "mod-commerce",
+  "dep:rustok-marketplace",
+  "dep:rustok-marketplace-ports",
   "mod-marketplace_allocation",
   "mod-marketplace_commission",
   "mod-marketplace_balance",
@@ -192,15 +194,25 @@ requireMatch(
 const runtime = read("crates/modules/rustok-commerce/src/services/marketplace_financial_runtime.rs");
 requireMatch(
   runtime,
-  /from_selected_ports[\s\S]*MarketplaceFinancialOrchestrationService::new/,
+  /from_selected_ports[\s\S]*financial_provider: MarketplaceFinancialProviderRuntime/,
   "mounted financial runtime must consume the selected owner ports",
 );
 
 const providerRuntime = read("apps/server/src/services/commerce_provider_runtime.rs");
 requireMatch(providerRuntime, /compose_marketplace_financial_runtime[\s\S]*in_process_marketplace_commission_runtime[\s\S]*allocation\.read_port\(\)[\s\S]*in_process_marketplace_ledger_runtime[\s\S]*from_selected_ledger_runtime\(\s*allocation\.command_port\(\)/,
   "server composition must use one selected Allocation read and command chain");
-forbidMatch(runtime.split("#[cfg(test)]")[0], /MarketplaceAllocationService::new|in_process_marketplace_allocation_runtime/,
-  "production Commerce runtime must not construct Allocation");
+forbidMatch(runtime.split("#[cfg(test)]")[0], /MarketplaceAllocationService::new|in_process_marketplace_allocation_runtime|rustok_marketplace::|MarketplaceFinancialOrchestrationService::new/,
+  "production Commerce runtime must neither construct Allocation nor the root owner");
+forbidMatch(commerceCargo.split("[dev-dependencies]")[0], /^rustok-marketplace\s*=|dep:rustok-marketplace"/m,
+  "Commerce must consume the portable family contract, not the root runtime");
+requireMatch(providerRuntime, /selected_financial\.unwrap_or_else[\s\S]*in_process_marketplace_financial_provider_runtime\([\s\S]*commission\.command_port\(\),[\s\S]*ledger\.command_port\(\)/,
+  "native root composition must use selected Commission and Balance; an explicit provider wins");
+const familyManifest = read("crates/modules/rustok-marketplace/ports/Cargo.toml");
+forbidMatch(familyManifest, /sea-orm|rustok-core|rustok-marketplace-balance\s*=|rustok-marketplace-commission\s*=/,
+  "Marketplace root contract must be portable without owner runtimes");
+const reversalInbox = read("crates/modules/rustok-commerce/src/services/marketplace_reversal_event_inbox.rs");
+requireMatch(reversalInbox, /validate_financial_reversal_response\(event\.tenant_id, &request, &response\)/,
+  "Commerce must validate exact selected root reversal evidence before acknowledging the event");
 requireMatch(
   providerRuntime,
   /#\[cfg\(feature = "commerce-marketplace-financial"\)\][\s\S]*MarketplaceFinancialRuntime/,

@@ -75,6 +75,7 @@
       "idempotency_required": true
     }
   ],
+  "reversal_response_validation": "verify_ledger_reversal_response",
   "posting": {
     "source_kind": "commission_assessment_batch",
     "atomic_order_batch": true,

@@ -21,8 +21,9 @@ pub use commission_directory::MarketplaceCommissionDirectoryService;
 pub use financial_orchestration::{
     MarketplaceFinancialCommandPort, MarketplaceFinancialOrchestrationError,
     MarketplaceFinancialOrchestrationResult, MarketplaceFinancialOrchestrationService,
-    ProcessMarketplaceFinancialReversalInput, ProcessMarketplaceFinancialReversalResponse,
-    ProcessMarketplaceOrderFinancialsInput, ProcessMarketplaceOrderFinancialsResponse,
+    MarketplaceFinancialProviderRuntime, ProcessMarketplaceFinancialReversalInput,
+    ProcessMarketplaceFinancialReversalResponse, ProcessMarketplaceOrderFinancialsInput,
+    ProcessMarketplaceOrderFinancialsResponse, in_process_marketplace_financial_provider_runtime,
 };
 pub use ledger_directory::MarketplaceLedgerDirectoryService;
 pub use listing_directory::MarketplaceListingDirectoryService;

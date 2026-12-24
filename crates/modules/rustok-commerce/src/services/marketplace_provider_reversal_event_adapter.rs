@@ -95,7 +95,7 @@ pub struct MarketplaceProviderReversalEventAdapter {
 impl MarketplaceProviderReversalEventAdapter {
     pub fn new(
         db: DatabaseConnection,
-        financial_port: Arc<dyn rustok_marketplace::MarketplaceFinancialCommandPort>,
+        financial_port: Arc<dyn rustok_marketplace_ports::MarketplaceFinancialCommandPort>,
     ) -> Self {
         Self {
             payment_service: PaymentService::new(db.clone()),

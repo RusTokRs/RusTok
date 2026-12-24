@@ -3,7 +3,8 @@
   "module": "marketplace",
   "role": "consumer",
   "status": "in_progress",
-  "source_status": "financial_reversal_and_balance_transfer_source_ready_unvalidated",
+  "source_status": "financial_public_contract_and_exact_reversal_evidence",
+  "public_contract_package": "rustok-marketplace-ports",
   "contract_version": "marketplace.family.v3",
   "dependencies": [
     {
@@ -116,6 +117,10 @@
     "provider_payload_parsing": false
   },
   "financial_orchestration": {
+    "provider_runtime": "MarketplaceFinancialProviderRuntime",
+    "port": "MarketplaceFinancialCommandPort",
+    "error": "rustok_api::ports::PortError",
+    "exact_reversal_posting_verification": true,
     "contract": "crates/modules/rustok-marketplace/contracts/financial-orchestration-v2.json",
     "operations": [
       {

@@ -52,8 +52,7 @@ payment-provider payloads and does not reassess commission rules. The root deriv
 
 - `<root>:ledger-reversal:v1`
 
-It calls `MarketplaceLedgerCommandPort::post_financial_reversal` and validates the returned kind,
-source, order, currency, source transaction, and balanced totals. The ledger owner preserves the
+It calls `MarketplaceLedgerCommandPort::post_financial_reversal` and verifies exact tenant, order, source, currency, assessment, allocation, line, seller, account, direction, amount, and seller bucket. The linked entries must match the transaction entries one-to-one; original entry lineage remains owner-verified. The ledger owner preserves the
 original posting and creates a new append-only correction transaction.
 
 The payment/refund event listener that creates the normalized reversal request remains a separate
@@ -67,6 +66,10 @@ second balance.
 
 Payout scheduling and payout settlement are intentionally not part of the initial financial or
 reversal workflows.
+
+## Published financial contract
+
+`rustok-marketplace-ports` contains DTOs, the standard `PortContext` / `PortError` command port, the selected `MarketplaceFinancialProviderRuntime` and response validation. The server composition root chooses the native owner adapter or an explicitly selected external provider. Commerce consumes the package without importing the Marketplace runtime and verifies reversal evidence again before marking its event inbox processed. No root receipts or new persistence are introduced.
 
 ## Entry points
 

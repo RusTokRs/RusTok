@@ -32,6 +32,7 @@ pub(crate) fn compose_marketplace_financial_runtime(
     allocation: rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime,
     selected_commission: Option<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>,
     selected_ledger: Option<rustok_marketplace_balance_ports::MarketplaceLedgerRuntime>,
+    selected_financial: Option<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>,
 ) -> rustok_commerce::MarketplaceFinancialRuntime {
     let commission = selected_commission.unwrap_or_else(|| {
         rustok_marketplace_commission::in_process_marketplace_commission_runtime(
@@ -45,10 +46,17 @@ pub(crate) fn compose_marketplace_financial_runtime(
             commission.read_port(),
         )
     });
+    let financial = selected_financial.unwrap_or_else(|| {
+        rustok_marketplace::in_process_marketplace_financial_provider_runtime(
+            commission.command_port(),
+            ledger.command_port(),
+        )
+    });
     rustok_commerce::MarketplaceFinancialRuntime::from_selected_ledger_runtime(
         allocation.command_port(),
         commission.command_port(),
         ledger,
+        financial,
     )
 }
 
@@ -73,6 +81,7 @@ pub(crate) fn ensure_marketplace_financial_runtime(
         allocation,
         server.shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>(),
         server.shared_get::<rustok_marketplace_balance_ports::MarketplaceLedgerRuntime>(),
+        server.shared_get::<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>(),
     );
     server.shared_get_or_insert(runtime)
 }
@@ -518,6 +527,9 @@ pub fn attach_commerce_provider_registries(
             .is_some()
         || host
             .shared_get::<rustok_marketplace_balance_ports::MarketplaceLedgerRuntime>()
+            .is_some()
+        || host
+            .shared_get::<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>()
             .is_some();
     #[cfg(feature = "commerce-marketplace-financial")]
     let host = {
@@ -528,14 +540,17 @@ pub fn attach_commerce_provider_registries(
                 let host_allocation = host.shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>();
                 let host_commission = host.shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>();
                 let host_ledger = host.shared_get::<rustok_marketplace_balance_ports::MarketplaceLedgerRuntime>();
-                if host_allocation.is_none() && host_commission.is_none() && host_ledger.is_none() { return None; }
+                let host_financial = host.shared_get::<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>();
+                if host_allocation.is_none() && host_commission.is_none() && host_ledger.is_none() {
+                    return host_financial.map(|selected| ensure_marketplace_financial_runtime(server).with_financial_provider(selected));
+                }
                 let host_commission = if host_allocation.is_none() {
                     host_commission.or_else(|| server.shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>())
                 } else { host_commission };
                 let allocation = host_allocation.or_else(|| server.shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>())
                     .unwrap_or_else(|| rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(server.db_clone()));
                 // A host Allocation override never captures a cached Commission provider from another binding.
-                Some(compose_marketplace_financial_runtime(server.db_clone(), allocation, host_commission, host_ledger))
+                Some(compose_marketplace_financial_runtime(server.db_clone(), allocation, host_commission, host_ledger, host_financial))
             })
             .unwrap_or_else(|| ensure_marketplace_financial_runtime(server));
         // Expose the same pair that is bound to checkout. A command-only external
@@ -544,7 +559,8 @@ pub fn attach_commerce_provider_registries(
             Some(ledger) => host.with_shared_value(ledger),
             None => host,
         };
-        host.with_shared_value(runtime)
+        host.with_shared_value(runtime.financial_provider_runtime())
+            .with_shared_value(runtime)
     };
 
     #[cfg(feature = "mod-marketplace_payout")]

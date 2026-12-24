@@ -44,6 +44,8 @@ impl MarketplaceLedgerService {
             ));
         }
         validate_input(&input)?;
+        rustok_marketplace_balance_ports::validate_reversal_request(&input)
+            .map_err(|error| MarketplaceLedgerError::Validation(error.message))?;
         let key = normalize_idempotency_key(idempotency_key)?;
         let hash = command_request_hash(COMMAND_KIND, actor_id, &input)?;
         if let Some(response) = replay_existing_command::<MarketplaceLedgerReversalResponse>(
@@ -55,6 +57,10 @@ impl MarketplaceLedgerService {
         )
         .await?
         {
+            rustok_marketplace_balance_ports::verify_ledger_reversal_response(
+                tenant_id, &input, &response,
+            )
+            .map_err(|_| MarketplaceLedgerError::ReceiptCorrupt)?;
             self.rebuild_seller_balances_for_transaction(tenant_id, &response.transaction)
                 .await?;
             return Ok(response);
@@ -74,12 +80,29 @@ impl MarketplaceLedgerService {
                 replay_command_receipt(receipt, COMMAND_KIND, hash.as_str())?
             }
             LedgerReceiptAdmission::New(receipt) => {
-                match post_in_transaction(&receipt, tenant_id, input).await {
-                    Ok(response) => complete_receipt(receipt, &response).await?,
+                match post_in_transaction(&receipt, tenant_id, input.clone()).await {
+                    Ok(response) => {
+                        if rustok_marketplace_balance_ports::verify_ledger_reversal_response(
+                            tenant_id, &input, &response,
+                        )
+                        .is_err()
+                        {
+                            return rollback_receipt(
+                                receipt,
+                                MarketplaceLedgerError::ReceiptCorrupt,
+                            )
+                            .await;
+                        }
+                        complete_receipt(receipt, &response).await?
+                    }
                     Err(error) => return rollback_receipt(receipt, error).await,
                 }
             }
         };
+        rustok_marketplace_balance_ports::verify_ledger_reversal_response(
+            tenant_id, &input, &response,
+        )
+        .map_err(|_| MarketplaceLedgerError::ReceiptCorrupt)?;
         self.rebuild_seller_balances_for_transaction(tenant_id, &response.transaction)
             .await?;
         Ok(response)

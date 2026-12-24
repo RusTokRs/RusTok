@@ -907,3 +907,39 @@ async fn ledger_with_same_totals_but_substituted_postings_is_rejected() {
         ));
     }
 }
+
+#[tokio::test]
+async fn published_root_port_preserves_stage_error_kind_code_and_retry() {
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let order = Uuid::new_v4();
+    let now = Utc::now().fixed_offset();
+    let assessment = commission_response(tenant, order, now);
+    let ledger = Arc::new(FakeLedgerPort::fail_once(ledger_response_for(
+        &assessment,
+        now,
+    )));
+    let commission = Arc::new(FakeCommissionPort::new(assessment));
+    let runtime = crate::in_process_marketplace_financial_provider_runtime(commission, ledger);
+    let input = ProcessMarketplaceOrderFinancialsInput {
+        order_id: order,
+        assessed_at: now,
+        posted_at: now,
+    };
+    let port = runtime.command_port();
+    let error = port
+        .process_order_financials(
+            write_context(tenant, actor, "public", "public"),
+            input.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, PortErrorKind::Unavailable);
+    assert_eq!(error.code, "test.ledger_unavailable");
+    assert!(error.retryable);
+    assert!(
+        port.process_order_financials(write_context(tenant, actor, "public", "public"), input)
+            .await
+            .is_ok()
+    );
+}

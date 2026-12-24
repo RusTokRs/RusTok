@@ -14067,6 +14067,7 @@ dependencies = [
  "rustok-marketplace-balance-ports",
  "rustok-marketplace-commission",
  "rustok-marketplace-commission-ports",
+ "rustok-marketplace-ports",
  "rustok-media-ports",
  "rustok-modules",
  "rustok-order",
@@ -15477,9 +15478,9 @@ dependencies = [
  "rustok-marketplace-commission-ports",
  "rustok-marketplace-listing-ports",
  "rustok-marketplace-payout-ports",
+ "rustok-marketplace-ports",
  "rustok-marketplace-seller-ports",
  "sea-orm-migration",
- "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -15687,6 +15688,19 @@ dependencies = [
  "serde",
  "serde_json",
  "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-marketplace-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-api",
+ "rustok-marketplace-balance-ports",
+ "rustok-marketplace-commission-ports",
+ "serde",
  "uuid",
 ]
 
@@ -17970,6 +17984,7 @@ dependencies = [
  "rustok-marketplace-listing-ports",
  "rustok-marketplace-payout",
  "rustok-marketplace-payout-ports",
+ "rustok-marketplace-ports",
  "rustok-marketplace-seller",
  "rustok-marketplace-seller-ports",
  "rustok-mcp",

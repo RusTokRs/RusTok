@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use rustok_core::events::TransactionalEventBus;
-use rustok_marketplace::{
-    MarketplaceFinancialCommandPort, MarketplaceFinancialOrchestrationService,
-};
 use rustok_marketplace_allocation_ports::MarketplaceAllocationCommandPort;
 use rustok_marketplace_balance_ports::{MarketplaceLedgerCommandPort, MarketplaceLedgerRuntime};
 use rustok_marketplace_commission_ports::MarketplaceCommissionCommandPort;
+use rustok_marketplace_ports::{
+    MarketplaceFinancialCommandPort, MarketplaceFinancialProviderRuntime,
+};
 use rustok_payment::PaymentProviderEventObservers;
 use sea_orm::DatabaseConnection;
 
@@ -22,27 +22,30 @@ use super::{
 pub struct MarketplaceFinancialRuntime {
     ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
     ledger_runtime: Option<MarketplaceLedgerRuntime>,
-    financial_port: Option<Arc<dyn MarketplaceFinancialCommandPort>>,
+    financial_provider: MarketplaceFinancialProviderRuntime,
     allocation_port: Option<Arc<dyn MarketplaceAllocationCommandPort>>,
     commission_port: Option<Arc<dyn MarketplaceCommissionCommandPort>>,
 }
 
 impl MarketplaceFinancialRuntime {
-    pub fn new(ledger_port: Arc<dyn MarketplaceLedgerCommandPort>) -> Self {
+    pub fn new(
+        ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
+        financial_provider: MarketplaceFinancialProviderRuntime,
+    ) -> Self {
         Self {
             ledger_port,
             ledger_runtime: None,
-            financial_port: None,
+            financial_provider,
             allocation_port: None,
             commission_port: None,
         }
     }
 
-    pub fn with_financial_port(
+    pub fn with_financial_provider(
         mut self,
-        financial_port: Arc<dyn MarketplaceFinancialCommandPort>,
+        financial_provider: MarketplaceFinancialProviderRuntime,
     ) -> Self {
-        self.financial_port = Some(financial_port);
+        self.financial_provider = financial_provider;
         self
     }
 
@@ -51,15 +54,12 @@ impl MarketplaceFinancialRuntime {
         allocation: Arc<dyn MarketplaceAllocationCommandPort>,
         commission: Arc<dyn MarketplaceCommissionCommandPort>,
         ledger: Arc<dyn MarketplaceLedgerCommandPort>,
+        financial_provider: MarketplaceFinancialProviderRuntime,
     ) -> Self {
-        let financial = Arc::new(MarketplaceFinancialOrchestrationService::new(
-            commission.clone(),
-            ledger.clone(),
-        ));
         Self {
             ledger_port: ledger,
             ledger_runtime: None,
-            financial_port: Some(financial),
+            financial_provider,
             allocation_port: Some(allocation),
             commission_port: Some(commission),
         }
@@ -70,8 +70,14 @@ impl MarketplaceFinancialRuntime {
         allocation: Arc<dyn MarketplaceAllocationCommandPort>,
         commission: Arc<dyn MarketplaceCommissionCommandPort>,
         ledger: MarketplaceLedgerRuntime,
+        financial_provider: MarketplaceFinancialProviderRuntime,
     ) -> Self {
-        let mut runtime = Self::from_selected_ports(allocation, commission, ledger.command_port());
+        let mut runtime = Self::from_selected_ports(
+            allocation,
+            commission,
+            ledger.command_port(),
+            financial_provider,
+        );
         runtime.ledger_runtime = Some(ledger);
         runtime
     }
@@ -107,7 +113,11 @@ impl MarketplaceFinancialRuntime {
             db,
             commission.clone(),
         ));
-        Self::from_selected_ports(allocation.command_port(), commission, ledger)
+        let financial = rustok_marketplace::in_process_marketplace_financial_provider_runtime(
+            commission.clone(),
+            ledger.clone(),
+        );
+        Self::from_selected_ports(allocation.command_port(), commission, ledger, financial)
     }
 
     pub fn ledger_port(&self) -> Arc<dyn MarketplaceLedgerCommandPort> {
@@ -115,10 +125,11 @@ impl MarketplaceFinancialRuntime {
     }
 
     pub fn financial_port(&self) -> Arc<dyn MarketplaceFinancialCommandPort> {
-        // INVARIANT: In-process and host-composed reversal workflows require MarketplaceFinancialCommandPort.
-        self.financial_port
-            .clone()
-            .expect("MarketplaceFinancialCommandPort must be host-composed for reversal workflows")
+        self.financial_provider.command_port()
+    }
+
+    pub fn financial_provider_runtime(&self) -> MarketplaceFinancialProviderRuntime {
+        self.financial_provider.clone()
     }
 
     pub fn paid_event_inbox(

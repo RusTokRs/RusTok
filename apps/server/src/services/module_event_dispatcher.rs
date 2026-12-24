@@ -3042,6 +3042,7 @@ mod lifecycle_tests {
                 ),
                 None,
                 None,
+                None,
             ),
         );
         spawn_marketplace_financial_worker_if_enabled(&ctx)

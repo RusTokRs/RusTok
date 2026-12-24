@@ -196,3 +196,175 @@ fn metadata_uuid(metadata: &serde_json::Value, key: &str) -> Result<Uuid, PortEr
         .filter(|id| !id.is_nil())
         .ok_or_else(invalid)
 }
+
+/// The normalized reversal contract is checked before calling any selected owner.
+pub fn validate_reversal_request(
+    input: &crate::PostMarketplaceLedgerReversalInput,
+) -> Result<i64, PortError> {
+    let invalid = || {
+        PortError::validation(
+            "marketplace_ledger.reversal_input_invalid",
+            "invalid normalized financial reversal",
+        )
+    };
+    let currency = input.currency_code.trim().to_ascii_uppercase();
+    if input.order_id.is_nil()
+        || input.source_id.is_nil()
+        || currency.len() != 3
+        || !currency.bytes().all(|b| b.is_ascii_uppercase())
+        || input.lines.is_empty()
+        || input.lines.len() > crate::MAX_LEDGER_REVERSAL_LINES
+        || !input.metadata.is_object()
+    {
+        return Err(invalid());
+    }
+    let mut assessments = HashSet::new();
+    let mut allocations = HashSet::new();
+    let mut lines = HashSet::new();
+    let mut total = 0_i64;
+    for line in &input.lines {
+        if [
+            line.assessment_id,
+            line.allocation_id,
+            line.order_line_item_id,
+            line.seller_id,
+        ]
+        .iter()
+        .any(Uuid::is_nil)
+        {
+            return Err(PortError::validation(
+                "marketplace_ledger.reversal_input_invalid",
+                "reversal line ids must not be nil",
+            ));
+        }
+        if !assessments.insert(line.assessment_id)
+            || !allocations.insert(line.allocation_id)
+            || !lines.insert(line.order_line_item_id)
+            || line.commission_amount < 0
+            || line.seller_amount < 0
+        {
+            return Err(invalid());
+        }
+        let amount = line
+            .commission_amount
+            .checked_add(line.seller_amount)
+            .filter(|n| *n > 0)
+            .ok_or_else(invalid)?;
+        total = total.checked_add(amount).ok_or_else(invalid)?;
+    }
+    Ok(total)
+}
+
+/// Verify the complete selected reversal: the linked postings must be exactly the
+/// transaction postings and exactly reverse the normalized request's facts.
+/// The owner alone verifies each reversed_entry_id against its persisted lineage.
+pub fn verify_ledger_reversal_response(
+    tenant_id: Uuid,
+    input: &crate::PostMarketplaceLedgerReversalInput,
+    response: &crate::MarketplaceLedgerReversalResponse,
+) -> Result<(), PortError> {
+    let invalid = || {
+        PortError::invariant_violation(
+            "marketplace_ledger.reversal_postings_unverified",
+            "selected reversal postings do not match normalized request",
+        )
+    };
+    let total = validate_reversal_request(input)?;
+    let currency = input.currency_code.trim().to_ascii_uppercase();
+    let tx = &response.transaction;
+    if tenant_id.is_nil()
+        || response.tenant_id != tenant_id
+        || tx.tenant_id != tenant_id
+        || response.id.is_nil()
+        || tx.id.is_nil()
+        || response.transaction_id != tx.id
+        || response.reversed_transaction_id.is_nil()
+        || response.reversed_transaction_id == tx.id
+        || response.kind != input.kind
+        || response.source_id != input.source_id
+        || response.order_id != input.order_id
+        || tx.source_kind != input.kind.source_kind()
+        || tx.source_id != input.source_id
+        || tx.order_id != input.order_id
+        || response.currency_code != currency
+        || tx.currency_code != currency
+        || tx.status != MarketplaceLedgerTransactionStatus::Posted
+        || response.total_amount != total
+        || tx.debit_total_amount != total
+        || tx.credit_total_amount != total
+        || response.reversed_at.timestamp_micros() != input.reversed_at.timestamp_micros()
+        || tx.posted_at.timestamp_micros() != input.reversed_at.timestamp_micros()
+    {
+        return Err(invalid());
+    }
+    let expected: HashMap<_, _> = input
+        .lines
+        .iter()
+        .map(|line| (line.assessment_id, line))
+        .collect();
+    let count = input
+        .lines
+        .iter()
+        .map(|line| {
+            1 + usize::from(line.commission_amount > 0) + usize::from(line.seller_amount > 0)
+        })
+        .sum::<usize>();
+    if response.entries.len() != count || tx.entries.len() != count {
+        return Err(invalid());
+    }
+    let tx_entries: HashMap<_, _> = tx.entries.iter().map(|entry| (entry.id, entry)).collect();
+    if tx_entries.len() != count {
+        return Err(invalid());
+    }
+    let mut entries = HashSet::new();
+    let mut originals = HashSet::new();
+    let mut accounts = HashSet::new();
+    for link in &response.entries {
+        let entry = &link.entry;
+        let line = expected.get(&entry.assessment_id).ok_or_else(invalid)?;
+        if entry.id.is_nil()
+            || link.reversed_entry_id.is_nil()
+            || !entries.insert(entry.id)
+            || !originals.insert(link.reversed_entry_id)
+            || tx_entries.contains_key(&link.reversed_entry_id)
+            || tx_entries.get(&entry.id).copied() != Some(entry)
+            || entry.tenant_id != tenant_id
+            || entry.transaction_id != tx.id
+            || entry.order_id != input.order_id
+            || entry.allocation_id != line.allocation_id
+            || entry.order_line_item_id != line.order_line_item_id
+            || entry.currency_code != currency
+            || entry.amount <= 0
+            || !accounts.insert((entry.assessment_id, entry.account_code.as_str()))
+        {
+            return Err(invalid());
+        }
+        let (direction, amount, seller, bucket) = match entry.account_code {
+            Account::MarketplaceClearing => (
+                Direction::Credit,
+                line.commission_amount
+                    .checked_add(line.seller_amount)
+                    .ok_or_else(invalid)?,
+                None,
+                None,
+            ),
+            Account::PlatformCommissionRevenue => {
+                (Direction::Debit, line.commission_amount, None, None)
+            }
+            Account::SellerPayable => (
+                Direction::Debit,
+                line.seller_amount,
+                Some(line.seller_id),
+                Some(line.seller_balance_bucket),
+            ),
+        };
+        if entry.direction != direction
+            || entry.amount != amount
+            || entry.seller_id != seller
+            || link.seller_balance_bucket != bucket
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}

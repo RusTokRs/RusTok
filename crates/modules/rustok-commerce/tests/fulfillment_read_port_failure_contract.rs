@@ -327,10 +327,15 @@ fn host_runtime_without_product_runtime(
             db.clone(),
             commission.clone(),
         ));
+        let financial = rustok_marketplace::in_process_marketplace_financial_provider_runtime(
+            commission.clone(),
+            ledger.clone(),
+        );
         host.with_shared_value(MarketplaceFinancialRuntime::from_selected_ports(
             allocation.command_port(),
             commission,
             ledger,
+            financial,
         ))
     };
     let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();

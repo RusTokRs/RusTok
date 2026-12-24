@@ -2,7 +2,12 @@
   "schema_version": 1,
   "contract_version": "marketplace.financial_orchestration.v2",
   "module": "marketplace",
-  "status": "source_ready_unvalidated",
+  "status": "in_progress",
+  "role": "provider",
+  "public_contract_package": "rustok-marketplace-ports",
+  "selected_runtime": "MarketplaceFinancialProviderRuntime",
+  "context": "rustok_api::ports::PortContext",
+  "error": "rustok_api::ports::PortError",
   "stores_own_state": false,
   "write_context_required": true,
   "operations": [
@@ -28,7 +33,8 @@
         "commission assessments are present",
         "commission aggregates match allocation totals",
         "ledger debits equal credits",
-        "ledger total matches commission derived total"
+        "ledger total matches commission derived total",
+        "exact original assessment-set postings and currency match selected Commission response"
       ]
     },
     {
@@ -53,7 +59,10 @@
         "correction transaction is append-only",
         "correction transaction source kind matches reversal kind",
         "ledger debits equal credits",
-        "ledger total matches normalized reversal lines"
+        "ledger total matches normalized reversal lines",
+        "tenant, allocation, assessment, line, seller, direction, account, amount and balance bucket match",
+        "linked reversal postings match embedded transaction entries one-to-one",
+        "unique non-nil original entry references; owner validates persisted lineage"
       ]
     }
   ],

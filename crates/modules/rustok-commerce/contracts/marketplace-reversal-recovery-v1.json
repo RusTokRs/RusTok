@@ -28,7 +28,8 @@
     ],
     "marketplace": [
       "line economics equal exact provider minor-unit amount",
-      "root MarketplaceFinancialCommandPort validates reversal result",
+      "selected MarketplaceFinancialCommandPort from rustok-marketplace-ports uses standard PortContext and PortError",
+      "Commerce independently validates exact per-line reversal posting identities and linked entries before marking processed",
       "ledger owner enforces original-entry capacity and balance"
     ]
   },
@@ -51,7 +52,7 @@
     "duplicate_delivery_safe_through": [
       "payment owner idempotency",
       "marketplace reversal inbox deduplication",
-      "marketplace root and ledger receipts"
+      "root stable child idempotency keys and authoritative ledger receipts"
     ]
   },
   "inbox": {

@@ -2,15 +2,15 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Duration, FixedOffset, Utc};
-use rustok_api::{PortActor, PortContext};
+use rustok_api::{PortActor, PortContext, PortError};
 use rustok_core::generate_id;
-use rustok_marketplace::{
-    MarketplaceFinancialCommandPort, MarketplaceFinancialOrchestrationError,
-    ProcessMarketplaceFinancialReversalInput,
-};
 use rustok_marketplace_balance_ports::{
     MAX_LEDGER_REVERSAL_LINES, MarketplaceLedgerReversalKind, MarketplaceLedgerReversalLineInput,
     MarketplaceLedgerReversalResponse, PostMarketplaceLedgerReversalInput,
+};
+use rustok_marketplace_ports::{
+    MarketplaceFinancialCommandPort, ProcessMarketplaceFinancialReversalInput,
+    validate_financial_reversal_response,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter,
@@ -92,14 +92,14 @@ pub enum MarketplaceReversalEventInboxError {
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
-    Financial(#[from] MarketplaceFinancialOrchestrationError),
+    Financial(#[from] PortError),
 }
 
 impl MarketplaceReversalEventInboxError {
     pub fn retryable(&self) -> bool {
         match self {
             Self::Busy(_) | Self::Database(_) => true,
-            Self::Financial(error) => error.retryable(),
+            Self::Financial(error) => error.retryable,
             Self::Validation(_) | Self::Conflict(_) => false,
         }
     }
@@ -110,19 +110,16 @@ impl MarketplaceReversalEventInboxError {
             Self::Conflict(_) => "marketplace_reversal_event.conflict".to_string(),
             Self::Busy(_) => "marketplace_reversal_event.busy".to_string(),
             Self::Database(_) => "marketplace_reversal_event.storage_unavailable".to_string(),
-            Self::Financial(MarketplaceFinancialOrchestrationError::Context { code, .. })
-            | Self::Financial(MarketplaceFinancialOrchestrationError::Commission {
-                code, ..
-            })
-            | Self::Financial(MarketplaceFinancialOrchestrationError::Ledger { code, .. }) => {
-                code.clone()
-            }
-            Self::Financial(MarketplaceFinancialOrchestrationError::Validation(_)) => {
-                "marketplace_reversal_event.financial_validation".to_string()
-            }
-            Self::Financial(MarketplaceFinancialOrchestrationError::Invariant(_)) => {
-                "marketplace_reversal_event.financial_invariant".to_string()
-            }
+            Self::Financial(error) => match error.code.as_str() {
+                "marketplace_financial.validation" => {
+                    "marketplace_reversal_event.financial_validation".into()
+                }
+                "marketplace_financial.invariant"
+                | "marketplace_ledger.reversal_postings_unverified" => {
+                    "marketplace_reversal_event.financial_invariant".into()
+                }
+                _ => error.code.clone(),
+            },
         }
     }
 }
@@ -662,38 +659,39 @@ impl MarketplaceReversalEventInboxService {
         .with_idempotency_key(root_key);
         context.causation_id = Some(event.provider_event_id.to_string());
 
+        let request = ProcessMarketplaceFinancialReversalInput {
+            reversal: PostMarketplaceLedgerReversalInput {
+                kind,
+                source_id: event.source_id,
+                order_id: event.order_id,
+                currency_code: event.currency_code.clone(),
+                reversed_at: event.occurred_at,
+                lines,
+                metadata: serde_json::json!({
+                    "payment_provider_event_id": event.provider_event_id,
+                    "event_source": event.event_source,
+                    "event_id": event.event_id,
+                    "payment_collection_id": event.payment_collection_id,
+                    "currency_exponent": event.currency_exponent,
+                    "normalized_event_hash": event.event_hash,
+                }),
+            },
+        };
+        // Refuse corrupted stored facts before invoking even a remote root provider.
+        let expected_total =
+            rustok_marketplace_balance_ports::validate_reversal_request(&request.reversal)?;
+        if expected_total != event.total_amount {
+            return Err(MarketplaceReversalEventInboxError::Validation(
+                "stored reversal total does not match normalized lines".into(),
+            ));
+        }
         let response = self
             .financial_port
-            .process_financial_reversal(
-                context,
-                ProcessMarketplaceFinancialReversalInput {
-                    reversal: PostMarketplaceLedgerReversalInput {
-                        kind,
-                        source_id: event.source_id,
-                        order_id: event.order_id,
-                        currency_code: event.currency_code.clone(),
-                        reversed_at: event.occurred_at,
-                        lines,
-                        metadata: serde_json::json!({
-                            "payment_provider_event_id": event.provider_event_id,
-                            "event_source": event.event_source,
-                            "event_id": event.event_id,
-                            "payment_collection_id": event.payment_collection_id,
-                            "currency_exponent": event.currency_exponent,
-                            "normalized_event_hash": event.event_hash,
-                        }),
-                    },
-                },
-            )
+            .process_financial_reversal(context, request.clone())
             .await?;
+        validate_financial_reversal_response(event.tenant_id, &request, &response)?;
         let reversal = response.reversal;
-        if response.order_id != event.order_id
-            || reversal.kind != kind
-            || reversal.source_id != event.source_id
-            || reversal.order_id != event.order_id
-            || reversal.total_amount != event.total_amount
-            || reversal.transaction_id != reversal.transaction.id
-        {
+        if reversal.total_amount != event.total_amount {
             return Err(MarketplaceReversalEventInboxError::Conflict(format!(
                 "marketplace root returned mismatched reversal evidence for inbox row {}",
                 event.id
@@ -762,33 +760,18 @@ fn normalize_input(
             line.seller_id,
         )
     });
-    let total_amount = input.lines.iter().try_fold(0_i64, |total, line| {
-        if line.assessment_id.is_nil()
-            || line.allocation_id.is_nil()
-            || line.order_line_item_id.is_nil()
-            || line.seller_id.is_nil()
-            || line.commission_amount < 0
-            || line.seller_amount < 0
-            || line.commission_amount == 0 && line.seller_amount == 0
-        {
-            return Err(MarketplaceReversalEventInboxError::Validation(
-                "reversal lines require non-nil identities and positive economics".to_string(),
-            ));
-        }
-        total
-            .checked_add(line.commission_amount)
-            .and_then(|value| value.checked_add(line.seller_amount))
-            .ok_or_else(|| {
-                MarketplaceReversalEventInboxError::Validation(
-                    "reversal total overflow".to_string(),
-                )
-            })
-    })?;
-    if total_amount <= 0 {
-        return Err(MarketplaceReversalEventInboxError::Validation(
-            "reversal total must be positive".to_string(),
-        ));
-    }
+    let total_amount = rustok_marketplace_balance_ports::validate_reversal_request(
+        &PostMarketplaceLedgerReversalInput {
+            kind: input.kind,
+            source_id: input.source_id,
+            order_id: input.order_id,
+            currency_code: currency_code.clone(),
+            reversed_at: input.occurred_at,
+            lines: input.lines.clone(),
+            metadata: serde_json::json!({}),
+        },
+    )
+    .map_err(|error| MarketplaceReversalEventInboxError::Validation(error.message))?;
     let lines_json = serde_json::to_value(&input.lines).map_err(|_| {
         MarketplaceReversalEventInboxError::Validation(
             "reversal lines could not be serialized".to_string(),
@@ -955,5 +938,136 @@ mod tests {
         .expect("hash must succeed");
 
         assert_eq!(hash1, hash2);
+    }
+
+    struct AggregateOnlyMarketplace;
+    #[async_trait::async_trait]
+    impl MarketplaceFinancialCommandPort for AggregateOnlyMarketplace {
+        async fn process_order_financials(
+            &self,
+            _: PortContext,
+            _: rustok_marketplace_ports::ProcessMarketplaceOrderFinancialsInput,
+        ) -> Result<rustok_marketplace_ports::ProcessMarketplaceOrderFinancialsResponse, PortError>
+        {
+            unreachable!()
+        }
+
+        async fn process_financial_reversal(
+            &self,
+            context: PortContext,
+            input: ProcessMarketplaceFinancialReversalInput,
+        ) -> Result<rustok_marketplace_ports::ProcessMarketplaceFinancialReversalResponse, PortError>
+        {
+            use rustok_marketplace_balance_ports::{
+                MarketplaceLedgerTransactionResponse, MarketplaceLedgerTransactionStatus,
+            };
+            let tenant = Uuid::parse_str(&context.tenant_id).unwrap();
+            let reversal = input.reversal;
+            let transaction_id = Uuid::new_v4();
+            let total = reversal
+                .lines
+                .iter()
+                .map(|line| line.commission_amount + line.seller_amount)
+                .sum::<i64>();
+            // Same identity and aggregate, but no actual line postings: old inbox
+            // checks accepted this response and marked the event processed.
+            Ok(
+                rustok_marketplace_ports::ProcessMarketplaceFinancialReversalResponse {
+                    order_id: reversal.order_id,
+                    reversal: MarketplaceLedgerReversalResponse {
+                        id: Uuid::new_v4(),
+                        tenant_id: tenant,
+                        transaction_id,
+                        kind: reversal.kind,
+                        source_id: reversal.source_id,
+                        order_id: reversal.order_id,
+                        currency_code: reversal.currency_code.clone(),
+                        total_amount: total,
+                        reversed_transaction_id: Uuid::new_v4(),
+                        reversed_at: reversal.reversed_at,
+                        metadata: reversal.metadata,
+                        created_at: reversal.reversed_at,
+                        transaction: MarketplaceLedgerTransactionResponse {
+                            id: transaction_id,
+                            tenant_id: tenant,
+                            source_kind: reversal.kind.source_kind().into(),
+                            source_id: reversal.source_id,
+                            order_id: reversal.order_id,
+                            currency_code: reversal.currency_code,
+                            debit_total_amount: total,
+                            credit_total_amount: total,
+                            status: MarketplaceLedgerTransactionStatus::Posted,
+                            posted_at: reversal.reversed_at,
+                            metadata: serde_json::json!({}),
+                            created_at: reversal.reversed_at,
+                            entries: vec![],
+                        },
+                        entries: vec![],
+                    },
+                },
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn selected_root_without_exact_reversal_postings_cannot_complete_inbox() {
+        use rustok_marketplace_balance_ports::MarketplaceSellerBalanceBucket;
+        use sea_orm::{ConnectOptions, Database};
+        use sea_orm_migration::SchemaManager;
+        let mut options = ConnectOptions::new(format!(
+            "sqlite:file:reversal_root_{}?mode=memory&cache=shared",
+            Uuid::new_v4()
+        ));
+        options.max_connections(1).min_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        let manager = SchemaManager::new(&db);
+        let migration = crate::migrations::migrations()
+            .into_iter()
+            .find(|m| m.name() == "m20260721_000004_create_marketplace_reversal_event_inbox")
+            .expect("reversal inbox migration");
+        migration.up(&manager).await.unwrap();
+        let service =
+            MarketplaceReversalEventInboxService::new(db, Arc::new(AggregateOnlyMarketplace));
+        let tenant = Uuid::new_v4();
+        let event = service
+            .journal()
+            .ingest(IngestMarketplaceReversalEvent {
+                tenant_id: tenant,
+                provider_event_id: Uuid::new_v4(),
+                event_source: "test".into(),
+                event_id: "evt".into(),
+                kind: MarketplaceLedgerReversalKind::Refund,
+                source_id: Uuid::new_v4(),
+                order_id: Uuid::new_v4(),
+                payment_collection_id: Uuid::new_v4(),
+                occurred_at: Utc::now().fixed_offset(),
+                currency_code: "USD".into(),
+                currency_exponent: 2,
+                lines: vec![MarketplaceLedgerReversalLineInput {
+                    assessment_id: Uuid::new_v4(),
+                    allocation_id: Uuid::new_v4(),
+                    order_line_item_id: Uuid::new_v4(),
+                    seller_id: Uuid::new_v4(),
+                    commission_amount: 100,
+                    seller_amount: 900,
+                    seller_balance_bucket: MarketplaceSellerBalanceBucket::Pending,
+                }],
+            })
+            .await
+            .unwrap();
+        let error = service.process(tenant, event.id).await.unwrap_err();
+        assert!(!error.retryable());
+        assert_eq!(
+            error.code(),
+            "marketplace_reversal_event.financial_invariant"
+        );
+        let saved = service.journal().get(tenant, event.id).await.unwrap();
+        assert_eq!(
+            saved.status,
+            MarketplaceReversalEventStatus::OperatorReview.as_str()
+        );
+        assert!(saved.reversal_id.is_none());
+        assert!(saved.ledger_transaction_id.is_none());
+        assert!(saved.processed_at.is_none());
     }
 }
