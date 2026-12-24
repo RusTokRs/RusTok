@@ -4,8 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "Cargo.lock"
-      - ".github/workflows/content-demo-mounted-storefront.yml"
+      - "modules.content.toml"
       - "apps/server/tests/content_demo_storefront_mount_sqlite.rs"
       - "apps/server/src/services/forum_search_owner_revision.rs"
       - "apps/server/src/services/field_definition_registry_bootstrap.rs"
@@ -26,8 +25,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: content-demo-mounted-storefront-${{ github.sha }}
-  cancel-in-progress: false
+  group: content-demo-mounted-storefront-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   native-storefront:

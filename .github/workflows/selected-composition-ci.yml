@@ -1,0 +1,128 @@
+name: Selected Composition CI
+
+run-name: Selected Composition CI (${{ inputs.composition || 'content' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      composition:
+        description: "Exact build composition (not the full workspace)"
+        type: choice
+        options:
+          - core
+          - content
+          - digital-case
+        default: content
+        required: true
+  workflow_call:
+    inputs:
+      composition:
+        description: "Exact named build composition"
+        type: string
+        default: content
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/selected-composition-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selected-composition-${{ inputs.composition || 'content' }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  RUSTFLAGS: "-Dwarnings"
+  CARGO_TARGET_DIR: target/selected-composition
+  SELECTED_COMPOSITION: ${{ inputs.composition || 'content' }}
+
+jobs:
+  composition:
+    name: Compile and test the selected composition
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: selected-composition-${{ inputs.composition || 'content' }}
+          workspaces: ". -> target/selected-composition"
+
+      - name: Resolve the reviewed build selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$SELECTED_COMPOSITION" in
+            core) manifest=modules.browser-smoke.toml ;;
+            content) manifest=modules.content.toml ;;
+            digital-case) manifest=modules.digital-case.toml ;;
+            *) echo "Unknown build composition" >&2; exit 1 ;;
+          esac
+          digest=$(sha256sum "$manifest" | cut -d' ' -f1)
+          python3 scripts/build/prepare-installer-build.py \
+            --manifest "$manifest" --manifest-sha256 "$digest" \
+            --output-dir "$RUNNER_TEMP/selected-composition-plan" --plan-only
+          printf 'RUSTOK_MODULES_MANIFEST=%s/%s\n' "$GITHUB_WORKSPACE" "$manifest" >> "$GITHUB_ENV"
+          python3 - "$RUNNER_TEMP/selected-composition-plan/preparation-plan.json" <<'PY'
+          import json, os, re, sys
+          with open(sys.argv[1]) as stream:
+              plan = json.load(stream)
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              for key, field in (("SERVER_FEATURES", "server_features"),
+                                 ("CLI_FEATURES", "installer_cli_features")):
+                  features = plan[field]
+                  if not isinstance(features, list) or any(
+                      not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", item)
+                      for item in features
+                  ):
+                      raise SystemExit(f"Invalid reviewed feature list: {field}")
+                  print(f"{key}={','.join(features)}", file=output)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"Selected composition: {os.environ['SELECTED_COMPOSITION']}", file=summary)
+              print(f"Manifest SHA-256: {plan['manifest_sha256']}", file=summary)
+              print(f"Modules: {', '.join(sorted(plan['modules']))}", file=summary)
+              print("Linux compile/test feedback only, not native release installation evidence.", file=summary)
+          PY
+
+      - name: Compile only the selected server graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--locked -p rustok-server --bin rustok-server --no-default-features)
+          if [[ -n "$SERVER_FEATURES" ]]; then
+            args+=(--features "$SERVER_FEATURES")
+          fi
+          cargo check "${args[@]}"
+
+      - name: Independently compile only the selected installer CLI graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--locked -p rustok-cli --bin rustok-cli --no-default-features)
+          if [[ -n "$CLI_FEATURES" ]]; then
+            args+=(--features "$CLI_FEATURES")
+          fi
+          cargo check "${args[@]}"
+
+      - name: Test independent demo intent in the selected installer profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--locked -p rustok-installer-cli --no-default-features --lib)
+          if [[ -n "$CLI_FEATURES" ]]; then
+            args+=(--features "$CLI_FEATURES")
+          fi
+          cargo test "${args[@]}" install_demo_intent_is_independent_of_modules \
+            -- --nocapture | tee "$RUNNER_TEMP/selected-demo-intent.log"
+          grep -F 'install_demo_intent_is_independent_of_modules ... ok' "$RUNNER_TEMP/selected-demo-intent.log"

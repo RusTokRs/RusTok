@@ -351,8 +351,12 @@ The opt-in [Content Demo Native Pilot](../../.github/workflows/content-demo-nati
 runs this comparison on a fresh Linux runner, building the exact Content pair
 and independent tools, creating short-lived test TLS identities and retaining
 only the public pass markers, source commit and unsigned build identity.
-It runs on manual dispatch or when the pilot workflow itself changes on main,
-never on ordinary code pushes and never with deployed credentials.
+It runs only on manual dispatch with `signed_install` selected, never on code
+or workflow pushes and never with deployed credentials. A default manual
+dispatch runs the settings and native-process preflights without linking the
+release pair. Use [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
+for iterative compile and installer contract feedback on Core, Content, or
+Digital Case; it does not admit a signed native installation.
 
 The same run then exercises the matching receipt. It checks that the returned
 deployment receipt matches the signed fixture bundle, the selected binary's

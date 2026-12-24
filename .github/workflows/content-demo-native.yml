@@ -2,10 +2,12 @@ name: Content Demo Native Pilot
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/content-demo-native.yml"
+    inputs:
+      signed_install:
+        description: "Run the long release build and signed PostgreSQL installations"
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -82,6 +84,7 @@ jobs:
   native-demo:
     name: Signed fixture Content with demo off and on
     needs: [static-settings, native-process]
+    if: ${{ inputs.signed_install }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

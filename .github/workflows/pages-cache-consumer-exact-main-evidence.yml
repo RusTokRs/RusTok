@@ -5,7 +5,11 @@ on:
     branches:
       - main
     paths:
-      - "Cargo.lock"
+      - "apps/server/Cargo.toml"
+      - "crates/modules/rustok-cache/Cargo.toml"
+      - "crates/modules/rustok-outbox/Cargo.toml"
+      - "crates/modules/rustok-pages/Cargo.toml"
+      - "crates/modules/rustok-pages/storefront/Cargo.toml"
       - "apps/server/src/services/pages_cache_invalidation.rs"
       - "apps/server/src/services/tenant_generation_delivery_gate.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
@@ -37,10 +41,13 @@ on:
       - "crates/modules/rustok-pages/contracts/evidence/pages-outbox-relay-restart-postgres-source.json"
       - "crates/modules/rustok-pages/contracts/evidence/pages-publish-rollback-outbox-cache-postgres-source.json"
       - "docs/modules/pages-cache-consumer-exact-main-evidence-actualization-2026-08-15.md"
-      - ".github/workflows/pages-cache-consumer-exact-main-evidence.yml"
   pull_request:
     paths:
-      - "Cargo.lock"
+      - "apps/server/Cargo.toml"
+      - "crates/modules/rustok-cache/Cargo.toml"
+      - "crates/modules/rustok-outbox/Cargo.toml"
+      - "crates/modules/rustok-pages/Cargo.toml"
+      - "crates/modules/rustok-pages/storefront/Cargo.toml"
       - "apps/server/src/services/pages_cache_invalidation.rs"
       - "apps/server/src/services/tenant_generation_delivery_gate.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
@@ -80,8 +87,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   CARGO_TERM_COLOR: always

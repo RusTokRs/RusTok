@@ -282,12 +282,29 @@ repository ruleset and migration-approval evaluators are unchanged.
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 
-The opt-in [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
-is a separate opt-in native acceptance run for the signed test plans with demo
-data off/on. Dispatch it manually, or run the exact main source automatically
-only when the pilot workflow itself changes. It links the exact Content server/CLI, provisions disposable
-controller/agent TLS identities and PostgreSQL targets, and retains only bounded
-fixture evidence. It does not declare production release admission.
+For iterative backend changes, dispatch [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
+with `core`, `content`, or `digital-case` (Content is the default).
+It resolves the existing reviewed build manifests using the native installer
+planner, checks only the selected server and installer CLI graphs independently,
+and runs the focused demo-intent contract with that CLI profile. It keeps a
+separate Cargo cache per composition and never requests the full workspace or
+all features. Core reuses the Core browser-smoke membership for Linux compile
+feedback; this is not a Windows release build. The workflow is reusable and
+also checks Content when its own definition changes on main. Full CI and
+owner-specific evidence remain separate. Repeated main pushes supersede
+older in-flight quick composition checks. The Content mounted storefront and
+Pages cache-consumer workflows react to relevant owner changes rather than
+unrelated workspace lockfile changes, and newer pushes supersede older push
+runs. Use manual dispatch for exact evidence at a chosen revision; a cancelled
+run is never a completed receipt.
+
+The [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
+is manual only. Its default dispatch runs the scoped settings and process
+preflights; explicitly select `signed_install` for the long release build and
+signed test plans with demo data off/on. That acceptance stage links the exact
+Content server/CLI, provisions disposable controller/agent TLS identities and
+PostgreSQL targets, and retains only bounded fixture evidence. It does not
+declare production release admission.
 
 ### Owner evidence scheduling
 
