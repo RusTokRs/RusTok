@@ -11,7 +11,7 @@ use rustok_moderation::{
     ModerationSubjectRef, OpenModerationCaseCommand, ReconcileLegacyModerationApplicationCommand,
     RequeueModerationApplicationCommand, SubmitModerationReportCommand,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::json;
 use uuid::Uuid;
 
