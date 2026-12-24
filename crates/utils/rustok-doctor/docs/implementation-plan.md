@@ -2084,6 +2084,63 @@ all-target Clippy, documentation links, staged remediation gate and
 strict new-hygiene delta (two Rust files, zero findings) passed. Full
 package/workspace/runtime tests and new CodeQL CI runs were not launched.
 
+### D07.9: independent lockfile audit coverage — 2026-12-24
+
+Input main `fd205bd78a417581884c348cb4a0e310b80bf839`. Addressed the
+scheduled dependency coverage gap from the previous checkpoint without
+adding a scanner, parser, import, compiler or build dependency to Doctor.
+The existing Dependencies workflow retains Monday 04:00 UTC and manual
+dispatch only. A small read-only discovery script enumerates Git-tracked
+Cargo.lock roots, rejects missing/non-regular/symlink lockfiles and
+manifests, and refuses new standalone audit configurations until their
+exception scope is governed. The cargo-audit 0.22.2 matrix runs each
+root independently with fail-fast disabled, immutable actions and a
+15-minute job limit. The root's registered exception remains scoped
+to its own audit; the standalone roots use the unmodified tool policy
+rather than inheriting a root-only waiver. No dependency auto-fix,
+compile, feature activation or new PR/push trigger. The root
+cargo-deny/outdated and aggregate CI gates are unchanged.
+
+Replay the actual shared wrapper in each discovered root using pinned
+cargo-audit 0.22.2, online registry-index refresh and RustSec database
+`bc59f0e1a3b483937cc168f612e1fee83e0216ec`. The wrapper logs source
+revision, lockfile checksum, tool version, database revision and exit
+status; an otherwise successful audit with a missing database revision
+or explicit incomplete yanked-crate check does not pass. No separate
+advisory processing is performed by Doctor.
+
+| Root | Locked dependencies | Vulnerability advisories | Allowed warnings | Tool exit |
+| --- | ---: | ---: | ---: | ---: |
+| root | 1695 | 0 | 20 | 0 |
+| apps/dioxus-admin | 47 | 0 | 4 | 0 |
+| crates/modules/rustok-ai-athanor | 745 | 7 | 40 | 1 |
+
+All three index refresh/scan operations completed with no incomplete
+yanked-crate diagnostics; Athanor's three yanked warnings are now
+observed in the completed check, distinct from seven advisories and 37
+other informational warnings. The seven vulnerability advisories are
+the same as the previous checkpoint; no dependency or exception was
+changed, and runtime reachability remains an owner decision. Dioxus
+remains dormant. Root Cargo Deny's existing policy result is distinct;
+standalone source/license policy is not inferred from this RustSec
+lockfile coverage (Athanor has its own pinned Git dependencies).
+
+**Verification:** twelve focused discovery/orchestration tests cover
+tracked/nested/ineligible roots, root vs standalone exception scope,
+missing or symlink inputs, vulnerable exit status, operational failure,
+database identity and incomplete index warnings. All three actual
+lockfile audit wrapper invocations behaved as recorded above.
+Actionlint 1.7.12 syntax/expressions, the three immutable-action verifier
+tests, workflow pin check, advisory-exception verifier, shell syntax
+and docs governance passed. The integrated scheduled GitHub matrix and
+full workspace tests were not launched. See the
+[verification owner contract](../../../../docs/verification/README.md).
+D07.9 classification, independent evidence contract and tracked lockfile
+coverage configuration are complete. The first scheduled/manual CI run
+and owner disposition of dependency advisories remain operational
+follow-ups, not grounds for duplicate native rules. D08 remains
+conditional on actual CodeQL Rust evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
@@ -10042,13 +10099,14 @@ from names, or add a rule solely to fill a matrix cell.
   and timeout behavior; actual runtime limits and schedules need owner evidence.
 - [ ] D07.8 — Error security: fail-open fallback, error swallowing, information
   leakage; deliberate redaction, concealment and fail-closed policies stay valid.
-- [ ] D07.9 — Supply chain: classify existing dependency checks and establish
+- [x] D07.9 — Supply chain: classify existing dependency checks and establish
   optional offline/imported evidence contract for RustSec/cargo-audit,
   cargo-geiger, compiler diagnostics and Miri where appropriate. These are
   distinct tools with distinct coverage; never treat unsafe count, advisory
   absence or a passing Miri execution as universal safety proof. Do not run
   external tools implicitly, execute untrusted code or require a network/build
-  for the native scanner.
+  for the native scanner. See the [independent lockfile audit checkpoint](#d079-independent-lockfile-audit-coverage--2026-12-24).
+  Independent evidence is sufficient; optional report consolidation is not required.
 - [x] D07.10 — Reconcile every security family against canonical catalog and
   document native, compiler/external, owner-review and not-yet-covered cases.
   See the [dated reconciliation](#d079d0710-executable-coverage-and-independent-evidence--2026-12-24).
