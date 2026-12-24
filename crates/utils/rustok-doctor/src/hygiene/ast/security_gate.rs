@@ -2,6 +2,7 @@
 //! loss of typed credential-verification outcomes and public error messages.
 mod credential_errors;
 mod graphql_public_error;
+mod http_local_carrier;
 mod http_public_error;
 mod public_error_common;
 use syn::spanned::Spanned;
@@ -220,9 +221,10 @@ pub(in crate::hygiene) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding
     {
         findings.extend(graphql_public_error::scan(file));
     }
-    if source.contains("rustok_web")
+    if (source.contains("rustok_web")
         && source.contains("HttpError")
-        && (source.contains("internal") || source.contains("INTERNAL_SERVER_ERROR"))
+        && (source.contains("internal") || source.contains("INTERNAL_SERVER_ERROR")))
+        || (source.contains("IntoResponse") && source.contains("INTERNAL_SERVER_ERROR"))
     {
         findings.extend(http_public_error::scan(file));
     }

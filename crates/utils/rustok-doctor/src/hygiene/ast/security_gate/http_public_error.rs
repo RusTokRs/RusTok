@@ -1,5 +1,6 @@
 //! Explicit RusToK HTTP internal-error message adapters, including the
 //! host's transparent one-argument wrappers and adjacent error aliases.
+use super::http_local_carrier::LocalCarriers;
 use super::public_error_common::error_arm;
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
 use crate::catalog::rule::RUST_HTTP_INTERNAL_ERROR_DISCLOSURE;
@@ -16,6 +17,7 @@ struct Symbols {
     status: bool,
     host_wrapper: bool,
     helpers: BTreeSet<String>,
+    local: LocalCarriers,
 }
 
 impl Symbols {
@@ -31,7 +33,9 @@ impl Symbols {
             status: imported(&["axum", "http", "StatusCode"]) || imported(&["http", "StatusCode"]),
             host_wrapper: imported(&["crate", "error", "http_error"]),
             helpers: BTreeSet::new(),
+            local: LocalCarriers::default(),
         };
+        symbols.local = LocalCarriers::discover(file, |expr| symbols.status_500(expr));
         for item in &file.items {
             let Item::Fn(function) = item else { continue };
             if is_test_item(&function.attrs)
@@ -101,7 +105,7 @@ impl Symbols {
         self.canonical_message_expr(call)
     }
 
-    fn message<'b>(&self, expr: &'b Expr) -> Option<&'b Expr> {
+    fn message<'b>(&self, expr: &'b Expr) -> Option<(&'b Expr, bool)> {
         let Expr::Call(call) = direct(expr)? else {
             return None;
         };
@@ -116,15 +120,24 @@ impl Symbols {
             call
         };
         if let Some(message) = self.canonical_message_expr(call) {
-            return Some(message);
+            return Some((message, false));
+        }
+        if let Some(message) = self.local.message(call, |expr| self.status_500(expr)) {
+            return Some((message, true));
         }
         if call.args.len() == 1
             && matches!(direct(&call.func), Some(Expr::Path(path)) if path.qself.is_none()
                 && path.path.get_ident().is_some_and(|name| self.helpers.contains(&name.to_string())))
         {
-            return call.args.first();
+            return call.args.first().map(|message| (message, false));
         }
         None
+    }
+
+    fn shadowing_generics(&self, generics: &syn::Generics) -> bool {
+        shadowing_generics(generics) || generics.params.iter().any(|param| {
+            matches!(param, syn::GenericParam::Type(ty) if self.local.contains_type(&ty.ident.to_string()))
+        })
     }
 
     fn canonical_message_expr<'b>(&self, call: &'b syn::ExprCall) -> Option<&'b Expr> {
@@ -285,18 +298,16 @@ impl<'ast> Visit<'ast> for PatternBinding<'_> {
 
 struct Scope<'a> {
     symbols: &'a Symbols,
-    lines: Vec<usize>,
+    lines: Vec<(usize, bool)>,
     ambiguous: bool,
 }
 
 impl Scope<'_> {
     fn report(&mut self, body: &Expr, target: &syn::Ident) {
-        if self
-            .symbols
-            .message(body)
-            .is_some_and(|message| raw_message(message, target))
+        if let Some((message, local)) = self.symbols.message(body)
+            && raw_message(message, target)
         {
-            self.lines.push(body.span().start().line);
+            self.lines.push((body.span().start().line, local));
         }
     }
 
@@ -355,7 +366,8 @@ impl<'ast> Visit<'ast> for Scope<'_> {
     fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
         let name = pat.ident.to_string();
         self.ambiguous |= matches!(name.as_str(), "HttpError" | "StatusCode" | "http_error")
-            || self.symbols.helpers.contains(&name);
+            || self.symbols.helpers.contains(&name)
+            || self.symbols.local.contains_type(&name);
         visit::visit_pat_ident(self, pat);
     }
     fn visit_block(&mut self, block: &'ast syn::Block) {
@@ -394,7 +406,9 @@ pub(super) fn scan(file: &syn::File) -> Vec<AstFinding> {
     let symbols = Symbols::from_file(file);
     let mut findings = Vec::new();
     let mut scan = |sig: &syn::Signature, block: &syn::Block, attrs: &[syn::Attribute]| {
-        if is_test_item(attrs) || conditional_attributes(attrs) || shadowing_generics(&sig.generics)
+        if is_test_item(attrs)
+            || conditional_attributes(attrs)
+            || symbols.shadowing_generics(&sig.generics)
         {
             return;
         }
@@ -407,13 +421,17 @@ pub(super) fn scan(file: &syn::File) -> Vec<AstFinding> {
         scope.visit_block(block);
         if !scope.ambiguous {
             scope.lines.sort_unstable();
-            scope.lines.dedup();
-            findings.extend(scope.lines.into_iter().map(|line| AstFinding {
+            scope.lines.dedup_by_key(|(line, _)| *line);
+            findings.extend(scope.lines.into_iter().map(|(line, local)| AstFinding {
                 line,
                 pattern_id: RUST_HTTP_INTERNAL_ERROR_DISCLOSURE,
                 rule_name: "Internal Diagnostic Forwarded to HTTP Message",
                 severity: Severity::High,
-                message: "A recognized RusToK HTTP 500 error constructor or transparent local wrapper forwards the raw bound error, its formatted text or its adjacent string alias into the response message.".to_owned(),
+                message: if local {
+                    "A file-local HTTP 500 carrier visibly retains and serializes the raw bound error, its formatted text or its adjacent string alias as the public message."
+                } else {
+                    "A recognized RusToK HTTP 500 error constructor or transparent local wrapper forwards the raw bound error, its formatted text or its adjacent string alias into the response message."
+                }.to_owned(),
                 suggested_fix: "Use the documented bounded public error message and stable status/code. Preserve appropriate internal diagnostic context separately without exposing sensitive values.".to_owned(),
             }));
         }
@@ -423,7 +441,7 @@ pub(super) fn scan(file: &syn::File) -> Vec<AstFinding> {
             Item::Fn(function) => scan(&function.sig, &function.block, &function.attrs),
             Item::Impl(implementation)
                 if !conditional_attributes(&implementation.attrs)
-                    && !shadowing_generics(&implementation.generics) =>
+                    && !symbols.shadowing_generics(&implementation.generics) =>
             {
                 for item in &implementation.items {
                     if let syn::ImplItem::Fn(method) = item {

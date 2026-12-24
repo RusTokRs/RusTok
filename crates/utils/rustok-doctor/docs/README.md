@@ -145,7 +145,11 @@ public-message distinction to the canonical `rustok_web::HttpError`
 internal/explicit HTTP 500 constructors and visibly transparent local
 wrappers. It checks direct error bindings, direct format interpolation
 and an adjacent string alias of the matched failure. The 500 status and
-code do not redact the JSON message. Unmodeled custom error carriers,
+code do not redact the JSON message. File-local Axum response types
+are also selected when their visible constructor stores the explicit 500
+status and raw message and the IntoResponse implementation passes the
+message directly or through a single envelope with identified Serde
+serialized fields. Custom redaction, unmodeled carrier projections,
 ordinary non-500 validation/conflict responses and arbitrary strings
 are outside this selector.
 

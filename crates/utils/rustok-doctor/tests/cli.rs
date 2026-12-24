@@ -8499,3 +8499,54 @@ async fn lookup() -> Result<Record, HttpError> {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn local_http_internal_error_security_review_preserves_redaction_and_gate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/http.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use axum::{http::StatusCode, response::{IntoResponse, Response}};
+struct LocalError { status: StatusCode, message: String }
+impl LocalError {
+    fn internal_error(message: String) -> Self {
+        Self { status: StatusCode::INTERNAL_SERVER_ERROR, message }
+    }
+}
+impl IntoResponse for LocalError {
+    fn into_response(self) -> Response { (self.status, self.message).into_response() }
+}
+fn map_error(error: OwnerError) -> LocalError {
+    match error {
+        OwnerError::Database(SYNTHETIC_LOCAL_HTTP_SENTINEL) => LocalError::internal_error(SYNTHETIC_LOCAL_HTTP_SENTINEL.to_string()),
+        _ => LocalError::internal_error("fixed".to_string()),
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOCAL_HTTP_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOCAL_HTTP_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

@@ -324,7 +324,7 @@ pub(crate) mod rule {
             "A recognized GraphQL public message constructor forwards a raw internal failure or its string representation without a visible redaction boundary.",
             "Classify the owner failure and use a bounded non-disclosing public message; preserve safe internal diagnostics separately. Review the actual message policy and source.",
         RUST_HTTP_INTERNAL_ERROR_DISCLOSURE = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE" => Source, ContractReview; InformationExposure, PotentialVulnerability,
-            "A canonical RusToK HTTP 500 error constructor or transparent local wrapper forwards the raw failure or its directly formatted diagnostic into the public message.",
+            "An identified canonical HTTP 500 constructor, transparent wrapper or file-local carrier with a visible message projection forwards the raw failure or its directly formatted diagnostic into the public message.",
             "Preserve bounded public status, code and message; keep appropriate diagnostic details internal and review whether the owner error may expose sensitive information.",
         RUST_GRPC_ERROR_STATUS_MISMATCH = "P-RUST-GRPC-ERROR-STATUS-MISMATCH" => Source, ContractReview,
         RUST_COUNT_FOR_EXISTENCE = "P-RUST-COUNT-FOR-EXISTENCE" => Source, CodeQuality,

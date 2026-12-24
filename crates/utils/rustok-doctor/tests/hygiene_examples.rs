@@ -8890,3 +8890,105 @@ fn test_only() { let _ = get().map_err(|error| HttpError::internal(error.to_stri
     let unrelated = source.replace("use rustok_web::HttpError;", "use custom::HttpError;");
     assert!(selected("src/http.rs", &unrelated).is_empty());
 }
+
+#[test]
+fn local_http_internal_error_disclosure_requires_visible_response_message_projection() {
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("crates/module/src/http.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
+use serde::Serialize;
+struct LocalHttpError { status: StatusCode, code: Code, message: String }
+#[derive(Serialize)]
+struct Envelope<'a> { errors: Vec<PublicError<'a>> }
+#[derive(Serialize)]
+struct PublicError<'a> { message: &'a str, code: &'a str }
+impl LocalHttpError {
+    fn new(status: StatusCode, code: Code, message: impl Into<String>) -> Self {
+        Self { status, code, message: message.into() }
+    }
+    fn internal_error(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, Code::Internal, message)
+    }
+    fn envelope(&self) -> Envelope<'_> {
+        Envelope { errors: vec![PublicError { message: self.message.as_str(), code: self.code.as_str() }] }
+    }
+}
+impl IntoResponse for LocalHttpError {
+    fn into_response(self) -> Response { (self.status, Json(self.envelope())).into_response() }
+}
+fn map_error(error: OwnerError) -> LocalHttpError {
+    match error {
+        OwnerError::Database(inner) => LocalHttpError::internal_error(inner.to_string()), // DETECT
+        OwnerError::Configuration(message) => { tracing::warn!(%message); LocalHttpError::internal_error(message) }, // DETECT
+        OwnerError::Validation(message) => LocalHttpError::new(StatusCode::BAD_REQUEST, Code::Invalid, message),
+        _ => LocalHttpError::internal_error("fixed message"),
+    }
+}
+async fn lookup() -> Result<(), LocalHttpError> {
+    let _ = lookup_record().await.map_err(|error| LocalHttpError::new(StatusCode::INTERNAL_SERVER_ERROR, Code::Internal, error.to_string()))?; // DETECT_DIRECT
+    let _ = lookup_record().await.map_err(|error| LocalHttpError::internal_error(format!("failed: {error}")))?; // DETECT
+    let _ = lookup_record().await.map_err(|error| LocalHttpError::internal_error(sanitize(error)))?;
+    Ok(())
+}
+fn alias(error: OwnerError) -> LocalHttpError {
+    let message = error.to_string();
+    match error { OwnerError::Database(_) => LocalHttpError::internal_error(message), _ => LocalHttpError::internal_error("fixed") } // DETECT
+}
+fn generic<LocalHttpError>(error: OwnerError) -> LocalHttpError {
+    match error { OwnerError::Database(inner) => LocalHttpError::internal_error(inner.to_string()) }
+}
+"#;
+    let expected = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// DETECT").then_some(index + 1))
+        .collect::<Vec<_>>();
+    let hits = selected(source);
+    let lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+    assert_eq!(lines, expected, "{hits:?}");
+    assert!(
+        hits.iter()
+            .all(|finding| finding.message.contains("file-local HTTP 500"))
+    );
+    for variant in [
+        source.replace(
+            "message: self.message.as_str()",
+            "message: sanitize(&self.message)",
+        ),
+        source.replace(
+            "struct PublicError<'a> { message:",
+            "struct PublicError<'a> { #[serde(skip_serializing)] message:",
+        ),
+        source.replace(
+            "impl IntoResponse for LocalHttpError",
+            "impl custom::IntoResponse for LocalHttpError",
+        ),
+        source.replace("message: message.into()", "message: sanitize(message)"),
+        source.replace("Json(self.envelope())", r#"Json("fixed")"#),
+        source.replace(
+            "Self { status, code, message: message.into() }",
+            "Self { status: StatusCode::BAD_REQUEST, code, message: message.into() }",
+        ),
+    ] {
+        assert!(selected(&variant).is_empty(), "{variant}");
+    }
+    let direct = source.replace("Json(self.envelope())", "self.message");
+    assert_eq!(selected(&direct).len(), expected.len());
+    let non500 = source.replace(
+        "Self::new(StatusCode::INTERNAL_SERVER_ERROR, Code::Internal, message)",
+        "Self::new(StatusCode::BAD_REQUEST, Code::Invalid, message)",
+    );
+    let hits = selected(&non500);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(
+        non500
+            .lines()
+            .nth(hits[0].line - 1)
+            .unwrap()
+            .contains("// DETECT_DIRECT")
+    );
+}

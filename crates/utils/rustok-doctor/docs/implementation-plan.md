@@ -1921,6 +1921,54 @@ evidence) only when the visible forwarding/serialization contract is
 established. Do not classify an arbitrary function named internal_error
 or every 500-tuple formatting of a controlled public error.
 
+### D07.8: file-local HTTP response carriers — 2026-12-24
+
+- Extended the existing `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` ID,
+  keeping ContractReview / InformationExposure and default gates unchanged.
+  A local named-field error carrier must have a visible StatusCode status
+  and String message, a direct storing constructor (or one transparent
+  fixed-500 wrapper), and an identified Axum IntoResponse tuple converting
+  that status and raw message to the response. Support a direct message
+  body or Json of an explicitly derived Serde payload, including one
+  visible nonmutating envelope method. Only direct message projection
+  through local Serialize struct fields and bounded standard vec
+  expressions is modeled. Serialized-field custom attributes, unknown
+  serializer/macro imports, other constructors/transformations, static
+  sanitized bodies, ambiguous types and shadowing generics are not inferred.
+  Arbitrary IntoResponse wrappers, status variables and format strings
+  remain outside this limited proof. Local methods are indexed only
+  for candidate carriers; files without identified IntoResponse impls
+  skip local discovery.
+- **Live evidence:** SEO's local `SeoHttpError` retains a String message
+  in its direct constructor, fixes INTERNAL_SERVER_ERROR in its
+  internal_error method, and serializes the message via the local
+  envelope and Json into an Axum response. Three source candidates are
+  the artifact response builder error mapping (line 479), configuration
+  error mapping (607) and database error mapping (613) in
+  `crates/modules/rustok-seo/src/controllers/mod.rs`. The frontend or server-function presentation is not inferred. Non-500 status
+  constructors and deliberately static/filtered public messages remain
+  distinct. These are owner-review candidates, not proof of secrets in
+  a live response. No owner source was changed.
+- **Verification:** copied unchanged SEO carrier and the ErrorCode
+  definition into the isolated Axum 0.8.9 / Tokio 1.54.1 fixture.
+  A real serialized response contains the synthetic raw diagnostic with
+  the INTERNAL_ERROR extension; the bounded response retains the same
+  status/code without the marker. Three fixture tests (canonical and
+  local boundary behavior) and pinned Clippy pass. Three targeted source
+  tests (HTTP canonical/local and GraphQL preservation), eighteen
+  security CLI tests, Doctor Clippy and fmt. Inclusive comparison across
+  the same 19 scopes: 3,737 files, all 1,342 former finding records
+  preserved, three new SEO candidates and no AST parse failures.
+  Security coverage remains 54 IDs (53 source, one compiler).
+  Full package/owner integration and CodeQL remain unrun.
+
+Next: reconcile remaining D07.8 coverage and independent sensitive-data
+analysis with the now verified transport boundaries. D07.9 supply-chain
+checks remain independent; inspect actual configured tool evidence
+before proposing any additional native security class. D08 remains
+conditional on the prior CodeQL comparison; do not reopen a generic
+taint analyzer merely because owner-specific source checks exist.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
