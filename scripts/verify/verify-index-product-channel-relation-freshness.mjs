@@ -129,7 +129,7 @@ forbidMarkers(freshnessStorePath, freshnessStore, [
 const productCargo = read('crates/modules/rustok-product/Cargo.toml');
 forbidMarkers('crates/modules/rustok-product/Cargo.toml', productCargo, ['rustok-channel.workspace', 'rustok-channel =', 'rustok-index']);
 
-const visibilityPath = 'crates/modules/rustok-product/src/index_channel_visibility.rs';
+const visibilityPath = 'crates/modules/rustok-product/ports/src/channel_visibility.rs';
 const visibility = requireMarkers(visibilityPath, [
   'MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS: usize = 1024',
   'MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES: usize = 100',

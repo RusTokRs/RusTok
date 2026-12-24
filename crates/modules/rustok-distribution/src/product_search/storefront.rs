@@ -15,7 +15,7 @@ use rustok_search::{
 use rustok_search_ports::embedded::MAX_PRODUCT_AXIS_FACETS;
 
 use super::{
-    CatalogService, ChannelPort, PgSearchEngine, ProductChannelProjectionScope,
+    ChannelPort, NativeProductNamedSearchReadPort, PgSearchEngine, ProductChannelProjectionScope,
     ProductSearchPilotQuery, Uuid, search_pilot_product_catalog,
 };
 
@@ -27,7 +27,7 @@ pub use rustok_search::storefront_product_catalog::{
 /// must install it in ModuleRuntimeExtensions; the default does not do so.
 pub fn storefront_product_catalog_provider(
     engine: PgSearchEngine,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     scope: ProductChannelProjectionScope,
 ) -> SharedStorefrontProductCatalogSearch {
@@ -41,7 +41,7 @@ pub fn storefront_product_catalog_provider(
 
 struct BoundStorefrontProductCatalog {
     engine: PgSearchEngine,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     scope: ProductChannelProjectionScope,
 }
@@ -77,7 +77,7 @@ impl StorefrontProductCatalogSearch for BoundStorefrontProductCatalog {
 
 pub async fn search_storefront_product_pilot(
     engine: &PgSearchEngine,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     registry: Option<&SearchAudienceRegistry>,
     enabled_scope: Option<&ProductChannelProjectionScope>,

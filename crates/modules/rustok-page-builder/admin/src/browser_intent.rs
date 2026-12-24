@@ -659,12 +659,7 @@ fn apply_selection_hint(
     else {
         return Ok(());
     };
-    if controller
-        .editor()
-        .document()
-        .component(component_id)
-        .is_none()
-    {
+    if !controller.component_on_active_page(component_id) {
         if ignore_missing_component {
             return Ok(());
         }
@@ -930,8 +925,25 @@ mod tests {
         dispatch_browser_intent(&mut controller, about).expect("activate about page");
         let stale = json!({ "selected_component_id": "hero" });
 
+        controller
+            .dispatch(UiIntent::Select(Some("about-root".to_string())))
+            .expect("select active root");
+        let before = controller.clone();
         assert!(apply_selection_hint(&mut controller, &stale, true).is_ok());
+        assert_eq!(controller, before, "ignored hint must not clear the selection");
         assert!(apply_selection_hint(&mut controller, &stale, false).is_err());
+        assert_eq!(controller, before);
+
+        let insert = intent_for(
+            &controller,
+            "insert_block",
+            json!({ "block_id": "text", "selected_component_id": "hero" }),
+        );
+        assert!(matches!(
+            dispatch_browser_intent(&mut controller, insert),
+            Err(BrowserIntentDispatchError::Authoring(_))
+        ));
+        assert_eq!(controller, before, "stale intent must not insert elsewhere");
     }
 
     #[test]

@@ -296,6 +296,7 @@ fn host_runtime_without_product_commands(
     let owner =
         rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
     host_runtime_without_product_runtime(db, fulfillment_port, event_bus)
+        .with_shared_value(Some(crate::product_reference::transaction()))
         .with_shared_value(Some(owner.read_port()))
         .with_shared_value(Some(owner.storefront_detail_read_port()))
         .with_shared_value(owner.storefront_http_read_port())
@@ -328,7 +329,7 @@ fn host_runtime_without_product_runtime(
         Some(rustok_region::in_process_region_read_port(db.clone())),
     );
     let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
-        rustok_commerce::services::context::embedded_inventory_product_reference(db),
+        crate::product_reference::availability(db),
         db.clone(),
         event_bus.clone(),
     );
@@ -2025,7 +2026,7 @@ async fn legacy_manual_fulfillment_uses_order_owner_storage() {
         rustok_order::in_process_order_read_port(order_db, mock_transactional_event_bus());
     let events = support::outbox_event_bus(&commerce_db);
     let service = FulfillmentOrchestrationService::new(commerce_db)
-        .with_order_read_port(order_reads, events)
+        .with_order_read_port(order_reads, events, crate::product_reference::transaction())
         .with_provider_registry(FulfillmentProviderRegistry::with_manual_provider());
 
     let order_id = Uuid::new_v4();
@@ -4978,3 +4979,6 @@ async fn native_cart_customer_lookup_only_allows_guest_or_confirmed_missing_iden
         }
     }
 }
+
+#[path = "support/product_reference.rs"]
+pub mod product_reference;

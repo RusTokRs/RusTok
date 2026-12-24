@@ -142,7 +142,7 @@ async fn preparation_never_publishes_or_requires_outbox_storage() {
     let original = f.allocation().await;
     remove_outbox(&f).await;
     let port = InventoryShipmentRuntime::in_process(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -230,7 +230,7 @@ async fn exact_return_replay_does_not_enqueue_another_event_or_require_outbox() 
         &support::outbox_event_bus(&f.db),
         support::shipment_context(f.tenant),
         &[line],
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .expect("new inspected stock");
@@ -251,7 +251,7 @@ async fn exact_return_replay_does_not_enqueue_another_event_or_require_outbox() 
         &support::outbox_event_bus(&f.db),
         support::shipment_context(f.tenant),
         &[line],
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .expect("exact replay");
@@ -263,7 +263,7 @@ async fn exact_return_replay_does_not_enqueue_another_event_or_require_outbox() 
         &support::outbox_event_bus(&f.db),
         support::shipment_context(f.tenant),
         &[line],
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .expect("already durable movement does not republish");
@@ -289,7 +289,7 @@ async fn missing_outbox_rolls_back_new_return_receipt_and_stock() {
         &support::outbox_event_bus(&f.db),
         support::shipment_context(f.tenant),
         &[line],
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .expect_err("fresh returned stock needs a durable invalidation");
@@ -314,7 +314,7 @@ async fn return_outbox_refusal_rolls_back_and_lost_reply_replays_once() {
     let line = f.returned_line();
     let context = return_restock_context(f.tenant, line.return_id);
     let port = in_process_return_restock_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -380,7 +380,7 @@ async fn return_outbox_refusal_rolls_back_and_lost_reply_replays_once() {
     assert_stock_event(new[0], &f, allocation.location_id, 2, 3);
 
     let recovery = in_process_return_restock_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );

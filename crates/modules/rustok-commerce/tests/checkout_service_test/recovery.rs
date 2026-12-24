@@ -1006,7 +1006,7 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
         db.clone(),
         event_bus.clone(),
         rustok_inventory::in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             event_bus,
         ),

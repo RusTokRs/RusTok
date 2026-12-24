@@ -29,15 +29,16 @@ const requireMarkers = (relative, markers) => {
   return source;
 };
 
-const typesPath = 'crates/modules/rustok-product/src/services/catalog/types.rs';
+const typesPath = 'crates/modules/rustok-product/ports/src/catalog_query_input.rs';
 const types = requireMarkers(typesPath, [
   'pub const MAX_STOREFRONT_PRODUCT_SEARCH_BYTES: usize = 1022;',
-  'pub(crate) fn validate_storefront_product_search(',
+  'pub fn validate_storefront_product_search(',
   'search.len() > MAX_STOREFRONT_PRODUCT_SEARCH_BYTES',
   'search must contain at most {MAX_STOREFRONT_PRODUCT_SEARCH_BYTES} UTF-8 bytes',
   'search: normalize_storefront_product_search(search)?',
-  'fn storefront_search_bound_uses_effective_utf8_bytes()',
 ]);
+
+requireMarkers('crates/modules/rustok-product/src/services/catalog/types.rs', ['fn storefront_search_bound_uses_effective_utf8_bytes()', 'catalog_query_input::validate_storefront_product_search(search)']);
 
 const ownerPath = 'crates/modules/rustok-product/src/services/catalog/queries.rs';
 const owner = requireMarkers(ownerPath, [
@@ -46,7 +47,7 @@ const owner = requireMarkers(ownerPath, [
   'let pattern = product_title_substring_like_pattern(search);',
   "LOWER(pt.title) LIKE LOWER($2) ESCAPE '!'",
 ]);
-const searchEntryPoint = 'pub(crate) async fn list_published_products_in_brand_scope(';
+const searchEntryPoint = 'pub async fn list_published_products_with_axis_selection(';
 const searchEntryOffset = owner.indexOf(searchEntryPoint);
 if (searchEntryOffset < 0) {
   fail(`${ownerPath} must own the Storefront search entry point ${searchEntryPoint.slice(0, -1)}`);

@@ -30,7 +30,7 @@ const files = {
   transport: read("crates/modules/rustok-product/admin/src/catalog_transport.rs"),
   graphql: read("crates/modules/rustok-product/admin/src/transport/admin_catalog_graphql.rs"),
   native: read("crates/modules/rustok-product/admin/src/transport/admin_catalog_native.rs"),
-  ownerTypes: read("crates/modules/rustok-product/src/services/catalog/types.rs"),
+  ownerTypes: read("crates/modules/rustok-product/ports/src/catalog_query_input.rs"),
   ownerQuery: read("crates/modules/rustok-product/src/services/catalog/admin_queries.rs"),
   graphqlRoot: read("crates/modules/rustok-commerce/src/graphql/product_catalog.rs"),
   plan: read("crates/modules/rustok-product/docs/implementation-plan.md"),

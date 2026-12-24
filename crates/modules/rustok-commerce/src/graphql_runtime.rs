@@ -684,6 +684,40 @@ pub(crate) fn selected_pricing_write_port(ctx: &Context<'_>) -> Option<PricingWr
         .cloned()
         .unwrap_or_else(|| ctx.data_opt::<PricingWrite>().cloned())
 }
+/// Native Inventory reference carrier. Explicit withdrawal wins over legacy bare bindings.
+pub(crate) fn selected_inventory_reference_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> rustok_inventory::InventoryProductAvailabilityRuntime {
+    type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+    host.shared_get::<Option<Reference>>()
+        .unwrap_or_else(|| host.shared_get::<Reference>())
+        .unwrap_or_default()
+}
+
+fn selected_inventory_reference_from_context(
+    ctx: &Context<'_>,
+) -> rustok_inventory::InventoryProductAvailabilityRuntime {
+    type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+    if let Some(data) = ctx.data_opt::<CommerceGraphqlRuntimeData>() {
+        return data.inventory_reference.clone();
+    }
+    if let Some(inputs) = ctx.data_opt::<GraphqlRuntimeInputs>() {
+        return selected_inventory_reference_from_host(inputs.host());
+    }
+    ctx.data_opt::<Option<Reference>>()
+        .cloned()
+        .unwrap_or_else(|| ctx.data_opt::<Reference>().cloned())
+        .unwrap_or_default()
+}
+
+pub(crate) fn selected_order_compensation_from_host(
+    host: &rustok_api::HostRuntimeContext,
+) -> Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>> {
+    type OrderCompensation = Arc<dyn rustok_order::CheckoutOrderCompensationPort>;
+    host.shared_get::<Option<OrderCompensation>>()
+        .unwrap_or_else(|| host.shared_get::<OrderCompensation>())
+}
+
 pub(crate) fn selected_inventory_availability_from_host(
     host: &rustok_api::HostRuntimeContext,
 ) -> Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>> {
@@ -816,6 +850,7 @@ pub struct CommerceGraphqlRuntimeData {
     product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
     pricing_read_port: Option<Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port: Option<Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
+    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
 }
 
 impl CommerceGraphqlRuntimeData {
@@ -986,6 +1021,7 @@ pub fn attach_schema_data(
         product_catalog_read_port: selected_product_read_from_host(inputs.host()),
         pricing_read_port: selected_pricing_read_from_host(inputs.host()),
         inventory_availability_port: selected_inventory_availability_from_host(inputs.host()),
+        inventory_reference: selected_inventory_reference_from_host(inputs.host()),
     })
 }
 
@@ -1122,6 +1158,7 @@ pub(crate) fn fulfillment_command_runtime_from_context(
                         events.clone(),
                         provider_registry,
                         reads.order_read_port(),
+                        selected_inventory_reference_from_context(ctx),
                     ),
                     _ => CommerceFulfillmentCommandRuntime::in_process_with_shipment_stock(
                         db.clone(),
@@ -1215,6 +1252,7 @@ pub(crate) fn order_admin_command_runtime_from_context(
         payment_reads.admin_read_port(),
         payment_commands.collection_command_port(),
         payment_commands.refund_command_port(),
+        selected_inventory_reference_from_context(ctx),
     );
     crate::orchestrated_order_admin_command_runtime(
         raw_order_admin_runtime_from_context(ctx, &db, &event_bus),
@@ -1332,6 +1370,7 @@ pub(crate) fn return_completion_orchestration_from_context(
             runtime.order_post_order_command_runtime().command_port(),
             runtime.payment_read_runtime().admin_read_port(),
             runtime.payment_command_runtime().refund_command_port(),
+            selected_inventory_reference_from_context(ctx),
         ),
         None => {
             let order_read_runtime =
@@ -1347,6 +1386,7 @@ pub(crate) fn return_completion_orchestration_from_context(
                 order_command_runtime.command_port(),
                 payment_read_runtime.admin_read_port(),
                 payment_command_runtime.refund_command_port(),
+                selected_inventory_reference_from_context(ctx),
             )
         }
     }
@@ -1359,6 +1399,20 @@ mod product_port_selection_tests {
         ProductCatalogCommandPort, ProductCatalogReadPort, ProductCatalogSchemaReadPort,
         ProductCatalogSchemaWritePort,
     };
+
+    #[tokio::test]
+    async fn inventory_native_reference_is_selected_and_explicit_withdrawal_is_authoritative() {
+        type Reference = rustok_inventory::InventoryProductAvailabilityRuntime;
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let host = rustok_api::HostRuntimeContext::new(db);
+        assert!(!selected_inventory_reference_from_host(&host).has_native_reference());
+        let host = host.with_shared_value(
+            crate::services::context::embedded_inventory_transaction_reference(),
+        );
+        assert!(selected_inventory_reference_from_host(&host).has_native_reference());
+        let host = host.with_shared_value(None::<Reference>);
+        assert!(!selected_inventory_reference_from_host(&host).has_native_reference());
+    }
 
     #[tokio::test]
     async fn pure_product_bindings_are_authoritative_over_legacy_runtime() {

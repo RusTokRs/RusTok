@@ -276,7 +276,7 @@ impl AdminCanvasController {
         }
     }
 
-    fn component_on_active_page(&self, component_id: &str) -> bool {
+    pub(crate) fn component_on_active_page(&self, component_id: &str) -> bool {
         self.editor
             .document()
             .component_location(component_id)
@@ -530,18 +530,24 @@ impl AdminCanvasController {
                 Ok(())
             }
             UiEffect::Command(command) => {
+                let active_root = self.active_root_id();
                 let report = self.editor.apply(*command)?;
+                self.preserve_renamed_active_page(active_root.as_deref());
                 self.synchronize(report);
                 Ok(())
             }
             UiEffect::Undo => {
+                let active_root = self.active_root_id();
                 self.editor.undo()?;
+                self.preserve_renamed_active_page(active_root.as_deref());
                 let report = self.editor.validate();
                 self.synchronize(report);
                 Ok(())
             }
             UiEffect::Redo => {
+                let active_root = self.active_root_id();
                 self.editor.redo()?;
+                self.preserve_renamed_active_page(active_root.as_deref());
                 let report = self.editor.validate();
                 self.synchronize(report);
                 Ok(())
@@ -791,6 +797,37 @@ impl AdminCanvasController {
         }
         self.ui.state.set_diagnostics(report.diagnostics);
         self.synchronize_revision();
+    }
+
+    /// The active page's id can change while its stable root survives. Preserve
+    /// that identity before ordinary navigation fallback, including undo/redo.
+    /// A removed page has no surviving root and still returns to the prior page.
+    fn preserve_renamed_active_page(&mut self, active_root: Option<&str>) {
+        let Some(root) = active_root else {
+            return;
+        };
+        let document = self.editor.document();
+        let pages = &document.project().pages;
+        if pages
+            .get(self.active_page_index())
+            .is_some_and(|page| page.id == self.ui.state.page.active_page_id)
+            || pages
+                .iter()
+                .any(|page| page.id == self.ui.state.page.active_page_id)
+        {
+            return;
+        }
+        let Some(location) = document.component_location(root) else {
+            return;
+        };
+        if location.depth != 0 {
+            return;
+        }
+        let Some(page) = pages.get(location.page_index) else {
+            return;
+        };
+        self.ui.state.page.active_page_id = page.id.clone();
+        self.ui.state.page.active_page_index = location.page_index;
     }
 
     fn synchronize_page_navigation(&mut self) {

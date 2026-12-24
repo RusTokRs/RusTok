@@ -71,7 +71,7 @@ for (const marker of ["from_host_shipping_option_reader(&runtime_ctx, event_bus)
   requireText(native, marker, "Order native checkout");
 }
 if (/CatalogService::new|ProductCatalogReadRuntime|rustok_product::/.test(native)) failures.push("Order native checkout must not import or construct Product runtime");
-for (const marker of ["product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>", "host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()", ".flatten()", ".with_product_catalog_read_port("]) {
+for (const marker of ["product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>", "crate::graphql_runtime::selected_product_read_from_host(", ".with_product_catalog_read_port("]) {
   requireText(checkoutRuntime, marker, "Commerce host-selected checkout Product port");
 }
 const hostConstructor = checkoutRuntime.slice(checkoutRuntime.indexOf("pub fn from_host_shipping_option_reader("), checkoutRuntime.indexOf("pub(crate) fn cart_shipping_runtime("));

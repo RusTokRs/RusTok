@@ -53,8 +53,8 @@ requireMarkers('crates/modules/rustok-product/ports/src/types.rs', [
   'pub struct ProductAttributeFilter {',
 ]);
 
-requireMarkers('crates/modules/rustok-product/src/services/catalog/types.rs', [
-  'pub(crate) fn validate_product_attribute_filters(',
+requireMarkers('crates/modules/rustok-product/ports/src/catalog_query_input.rs', [
+  'pub fn validate_product_attribute_filters(',
   'MAX_ATTRIBUTE_FILTERS',
   'MAX_ATTRIBUTE_FILTER_CODE_LENGTH',
   'MAX_ATTRIBUTE_FILTER_VALUE_LENGTH',

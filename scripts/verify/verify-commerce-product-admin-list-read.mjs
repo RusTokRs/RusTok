@@ -77,10 +77,11 @@ for (const required of [
   requireText(contractsPorts, required, `Product admin list port contract must contain ${required}`);
 }
 
-const queryTypes = read("crates/modules/rustok-product/src/services/catalog/types.rs");
+const queryTypes = contractsTypes;
 const queryStart = queryTypes.indexOf("pub struct AdminProductListQuery {");
-const queryEnd = queryTypes.indexOf("impl AdminProductListQuery", queryStart);
-const querySlice = queryStart >= 0 && queryEnd > queryStart ? queryTypes.slice(queryStart, queryEnd) : queryTypes;
+const queryEnd = queryTypes.indexOf("\n}", queryStart);
+if (queryStart < 0 || queryEnd <= queryStart) fail("missing canonical AdminProductListQuery declaration");
+const querySlice = queryTypes.slice(queryStart, queryEnd);
 for (const forbidden of [
   "pub raw_status: Option<String>",
   "pub vendor: Option<String>",
@@ -114,7 +115,7 @@ const list = functionSlice(adminProducts, "list_products", "create_product");
 for (const required of [
   ".product_catalog_read_port()",
   ".list_admin_products(",
-  "rustok_product::AdminProductsRequest",
+  "rustok_product_ports::AdminProductsRequest",
   "raw_status: params.status",
   "vendor: params.vendor",
   "product_type: params.product_type",

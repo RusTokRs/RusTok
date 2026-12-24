@@ -16990,6 +16990,7 @@ dependencies = [
  "rust_decimal",
  "rustok-api",
  "rustok-media-ports",
+ "rustok-search-ports",
  "rustok-taxonomy-ports",
  "serde",
  "serde_json",

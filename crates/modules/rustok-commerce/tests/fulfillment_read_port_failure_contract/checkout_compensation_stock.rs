@@ -197,7 +197,7 @@ impl StockFixture {
             .await
             .unwrap();
         let port = rustok_inventory::in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             support::outbox_event_bus(db),
         );
@@ -360,7 +360,7 @@ impl StockRecoveryProof {
         .with_idempotency_key(format!("test-adopt:{}", item.reservation_id))
         .with_deadline(std::time::Duration::from_secs(5));
         rustok_inventory::in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             support::outbox_event_bus(db),
         )
@@ -451,7 +451,7 @@ impl StockRecoveryProof {
         .with_idempotency_key(plan.external_id.clone())
         .with_deadline(std::time::Duration::from_secs(5));
         let port = rustok_inventory::in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             support::outbox_event_bus(db),
         );
@@ -621,7 +621,7 @@ pub(super) async fn prove_retirement_arbitration(db: &DatabaseConnection) {
         owner.insert(db).await.unwrap();
         let stock = StockFixture::seed(db, tenant).await;
         let port = rustok_inventory::in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             support::outbox_event_bus(db),
         );

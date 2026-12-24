@@ -87,14 +87,14 @@ const commandPublication = serverRuntime.slice(
 );
 for (const marker of [
   'registry.contains("product")',
-  "selected.then(|| runtime.command_port())",
-  "selected.then(|| runtime.schema_write_port()).flatten()",
-  "selected.then(|| runtime.media_maintenance_port()).flatten()",
+  "select_product_capability(&host, server, selected, Some(runtime.command_port()))",
+  "select_product_capability(&host, server, selected, runtime.schema_write_port())",
+  "select_product_capability(&host, server, selected, runtime.media_maintenance_port())",
   ".with_shared_value(command)", ".with_shared_value(schema)", ".with_shared_value(maintenance)",
   "None::<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>",
   "None::<Arc<dyn rustok_product_ports::ProductCatalogSchemaWritePort>>",
   "None::<Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>",
-]) requireText(commandPublication, marker, "selected Product public capability publication");
+]) requireText(commandPublication.replace(/\s+/g, "").replace(/,\)/g, ")"), marker.replace(/\s+/g, "").replace(/,\)/g, ")"), "selected Product public capability publication");
 const commerceHttp = read("crates/modules/rustok-commerce/src/controllers/mod.rs");
 requireText(
   commerceHttp,
@@ -108,7 +108,7 @@ if (fromHostStart < 0 || routerStart < 0) {
 } else {
   const fromHost = commerceHttp.slice(fromHostStart, routerStart).replace(/\s+/g, "");
   const router = commerceHttp.slice(routerStart).replace(/\s+/g, "");
-  for (const marker of ["shared_get::<Option<std::sync::Arc<dynrustok_product_ports::ProductCatalogCommandPort>>>", "Some(selected)=>selected", "MissingHostDependency(\"ProductCatalogCommandRuntime\""]) {
+  for (const marker of ["shared_get::<Option<std::sync::Arc<dynrustok_product_ports::ProductCatalogCommandPort>>>", "or_else(||runtime.shared_get::<std::sync::Arc<dynrustok_product_ports::ProductCatalogCommandPort>>().map(Some))", "MissingHostDependency(\"ProductCatalogCommandPort\""]) {
     requireText(fromHost, marker, "Commerce HTTP explicit selected Product command binding");
   }
   requireText(

@@ -216,6 +216,7 @@ fn refund_creation_key(collection_id: Uuid) -> String {
 pub struct OrderCancellationOrchestrator {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
     payment_reads: Arc<dyn PaymentAdminReadPort>,
     payment_collections: Arc<dyn PaymentAdminCollectionCommandPort>,
     payment_refunds: Arc<dyn PaymentAdminRefundCommandPort>,
@@ -234,10 +235,12 @@ impl OrderCancellationOrchestrator {
         payment_reads: Arc<dyn PaymentAdminReadPort>,
         payment_collections: Arc<dyn PaymentAdminCollectionCommandPort>,
         payment_refunds: Arc<dyn PaymentAdminRefundCommandPort>,
+        inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
     ) -> Self {
         Self {
             db,
             event_bus,
+            inventory_reference,
             payment_reads,
             payment_collections,
             payment_refunds,
@@ -287,20 +290,21 @@ impl OrderCancellationOrchestrator {
 
         // Phase 1: reject known scope/plan conflicts before effects. Concurrent changes and
         // later owner/storage failures remain possible; this is not distributed atomicity.
-        let checkout_route = match plan_checkout_cancellation(&self.db, &order).await {
-            Ok(route) => route,
-            Err(error) => {
-                // A concurrent winner may have written the fence after our initial read.
-                let current = order_service
-                    .get_order(tenant_id, order_id)
-                    .await
-                    .map_err(map_order_error)?;
-                if current.status == "cancelled" {
-                    return Ok(current);
+        let checkout_route =
+            match plan_checkout_cancellation(&self.db, &order, &self.inventory_reference).await {
+                Ok(route) => route,
+                Err(error) => {
+                    // A concurrent winner may have written the fence after our initial read.
+                    let current = order_service
+                        .get_order(tenant_id, order_id)
+                        .await
+                        .map_err(map_order_error)?;
+                    if current.status == "cancelled" {
+                        return Ok(current);
+                    }
+                    return Err(error);
                 }
-                return Err(error);
-            }
-        };
+            };
         let fulfillments = self
             .read_fulfillments(&context, tenant_id, order_id)
             .await?;
@@ -328,6 +332,7 @@ impl OrderCancellationOrchestrator {
                         context: &context,
                         events: &self.event_bus,
                         expected_route: checkout_route,
+                        inventory_reference: &self.inventory_reference,
                     },
                 )
                 .await

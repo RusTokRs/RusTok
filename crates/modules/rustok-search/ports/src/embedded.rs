@@ -18,51 +18,11 @@ pub use super::{
 
 pub const SOURCE_REINDEX_TARGET_PREFIX: &str = "source:";
 
-/// Bounds for an embedded ranked axis facet request. The owner refuses overflow
-/// when admitting live dictionary options; SQL limits only the sorted output.
-pub const MAX_PRODUCT_AXIS_FACETS: usize = 8;
-pub const MAX_PRODUCT_AXIS_FACET_OPTIONS: usize = 8_192;
-pub const MAX_PRODUCT_AXIS_FACET_BUCKETS: usize = 20;
-
-/// Maximum host-admitted Product identities checked in one owner witness batch.
-pub const MAX_PRODUCT_AXIS_READ_PRODUCTS: usize = 100;
-pub const MAX_PRODUCT_AXIS_READ_VARIANTS: usize = 256;
-
-/// Host-authorized candidate scope, never an inventory of all tenant Products.
-pub struct ProductAxisReadScope {
-    pub tenant_id: Uuid,
-    pub locale: String,
-    pub products: Vec<Uuid>,
-}
-
-/// Current publication and complete SKU membership under an admitted scope.
-/// Revisions witness SKU writes, not current prices, stock or localized labels.
-#[derive(Debug)]
-pub struct ProductAxisWitness {
-    pub category_id: Option<Uuid>,
-    pub published_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub variants: BTreeMap<Uuid, u64>,
-    /// Requested axes that the current effective form grants to this Product.
-    pub eligible_axes: Vec<Uuid>,
-    /// Actual current assignments, restricted to eligible_axes.
-    pub assignments: BTreeMap<Uuid, BTreeMap<Uuid, Uuid>>,
-}
-
-/// Request-local Product owner admission from the ranked read transaction.
-#[derive(Debug, Default)]
-pub struct ProductAxisReadAdmission {
-    /// Missing IDs were observed ineligible by the owner, not unprocessed.
-    pub products: BTreeMap<Uuid, ProductAxisWitness>,
-    pub categories: Vec<Uuid>,
-    pub facets: BTreeMap<Uuid, ProductAxisFacetAdmission>,
-}
-
-#[derive(Debug, Default)]
-pub struct ProductAxisFacetAdmission {
-    pub categories: Vec<Uuid>,
-    pub options: Vec<Uuid>,
-}
+pub use super::{
+    MAX_PRODUCT_AXIS_FACET_BUCKETS, MAX_PRODUCT_AXIS_FACET_OPTIONS, MAX_PRODUCT_AXIS_FACETS,
+    MAX_PRODUCT_AXIS_READ_PRODUCTS, MAX_PRODUCT_AXIS_READ_VARIANTS, ProductAxisFacetAdmission,
+    ProductAxisReadAdmission, ProductAxisReadScope, ProductAxisWitness,
+};
 
 /// Runtime source boundary used by the Search ingestion owner.
 ///

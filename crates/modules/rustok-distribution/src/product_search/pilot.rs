@@ -7,10 +7,11 @@ use rustok_search::{
 };
 
 use super::{
-    CHANNEL_ACTIVE_SELECTION_CLAIM, CatalogService, ChannelPort, Duration, Error,
-    NamedProductCommerceFilter, NamedProductPriceBounds, NamedProductPriceFilter,
-    NamedProductSearchError, NamedProductSearchInput, PgSearchEngine, PortActor, PortContext,
-    ProductChannelProjectionScope, Uuid, search_named_product_catalog,
+    CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelPort, Duration, Error, NamedProductCommerceFilter,
+    NamedProductPriceBounds, NamedProductPriceFilter, NamedProductSearchBinding,
+    NamedProductSearchError, NamedProductSearchInput, NativeProductNamedSearchReadPort,
+    PgSearchEngine, PortActor, PortContext, ProductChannelProjectionScope, Uuid,
+    search_named_product_catalog,
 };
 use rustok_search::pg_engine::NamedProductSearchCandidates;
 use std::sync::Arc;
@@ -33,7 +34,7 @@ pub struct ProductSearchPilotQuery {
 /// raw SearchResult as a public payload or skip the storefront audience check.
 pub async fn search_pilot_product_catalog(
     engine: &PgSearchEngine,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     enabled_scope: Option<&ProductChannelProjectionScope>,
     request: &RequestContext,
@@ -92,7 +93,7 @@ pub async fn search_pilot_product_catalog(
     };
     search_named_product_catalog(
         engine,
-        catalog,
+        NamedProductSearchBinding::new(catalog, None),
         channel,
         context,
         scope.channel_id,

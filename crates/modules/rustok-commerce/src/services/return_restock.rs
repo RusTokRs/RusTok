@@ -40,6 +40,12 @@ pub(crate) struct PreparedReturnRestock {
     lines: Vec<ReturnRestockLine>,
 }
 
+impl PreparedReturnRestock {
+    pub(crate) fn requires_variant_reference(&self) -> bool {
+        self.lines.iter().any(|line| line.variant_id.is_some())
+    }
+}
+
 fn invalid(message: impl Into<String>) -> PostOrderOrchestrationError {
     PostOrderOrchestrationError::Validation(message.into())
 }

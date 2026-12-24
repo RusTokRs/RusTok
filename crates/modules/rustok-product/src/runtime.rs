@@ -405,8 +405,18 @@ impl ProductCatalogReadRuntime {
 
     /// Search must read the same owner service and collaborators selected for Product.
     /// External or partially configured runtimes intentionally expose no local source.
-    pub fn search_projection_catalog_service(&self) -> Option<Arc<CatalogService>> {
+    pub(crate) fn search_projection_catalog_service(&self) -> Option<Arc<CatalogService>> {
         self.search_projection_catalog.clone()
+    }
+
+    /// The named Search host consumes only the selected native read capability,
+    /// never the concrete Product service. External profiles remain unbound.
+    pub fn named_search_projection_port(
+        &self,
+    ) -> Option<Arc<crate::NativeProductNamedSearchReadPort>> {
+        self.search_projection_catalog
+            .as_ref()
+            .map(|catalog| catalog.clone() as Arc<crate::NativeProductNamedSearchReadPort>)
     }
 
     pub fn with_storefront_attribute_filter_read_port(
@@ -871,6 +881,15 @@ mod tests {
     use crate::ports::{NativeProductTaxonomyPort, NoopProductTaxonomyPort};
     use rustok_test_utils::mock_transactional_event_bus;
     use sea_orm::Database;
+
+    #[tokio::test]
+    async fn named_search_is_not_inferred_from_a_plain_or_external_catalog_reader() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let local = ProductCatalogReadRuntime::in_process(db, mock_transactional_event_bus());
+        assert!(local.named_search_projection_port().is_none());
+        let external = ProductCatalogReadRuntime::external(local.read_port());
+        assert!(external.named_search_projection_port().is_none());
+    }
 
     #[tokio::test]
     async fn embedded_runtime_registers_all_product_translation_targets() {

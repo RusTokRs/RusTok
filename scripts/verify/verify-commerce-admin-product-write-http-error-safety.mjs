@@ -145,7 +145,7 @@ for (const value of [
 
 for (const [value, label] of [
   ['selected_product_catalog_command_port:', 'host Product command runtime'],
-  ['shared_get::<rustok_product::ProductCatalogCommandRuntime>()', 'host runtime resolution'],
+  ['shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()', 'host runtime resolution'],
 ]) requireText(runtime, value, label);
 
 requireText(

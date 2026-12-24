@@ -2143,6 +2143,7 @@ async fn run_product_search_catalog_evidence(
     let mut public_audience = rustok_search::SearchAudienceRegistry::new();
     public_audience.declare_public("commerce")?;
     host_pilot.insert(public_audience);
+    host_pilot.insert(Some(module_read.clone()));
     assert!(
         configure_product_catalog_pilot(&mut host_pilot, &database.work, pilot_scope.clone())
             .is_err()
@@ -2153,6 +2154,15 @@ async fn run_product_search_catalog_evidence(
             .unwrap()
             .clone(),
     );
+    // Explicit native withdrawal must win even over a legacy bare Channel provider.
+    host_pilot.insert(module_read.clone());
+    host_pilot
+        .insert(None::<Arc<dyn rustok_channel_ports::ChannelActiveIdentityTransactionReadPort>>);
+    assert!(
+        configure_product_catalog_pilot(&mut host_pilot, &database.work, pilot_scope.clone())
+            .is_err()
+    );
+    host_pilot.insert(Some(module_read.clone()));
     configure_product_catalog_pilot(&mut host_pilot, &database.work, pilot_scope.clone())?;
     assert!(host_pilot.contains::<NamedProductSearchEventListener>());
     assert!(
@@ -2183,7 +2193,10 @@ async fn run_product_search_catalog_evidence(
     let complete_budgeted = |terms: &str, offset, limit, commerce, candidates| {
         search_named_product_catalog(
             &engine,
-            axis_catalog.clone(),
+            rustok_distribution::product_search::NamedProductSearchBinding::new(
+                axis_catalog.clone(),
+                Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+            ),
             module_read.clone(),
             context(TENANT_ID)
                 .with_channel("beta")
@@ -2903,7 +2916,10 @@ async fn run_product_search_catalog_evidence(
     let category_search = || {
         search_named_product_catalog(
             &engine,
-            axis_catalog.clone(),
+            rustok_distribution::product_search::NamedProductSearchBinding::new(
+                axis_catalog.clone(),
+                Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+            ),
             module_read.clone(),
             context(TENANT_ID)
                 .with_channel("beta")
@@ -3408,7 +3424,10 @@ async fn run_product_search_catalog_evidence(
     let beta_ranked = |minimum_minor| {
         search_named_product_catalog(
             &engine,
-            axis_catalog.clone(),
+            rustok_distribution::product_search::NamedProductSearchBinding::new(
+                axis_catalog.clone(),
+                Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+            ),
             module_read.clone(),
             context(TENANT_ID).with_channel("beta"),
             CHANNEL_B_ID,
@@ -3864,7 +3883,10 @@ async fn run_product_search_catalog_evidence(
     let ranked = |pairs: Vec<(Uuid, Uuid)>, max, in_stock_only, offset, currency: &str| {
         search_named_product_catalog(
             &engine,
-            axis_catalog.clone(),
+            rustok_distribution::product_search::NamedProductSearchBinding::new(
+                axis_catalog.clone(),
+                Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+            ),
             module_read.clone(),
             alpha.clone(),
             CHANNEL_A_ID,
@@ -3956,11 +3978,55 @@ async fn run_product_search_catalog_evidence(
     pricing_owner
         .set_price_list_percentage_rule(TENANT_ID, actor, sale.id, Some(Decimal::from(50)))
         .await?;
+    let missing_pricing_reference = search_named_product_catalog(
+        &engine,
+        rustok_distribution::product_search::NamedProductSearchBinding::new(
+            axis_catalog.clone(),
+            None,
+        ),
+        module_read.clone(),
+        alpha.clone(),
+        CHANNEL_A_ID,
+        NamedProductSearchInput {
+            query: SearchQuery {
+                channel_id: Some(CHANNEL_A_ID),
+                offset: 0,
+                sort_attribute_code: None,
+                ..query.clone()
+            },
+            candidates: NamedProductSearchCandidates::Cohort(vec![PRODUCT_A_ID]),
+            axis_pairs: vec![],
+            facet_axes: vec![],
+        },
+        NamedProductCommerceFilter {
+            in_stock_only: false,
+            price: Some(NamedProductPriceFilter::Effective {
+                region_id: None,
+                price_list_id: None,
+                quantity: 1,
+                bounds: NamedProductPriceBounds {
+                    currency_code: "USD".into(),
+                    minimum_minor: None,
+                    maximum_minor: None,
+                },
+            }),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        missing_pricing_reference
+            .to_string()
+            .contains("Named Product Pricing reference is unavailable")
+    );
     let contextual =
         |region_id, currency: &str, list_id, quantity, min, max, in_stock_only, pairs, offset| {
             search_named_product_catalog(
                 &engine,
-                axis_catalog.clone(),
+                rustok_distribution::product_search::NamedProductSearchBinding::new(
+                    axis_catalog.clone(),
+                    Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+                ),
                 module_read.clone(),
                 alpha.clone(),
                 CHANNEL_A_ID,
@@ -5390,7 +5456,10 @@ async fn measure_named_search_load(
             let start = Instant::now();
             let result = search_named_product_catalog(
                 &engine,
-                catalog,
+                rustok_distribution::product_search::NamedProductSearchBinding::new(
+                    catalog,
+                    Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+                ),
                 counted.clone(),
                 context,
                 CHANNEL_B_ID,

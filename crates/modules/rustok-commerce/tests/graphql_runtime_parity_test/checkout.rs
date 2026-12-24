@@ -2058,6 +2058,118 @@ async fn admin_graphql_return_decision_creates_completed_claim_order_change() {
 }
 
 #[tokio::test]
+async fn tracked_return_without_selected_stock_reference_refuses_before_order_change() {
+    let db = setup_test_db().await;
+    support::ensure_commerce_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let customer_id = Uuid::new_v4();
+    seed_tenant_context(&db, tenant_id).await;
+
+    let order_service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let order = order_service
+        .create_order(
+            tenant_id,
+            actor_id,
+            CreateOrderInput {
+                customer_id: Some(customer_id),
+                currency_code: "eur".to_string(),
+                shipping_total: Decimal::ZERO,
+                line_items: vec![CreateOrderLineItemInput {
+                    product_id: Some(Uuid::new_v4()),
+                    variant_id: Some(Uuid::new_v4()),
+                    fulfillment_requirement: OrderLineFulfillmentRequirement::Physical,
+                    shipping_profile_slug: Some("default".to_string()),
+                    seller_id: Some("merchant-exchange-id".to_string()),
+                    sku: Some("GRAPHQL-COMPLETE-EXCHANGE-1".to_string()),
+                    title: "GraphQL Complete Return Exchange Order".to_string(),
+                    quantity: 1,
+                    unit_price: Decimal::from_str("27.00").expect("valid decimal"),
+                    metadata: serde_json::json!({ "source": "graphql-complete-exchange" }),
+                }],
+                adjustments: Vec::new(),
+                tax_lines: Vec::new(),
+                metadata: serde_json::json!({ "source": "graphql-complete-exchange" }),
+            },
+        )
+        .await
+        .expect("order should be created");
+
+    let order_return = order_service
+        .create_return(
+            tenant_id,
+            actor_id,
+            order.id,
+            "graphql-complete-exchange-return",
+            rustok_order::dto::CreateOrderReturnInput {
+                reason: Some("wrong-size".to_string()),
+                note: Some("needs larger size".to_string()),
+                items: vec![rustok_order::dto::CreateOrderReturnItemInput {
+                    line_item_id: order.line_items[0].id,
+                    quantity: 1,
+                    reason: Some("too small".to_string()),
+                    note: None,
+                    metadata: serde_json::json!({}),
+                }],
+                metadata: serde_json::json!({}),
+            },
+        )
+        .await
+        .expect("return should be created");
+
+    let events = mock_transactional_event_bus();
+    let payments = rustok_commerce::graphql_runtime::CommercePaymentCommandRuntime::in_process(
+        db.clone(),
+        rustok_payment::providers::PaymentProviderRegistry::with_manual_provider(),
+    );
+    let service = rustok_commerce::ReturnCompletionOrchestrationService::new(
+        db.clone(),
+        events.clone(),
+        rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+        rustok_order::in_process_order_post_order_command_port(db.clone(), events),
+        rustok_payment::in_process_payment_admin_read_port(db.clone()),
+        payments.refund_command_port(),
+        rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+    );
+    let error = service.complete_return(tenant_id, actor_id, order_return.id,
+        rustok_commerce::CompleteReturnResolutionInput {
+            resolution_type: Some("exchange".into()), refund_id: None, order_change_id: None,
+            refund: None, claim: None,
+            exchange: Some(rustok_commerce::CompleteReturnExchangeInput {
+                description: Some("must not create exchange".into()),
+                preview: serde_json::json!({"exchange_type":"size_exchange","items":[{"sku":"next","quantity":1}]}),
+                metadata: serde_json::json!({}),
+            }),
+            metadata: serde_json::json!({"restock":"all"}),
+        }).await.unwrap_err();
+    assert!(
+        matches!(error, rustok_commerce::PostOrderOrchestrationError::OwnerPort { error, .. } if error.code == "return_completion.inventory_transaction_unavailable")
+    );
+    assert_eq!(
+        order_service
+            .get_return(tenant_id, order_return.id)
+            .await
+            .unwrap()
+            .status,
+        order_return.status
+    );
+    let (_, count) = order_service
+        .list_order_changes(
+            tenant_id,
+            rustok_order::dto::ListOrderChangesInput {
+                page: 1,
+                per_page: 10,
+                order_id: Some(order.id),
+                status: None,
+                change_type: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
 async fn admin_graphql_complete_return_with_exchange_helper() {
     let db = setup_test_db().await;
     support::ensure_commerce_schema(&db).await;

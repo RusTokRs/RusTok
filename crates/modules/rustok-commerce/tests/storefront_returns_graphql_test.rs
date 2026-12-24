@@ -54,13 +54,54 @@ fn customer_auth_context(tenant_id: Uuid, user_id: Uuid) -> AuthContext {
     }
 }
 
+struct ReturnsFixtureModulePolicy(DatabaseConnection);
+
+#[async_trait::async_trait]
+impl rustok_api::module_policy::ModuleEffectivePolicyReader for ReturnsFixtureModulePolicy {
+    async fn resolve(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<
+        rustok_api::ModuleEffectivePolicyView,
+        rustok_api::module_policy::ModuleEffectivePolicyReaderError,
+    > {
+        use rustok_api::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
+            ModuleEffectivePolicyView, module_policy::ModuleEffectivePolicyReaderError,
+        };
+        let enabled = rustok_api::is_tenant_module_enabled(&self.0, tenant_id, "commerce")
+            .await
+            .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)?;
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "fixture".into(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: "commerce".into(),
+                enabled,
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                policy_revision: "fixture".into(),
+                denial_reasons: Vec::new(),
+            }],
+        })
+    }
+}
+
 fn build_schema(
     db: &DatabaseConnection,
     tenant: TenantContext,
-    request_context: RequestContext,
+    mut request_context: RequestContext,
     auth: Option<AuthContext>,
 ) -> CommerceSchema {
     let event_bus = mock_transactional_event_bus();
+    // Mirror serving request identity and selected Customer/tenant policy rather than
+    // weakening the production identity check or letting a raw schema reconstruct an owner.
+    request_context.user_id = auth.as_ref().map(|auth| auth.user_id);
+    let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
+        .with_shared_value(
+            rustok_api::module_policy::SharedModuleEffectivePolicyReader(std::sync::Arc::new(
+                ReturnsFixtureModulePolicy(db.clone()),
+            )),
+        );
     let mut builder = Schema::build(
         CommerceQuery,
         CommerceMutation::default(),
@@ -68,6 +109,7 @@ fn build_schema(
     )
     .data(db.clone())
     .data(event_bus)
+    .data(rustok_api::graphql::GraphqlRuntimeInputs::new(host))
     .data(tenant)
     .data(request_context);
 

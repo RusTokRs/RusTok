@@ -135,7 +135,7 @@ function tree(directory, extensions) {
 
 const OWNER_PORT = "crates/modules/rustok-product/src/ports/catalog_read.rs";
 const OWNER_FACETS = "crates/modules/rustok-product/src/services/catalog/facets.rs";
-const OWNER_FILTER_LIMITS = "crates/modules/rustok-product/src/services/catalog/types.rs";
+const OWNER_FILTER_LIMITS = "crates/modules/rustok-product/ports/src/catalog_query_input.rs";
 const COMMERCE_FACETS = "crates/modules/rustok-commerce/src/graphql/product_catalog.rs";
 const STOREFRONT_MODEL = "crates/modules/rustok-product/storefront/src/model.rs";
 const STOREFRONT_CORE = "crates/modules/rustok-product/storefront/src/core.rs";
@@ -172,6 +172,8 @@ const OWNER_FACET_POSTGRES_TEST =
 const ownerPort = read(OWNER_PORT);
 const ownerFacets = read(OWNER_FACETS);
 const ownerFilterLimits = read(OWNER_FILTER_LIMITS);
+const canonicalFilterCaps = read("crates/modules/rustok-product/ports/src/storefront_filters.rs");
+const canonicalQueryTypes = read("crates/modules/rustok-product/ports/src/types.rs");
 const commerceFacets = read(COMMERCE_FACETS);
 const storefrontModel = read(STOREFRONT_MODEL);
 const storefrontCore = read(STOREFRONT_CORE);
@@ -666,9 +668,11 @@ requireAll(
 const ownerFacetCap = ownerFacets.includes(
   "pub const MAX_CATALOG_FACETS: usize = MAX_ATTRIBUTE_FILTERS;",
 )
-  ? capture(ownerFilterLimits, /MAX_ATTRIBUTE_FILTERS: usize = (\d+);/)
+  ? capture(canonicalQueryTypes, /MAX_ATTRIBUTE_FILTERS: usize = (\d+);/)
   : undefined;
-const ownerValueCap = capture(ownerFacets, /pub const MAX_CATALOG_FACET_VALUES: usize = (\d+);/);
+const ownerValueCap = ownerFacets.includes("pub const MAX_CATALOG_FACET_VALUES: usize = rustok_product_ports::MAX_STOREFRONT_FACET_VALUES;")
+  ? capture(canonicalFilterCaps, /pub const MAX_STOREFRONT_FACET_VALUES: usize = (\d+);/)
+  : undefined;
 const gridFacetCap = capture(gridFacetRs, /pub const MAX_GRID_FACETS: usize = (\d+);/);
 const gridValueCap = capture(gridFacetRs, /pub const MAX_GRID_FACET_VALUES: usize = (\d+);/);
 const tsFacetCap = capture(gridFacetTs, /export const MAX_GRID_FACETS = (\d+);/);
@@ -677,7 +681,7 @@ if (ownerFacetCap === undefined) {
   failures.push(`${OWNER_FACETS}: MAX_CATALOG_FACETS must be derived from the attribute-filter cap`);
 }
 if (ownerValueCap === undefined) {
-  failures.push(`${OWNER_FACETS}: MAX_CATALOG_FACET_VALUES must be a literal`);
+  failures.push(`${OWNER_FACETS}: MAX_CATALOG_FACET_VALUES must use the canonical portable cap`);
 }
 if (gridFacetCap === undefined || gridValueCap === undefined) {
   failures.push(`${GRID_FACET_RS}: grid facet caps must be literals`);
@@ -801,8 +805,6 @@ requireAll(
 requireAll(
   ownerFilterLimits,
   [
-    "pub(crate) const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =",
-    "MAX_ATTRIBUTE_FILTERS * super::facets::MAX_CATALOG_FACET_VALUES;",
     "pub struct ProductAttributeFilterSelection {",
     "pub fn group_product_attribute_filters(",
     "values: Vec<String>,",
@@ -812,6 +814,10 @@ requireAll(
   ],
   `${OWNER_FILTER_LIMITS} (attribute selection contract)`,
 );
+requireAll(canonicalFilterCaps, [
+  "pub const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =",
+  "crate::MAX_ATTRIBUTE_FILTERS * MAX_STOREFRONT_FACET_VALUES;",
+], "portable filter cap contract");
 reject(ownerFilterLimits, ["occurs more than once"], OWNER_FILTER_LIMITS);
 
 requireAll(

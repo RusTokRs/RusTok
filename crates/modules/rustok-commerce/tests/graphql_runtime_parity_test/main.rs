@@ -76,7 +76,7 @@ fn catalog_fixture(db: &DatabaseConnection, event_bus: TransactionalEventBus) ->
             )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             event_bus,
         ))
@@ -136,9 +136,7 @@ async fn setup_checkout() -> (
                 crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
             ),
             std::sync::Arc::new(rustok_inventory::InventoryService::new(
-                rustok_commerce::services::context::embedded_inventory_product_reference(
-                    &db.clone(),
-                ),
+                crate::product_reference::availability(&db.clone()),
                 db.clone(),
                 event_bus.clone(),
             )),
@@ -567,7 +565,7 @@ fn build_schema_with_region_and_pricing_region(
         channel.clone(),
     );
     let product_inventory = rustok_inventory::in_process_product_inventory_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         db.clone(),
         event_bus.clone(),
     );
@@ -592,6 +590,7 @@ fn build_schema_with_region_and_pricing_region(
         .unwrap();
 
     let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(Some(crate::product_reference::transaction()))
         .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
             db.clone(),
         )))
@@ -623,7 +622,7 @@ fn build_schema_with_region_and_pricing_region(
         .with_shared_value(cart_shipping.storefront_port(db.clone()))
         .with_shared_value(rustok_customer::in_process_customer_read_port(db.clone()))
         .with_shared_value(rustok_inventory::InventoryCheckoutRuntime::in_process(
-            rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+            crate::product_reference::availability(&db.clone()),
             db.clone(),
             event_bus.clone(),
         ))
@@ -1741,3 +1740,6 @@ pub mod catalog;
 pub mod checkout;
 pub mod pricing;
 pub mod shipping;
+
+#[path = "../support/product_reference.rs"]
+pub mod product_reference;

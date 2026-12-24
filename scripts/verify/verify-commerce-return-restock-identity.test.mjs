@@ -220,7 +220,7 @@ test("omitted nullable Variant fields cannot silently become SKU-less owner proo
   fixture((root) => {
     replace(
       root,
-      "order",
+      "orderContract",
       '#[serde(deserialize_with = "deserialize_saved_variant_id")]',
       "",
     );

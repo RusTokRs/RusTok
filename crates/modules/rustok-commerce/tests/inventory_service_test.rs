@@ -26,13 +26,13 @@ async fn setup() -> (DatabaseConnection, InventoryService, CatalogService) {
     support::ensure_commerce_schema_with_outbox(&db).await;
     let events = support::outbox_event_bus(&db);
     let inventory_service = InventoryService::new(
-        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        crate::product_reference::availability(&db.clone()),
         db.clone(),
         events.clone(),
     );
     let catalog_service = CatalogService::new(db.clone(), mock_transactional_event_bus())
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             events,
         ));
@@ -130,7 +130,7 @@ async fn inventory_reservation_port_executes_checkout_reservation_lifecycle_agai
     let reservation_id = Uuid::new_v4();
     let external_id = format!("checkout-reservation:{reservation_id}");
     let reservation_port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         db.clone(),
         support::outbox_event_bus(&db),
     );
@@ -416,7 +416,7 @@ async fn test_custom_threshold() {
 
     let event_bus = mock_transactional_event_bus();
     let service_with_custom_threshold = InventoryService::new(
-        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        crate::product_reference::availability(&db.clone()),
         db.clone(),
         event_bus,
     )
@@ -953,7 +953,7 @@ async fn identity_retirement_is_semantic_and_tenant_scoped_on_sqlite() {
         .await
         .unwrap();
     let port = rustok_inventory::in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         db.clone(),
         support::outbox_event_bus(&db),
     );
@@ -1032,3 +1032,6 @@ async fn identity_retirement_is_semantic_and_tenant_scoped_on_sqlite() {
         .unwrap();
     assert_eq!((level.stocked_quantity, level.reserved_quantity), (5, 0));
 }
+
+#[path = "support/product_reference.rs"]
+pub mod product_reference;

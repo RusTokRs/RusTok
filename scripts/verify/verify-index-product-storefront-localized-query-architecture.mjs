@@ -48,7 +48,7 @@ requireMarkers('crates/modules/rustok-product/ports/src/types.rs', [
   'pub struct StorefrontProductListQuery',
   'pub search: Option<String>',
 ]);
-requireMarkers('crates/modules/rustok-product/src/services/catalog/types.rs', [
+requireMarkers('crates/modules/rustok-product/ports/src/catalog_query_input.rs', [
   'search: normalize_storefront_product_search(search)?,',
 ]);
 requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [

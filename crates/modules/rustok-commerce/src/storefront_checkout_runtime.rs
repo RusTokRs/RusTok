@@ -237,7 +237,7 @@ impl StorefrontCheckoutRuntime {
     /// Checkout recovery uses the host-selected Order command, not a local write adapter.
     pub fn with_host_order_compensation_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
         self.with_order_compensation_port(
-            host.shared_get::<Arc<dyn CheckoutOrderCompensationPort>>(),
+            crate::graphql_runtime::selected_order_compensation_from_host(host),
         )
     }
 

@@ -24,7 +24,7 @@ pub enum JournaledCheckoutError {
 pub type JournaledCheckoutResult<T> = Result<T, JournaledCheckoutError>;
 
 /// Explicit embedded composition of the staged checkout and compensation pipeline.
-/// Callers supply their Order and Payment compensation capabilities.
+/// Callers supply the distinct Inventory identity and Order/Payment compensation capabilities.
 pub struct JournaledCheckoutService {
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
@@ -32,6 +32,8 @@ pub struct JournaledCheckoutService {
     region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
     product_catalog_read_port: Arc<dyn rustok_product_ports::ProductCatalogReadPort>,
     inventory_reservation_port: Arc<dyn rustok_inventory_ports::InventoryReservationPort>,
+    inventory_reservation_identity_port:
+        Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort>,
     stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     atomic_cart_checkout: Option<AtomicCartCheckoutHandle>,
     order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
@@ -45,6 +47,9 @@ impl JournaledCheckoutService {
         legacy_checkout: CheckoutService,
         db: sea_orm::DatabaseConnection,
         events: TransactionalEventBus,
+        inventory_reservation_identity_port: Arc<
+            dyn rustok_inventory_ports::InventoryReservationIdentityPort,
+        >,
         order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
     ) -> Self {
@@ -55,6 +60,7 @@ impl JournaledCheckoutService {
             region_read_port: legacy_checkout.selected_region_read_port(),
             product_catalog_read_port: legacy_checkout.selected_product_catalog_read_port(),
             inventory_reservation_port: legacy_checkout.selected_inventory_reservation_port(),
+            inventory_reservation_identity_port,
             stored_channel_admission: legacy_checkout.selected_stored_channel_admission(),
             atomic_cart_checkout: None,
             order_compensation_port,
@@ -107,14 +113,14 @@ impl JournaledCheckoutService {
         }
 
         let event_bus = self.events.clone();
-        let reservation_port = self.inventory_reservation_port.clone();
+        let reservation_port = self.inventory_reservation_identity_port.clone();
         let shipping = atomic_cart_checkout.shipping_runtime();
         let cart_port = shipping.checkout_port(self.db.clone());
         let plan_builder = CheckoutPlanBuilder::with_selected_region(
             self.db.clone(),
             self.tenant_read.clone(),
             self.region_read_port.clone(),
-            reservation_port.clone(),
+            self.inventory_reservation_port.clone(),
             self.product_catalog_read_port.clone(),
         );
         let plan_builder = plan_builder
@@ -182,7 +188,13 @@ mod tests {
             product_read.clone(),
         )
         .with_stored_channel_admission(Some(channel.clone()));
-        let journaled = JournaledCheckoutService::new(checkout, db, events, None, None);
+        let identity = inventory.reservation_port();
+        let journaled =
+            JournaledCheckoutService::new(checkout, db, events, identity.clone(), None, None);
+        assert!(Arc::ptr_eq(
+            &journaled.inventory_reservation_identity_port,
+            &identity
+        ));
         assert!(Arc::ptr_eq(
             &journaled.inventory_reservation_port,
             &reservation

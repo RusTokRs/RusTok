@@ -119,6 +119,7 @@ async fn service(reads: Arc<dyn FulfillmentReadPort>) -> OrderCancellationOrches
         payment_reads,
         payments.collection_command_port(),
         payments.refund_command_port(),
+        rustok_inventory::InventoryProductAvailabilityRuntime::default(),
     )
 }
 

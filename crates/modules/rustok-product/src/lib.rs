@@ -240,7 +240,9 @@ pub use search_consistency::{
     ProductSearchVariantCommerceFacts,
 };
 #[cfg(feature = "server")]
-pub use search_projection::{ProductChannelSearchAdmission, ProductChannelSearchCopy};
+pub use search_projection::{
+    NativeProductNamedSearchReadPort, ProductChannelSearchAdmission, ProductChannelSearchCopy,
+};
 
 #[cfg(test)]
 #[cfg(feature = "server")]

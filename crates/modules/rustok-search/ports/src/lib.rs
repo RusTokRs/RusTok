@@ -10,6 +10,7 @@ pub mod public_query;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub const MAX_SEARCH_PROJECTION_PAGE_SIZE: usize = 100;
@@ -73,4 +74,50 @@ pub enum SearchProjectionRefreshScope {
     Entity,
     /// Replace the whole tenant scope of the source module.
     Tenant,
+}
+
+/// Bounds for an embedded ranked axis facet request. The owner refuses overflow
+/// when admitting live dictionary options; SQL limits only the sorted output.
+pub const MAX_PRODUCT_AXIS_FACETS: usize = 8;
+pub const MAX_PRODUCT_AXIS_FACET_OPTIONS: usize = 8_192;
+pub const MAX_PRODUCT_AXIS_FACET_BUCKETS: usize = 20;
+
+/// Maximum host-admitted Product identities checked in one owner witness batch.
+pub const MAX_PRODUCT_AXIS_READ_PRODUCTS: usize = 100;
+pub const MAX_PRODUCT_AXIS_READ_VARIANTS: usize = 256;
+
+/// Host-authorized candidate scope, never an inventory of all tenant Products.
+pub struct ProductAxisReadScope {
+    pub tenant_id: Uuid,
+    pub locale: String,
+    pub products: Vec<Uuid>,
+}
+
+/// Current publication and complete SKU membership under an admitted scope.
+/// Revisions witness SKU writes, not current prices, stock or localized labels.
+#[derive(Debug)]
+pub struct ProductAxisWitness {
+    pub category_id: Option<Uuid>,
+    pub published_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub variants: BTreeMap<Uuid, u64>,
+    /// Requested axes that the current effective form grants to this Product.
+    pub eligible_axes: Vec<Uuid>,
+    /// Actual current assignments, restricted to eligible_axes.
+    pub assignments: BTreeMap<Uuid, BTreeMap<Uuid, Uuid>>,
+}
+
+/// Request-local Product owner admission from the ranked read transaction.
+#[derive(Debug, Default)]
+pub struct ProductAxisReadAdmission {
+    /// Missing IDs were observed ineligible by the owner, not unprocessed.
+    pub products: BTreeMap<Uuid, ProductAxisWitness>,
+    pub categories: Vec<Uuid>,
+    pub facets: BTreeMap<Uuid, ProductAxisFacetAdmission>,
+}
+
+#[derive(Debug, Default)]
+pub struct ProductAxisFacetAdmission {
+    pub categories: Vec<Uuid>,
+    pub options: Vec<Uuid>,
 }

@@ -28,6 +28,7 @@ function requireAll(source, markers, description) {
 const portsTypesPath = "crates/modules/rustok-product/ports/src/types.rs";
 const types =
   read("crates/modules/rustok-product/src/services/catalog/types.rs") +
+  (existsSync(path.join(repoRoot, "crates/modules/rustok-product/ports/src/catalog_query_input.rs")) ? "\n" + read("crates/modules/rustok-product/ports/src/catalog_query_input.rs") : "") +
   (existsSync(path.join(repoRoot, portsTypesPath))
     ? "\n" + readFileSync(path.join(repoRoot, portsTypesPath), "utf8")
     : "");

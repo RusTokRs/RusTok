@@ -52,6 +52,12 @@ impl InventoryProductAvailabilityRuntime {
         self
     }
 
+    /// True only when the composition root selected a same-transaction Product proof.
+    /// This is an admission check, not proof that a particular SKU exists.
+    pub fn has_native_reference(&self) -> bool {
+        self.native_reference.is_some()
+    }
+
     pub(crate) fn require_native_reference(
         &self,
     ) -> Result<&NativeProductVariantInventoryTransactionPort, DbErr> {
