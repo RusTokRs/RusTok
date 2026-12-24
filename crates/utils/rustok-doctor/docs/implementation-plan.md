@@ -1335,6 +1335,62 @@ remain with the maintainer. Next D07.7: scope of concurrency permits
 and cancellation/deadline ownership; prefer proven incidents over
 generic allocation-pattern proliferation.
 
+### D07.7: Auth blocking work and OCI request permit lifetime — 2026-12-24
+
+Two owner-local advisory rules extend resource safety, without a generic
+lock graph or cancellation analyzer:
+
+- `P-AUTH-CREDENTIAL-WORK-ADMISSION` recognizes the three historical
+  host hash/verify/dummy wrappers dispatching directly to the blocking pool
+  instead of using the Auth owner's bounded async admission. It also
+  recognizes canonical `CredentialWorkBudget::run` forms that acquire a
+  running permit but leave it outside the blocking closure, use a wildcard
+  pattern or explicitly release it before `work()`. A guard bound in the
+  blocking closure remains live until completion/unwind even if the
+  awaiting request is cancelled. Alternative captures, helper/control
+  flow, the independently documented queue deadline and sync admission
+  are not proven by this rule.
+- `P-OCI-REQUEST-PERMIT-REENTRY` recognizes the exact owner
+  `push_blob` adjacent HEAD/empty NOT_FOUND/POST sequence when
+  `OciResponse` visibly owns an `OwnedSemaphorePermit`. The response
+  remains live while the next request initializes a shadowing binding;
+  the one-slot transport cannot readmit its own request. Explicit release
+  and unknown branch shapes are excluded. No general lock-cycle or
+  arbitrary response-lifetime proof is claimed.
+
+**Actual evidence:** `07fd9f805550060332728873f5e41486bb2be747` introduced
+bounded shared credential admission before blocking dispatch; the previous
+Doctor had zero relevant findings at the three historical host wrappers.
+Candidate detects all three on the parent (lines 304/314/348), none on
+the corrected and current source. The previous unrelated PHC rehash finding
+is unchanged. `a5c958837c6ab48f186e018f281c51fe32f88531` corrected the
+OCI HEAD 404 response release; previous Doctor missed it, candidate
+reports parent line 555 and zero on fixed/current transport. Seven
+restored/regressed current-source expressions across the three owners
+(the three host dispatchers, missing/early-dropped/wildcard worker permit,
+and OCI empty branch) each produce their relevant new advisory.
+
+**Independent control:** actual Tokio 1.54.1, one-slot semaphore and
+synthetic blocking work synchronized by channels (no password hashing,
+credentials or OCI network). Aborting the awaiting task while a started
+blocking job is held open frees the outer-only permit, explicit-drop
+permit and wildcard permit, but does not free the permit bound inside the
+job. Work completion releases it. A response retaining the only permit
+prevents the second acquisition until dropped. The local fixture passed
+strict Clippy; this demonstrates concrete ownership behavior, not
+exhaustive integration coverage.
+
+**Verification:** seven focused source and seven security CLI regressions,
+scoped Clippy and fmt passed. Previous versus candidate inclusive reports
+byte-match server (410 files / 129 findings), Auth (87 / 33) and Modules
+(410 / 118), with zero AST parse failures. Security coverage now lists
+42 explicitly selected IDs (41 source, one compiler); both new rules
+are owner advisories and the default gate is unchanged. No full package,
+xtask, OCI registry, Auth owner integration or standalone CodeQL scan.
+Next D07.7: assess the Media response allocation's retained transport slot,
+Auth's exclusive credential queue deadline, and credential broker's joined
+pipe/exit deadline against independently reproduced behavior.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

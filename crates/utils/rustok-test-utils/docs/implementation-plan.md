@@ -641,6 +641,28 @@ The i18n source guard now follows the canonical Tenant portable ports package
 and requires an exact read-only locale method plus native reexport. Both
 i18n/Fly source verifiers and three negative controls passed.
 
+Exact [Blog run 51615844772](https://github.com/RusTokRs/RusTok/actions/runs/51615844772)
+on `9c2b3be913f9dc14d2bbf9aaafe52f256bce3262` passed all thirteen new actual
+PostgreSQL owner cases, including one scheduled cursor CAS with runtime
+feature (zero ignored, 256 filtered), prior two owner cases and explicit
+admission. The previous zero-match issue is resolved.
+
+The remaining manual two-store Commerce/Index comparison now uses one
+exclusive group; registered one-session pools preserve generated Index
+schema and application-name witnesses, and Marketplace lock contenders
+use registered owner pools. The schema-only tests can still operate against
+their explicitly supplied external database without granting ownership.
+Distribution's small federation test and compile-only targets now sit in
+a separate job of the same scoped workflow to prevent a slow compilation
+from blocking shared ownership, Taxonomy, Channel, Region and migration
+writer verification. The full Commerce/Index comparison remains manual. The linked-target
+source guard currently rejects an existing bare task spawn in an unrelated
+scenario; identical diagnostics were verified before and after this change.
+Remaining raw PostgreSQL cleanup calls are in server SMTP acceptance,
+server browser pilot, installer native/controller tests, and Product Flex
+projection with optional mounted browser descendants. These need explicit
+child/runtime lifetime contracts; they are not evidence of completed adoption.
+
 
 ## Verification
 

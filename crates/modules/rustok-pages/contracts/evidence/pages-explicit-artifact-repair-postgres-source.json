@@ -56,7 +56,8 @@
     "activation_owner": "crates/modules/rustok-pages/src/services/page/artifact_binding_replacement.rs",
     "rebuild_migration": "crates/modules/rustok-pages/src/migrations/m20260806_000014_add_explicit_artifact_rebuild.rs",
     "activation_migration": "crates/modules/rustok-pages/src/migrations/m20260807_000015_create_page_artifact_binding_replacements.rs",
-    "transactional_event_bus": "crates/modules/rustok-outbox/src/transactional.rs"
+    "transactional_event_bus": "crates/libs/rustok-core/src/events/transactional.rs",
+    "outbox_transactional_writer": "crates/libs/rustok-outbox-storage/src/transactional.rs"
   },
   "suggested_execution": [
     "node crates/modules/rustok-pages/scripts/verify/verify-pages-explicit-artifact-repair-postgres.mjs",

@@ -148,3 +148,14 @@ generated schema and one-session connection; separate lock contenders use
 registered independent pools on that database, and the destination is
 provisioned only in the owned Index database. The scoped CI compiles this
 combined owner harness without running the heavy lifecycle scenario.
+
+
+The independent Commerce/Index comparison now also owns the two physical
+databases as one exclusive group. Its generated Index schema, named
+single-session migration/work/source/mutation/query/writer connections,
+and fresh query runtime are registered on the Index fixture, and optional
+Marketplace lock contenders are registered on the Commerce fixture. Existing
+schema-only comparison tests retain their external-database contract. The
+targeted CI checks the standalone comparison with Inventory, Pricing,
+Region and Marketplace Listing features enabled; heavy comparison execution
+remains manual.

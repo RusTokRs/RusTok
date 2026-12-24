@@ -8024,3 +8024,131 @@ fn owner_http_stored_response_review_reuses_the_whole_body_rule() {
         .is_empty()
     );
 }
+
+#[test]
+fn auth_credential_work_admission_owner_review_checks_dispatch_and_permit_lifetime() {
+    let host = "apps/server/src/auth.rs";
+    let owner = "crates/modules/rustok-auth/src/credentials.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-CREDENTIAL-WORK-ADMISSION")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"pub async fn hash_password_async(password: String) -> Result<String> {
+    tokio::task::spawn_blocking(move || hash_password(&password)).await.map_err(error)?
+}
+pub async fn verify_password_async(password: String, password_hash: String) -> Result<bool> {
+    tokio::task::spawn_blocking(move || verify_password(&password, &password_hash)).await.map_err(error)?
+}
+pub async fn dummy_password_hash_async() -> Result<String> {
+    if let Some(hash) = DUMMY_PASSWORD_HASH.get() { return Ok(hash.clone()); }
+    tokio::task::spawn_blocking(dummy_password_hash).await.map_err(error)?
+}
+"#;
+    let hits = select(host, old);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [2, 5, 9]);
+    assert!(
+        hits.iter()
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    assert!(select("src/auth.rs", old).is_empty());
+    assert!(
+        select(
+            host,
+            &old.replace("tokio::task::spawn_blocking", "owner::bounded_dispatch")
+        )
+        .is_empty()
+    );
+    let current = r#"impl CredentialWorkBudget {
+    async fn run<T, F>(&self, work: F) -> Result<T> {
+        let permit = self.reserve().await?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work()
+        }).await.map_err(error)?
+    }
+}"#;
+    assert!(select(owner, current).is_empty());
+    for regression in [
+        current.replace("let _permit = permit;", ""),
+        current.replace("let _permit = permit;", "drop(permit);"),
+        current.replace("let _permit = permit;", "let _ = permit;"),
+        current.replace("let _permit = permit;", "let guard = permit; drop(guard);"),
+        current
+            .replace(
+                "        tokio::task::spawn_blocking",
+                "        drop(permit);\n        tokio::task::spawn_blocking",
+            )
+            .replace("let _permit = permit;", ""),
+        current.replace(
+            "move || {\n            let _permit = permit;\n            work()\n        }",
+            "move || work()",
+        ),
+    ] {
+        let hits = select(owner, &regression);
+        assert_eq!(hits.len(), 1, "{regression}");
+        assert!(hits[0].rule_name.contains("Slot Not Retained"));
+    }
+    assert!(select(owner, &current.replace("_permit", "_guard")).is_empty());
+    assert!(
+        select(
+            owner,
+            &current.replace("let _permit = permit;", "let guard = transfer(permit);")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            owner,
+            &current
+                .replace("CredentialWorkBudget", "OtherBudget")
+                .replace("let _permit = permit;", "")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn oci_request_permit_reentry_owner_review_checks_empty_missing_branch() {
+    let path = "crates/modules/rustok-modules/src/oci_transport.rs";
+    let old = r#"struct OciResponse { response: reqwest::Response, _permit: tokio::sync::OwnedSemaphorePermit }
+impl OciRegistryTransport {
+    async fn push_blob(&self) -> Result<()> {
+        let response = self.request(OciRequest { method: Method::HEAD }).await?;
+        match response.response.status() {
+            StatusCode::OK => return Ok(()),
+            StatusCode::NOT_FOUND => {},
+            _ => return Err(status_error(response, "check")),
+        }
+        let response = self.request(OciRequest { method: Method::POST }).await?;
+        Ok(())
+    }
+}"#;
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-OCI-REQUEST-PERMIT-REENTRY")
+            .collect::<Vec<_>>()
+    };
+    let hits = select(path, old);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 7);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(
+        select(path, &old.replace("NOT_FOUND => {}", "NOT_FOUND => ()")).len(),
+        1
+    );
+    for clean in [
+        old.replace("NOT_FOUND => {}", "NOT_FOUND => drop(response)"),
+        old.replace("NOT_FOUND => {}", "NOT_FOUND => release(response)"),
+        old.replace("Method::POST", "Method::GET"),
+        old.replace("_permit: tokio::sync::OwnedSemaphorePermit", "_permit: OtherGuard"),
+        old.replace("push_blob", "other_method"),
+        old.replace("        let response = self.request(OciRequest { method: Method::POST }", "        drop(response);\n        let response = self.request(OciRequest { method: Method::POST }"),
+    ] {
+        assert!(select(path, &clean).is_empty(), "{clean}");
+    }
+    assert!(select("src/oci_transport.rs", old).is_empty());
+}

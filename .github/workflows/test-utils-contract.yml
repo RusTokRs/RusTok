@@ -28,6 +28,8 @@ on:
       - "crates/modules/rustok-distribution/src/product_index/storefront_federation_postgres.rs"
       - "crates/modules/rustok-distribution/src/product_index/variant_replay_postgres_tests.rs"
       - "crates/modules/rustok-distribution/src/inventory_index/tests/**"
+      - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"
+      - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres/federated*.rs"
       - "crates/utils/rustok-migrations/src/execution.rs"
       - "crates/libs/rustok-core/src/events/**"
       - "scripts/verify/verify-code-quality.sh"
@@ -249,16 +251,6 @@ jobs:
       - name: Type-check supervised standalone Pricing processes
         run: cargo check --locked -p rustok-pricing --features service --test storefront_process
 
-      - name: Verify independent Product and Index database federation
-        env:
-          RUSTOK_INDEX_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --locked -p rustok-distribution --features mod-product --lib product_index::storefront_shadow_postgres_tests::federation::postgres_federates_display_tags_over_separate_databases -- --ignored --exact | tee index-federation.log
-          grep -Eq '^running 1 test$' index-federation.log
-          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' index-federation.log
-
       - name: Verify supervised migration writer retry
         env:
           RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
@@ -269,8 +261,50 @@ jobs:
           grep -Eq '^running 1 test$' migration-writer.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' migration-writer.log
 
+  distribution-postgres:
+    name: Independent Distribution PostgreSQL ownership
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-distribution-postgres
+      - name: Verify independent Product and Index database federation
+        env:
+          RUSTOK_INDEX_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-distribution --features mod-product --lib product_index::storefront_shadow_postgres_tests::federation::postgres_federates_display_tags_over_separate_databases -- --ignored --exact | tee index-federation.log
+          grep -Eq '^running 1 test$' index-federation.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' index-federation.log
+
       - name: Compile supervised Inventory and Index owner lifecycle without execution
         run: cargo test --locked -p rustok-distribution --features mod-inventory --lib --no-run
+
+      - name: Type-check separate Commerce and Index comparison with marketplace witnesses
+        run: cargo check --locked -p rustok-distribution --features mod-inventory,mod-pricing,mod-region,mod-marketplace_listing --test product_linked_target_availability_equivalence_postgres
 
   blog-postgres:
     name: Blog owner PostgreSQL contracts

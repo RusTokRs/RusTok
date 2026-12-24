@@ -47,9 +47,10 @@
   "linked_sources": {
     "reviewed_publish": "crates/modules/rustok-pages/src/services/page/reviewed_publish.rs",
     "rollback": "crates/modules/rustok-pages/src/services/page/rollback.rs",
-    "transactional_event_bus": "crates/modules/rustok-outbox/src/transactional.rs",
-    "outbox_transport": "crates/modules/rustok-outbox/src/transport.rs",
-    "outbox_entity": "crates/modules/rustok-outbox/src/entity.rs",
+    "transactional_event_bus": "crates/libs/rustok-core/src/events/transactional.rs",
+    "outbox_transactional_writer": "crates/libs/rustok-outbox-storage/src/transactional.rs",
+    "outbox_transport": "crates/libs/rustok-outbox-storage/src/transport.rs",
+    "outbox_entity": "crates/libs/rustok-outbox-storage/src/entity.rs",
     "cache_owner": "crates/modules/rustok-pages/src/cache_invalidation.rs"
   },
   "suggested_execution": [
