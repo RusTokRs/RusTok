@@ -50,8 +50,17 @@ pub struct InstallPlanResponse {
 #[derive(Debug, Serialize)]
 struct InstallCompositionPreviewResponse {
     modules: Vec<String>,
+    optional_modules: Vec<String>,
     review_hash: String,
     build_blocked: bool,
+    missing_from_admitted_build: Vec<String>,
+    additional_in_admitted_build: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InstallPresetReview {
+    pub selection: rustok_modules::ModulePresetSelection,
+    pub review_hash: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,6 +73,8 @@ pub struct InstallPreflightResponse {
 #[derive(Debug, Deserialize)]
 pub struct InstallApplyRequest {
     pub plan: InstallPlan,
+    #[serde(default)]
+    pub preset_review: Option<InstallPresetReview>,
     /// Optional diagnostic label; the host appends unique job/attempt IDs before using it as a lease owner.
     pub lock_owner: Option<String>,
     pub lock_ttl_secs: Option<i64>,
@@ -245,6 +256,73 @@ async fn plan(
     }))
 }
 
+/// The single functional preset catalog and the native build already admitted
+/// by this host. A wizard must not invent a second graph or imply a download.
+async fn composition_catalog(
+    headers: HeaderMap,
+    State(ctx): State<ServerRuntimeContext>,
+) -> Result<Json<serde_json::Value>> {
+    use crate::modules::manifest::ManifestManager;
+    require_setup_token(&headers)?;
+    ensure_setup_not_completed(&ctx).await?;
+    let manifest = ManifestManager::load()
+        .map_err(|error| installer_storage_failure("load composition catalog", error))?;
+    let registry = ctx
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .ok_or_else(|| internal_error("admitted build registry is unavailable"))?;
+    let admitted_modules = registry
+        .modules()
+        .map(|module| module.slug().to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut optional_modules = Vec::new();
+    for slug in &admitted_modules {
+        let spec = manifest.modules.get(slug).ok_or_else(|| {
+            internal_error("admitted build module is missing from the composition catalog")
+        })?;
+        if !spec.required && !registry.is_core(slug) {
+            optional_modules.push(slug.clone());
+        }
+    }
+    Ok(Json(serde_json::json!({
+        "catalog": rustok_modules::module_preset_catalog(),
+        "admitted_modules": admitted_modules,
+        "optional_modules": optional_modules,
+    })))
+}
+
+fn composition_preview_response(
+    registry: &rustok_core::ModuleRegistry,
+    preview: crate::modules::manifest::NativePresetPreview,
+) -> InstallCompositionPreviewResponse {
+    let selected = preview
+        .modules
+        .keys()
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>();
+    let admitted = registry
+        .modules()
+        .map(|module| module.slug().to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    let missing_from_admitted_build = selected.difference(&admitted).cloned().collect::<Vec<_>>();
+    let additional_in_admitted_build = admitted.difference(&selected).cloned().collect::<Vec<_>>();
+    let optional_modules = preview
+        .modules
+        .iter()
+        .filter(|(slug, spec)| !spec.required && !registry.is_core(slug))
+        .map(|(slug, _)| slug.clone())
+        .collect();
+    InstallCompositionPreviewResponse {
+        modules: selected.into_iter().collect(),
+        optional_modules,
+        review_hash: preview.review_hash,
+        build_blocked: preview.build_blocker.is_some()
+            || !missing_from_admitted_build.is_empty()
+            || !additional_in_admitted_build.is_empty(),
+        missing_from_admitted_build,
+        additional_in_admitted_build,
+    }
+}
+
 /// Calculate the target before building or binding an immutable release.
 /// The install apply endpoint still requires an admitted host distribution.
 async fn composition_preview(
@@ -263,11 +341,10 @@ async fn composition_preview(
             error => installer_storage_failure("preview composition", error),
         },
     )?;
-    Ok(Json(InstallCompositionPreviewResponse {
-        modules: preview.modules.into_keys().collect(),
-        review_hash: preview.review_hash,
-        build_blocked: preview.build_blocker.is_some(),
-    }))
+    let registry = ctx
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .ok_or_else(|| internal_error("admitted build registry is unavailable"))?;
+    Ok(Json(composition_preview_response(&registry, preview)))
 }
 
 async fn preflight(
@@ -781,6 +858,37 @@ async fn apply(
     reconcile_stale_installer_jobs(&persistence).await?;
     require_no_unresolved_http_install_job(persistence.has_unresolved_http_job().await)?;
 
+    if let Some(review) = &request.preset_review {
+        use crate::modules::manifest::{ManifestManager, NativePresetPreviewError};
+        let template = ManifestManager::load()
+            .map_err(|error| installer_storage_failure("load composition template", error))?;
+        let preview = ManifestManager::recheck_initial_preset_review(
+            &template,
+            &review.selection,
+            &review.review_hash,
+        )
+        .map_err(|error| match error {
+            NativePresetPreviewError::Selection(error) => bad_request_error(error.to_string()),
+            NativePresetPreviewError::StaleReview => {
+                bad_request_error("Composition review is stale. Preview again.")
+            }
+            error => installer_storage_failure("recheck composition preview", error),
+        })?;
+        let registry = ctx
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .ok_or_else(|| internal_error("admitted build registry is unavailable"))?;
+        let reviewed = composition_preview_response(&registry, preview);
+        let mut enable = request.plan.modules.enable.clone();
+        enable.sort();
+        if reviewed.build_blocked
+            || enable != reviewed.optional_modules
+            || !request.plan.modules.disable.is_empty()
+        {
+            return Err(bad_request_error(
+                "Install plan does not match the reviewed admitted build; prepare the exact build and preview again.",
+            ));
+        }
+    }
     let plan = bind_host_install_plan(&ctx, request.plan).await?;
     let job_id = rustok_core::generate_id();
     let submitted_at = Utc::now();
@@ -1019,6 +1127,16 @@ async fn bind_host_install_plan(
             "production installer hosts accept only production install plans",
         ));
     }
+
+    let registry = ctx
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .ok_or_else(|| internal_error("admitted build registry is unavailable"))?;
+    plan.modules
+        .validate_admitted(
+            |slug| registry.contains(slug),
+            |slug| registry.is_core(slug),
+        )
+        .map_err(bad_request_error)?;
 
     let composition = rustok_distribution::composition_identity();
     let host_composition = InstallComposition {
@@ -1365,6 +1483,7 @@ pub fn router() -> crate::routes::ServerRouter {
         .route("/api/install/jobs/{job_id}", get(job_status))
         .route("/api/install/sessions/{session_id}/receipts", get(receipts))
         .route("/api/install/plan", post(plan))
+        .route("/api/install/composition/catalog", get(composition_catalog))
         .route(
             "/api/install/composition/preview",
             post(composition_preview),

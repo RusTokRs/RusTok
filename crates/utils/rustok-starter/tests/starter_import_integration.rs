@@ -40,12 +40,23 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
     // 1. Core tenant tables expected by platform checks
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
-        "CREATE TABLE tenants (id TEXT PRIMARY KEY NOT NULL)".to_string(),
+        "CREATE TABLE tenants (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            slug TEXT NOT NULL UNIQUE,
+            domain TEXT NULL UNIQUE,
+            settings TEXT NOT NULL DEFAULT '{}',
+            default_locale TEXT NOT NULL DEFAULT 'en',
+            is_active BOOLEAN NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )"
+        .to_string(),
     ))
     .await?;
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
-        "INSERT INTO tenants (id) VALUES (?)",
+        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Demo', 'demo')",
         [tenant_id.into()],
     ))
     .await?;

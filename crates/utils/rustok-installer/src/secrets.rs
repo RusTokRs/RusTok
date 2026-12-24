@@ -223,6 +223,7 @@ pub fn redact_install_plan(plan: &InstallPlan) -> serde_json::Value {
         },
         "modules": plan.modules,
         "seed_profile": plan.seed_profile,
+        "import_demo_data": plan.seed_profile.imports_demo_data(),
         "secrets_mode": plan.secrets_mode,
     })
 }

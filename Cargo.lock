@@ -15344,6 +15344,7 @@ dependencies = [
  "rustok-starter",
  "rustok-tenant",
  "rustok-worker-transport",
+ "sea-orm",
  "serde",
  "serde_json",
  "sha2 0.11.3",

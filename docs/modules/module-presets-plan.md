@@ -1088,11 +1088,7 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
   the same selections and errors in Leptos, Next.js administration and CLI/HTTP.
   Verify headless operation and server-side public access controls. Next.js
   remains externally deployed.
-- **MP-04 and MP-10.** `SeedProfile::Dev` currently adds Content, Commerce,
-  Pages, Blog, Forum and Index to the requested enablement list. Separate demo
-  intent from activation, validate it against the reviewed enabled owners before
-  writes and test Core-only, partial and repeated installs. Preserve user edits
-  during cleanup and never resurrect removed examples.
+- **MP-04 and MP-10.** Installers now keep demo intent independent from activation and record a Demo step after identity and module verification. Test Core-only, partial and repeated installs, mounted runtime and owner-scoped cleanup; preserve user edits and never resurrect removed examples.
 - **MP-01 and MP-05.** Keep the workload examples in [Distribution Profiles and Builds](../architecture/distribution-profiles.md)
   distinct from the ten functional presets. Verify every advertised native
   build command against the CLI, reviewed manifest and selected artifacts.

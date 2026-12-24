@@ -162,6 +162,7 @@ rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-runtime.workspace = true
 rustok-starter.workspace = true
 rustok-tenant.workspace = true
+sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

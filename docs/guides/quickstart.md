@@ -192,7 +192,7 @@ show the `demo` tenant used by the non-Docker bootstrap.
 
 1. **Via CLI during tenant provisioning:**
    ```bash
-   rustok-cli seed apply --environment demo --tenant-slug demo --profile dev
+   rustok-cli seed apply --environment demo --tenant-slug demo --profile dev --enable-modules pages,page_builder,blog,forum,taxonomy,navigation
    ```
 2. **Via CLI on an existing workspace:**
    ```bash

@@ -5,14 +5,14 @@ use async_trait::async_trait;
 use rustok_installer::{
     AdminBootstrap, InstallAdminOutcome, InstallAdminPort, InstallApplyOptions,
     InstallBootstrapPort, InstallComposition, InstallDatabasePort, InstallDatabaseReady,
-    InstallDeploymentPort, InstallDistributionBinding, InstallDistributionDeployment,
-    InstallDistributionDeploymentRequest, InstallDistributionPreparation,
-    InstallDistributionPreparationRequest, InstallExecutionError, InstallPersistencePort,
-    InstallPlan, InstallReceipt, InstallReceiptRecord, InstallRoleDeploymentObservation,
-    InstallSchemaPort, InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
-    InstallStep, InstallTopology, InstallTopologyMode, InstallVerificationOutcome,
-    InstallVerificationPort, InstancePlacement, SecretRef, SecretValue, TenantBootstrap,
-    execute_install_apply,
+    InstallDemoOutcome, InstallDemoPort, InstallDeploymentPort, InstallDistributionBinding,
+    InstallDistributionDeployment, InstallDistributionDeploymentRequest,
+    InstallDistributionPreparation, InstallDistributionPreparationRequest, InstallExecutionError,
+    InstallPersistencePort, InstallPlan, InstallReceipt, InstallReceiptRecord,
+    InstallRoleDeploymentObservation, InstallSchemaPort, InstallSeedOutcome, InstallSeedPort,
+    InstallSessionRecord, InstallState, InstallStep, InstallTopology, InstallTopologyMode,
+    InstallVerificationOutcome, InstallVerificationPort, InstancePlacement, SecretRef, SecretValue,
+    TenantBootstrap, execute_install_apply,
 };
 use uuid::Uuid;
 
@@ -205,6 +205,30 @@ impl InstallAdminPort<()> for TestPorts {
             user_id: Uuid::from_u128(300),
             email: "admin@example.com".to_string(),
             created: true,
+        })
+    }
+}
+
+#[async_trait]
+impl InstallDemoPort<()> for TestPorts {
+    fn supports_demo_import(&self) -> bool {
+        true
+    }
+    async fn import_demo(
+        &self,
+        _runtime: &(),
+        verified: &InstallVerificationOutcome,
+    ) -> Result<InstallDemoOutcome, InstallExecutionError> {
+        assert_eq!(verified.admin_user_id, Uuid::from_u128(300));
+        assert_eq!(verified.tenant_id, Uuid::from_u128(200));
+        Ok(InstallDemoOutcome {
+            eligible_modules: verified
+                .enabled_modules
+                .iter()
+                .filter(|module| module.as_str() == "content")
+                .cloned()
+                .collect(),
+            report: serde_json::json!({"demo_rows": 1}),
         })
     }
 }
@@ -617,6 +641,7 @@ async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
 
     // Verify receipts were durably recorded
     let receipts = ports.receipts.lock().unwrap().clone();
+    assert!(output.demo_receipt_id.is_none());
     assert_eq!(receipts.len(), 9); // Preflight, Config, Database, Migrate, Seed, Admin, Deploy, Verify, Finalize
     assert_eq!(receipts[0].step, InstallStep::Preflight);
     assert_eq!(
@@ -624,6 +649,40 @@ async fn test_base_bundle_install_happy_path_and_candidate_role_prestaging() {
         "controller:recovery-point"
     );
 
+    cleanup_temp_dir(&temp);
+}
+
+#[tokio::test]
+async fn demo_import_is_explicit_and_runs_after_verified_identity() {
+    let temp = std::env::temp_dir().join(format!("rustok-demo-install-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let ports = TestPorts::default();
+    let mut plan = sample_plan(&temp);
+    plan.environment = rustok_installer::InstallEnvironment::Demo;
+    plan.seed_profile = rustok_installer::SeedProfile::Dev;
+    let output = execute_install_apply(&ports, plan, InstallApplyOptions::default())
+        .await
+        .expect("demo install");
+    assert!(output.demo_receipt_id.is_some());
+    let receipts = ports.receipts.lock().unwrap();
+    let verify = receipts
+        .iter()
+        .position(|receipt| receipt.step == InstallStep::Verify)
+        .unwrap();
+    let demo = receipts
+        .iter()
+        .position(|receipt| receipt.step == InstallStep::Demo)
+        .unwrap();
+    let finalize = receipts
+        .iter()
+        .position(|receipt| receipt.step == InstallStep::Finalize)
+        .unwrap();
+    assert!(verify < demo && demo < finalize);
+    assert_eq!(
+        receipts[demo].diagnostics["eligible_modules"],
+        serde_json::json!(["content"])
+    );
+    drop(receipts);
     cleanup_temp_dir(&temp);
 }
 

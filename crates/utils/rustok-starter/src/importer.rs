@@ -86,6 +86,20 @@ impl StarterEngine {
         engine
     }
 
+    pub async fn import_enabled_defaults(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        enabled: &[String],
+    ) -> StarterResult<(Vec<String>, StarterExecutionReport)> {
+        let blueprint = crate::default_starter_for_enabled_modules(enabled);
+        let eligible = blueprint.demo_owner_modules();
+        let report = self
+            .import_blueprint(tenant_id, security, &blueprint)
+            .await?;
+        Ok((eligible, report))
+    }
+
     /// Imports a declarative blueprint in topological dependency order.
     pub async fn import_blueprint(
         &self,

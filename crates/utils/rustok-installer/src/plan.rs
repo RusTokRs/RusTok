@@ -115,18 +115,10 @@ impl SeedProfile {
         }
     }
 
-    /// Returns the module slugs enabled by the canonical seed profile.
-    ///
-    /// Host installers may add or remove modules through their explicit plan
-    /// selection, but must not reimplement profile policy locally.
-    pub fn default_enabled_modules(self) -> Vec<String> {
-        match self {
-            Self::Dev => ["content", "commerce", "pages", "blog", "forum", "index"]
-                .into_iter()
-                .map(ToString::to_string)
-                .collect(),
-            Self::Minimal | Self::None => Vec::new(),
-        }
+    /// Seed intent is independent of module activation. Dev requests sample
+    /// content for the verified enabled owners; it never selects modules.
+    pub const fn imports_demo_data(self) -> bool {
+        matches!(self, Self::Dev)
     }
 }
 
@@ -136,6 +128,34 @@ pub struct ModuleSelection {
     pub enable: Vec<String>,
     #[serde(default)]
     pub disable: Vec<String>,
+}
+
+impl ModuleSelection {
+    /// Bind the plan's module choices to the host's admitted inventory before
+    /// any installer mutation. Runtime-core modules cannot be disabled.
+    pub fn validate_admitted(
+        &self,
+        contains: impl Fn(&str) -> bool,
+        protected: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let mut seen = std::collections::BTreeSet::new();
+        for slug in self.enable.iter().chain(&self.disable) {
+            if slug.is_empty() || !seen.insert(slug.as_str()) {
+                return Err(format!(
+                    "Duplicate, empty or contradictory module selection: {slug}"
+                ));
+            }
+            if !contains(slug) {
+                return Err(format!("Module {slug} is not in the admitted native build"));
+            }
+        }
+        for slug in &self.disable {
+            if protected(slug) {
+                return Err(format!("Module {slug} cannot be disabled"));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Immutable selected-distribution identity bound by a trusted executable host.
@@ -639,20 +659,49 @@ mod tests {
     };
 
     #[test]
-    fn development_seed_profile_enables_the_canonical_module_set() {
-        assert_eq!(
-            SeedProfile::Dev.default_enabled_modules(),
-            vec![
-                "content".to_string(),
-                "commerce".to_string(),
-                "pages".to_string(),
-                "blog".to_string(),
-                "forum".to_string(),
-                "index".to_string(),
-            ]
+    fn admitted_module_selection_rejects_unavailable_duplicate_and_core_disables() {
+        use super::ModuleSelection;
+        let validate = |selection: ModuleSelection| {
+            selection.validate_admitted(
+                |slug| ["auth", "pages"].contains(&slug),
+                |slug| slug == "auth",
+            )
+        };
+        assert!(
+            validate(ModuleSelection {
+                enable: vec!["pages".into()],
+                disable: vec![]
+            })
+            .is_ok()
         );
-        assert!(SeedProfile::Minimal.default_enabled_modules().is_empty());
-        assert!(SeedProfile::None.default_enabled_modules().is_empty());
+        assert!(
+            validate(ModuleSelection {
+                enable: vec!["forum".into()],
+                disable: vec![]
+            })
+            .is_err()
+        );
+        assert!(
+            validate(ModuleSelection {
+                enable: vec!["pages".into()],
+                disable: vec!["pages".into()]
+            })
+            .is_err()
+        );
+        assert!(
+            validate(ModuleSelection {
+                enable: vec![],
+                disable: vec!["auth".into()]
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn demo_seed_intent_is_independent_of_module_selection() {
+        assert!(SeedProfile::Dev.imports_demo_data());
+        assert!(!SeedProfile::Minimal.imports_demo_data());
+        assert!(!SeedProfile::None.imports_demo_data());
     }
 
     #[test]

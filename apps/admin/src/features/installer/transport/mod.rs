@@ -7,10 +7,30 @@ use crate::shared::api::{api_base_url, extract_http_error};
 pub use crate::features::installer::model::{
     InstallApplyJobResponse, InstallApplyRequest, InstallJobState, InstallJobStatusResponse,
     InstallPreflightResponse, InstallReceiptsResponse, InstallStatusResponse,
+    InstallerCompositionCatalog, InstallerCompositionPreview, InstallerPresetReview,
+    InstallerPresetSelection,
 };
 
 pub async fn fetch_status() -> Result<InstallStatusResponse, String> {
     get_json("/api/install/status", None).await
+}
+
+pub async fn composition_catalog(
+    setup_token: String,
+) -> Result<InstallerCompositionCatalog, String> {
+    get_json("/api/install/composition/catalog", Some(setup_token)).await
+}
+
+pub async fn composition_preview(
+    selection: InstallerPresetSelection,
+    setup_token: String,
+) -> Result<InstallerCompositionPreview, String> {
+    post_json(
+        "/api/install/composition/preview",
+        Some(setup_token),
+        &selection,
+    )
+    .await
 }
 
 pub async fn preflight(

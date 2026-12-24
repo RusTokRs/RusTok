@@ -106,6 +106,10 @@ pub struct InstallApplyOutput {
     pub admin_receipt_checksum: String,
     pub verify_receipt_id: Uuid,
     pub verify_receipt_checksum: String,
+    #[serde(default)]
+    pub demo_receipt_id: Option<Uuid>,
+    #[serde(default)]
+    pub demo_receipt_checksum: Option<String>,
     pub finalize_receipt_id: Uuid,
     pub finalize_receipt_checksum: String,
     pub deployment_receipt: crate::InstallDistributionDeploymentReceipt,
@@ -303,6 +307,25 @@ pub trait InstallVerificationPort<R>: Send + Sync {
     ) -> Result<InstallVerificationOutcome, InstallExecutionError>;
 }
 
+/// Exact owner coverage and the owner-produced bounded import report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallDemoOutcome {
+    pub eligible_modules: Vec<String>,
+    pub report: serde_json::Value,
+}
+
+/// Optional demonstration data is imported only after the reviewed module
+/// composition, tenant and administrator have been verified.
+#[async_trait::async_trait]
+pub trait InstallDemoPort<R>: Send + Sync {
+    fn supports_demo_import(&self) -> bool;
+    async fn import_demo(
+        &self,
+        runtime: &R,
+        verified: &InstallVerificationOutcome,
+    ) -> Result<InstallDemoOutcome, InstallExecutionError>;
+}
+
 /// Executes the canonical installer state machine through host-provided stage
 /// ports. HTTP and CLI adapters must invoke this function rather than duplicate
 /// stage ordering, state transitions, or receipt construction.
@@ -320,6 +343,7 @@ where
         + InstallSeedPort<P::Runtime>
         + InstallAdminPort<P::Runtime>
         + InstallVerificationPort<P::Runtime>
+        + InstallDemoPort<P::Runtime>
         + crate::InstallDeploymentPort<P::Runtime>,
 {
     if !is_valid_install_lock_ttl_secs(options.lock_ttl_secs) {
@@ -335,6 +359,11 @@ where
     );
     if !report.passed() {
         return Err(InstallExecutionError::new("installer preflight failed"));
+    }
+    if plan.seed_profile.imports_demo_data() && !ports.supports_demo_import() {
+        return Err(InstallExecutionError::new(
+            "selected installer has no demonstration importer",
+        ));
     }
     // Resolve read-only prerequisites before laying out the instance or
     // touching the database. A missing secret is correctable input, not
@@ -700,6 +729,50 @@ where
         ports.set_state(&database.runtime, &session, InstallState::Verified),
     )
     .await?;
+    let demo = if plan.seed_profile.imports_demo_data() {
+        let outcome = recoverable_stage(
+            ports,
+            &database.runtime,
+            &session,
+            ports.import_demo(&database.runtime, &verify_outcome),
+        )
+        .await?;
+        let coverage_valid = outcome
+            .eligible_modules
+            .iter()
+            .all(|module| verify_outcome.enabled_modules.contains(module))
+            && outcome
+                .eligible_modules
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                == outcome.eligible_modules.len();
+        if !coverage_valid {
+            return Err(persist_failure_state(
+                ports,
+                &database.runtime,
+                &session,
+                InstallState::RecoveryRequired,
+                InstallExecutionError::new("demo importer returned unverified module coverage"),
+            )
+            .await);
+        }
+        Some(recoverable_stage(
+            ports, &database.runtime, &session,
+            record_success(
+                ports, &database.runtime, &session, InstallStep::Demo, &snapshot,
+                serde_json::json!({
+                    "tenant_id": verify_outcome.tenant_id,
+                    "admin_user_id": verify_outcome.admin_user_id,
+                    "eligible_modules": outcome.eligible_modules,
+                    "status": if outcome.eligible_modules.is_empty() { "no_supported_demo_content" } else { "applied" },
+                    "report": outcome.report
+                }),
+            ),
+        ).await?)
+    } else {
+        None
+    };
     let finalize = match record_success(
         ports,
         &database.runtime,
@@ -754,6 +827,8 @@ where
         admin_receipt_checksum: admin.input_checksum,
         verify_receipt_id: verify.id,
         verify_receipt_checksum: verify.input_checksum,
+        demo_receipt_id: demo.as_ref().map(|receipt| receipt.id),
+        demo_receipt_checksum: demo.map(|receipt| receipt.input_checksum),
         finalize_receipt_id: finalize.id,
         finalize_receipt_checksum: finalize.input_checksum,
         deployment_receipt,

@@ -18,8 +18,7 @@ The crate defines the common installer contract reused by:
 - SQLite is allowed only for `local`, `demo` and `test` scenarios.
 - Module selection controls tenant enablement and build/profile intent, but not
   physical exclusion of module-owned schema from the global `Migrator`.
-- `SeedProfile` owns its canonical default module set; host installers may only
-  apply explicit enable/disable overrides from the install plan.
+- `SeedProfile` selects sample-content intent, not module activation. The reviewed install plan supplies explicit module selection independently.
 - After deployment, the shared executor checks the verifier's effective
   module set against the applied seed selection. Every module selected for
   enablement must be available and every module selected for disablement
@@ -314,3 +313,22 @@ for ownership and rollout.
 - [Module architecture](../../../../docs/architecture/modules.md)
 - [Platform database schema](../../../../docs/architecture/database.md)
 - [Installer implementation plan](implementation-plan.md)
+
+
+### Demonstration data
+
+The installer allows explicit demo opt-in independently of admitted module
+selection: the setup checkbox and CLI `--import-demo-data true` map to the
+existing `SeedProfile::Dev` plan intent. Missing or false is a clean install;
+production plans reject Dev. Seed and administrator stages do not enable
+unrequested modules or create a fixed-password demonstration principal.
+
+After the admitted distribution is deployed and the tenant, real administrator
+and effective modules are verified, the native demo adapter projects the
+built-in Starter onto exactly those enabled owners. The durable `demo` receipt
+records eligible owners and owner-level counts. An empty eligible set (e.g.
+Core or Digital builds with no content provider) is explicitly recorded as
+`no_supported_demo_content`. Missing owner providers or failed imports enter
+the existing RecoveryRequired state; no successful finalization is fabricated.
+This is not evidence of completed mount/recovery/cleanup or full physical build
+download; the outstanding preset and owner receipt gates remain open.

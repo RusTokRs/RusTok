@@ -60,7 +60,7 @@ rustok-cli starter import --tenant-slug demo --starter default --email admin@dem
 The `demo` environment with `dev` profile selects the default blueprint automatically. Use `--starter none` to opt out. Local and test environments remain opt-in; production seed is prohibited:
 
 ```bash
-rustok-cli seed apply --environment demo --tenant-slug demo --profile dev
+rustok-cli seed apply --environment demo --tenant-slug demo --profile dev --enable-modules pages,page_builder,blog,forum,taxonomy,navigation
 ```
 
 ### 3.3 Web Installer & Admin GraphQL Mutation (`importStarter`)

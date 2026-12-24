@@ -39,9 +39,60 @@ pub struct InstallPreflightResponse {
     pub redacted_plan: Value,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct InstallerPreset {
+    pub id: String,
+    pub label: String,
+    pub default_selected: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct InstallerPresetOption {
+    pub slug: String,
+    pub default_selected: bool,
+    pub advanced: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct InstallerPresetCatalog {
+    pub presets: Vec<InstallerPreset>,
+    pub options: Vec<InstallerPresetOption>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct InstallerCompositionCatalog {
+    pub catalog: InstallerPresetCatalog,
+    pub admitted_modules: Vec<String>,
+    pub optional_modules: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct InstallerPresetSelection {
+    pub presets: Vec<String>,
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct InstallerCompositionPreview {
+    pub modules: Vec<String>,
+    pub optional_modules: Vec<String>,
+    pub review_hash: String,
+    pub build_blocked: bool,
+    pub missing_from_admitted_build: Vec<String>,
+    pub additional_in_admitted_build: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct InstallerPresetReview {
+    pub selection: InstallerPresetSelection,
+    pub review_hash: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct InstallApplyRequest {
     pub plan: InstallPlan,
+    pub preset_review: Option<InstallerPresetReview>,
     pub lock_owner: Option<String>,
     pub lock_ttl_secs: Option<i64>,
     pub pg_admin_url: Option<String>,
