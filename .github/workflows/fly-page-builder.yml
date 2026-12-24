@@ -134,6 +134,9 @@ jobs:
         run: |
           cargo test --locked -p rustok-pages --lib seo_target_tests
           cargo test --locked -p rustok-pages --lib contract_tests
+      - name: Verify static publication of route-specific Forum starter templates
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-pages --lib forum_starter_layouts_publish_only_their_route_bound_markers
 
   verify:
     name: Focused tests and source guards

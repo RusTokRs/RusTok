@@ -428,3 +428,14 @@ tenant/page-scoped idempotency receipt under publish authorization and checks
 the current published version and timestamp. It grants no mutation authority,
 does not authorize a follow-up Channel assignment, and returns false for an
 unrelated draft or superseded publication.
+
+
+### Forum starter heading contract
+
+Forum starters publish an editable static H1 along with the existing empty
+route-bound Forum slots. The category and topic variants tag their fallback H1
+with `data-rustok-forum-heading-fallback` and the matching surface kind. The
+Forum owner supplies its live localized H1 when that route resolves. Both
+storefront hosts hide only the matching fallback while that live heading
+exists. The index title and standalone/static pages retain the authored H1;
+no generic publication readiness rule or artifact content is relaxed.

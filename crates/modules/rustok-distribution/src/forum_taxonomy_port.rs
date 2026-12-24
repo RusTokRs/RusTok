@@ -442,3 +442,38 @@ fn map_error(error: TaxonomyError) -> ForumError {
     };
     ForumError::capability_failure("taxonomy", code, message, false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_failures_keep_classification_and_redaction() {
+        assert!(matches!(
+            map_error(TaxonomyError::Validation("bad placement".into())),
+            ForumError::Validation(_)
+        ));
+        assert!(matches!(
+            map_error(TaxonomyError::Forbidden("denied".into())),
+            ForumError::Forbidden(_)
+        ));
+        let error = map_error(TaxonomyError::Internal("postgres://private/secret".into()));
+        match error {
+            ForumError::CapabilityFailure {
+                source_code,
+                message,
+                retryable,
+                ..
+            } => {
+                assert_eq!(source_code, "taxonomy.internal");
+                assert!(!message.contains("private"));
+                assert!(!retryable);
+            }
+            _ => panic!("provider error must not turn into route absence"),
+        }
+        assert!(matches!(
+            map_error(TaxonomyError::TermNotFound(Uuid::new_v4())),
+            ForumError::CapabilityFailure { .. }
+        ));
+    }
+}
