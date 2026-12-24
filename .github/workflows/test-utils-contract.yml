@@ -43,6 +43,11 @@ on:
       - "crates/modules/rustok-forum/src/migrations/README.md"
       - "crates/modules/rustok-forum/docs/forum-moderation-revision-migration-contract.md"
       - "scripts/verify/verify-forum-moderation-revision-migration-contract.mjs"
+      - "scripts/verify/verify-forum-taxonomy-category-binding.mjs"
+      - "scripts/verify/verify-forum-taxonomy-category-binding.test.mjs"
+      - "scripts/verify/verify-forum-mention-persistence.mjs"
+      - "scripts/verify/verify-forum-mention-persistence.test.mjs"
+      - ".github/workflows/forum-taxonomy-category-binding.yml"
       - "crates/modules/rustok-distribution/tests/forum_moderation_lost_response_postgres.rs"
       - "crates/modules/rustok-moderation/docs/forum-lost-response-postgres-contract.md"
       - "scripts/verify/verify-forum-moderation-lost-response-postgres.mjs"
@@ -634,6 +639,10 @@ jobs:
           node scripts/verify/verify-forum-moderation-lost-response-postgres.mjs
           node --test scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs
           node scripts/verify/verify-forum-moderation-revision-migration-contract.mjs
+          node scripts/verify/verify-forum-taxonomy-category-binding.mjs
+          node --test scripts/verify/verify-forum-taxonomy-category-binding.test.mjs
+          node scripts/verify/verify-forum-mention-persistence.mjs
+          node --test scripts/verify/verify-forum-mention-persistence.test.mjs
           cargo tree --locked -p rustok-distribution -p rustok-forum --no-default-features --features rustok-distribution/mod-forum,rustok-distribution/mod-moderation,rustok-forum/server --prefix none --format '{p}' > forum-owner-graph.txt
           grep -E '^rustok-forum v' forum-owner-graph.txt
           grep -E '^rustok-moderation v' forum-owner-graph.txt
@@ -654,7 +663,8 @@ jobs:
             -- --include-ignored --test-threads=1 | tee forum-moderation-owner.log
           grep -F 'test forum_receipt_replays_after_lost_response_before_stale_revision_check ... ok' forum-moderation-owner.log
           grep -F 'test postgres_admission_requires_explicit_disposable_url ... ok' forum-moderation-owner.log
-          grep -Eq 'test result: ok\. 2 passed; 0 failed; 0 ignored' forum-moderation-owner.log
+          grep -F 'test postgres_native_forum_category_binding_uses_taxonomy_placement ... ok' forum-moderation-owner.log
+          grep -Eq 'test result: ok\. 3 passed; 0 failed; 0 ignored' forum-moderation-owner.log
           for contract in \
             sqlite_moderation_revision_migration_backfills_and_tracks_owner_changes \
             sqlite_clean_install_initializes_moderation_revision_clocks \

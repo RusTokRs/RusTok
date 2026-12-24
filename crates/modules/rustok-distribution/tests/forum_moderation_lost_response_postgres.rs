@@ -7,7 +7,8 @@ use rustok_core::{MigrationSource, SecurityContext, UserRole, events::EventTrans
 use rustok_distribution::in_process_forum_taxonomy_port;
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
-    ForumModerationSubjectAdapterFactory, ForumModule, ReplyService, TopicService,
+    ForumModerationSubjectAdapterFactory, ForumModule, MoveCategoryInput,
+    ReorderCategorySiblingsInput, ReplyService, TopicService,
 };
 use rustok_moderation::{
     APPLICATION_ADAPTER_DEADLINE_SECONDS, ApplyModerationDecisionCommand,
@@ -115,6 +116,142 @@ async fn forum_receipt_replays_after_lost_response_before_stale_revision_check()
         at_stage("receipt replay", run_lost_response_contract(&database)).await
     })
     .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]
+async fn postgres_native_forum_category_binding_uses_taxonomy_placement() -> TestResult<()> {
+    let admin_url = validate_admin_url(
+        env::var(FORUM_DATABASE_ENV).ok(),
+        env::var(MODERATION_DATABASE_ENV).ok(),
+    )?;
+    let name = unique_postgres_database_name("rustok_forum_native_category");
+    with_postgres_databases_from_template0(&admin_url, [&name], |[owner]| async move {
+        let database = at_stage(
+            "native Category owner migrations",
+            TestDatabase::setup(owner),
+        )
+        .await?;
+        at_stage(
+            "native Category placement",
+            exercise_native_category_binding(&database),
+        )
+        .await
+    })
+    .await?;
+    Ok(())
+}
+
+async fn exercise_native_category_binding(database: &TestDatabase) -> TestResult<()> {
+    let tenant_id = Uuid::new_v4();
+    let admin_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+    let db = &database.db;
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO tenants (id) VALUES ($1)",
+        [tenant_id.into()],
+    ))
+    .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO users (id, tenant_id) VALUES ($1, $2)",
+        [admin_id.into(), tenant_id.into()],
+    ))
+    .await?;
+
+    let categories = CategoryService::new(db.clone())
+        .with_taxonomy_port(in_process_forum_taxonomy_port(db.clone()))
+        .with_event_bus(event_bus(db.clone()));
+    let input = |slug: &str, parent_id, position| CreateCategoryInput {
+        locale: "en".into(),
+        name: slug.into(),
+        slug: slug.into(),
+        description: None,
+        icon: None,
+        color: None,
+        parent_id,
+        position: Some(position),
+        moderated: false,
+    };
+    let root = categories
+        .create(tenant_id, admin.clone(), input("root", None, 0))
+        .await?;
+    let first = categories
+        .create(tenant_id, admin.clone(), input("first", Some(root.id), 0))
+        .await?;
+    let second = categories
+        .create(tenant_id, admin.clone(), input("second", Some(root.id), 0))
+        .await?;
+    // Insertion at zero shifts the first sibling in canonical Taxonomy.
+    let initial_first = categories
+        .get(tenant_id, admin.clone(), first.id, "en")
+        .await?;
+    assert_eq!(initial_first.position, 1);
+    assert_eq!(second.position, 0);
+
+    let reordered = categories
+        .reorder_siblings(
+            tenant_id,
+            admin.clone(),
+            ReorderCategorySiblingsInput {
+                parent_id: Some(root.id),
+                ordered_category_ids: vec![first.id, second.id],
+            },
+        )
+        .await?;
+    assert_eq!(
+        reordered
+            .siblings
+            .iter()
+            .map(|row| (row.id, row.position))
+            .collect::<Vec<_>>(),
+        vec![(first.id, 0), (second.id, 1)]
+    );
+    let moved = categories
+        .move_category(
+            tenant_id,
+            second.id,
+            admin.clone(),
+            MoveCategoryInput {
+                parent_id: None,
+                position: 1,
+            },
+        )
+        .await?;
+    assert_eq!(moved.moved.id, second.id);
+    assert_eq!(moved.moved.parent_id, None);
+    assert_eq!(moved.moved.position, 1);
+
+    // Fresh connection and actual native port, rather than command response
+    // alone: placement and localized copy are read from the Taxonomy owner.
+    let peer = database.peer().await?;
+    let read = CategoryService::new(peer.clone())
+        .with_taxonomy_port(in_process_forum_taxonomy_port(peer.clone()));
+    let second_read = read
+        .get_with_locale_fallback(tenant_id, admin.clone(), second.id, "fr-CA", Some("en"))
+        .await?;
+    assert_eq!(second_read.parent_id, None);
+    assert_eq!(second_read.position, 1);
+    assert_eq!(second_read.effective_locale, "en");
+    assert_eq!(second_read.slug, "second");
+    let first_read = read.get(tenant_id, admin.clone(), first.id, "en").await?;
+    assert_eq!(first_read.parent_id, Some(root.id));
+    assert_eq!(first_read.position, 0);
+    assert_eq!(
+        scalar_i64(
+            &peer,
+            "SELECT COUNT(*)::bigint AS value FROM taxonomy_category_hierarchy WHERE tenant_id = $1 AND term_id = $2 AND parent_term_id IS NULL AND position = 1",
+            vec![tenant_id.into(), second.id.into()],
+        ).await?,
+        1
+    );
+    assert!(
+        read.get(Uuid::new_v4(), admin, second.id, "en")
+            .await
+            .is_err()
+    );
     Ok(())
 }
 

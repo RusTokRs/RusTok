@@ -66,9 +66,18 @@ node scripts/verify/verify-forum-moderation-lost-response-postgres.mjs
 node --test scripts/verify/verify-forum-moderation-lost-response-postgres.test.mjs
 ```
 
-The separate Forum/Moderation CI job requires both exact passing cases and
+The separate Forum/Moderation CI job requires both exact passing receipt
+cases plus the native Forum Category binding scenario in this same target,
+and
 does not select the Distribution Product/Inventory/Marketplace suite or
-link a full stock server. Distribution's existing dev-only mock fallback feature remains available to
+link a full stock server. The native Category case uses another owned database with the same actual
+migrations and native Taxonomy port. It verifies insertion shift, complete
+sibling reorder, move to the root, independent-session locale fallback and
+the exact Taxonomy-owned hierarchy row, with cross-tenant read denial. The
+separate scheduled binding workflow runs this exact test rather than the
+retired Forum-side binding seam target.
+
+Distribution's existing dev-only mock fallback feature remains available to
 its other tests; the actual Outbox writers in this test assert that
 transactional writes are supported and therefore do not enter that fallback.
 The first focused CI run compiled the test, verified admission, and failed

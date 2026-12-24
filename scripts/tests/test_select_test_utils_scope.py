@@ -118,6 +118,15 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(scope.forum_alias_repair_registration_scope(before, after + "// change"),
                          scope.ALL)
 
+    def test_current_forum_source_guards_route_only_forum(self):
+        self.assertEqual(scope.select([
+            "scripts/verify/verify-forum-taxonomy-category-binding.mjs",
+            "scripts/verify/verify-forum-taxonomy-category-binding.test.mjs",
+            "scripts/verify/verify-forum-mention-persistence.mjs",
+            "scripts/verify/verify-forum-mention-persistence.test.mjs",
+            ".github/workflows/forum-taxonomy-category-binding.yml",
+        ], None, None), {"forum-moderation-postgres"})
+
     def test_mixed_owner_tests_take_union(self):
         paths = [
             "crates/modules/rustok-blog/tests/widgets.rs",

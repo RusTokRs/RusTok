@@ -1045,7 +1045,24 @@ Apply a forward owner migration changing only those relation aliases and
 retaining previous predicates and evidence. Preserve exact historical
 backfill evidence, then advance the upgraded fixture through all remaining
 owner migrations before checking the same trigger assertions; historical
-production migration source is unchanged. Runtime proof remains pending.
+production migration source is unchanged. The exact [51686039475](https://github.com/RusTokRs/RusTok/actions/runs/51686039475)
+run on `0d4489f` then passed all 15 actual cases, including the grouped
+PostgreSQL upgrade and full trigger assertions; unrelated scoped jobs skipped.
+
+### Native Forum Taxonomy ownership guard repair
+
+The additional legacy Category binding workflow exposed four removed
+service paths. Reconcile its source guard with the canonical Forum
+category persistence, facade, command/lifecycle services, Forum-owned port
+and Distribution-native adapter. Retired staging paths must remain absent;
+direct Taxonomy persistence must still fail the guard. Update the stale
+scheduled runtime target to the current native PostgreSQL Category
+placement contract, reusing the existing supervised fixture and narrow
+Forum/Moderation build. It covers insertion shift, reorder, move,
+independent reader locale fallback, actual owner hierarchy row and
+cross-tenant denial. Correct the adjacent stale mention reader source
+marker to the explicit Profiles port and retain its existing negatives.
+No additional production change. New runtime case pending CI.
 
 ## Verification
 

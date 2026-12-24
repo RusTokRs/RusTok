@@ -225,6 +225,11 @@ def path_scope(path, read_before, read_after):
         "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs",
         "crates/modules/rustok-forum/docs/forum-moderation-revision-migration-contract.md",
         "scripts/verify/verify-forum-moderation-revision-migration-contract.mjs",
+        "scripts/verify/verify-forum-taxonomy-category-binding.mjs",
+        "scripts/verify/verify-forum-taxonomy-category-binding.test.mjs",
+        "scripts/verify/verify-forum-mention-persistence.mjs",
+        "scripts/verify/verify-forum-mention-persistence.test.mjs",
+        ".github/workflows/forum-taxonomy-category-binding.yml",
     ):
         return {"forum-moderation-postgres"}
     for owner, scopes in OWNER_SCOPES.items():

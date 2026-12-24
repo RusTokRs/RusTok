@@ -118,7 +118,9 @@ reject(
 );
 
 for (const marker of [
-  "ProfilesReader",
+  "SharedForumMentionReader",
+  "rustok_profiles_ports::ProfileMentionReader",
+  "resolve_forum_mentions_with_reader",
   "DatabaseTransaction",
   "pub(crate) async fn prepare",
   "pub(crate) async fn persist_in_tx",
@@ -160,7 +162,7 @@ reject(
 reject(
   service,
   /rustok_profiles::entities|profile::Entity/,
-  `${servicePath}: mention persistence must resolve identity through ProfilesReader`,
+  `${servicePath}: mention persistence must resolve identity through the Profiles mention reader port`,
 );
 reject(
   service,
