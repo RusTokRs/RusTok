@@ -4799,7 +4799,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+    #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE and schema privileges"]
     async fn postgres_native_drain_requires_an_exact_maintenance_decision() {
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("test database URL");
         let mut options = sea_orm::ConnectOptions::new(url.clone());
@@ -4897,48 +4897,61 @@ mod tests {
                     .unwrap();
                 continue;
             }
+            verify_owned_native_drain_database_only(&url, scenario).await;
+        }
+        db.close().await.unwrap();
+    }
+
+    // All database-only scenarios use an exclusively acquired physical database.
+    // Retain the schema-scoped witness for cases that explicitly need it; the
+    // single-session pool keeps its search_path local to that scenario.
+    async fn verify_owned_native_drain_database_only(admin_url: &str, scenario: &'static str) {
+        use rustok_test_utils::{
+            postgres_fixture::with_postgres_database, unique_postgres_database_name,
+        };
+
+        let database_name = unique_postgres_database_name("native_drain_test");
+        with_postgres_database(admin_url, &database_name, move |fixture| async move {
             if scenario == "workers-active" {
                 // The journal is deliberately read in public, never from a
                 // spoofable search_path. Give this owner-only fixture its own
-                // database, rather than adding a journal to the admin target.
-                let database = format!("native_boot_test_{}", Uuid::new_v4().simple());
-                db.execute_unprepared(&format!("CREATE DATABASE {database}"))
-                    .await
-                    .unwrap();
-                let mut endpoint = url::Url::parse(&url).unwrap();
-                endpoint.set_path(&format!("/{database}"));
-                let local = Database::connect(endpoint.as_str()).await.unwrap();
-                local.execute_unprepared(
+                // database rather than adding a journal to the admin target.
+                let db = fixture.connection();
+                db.execute_unprepared(
                     "CREATE TABLE public.seaql_migrations (version TEXT PRIMARY KEY, applied_at BIGINT NOT NULL);
                      INSERT INTO public.seaql_migrations VALUES ('fixture_version', 1);
                      CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
                      CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
-                ).await.unwrap();
-                verify_native_drain_gate(&local, scenario, None).await;
-                local.close().await.unwrap();
-                db.execute_unprepared(&format!("DROP DATABASE {database} WITH (FORCE)"))
-                    .await
-                    .unwrap();
-                continue;
+                ).await?;
+                verify_native_drain_gate(&db, scenario, None).await;
+            } else {
+                let db = fixture.connect_single_session().await?;
+                let schema = format!("native_drain_test_{}", Uuid::new_v4().simple());
+                db.execute_unprepared(&format!(
+                    "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+                )).await?;
+                // These selected owner migrations reference registry tables, but
+                // never read or mutate live registry records.
+                db.execute_unprepared(
+                    "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
+                     CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
+                ).await?;
+                verify_native_drain_gate(&db, scenario, None).await;
+                db.execute_unprepared("RESET search_path").await?;
             }
-            let schema = format!("native_drain_test_{}", Uuid::new_v4().simple());
-            db.execute_unprepared(&format!(
-                "CREATE SCHEMA {schema}; SET search_path TO {schema}"
-            ))
-            .await
-            .unwrap();
-            // The selected static migrations reference registry owner tables,
-            // but these fixtures never read or mutate registry records.
-            db.execute_unprepared(
-                "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
-                 CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
-            )
-            .await
-            .unwrap();
-            verify_native_drain_gate(&db, scenario, None).await;
-            db.execute_unprepared(&format!("RESET search_path; DROP SCHEMA {schema} CASCADE"))
-                .await
-                .unwrap();
+            Ok::<_, sea_orm::DbErr>(())
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires explicit disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE"]
+    async fn postgres_native_drain_database_only_ownership() {
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL")
+            .expect("disposable test database URL");
+        // These two owner cases exercise both the one-session schema path
+        // and the public journal path without any native binaries or broker.
+        for scenario in ["maintenance-window", "workers-active"] {
+            verify_owned_native_drain_database_only(&url, scenario).await;
         }
     }
 

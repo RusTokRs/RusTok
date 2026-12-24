@@ -70,6 +70,12 @@ supervisor, with only the fixed template changed.
 Do not use this helper against a production server. A whole-process or runtime
 shutdown may leave database recovery to the maintainer.
 
+Existing consumers retain the default `test-transport-fallback` feature.
+An owner using only fixture database/process APIs may explicitly disable
+defaults on this same package. In that profile a non-transactional event
+transport is rejected by the canonical writer; no in-memory publication is
+accepted as transactional proof. The scoped CI verifies both profiles.
+
 The opt-in `jwt` feature provides `jwt::JwtKeyringFixture::generate()` for
 four independent in-memory RSA-2048 key pairs and
 `jwt::RsaKeyPairFixture::generate()` for additional rotation keys. Serialize

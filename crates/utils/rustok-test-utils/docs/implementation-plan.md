@@ -832,6 +832,24 @@ both physical-left placement and inline style. Downstream Tailwind source
 coverage and all five source tests also passed locally. Full consumer
 integration and converted package compilation remain CI evidence.
 
+Modules database-only native drain scenarios now acquire one exclusively owned
+database per case. Preserve the original schema and its registered single-session
+search_path, and retain the public migration journal in the active-worker case.
+The same shared supervisor closes pools and cleans confirmed databases on
+success, panic or cancellation. Modules uses the existing test-utils path
+with defaults disabled: the existing mock compatibility fallback is now an
+explicit default feature, preserving current consumers while permitting this
+owner to reject unsupported transactional transports. CI checks the Modules
+feature graph and executes one exact test covering the maintenance-window and
+active-worker database-only scenarios, without native binaries; a shared
+synthetic event test separately proves strict and opt-in feature behavior.
+Pinned Cargo metadata confirms this new dependency is dev-only with defaults
+disabled. The locked inverse feature graphs for Modules, Outbox and the
+strict test-utils profile omit the core fallback; the explicit opt-in profile
+resolves the core fallback through Outbox. Formatting and diff review passed.
+Stock successor boot and rollback rehearsal remain distinct external process
+ownership work, not covered by this database-only step.
+
 
 ## Verification
 

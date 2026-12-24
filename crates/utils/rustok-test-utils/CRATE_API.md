@@ -76,6 +76,11 @@
   and ignored unmatched calls fail at teardown. Repeated identical inputs
   consume expectations in order. Never treats a matched call as a durable
   effect or intercepts clients that were not injected with the recorder.
+- The default feature `test-transport-fallback` preserves existing mock event
+  fixtures. Owners that only need database/process helpers can depend on this
+  same crate with `default-features = false`, keeping canonical transactional
+  capability rejection. Do not activate the fallback in a test whose purpose
+  is real commit/rollback or rejection evidence.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport`.
   - `MockEventBus`: Implements `rustok_core::EventBus`.

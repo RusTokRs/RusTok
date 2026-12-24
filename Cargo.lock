@@ -16193,6 +16193,7 @@ dependencies = [
  "rustok-sandbox",
  "rustok-secrets",
  "rustok-storage",
+ "rustok-test-utils",
  "rustok-translation-targets",
  "sea-orm",
  "sea-orm-migration",
