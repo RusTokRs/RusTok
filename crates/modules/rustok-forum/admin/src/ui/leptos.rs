@@ -8,6 +8,7 @@ use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_seo_panel::SeoEntityPanel;
 use rustok_seo_targets::{SeoTargetSlug, builtin_slug as seo_builtin_slug};
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_leptos::{Button, ButtonVariant};
 
 use crate::core::{
     CategoryFormSnapshot, ForumAdminActionButtonKind, ForumAdminBusyAction, ForumAdminBusySurface,
@@ -3334,83 +3335,77 @@ fn render_reply_stack(
                             <div class="mt-4 flex flex-wrap gap-2">
                                 {if item.is_deleted {
                                     view! {
-                                        <button
-                                            type="button"
-                                            class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
-                                            on:click={ let item_id = item_id.clone(); move |_| on_restore.run(item_id.clone()) }
+                                        <Button
+                                            variant=ButtonVariant::Outline
+                                            on_click=Box::new({ let item_id = item_id.clone(); move || on_restore.run(item_id.clone()) })
                                             disabled=is_busy
                                         >
                                             {restore_label.clone()}
-                                        </button>
+                                        </Button>
                                     }.into_any()
                                 } else {
                                     view! {
                                         {if is_pending {
                                             view! {
-                                                <button
-                                                    type="button"
-                                                    class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
-                                                    on:click={
+                                                <Button
+                                                    variant=ButtonVariant::Outline
+                                                    on_click=Box::new({
                                                         let item_id = item_id.clone();
                                                         let topic_id = topic_id.clone();
-                                                        move |_| on_approve.run((item_id.clone(), topic_id.clone()))
-                                                    }
+                                                        move || on_approve.run((item_id.clone(), topic_id.clone()))
+                                                    })
                                                     disabled=is_busy
                                                 >
                                                     {approve_label.clone()}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
-                                                    on:click={
+                                                </Button>
+                                                <Button
+                                                    variant=ButtonVariant::Outline
+                                                    on_click=Box::new({
                                                         let item_id = item_id.clone();
                                                         let topic_id = topic_id.clone();
-                                                        move |_| on_reject.run((item_id.clone(), topic_id.clone()))
-                                                    }
+                                                        move || on_reject.run((item_id.clone(), topic_id.clone()))
+                                                    })
                                                     disabled=is_busy
                                                 >
                                                     {reject_label.clone()}
-                                                </button>
+                                                </Button>
                                             }.into_any()
                                         } else if !is_approved {
                                             view! {
-                                                <button
-                                                    type="button"
-                                                    class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
-                                                    on:click={
+                                                <Button
+                                                    variant=ButtonVariant::Outline
+                                                    on_click=Box::new({
                                                         let item_id = item_id.clone();
                                                         let topic_id = topic_id.clone();
-                                                        move |_| on_approve.run((item_id.clone(), topic_id.clone()))
-                                                    }
+                                                        move || on_approve.run((item_id.clone(), topic_id.clone()))
+                                                    })
                                                     disabled=is_busy
                                                 >
                                                     {approve_label.clone()}
-                                                </button>
+                                                </Button>
                                             }.into_any()
                                         } else {
                                             view! {
-                                                <button
-                                                    type="button"
-                                                    class=forum_admin_action_button_class(ForumAdminActionButtonKind::Action)
-                                                    on:click={
+                                                <Button
+                                                    variant=ButtonVariant::Outline
+                                                    on_click=Box::new({
                                                         let item_id = item_id.clone();
                                                         let topic_id = topic_id.clone();
-                                                        move |_| on_reject.run((item_id.clone(), topic_id.clone()))
-                                                    }
+                                                        move || on_reject.run((item_id.clone(), topic_id.clone()))
+                                                    })
                                                     disabled=is_busy
                                                 >
                                                     {reject_label.clone()}
-                                                </button>
+                                                </Button>
                                             }.into_any()
                                         }}
-                                        <button
-                                            type="button"
-                                            class=forum_admin_action_button_class(ForumAdminActionButtonKind::Delete)
-                                            on:click={ let item_id = item_id.clone(); move |_| on_delete.run(item_id.clone()) }
+                                        <Button
+                                            variant=ButtonVariant::Destructive
+                                            on_click=Box::new({ let item_id = item_id.clone(); move || on_delete.run(item_id.clone()) })
                                             disabled=is_busy
                                         >
                                             {delete_label.clone()}
-                                        </button>
+                                        </Button>
                                     }.into_any()
                                 }}
                             </div>

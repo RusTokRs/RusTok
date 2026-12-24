@@ -790,6 +790,22 @@ test-utils uses, all dev-only. Pinned formatting, both owner source guards,
 the data-table source suite (15 of 15) and strict i18n inventory passed locally.
 New scoped CI must prove the template0 cases and all compilation again.
 
+Exact `7cd96a517dbd633dc638387d0eb6019d35d1b190`
+passed Doctor, Dependency Advisory Reachability, Rust Formatting, Product
+PostgreSQL/Flex/owner contracts, and server runtime regression workflows.
+UI i18n inventory and fifteen data-table tests passed, but the later
+[design-system adoption ratchet](https://github.com/RusTokRs/RusTok/actions/runs/51627379530/job/159577940244)
+reported one extra native Admin raw control, three extra Forum raw controls
+and missing Automation admin registration. The Installer refresh and six
+Forum reply moderation actions now use the shared Button without altering
+their handlers, status gating or identifiers. The affected ratchet entries
+only preserve or lower raw controls (Admin 117, Forum 79 to 76);
+Automation has zero raw controls, zero SVG and one design-system import.
+No baseline exemption was added. The Forum boundary negative control
+now expects the current exact stale-placement diagnosis, rather than the
+obsolete wording. Local source gates pass; owner runtime and full CI await
+the new revision.
+
 
 ## Verification
 

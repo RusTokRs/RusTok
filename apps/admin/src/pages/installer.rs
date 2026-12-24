@@ -7,6 +7,7 @@ use rustok_installer::{
     InstallProfile, InstallTopology, InstallTopologyMode, InstancePlacement, ModuleSelection,
     SecretMode, SecretRef, SecretValue, SeedProfile, TenantBootstrap,
 };
+use rustok_ui_leptos::{Button, ButtonVariant};
 
 use crate::features::installer::transport;
 use crate::shared::ui::PageHeader;
@@ -752,10 +753,9 @@ pub fn InstallerPage() -> impl IntoView {
                             >
                                 "Apply"
                             </button>
-                            <button
-                                type="button"
-                                class="inline-flex h-9 items-center rounded-md border border-border bg-background px-4 text-sm font-medium text-foreground transition hover:bg-accent"
-                                on:click=move |_| {
+                            <Button
+                                variant=ButtonVariant::Outline
+                                on_click=Box::new(move || {
                                     set_status_refresh.update(|value| *value += 1);
                                     if let Some(current_job_id) = job_id.get_untracked() {
                                         spawn_refresh_job(
@@ -766,10 +766,10 @@ pub fn InstallerPage() -> impl IntoView {
                                             set_status_refresh,
                                         );
                                     }
-                                }
+                                })
                             >
                                 "Refresh"
-                            </button>
+                            </Button>
                         </div>
                     </section>
 
