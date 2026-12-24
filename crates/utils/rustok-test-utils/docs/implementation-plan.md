@@ -726,6 +726,44 @@ Channel admin interpolation entries already removed by the owner; only
 those obsolete baseline entries are removed.
 
 
+Exact [Test utilities 51620816301](https://github.com/RusTokRs/RusTok/actions/runs/51620816301)
+on `9dc3f3a23bc0d6696055d87eced3e03d6c98c36b` subsequently completed all seven
+jobs. The independent Distribution job ran the actual separate Product/Index
+federation case (one passed, zero ignored, 106 filtered), compiled the
+Inventory/Index lifecycle and type-checked the feature-complete Commerce/Index
+comparison. Blog passed the prior two owner cases, explicit admission and
+all thirteen extended cases (including the runtime-gated scheduler).
+No heavy external runtime is implied by the compile-only checks.
+
+On exact `6631d2363685efb088e88f5f8832b842aedf1cfb`,
+[disposable PostgreSQL job 159566737856](https://github.com/RusTokRs/RusTok/actions/runs/51623879796/job/159566737856)
+passed all seven ownership cases again, Taxonomy, Channel (three PostgreSQL,
+one cancellation and one SQLite), Region, Pricing type-check and the real
+migration writer retry. The Installer compile-only job reached the intended
+integration target and reported E0505 for the prepared Core restore name
+captured while the group acquisition borrows it. Build the evidence string
+before registering the callback; no change to the actual restore, ownership
+or authorization assertions. Rerun the same compile-only job to confirm.
+The UI inventory passed (4151 references; zero uncataloged), but a later
+data-table negative control mutated an obsolete exact sequence in the Workflow
+manifest. It now removes each of the three adapter forwards independently
+and requires an actual mutation and exact diagnostic. All fifteen local
+source tests and the unmodified source rule pass, as does pinned rustfmt for
+the independent Content demo test formatting drift.
+
+The remaining direct SQL inventory is distinct from the completed migration
+of raw helper call sites. Native Modules rollout and rollback rehearsal
+fixtures create their own UUID databases before dropping them; those still
+need an owner-aware process/drain and cleanup review. Migration observation
+fixtures use explicit `TEMPLATE template0`; the two-store observation probe
+currently attempts cleanup for both requested names even on partial creation
+failure. Its exclusive acquisition evidence needs repair without changing
+migration comparison semantics or the protected migration harness. Specialized
+migration roles/templates and deliberately retained owner databases remain
+separate verification boundaries. Do not claim that every test-owned
+PostgreSQL database has adopted the supervisor merely from a helper call scan.
+
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

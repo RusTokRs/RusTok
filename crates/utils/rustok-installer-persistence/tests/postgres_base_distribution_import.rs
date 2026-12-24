@@ -175,6 +175,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
     let tmp = tempfile::tempdir()?;
     let db_name = unique_postgres_database_name("core_prepared");
     let restore_name = unique_postgres_database_name("core_rehearsal");
+    let restore_evidence_reference = format!("fixture:successful-restore:{restore_name}");
     with_postgres_databases(&admin_url, [&db_name, &restore_name], move |[source_fixture, restore_fixture]| async move {
         let db_url = source_fixture.url().to_owned();
         let restore_url = restore_fixture.url().to_owned();
@@ -359,7 +360,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target()
             distribution_release_id: binding.distribution_release_id,
             artifact_digest,
             backup_digest: hash(&std::fs::read(&backup)?),
-            restore_evidence_reference: format!("fixture:successful-restore:{restore_name}"),
+            restore_evidence_reference,
             operations_release_id: operations.payload.release_id,
             signer_key_digest: signer_digest,
             node_id: Uuid::parse_str(FIXTURE_NODE)?,

@@ -232,13 +232,17 @@ test("a Rust dependency that drops default-features = false is rejected", () => 
 
 test("a feature that stops forwarding the adapter is rejected, the adapter itself is exempt", () => {
   const victim = "crates/modules/rustok-workflow/admin/Cargo.toml";
-  const failures = failuresAfter((_, manifests) => {
-    manifests.set(
-      victim,
-      manifests.get(victim).replace('"leptos/hydrate",\n  "rustok-auth-ui/hydrate",\n  "rustok-grid-leptos/hydrate",', '"leptos/hydrate",\n  "rustok-auth-ui/hydrate",'),
-    );
-  });
-  assert.ok(find(failures, `${victim}: feature "hydrate" must forward`));
+  const original = base.manifests.get(victim);
+  assert.ok(original, "the workflow admin manifest must be collected");
+  for (const feature of ["hydrate", "ssr", "csr"]) {
+    const forwarding = new RegExp(`,\\s*"rustok-grid-leptos/${feature}"(?=\\s*[,\\]])`);
+    const modified = original.replace(forwarding, "");
+    assert.notEqual(modified, original, `the baseline must forward ${feature}`);
+    const failures = failuresAfter((_, manifests) => manifests.set(victim, modified));
+    assert.deepEqual(failures, [
+      `${victim}: feature "${feature}" must forward "rustok-grid-leptos/${feature}"`,
+    ]);
+  }
 
   const adapter = "crates/ui/rustok-grid/leptos/Cargo.toml";
   assert.ok(base.manifests.has(adapter), "the adapter manifest must be collected");
