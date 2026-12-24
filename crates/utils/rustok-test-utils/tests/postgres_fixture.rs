@@ -112,12 +112,18 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
     let caller = tokio::spawn(async move {
         with_postgres_database(&url, &worker_name, move |database| async move {
             let _replica = database.connect().await?;
-            started.send(()).expect("caller should be alive");
+            #[cfg(unix)]
+            let child = database
+                .spawn_child(tokio::process::Command::new("sleep").arg("60"))
+                .unwrap();
+            #[cfg(not(unix))]
+            let child = ();
+            assert!(started.send(child).is_ok(), "caller should be alive");
             std::future::pending::<Result<(), DbErr>>().await
         })
         .await
     });
-    tokio::time::timeout(Duration::from_secs(15), wait)
+    let child = tokio::time::timeout(Duration::from_secs(15), wait)
         .await
         .unwrap()
         .unwrap();
@@ -131,5 +137,16 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
     })
     .await
     .expect("supervisor did not remove the exclusively created fixture");
+    #[cfg(unix)]
+    assert!(
+        !tokio::time::timeout(Duration::from_secs(1), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success(),
+        "child must have been terminated before fixture removal"
+    );
+    #[cfg(not(unix))]
+    let () = child;
     admin.close().await.unwrap();
 }

@@ -14,7 +14,11 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{sync::oneshot, task::JoinError};
+use tokio::{process::Command, sync::oneshot, task::JoinError};
+
+mod child;
+use child::ChildRegistry;
+pub use child::PostgresChild;
 
 #[derive(Debug)]
 pub enum FixtureFailure<E> {
@@ -29,6 +33,8 @@ pub enum FixtureFailure<E> {
 
 #[derive(Debug)]
 pub enum CleanupFailure {
+    /// The fixture database is retained when child termination is uncertain.
+    ReapChild(std::io::Error),
     CloseDatabase(DbErr),
     DropDatabase(DbErr),
     CloseAdmin(DbErr),
@@ -40,6 +46,12 @@ pub struct PostgresFixtureError<E> {
     pub database_name: String,
     pub primary: Option<FixtureFailure<E>>,
     pub cleanup: Vec<CleanupFailure>,
+}
+
+fn child_reap_failed(cleanup: &[CleanupFailure]) -> bool {
+    cleanup
+        .iter()
+        .any(|failure| matches!(failure, CleanupFailure::ReapChild(_)))
 }
 
 impl<E> PostgresFixtureError<E> {
@@ -65,7 +77,11 @@ impl<E> fmt::Display for PostgresFixtureError<E> {
             self.database_name,
             self.stage(),
             self.cleanup.len()
-        )
+        )?;
+        if child_reap_failed(&self.cleanup) {
+            write!(f, "; child termination unconfirmed; database retained")?;
+        }
+        Ok(())
     }
 }
 
@@ -77,6 +93,10 @@ impl<E> fmt::Debug for PostgresFixtureError<E> {
             .field("database_name", &self.database_name)
             .field("stage", &self.stage())
             .field("cleanup_failures", &self.cleanup.len())
+            .field(
+                "database_retained_after_child_failure",
+                &child_reap_failed(&self.cleanup),
+            )
             .finish()
     }
 }
@@ -115,6 +135,7 @@ pub struct PostgresDatabase {
     url: String,
     primary: DatabaseConnection,
     pools: Arc<Mutex<Vec<DatabaseConnection>>>,
+    children: ChildRegistry,
 }
 
 impl PostgresDatabase {
@@ -131,9 +152,17 @@ impl PostgresDatabase {
     }
 
     /// For tests that need independent client processes; keep this URL private.
-    /// Those clients must be stopped by the work before it returns.
+    /// Spawn direct client processes using [Self::spawn_child] so ownership
+    /// survives cancellation of the worker.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// Spawn and register a direct child before any cancellable wait.
+    /// The supervisor terminates and reaps remaining children before pool
+    /// cleanup and database deletion. Detached descendants are not supported.
+    pub fn spawn_child(&self, command: &mut Command) -> std::io::Result<PostgresChild> {
+        self.children.spawn(command)
     }
 }
 
@@ -141,12 +170,14 @@ impl PostgresDatabase {
 ///
 /// The supervisor owns creation and cleanup, so a cancelled caller cannot
 /// drop ownership information while creation is outstanding. After creation,
-/// cancellation aborts and joins the work before closing the primary pool
-/// and all registered replica pools, then force-dropping only the database
+/// cancellation aborts and joins the work, reaps registered direct children,
+/// then closes the primary and replica pools and force-drops only the database
 /// this invocation created. A panic in work becomes a typed join failure;
 /// both errors are preserved if cleanup also fails. The caller must not start
 /// detached work or retain connections beyond the fixture. Forced drop handles
-/// connections still attached to the exclusively owned database.
+/// connections still attached to the exclusively owned database. If child
+/// termination cannot be confirmed, the owned database is retained and
+/// a typed cleanup failure is reported rather than racing a live process.
 ///
 /// If the entire process or Tokio runtime stops, asynchronous cleanup is not
 /// guaranteed. Never treat a pre-existing database as owned or delete it.
@@ -194,10 +225,12 @@ where
                             }
                             Ok(db) => {
                                 let pools = Arc::new(Mutex::new(vec![db.clone()]));
+                                let children = ChildRegistry::default();
                                 let database = PostgresDatabase {
                                     url: target_url,
                                     primary: db,
                                     pools: Arc::clone(&pools),
+                                    children: children.clone(),
                                 };
                                 // Construct the future *inside* the worker so even a
                                 // synchronous panic in FnOnce cannot bypass cleanup.
@@ -218,6 +251,7 @@ where
                                         }
                                     }
                                 };
+                                cleanup.extend(children.reap_all().await);
                                 let pools = std::mem::take(&mut *pools.lock().unwrap());
                                 for pool in pools {
                                     if let Err(error) = close_connection(pool).await {
@@ -229,17 +263,21 @@ where
                         }
                     };
 
-                    match tokio::time::timeout(
-                        Duration::from_secs(10),
-                        drop_postgres_database_if_exists(&admin, &name),
-                    )
-                    .await
-                    {
-                        Ok(Ok(())) => {}
-                        Ok(Err(error)) => cleanup.push(CleanupFailure::DropDatabase(error)),
-                        Err(_) => cleanup.push(CleanupFailure::DropDatabase(DbErr::Custom(
-                            "fixture drop timed out; database outcome is uncertain".into(),
-                        ))),
+                    // Retain the owned database if a registered child might
+                    // still be using it. A failed reap is an explicit error.
+                    if !child_reap_failed(&cleanup) {
+                        match tokio::time::timeout(
+                            Duration::from_secs(10),
+                            drop_postgres_database_if_exists(&admin, &name),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => cleanup.push(CleanupFailure::DropDatabase(error)),
+                            Err(_) => cleanup.push(CleanupFailure::DropDatabase(DbErr::Custom(
+                                "fixture drop timed out; database outcome is uncertain".into(),
+                            ))),
+                        }
                     }
                     outcome
                 }
@@ -302,6 +340,26 @@ mod tests {
             assert!(diagnostic.contains("fixture operation failed"));
             assert!(!diagnostic.contains("SYNTHETIC_SECRET"));
         }
+    }
+
+    #[test]
+    fn uncertain_child_reap_retains_database_and_primary_failure() {
+        let error = finish_fixture::<(), _>(
+            "owned_fixture",
+            Err(FixtureFailure::Work("SYNTHETIC_SECRET")),
+            vec![CleanupFailure::ReapChild(std::io::Error::other(
+                "SYNTHETIC_SECRET",
+            ))],
+        )
+        .unwrap_err();
+        assert!(child_reap_failed(&error.cleanup));
+        assert!(matches!(
+            error.primary,
+            Some(FixtureFailure::Work("SYNTHETIC_SECRET"))
+        ));
+        assert!(error.to_string().contains("database retained"));
+        assert!(!error.to_string().contains("SYNTHETIC_SECRET"));
+        assert!(!format!("{error:?}").contains("SYNTHETIC_SECRET"));
     }
 
     #[test]

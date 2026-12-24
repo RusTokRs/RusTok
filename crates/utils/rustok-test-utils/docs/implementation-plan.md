@@ -444,6 +444,22 @@ A follow-up synthetic unit test covers retaining the primary and multiple
 cleanup failures together and redacting default fixture-error diagnostics.
 It is source-only until the next scoped run.
 
+### Direct subprocess ownership follow-up
+
+The three remaining cross-process consumers require explicit process ownership,
+not merely a database URL. The fixture now registers direct child processes
+synchronously at spawn; cancelling a borrowed wait or consuming output wait
+does not relinquish the process. After joining/cancelling work, the supervisor
+terminates and reaps children before pools and database cleanup. Uncertain
+reaping reports a typed cleanup failure and retains the database. Detached
+descendants remain unsupported; owner-specific in-process tasks must be scoped
+and joined separately.
+
+Authored Unix small tests exercise output collection, cancellation, handle drop
+and intentional service restart, plus the disposable PostgreSQL cancellation
+case now includes a real registered sleeping child. Runtime evidence and the
+three owner migrations remain pending.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

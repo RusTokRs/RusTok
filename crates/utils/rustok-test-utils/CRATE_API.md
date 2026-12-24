@@ -22,8 +22,15 @@
 - `postgres_fixture::with_postgres_database(admin_url, name, work)`: supervised
   fixture lifecycle for explicitly disposable PostgreSQL servers. Only successful
   exclusive creation grants ownership. The callback receives `PostgresDatabase`,
-  whose primary pool and registered replica pools close before dropping the
-  owned database. Work errors, panics, and cleanup errors are retained separately.
+  whose registered direct child processes are terminated and reaped before
+  primary and replica pools close and the owned database is dropped.
+  Use `PostgresDatabase::spawn_child(&mut tokio::process::Command)` rather than
+  spawning detached children. The returned `PostgresChild` supports cancellable
+  `wait`, explicit bounded `terminate` (including intentional service restart),
+  and consuming `wait_with_output` with concurrent piped output collection.
+  Only direct children are supported; independent descendants are forbidden.
+  If a child cannot be confirmed reaped, `CleanupFailure::ReapChild` retains
+  the owned database for operator recovery rather than racing the process. Work errors, panics, and cleanup errors are retained separately.
   Default Display/Debug identify the fixture, stage and cleanup count without
   dumping driver or work payloads; typed primary and cleanup fields remain
   available for deliberate inspection.

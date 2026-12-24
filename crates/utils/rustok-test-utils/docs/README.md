@@ -44,8 +44,11 @@ for actual fixture composition.
 `db` also owns bounded PostgreSQL connections plus validated isolated-database
 name, URL, create, force-drop, and information-schema assertion helpers for
 module migration tests. Prefer `postgres_fixture::with_postgres_database` for
-an explicit disposable server: it closes registered replica pools and drops
-only an exclusively created database, including on failure or cancellation.
+an explicit disposable server: it reaps registered direct children, closes
+registered replica pools and drops only an exclusively created database,
+including on failure or cancellation. Spawn subprocesses with
+`PostgresDatabase::spawn_child`; a failed reap retains the database and
+reports a typed cleanup error. Detached descendants are not supported.
 Do not use this helper against a production server. A whole-process or runtime
 shutdown may leave database recovery to the maintainer.
 
