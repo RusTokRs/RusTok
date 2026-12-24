@@ -63,16 +63,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          boundary_args=()
           case "$SELECTED_COMPOSITION" in
             core) manifest=modules.browser-smoke.toml ;;
-            content) manifest=modules.content.toml ;;
+            content)
+              manifest=modules.content.toml
+              boundary_args+=(--verify-content-boundary)
+              ;;
             digital-case) manifest=modules.digital-case.toml ;;
             *) echo "Unknown build composition" >&2; exit 1 ;;
           esac
           digest=$(sha256sum "$manifest" | cut -d' ' -f1)
           python3 scripts/build/prepare-installer-build.py \
             --manifest "$manifest" --manifest-sha256 "$digest" \
-            --output-dir "$RUNNER_TEMP/selected-composition-plan" --plan-only
+            --output-dir "$RUNNER_TEMP/selected-composition-plan" --plan-only \
+            "${boundary_args[@]}"
           printf 'RUSTOK_MODULES_MANIFEST=%s/%s\n' "$GITHUB_WORKSPACE" "$manifest" >> "$GITHUB_ENV"
           python3 - "$RUNNER_TEMP/selected-composition-plan/preparation-plan.json" <<'PY'
           import json, os, re, sys

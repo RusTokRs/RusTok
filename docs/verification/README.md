@@ -286,7 +286,10 @@ For iterative backend changes, dispatch [Selected Composition CI](../../.github/
 with `core`, `content`, or `digital-case` (Content is the default).
 It resolves the existing reviewed build manifests using the native installer
 planner, checks only the selected server and installer CLI graphs independently,
-and runs the focused demo-intent contract with that CLI profile. It keeps a
+and runs the focused demo-intent contract with that CLI profile. For Content,
+the same planner verifies the actual normal/build dependency boundary before
+compilation, rejecting unselected owners (including Checkout and Digital Case)
+rather than relying on feature names alone. It keeps a
 separate Cargo cache per composition and never requests the full workspace or
 all features. Core reuses the Core browser-smoke membership for Linux compile
 feedback; this is not a Windows release build. The workflow is reusable and
