@@ -11951,3 +11951,67 @@ async fn profiles_storefront_profile_native() -> Result<Payload, ServerFnError> 
         assert!(selected(path, &clean).is_empty(), "{clean}");
     }
 }
+
+#[test]
+fn profiles_graphql_grouped_database_classification_keeps_raw_message() {
+    let query = "crates/modules/rustok-profiles/src/graphql/query.rs";
+    let mutation = "crates/modules/rustok-profiles/src/graphql/mutation.rs";
+    let source = r#"use async_graphql::{FieldError, Object, Result};
+use rustok_api::{graphql::GraphQLError, TenantContext};
+use crate::ProfileError;
+use super::{MODULE_SLUG, types::*};
+fn map_profile_error(error: ProfileError) -> async_graphql::Error {
+    let message = error.to_string();
+    match error {
+        ProfileError::Validation(_) => <FieldError as GraphQLError>::bad_user_input(&message),
+        ProfileError::ProfileByHandleNotFound(_) => <FieldError as GraphQLError>::not_found(&message),
+        ProfileError::PresentationUnavailable | ProfileError::Database(_) => <FieldError as GraphQLError>::internal_error(&message),
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(query, source), [10]);
+    assert_eq!(selected(mutation, source), [10]);
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    let single = source.replace("ProfileError::PresentationUnavailable | ", "");
+    assert_eq!(selected(query, &single), [10]);
+    for clean in [
+        source.replace(
+            "internal_error(&message)",
+            "internal_error(\"unavailable\")",
+        ),
+        source.replace(
+            "let message = error.to_string();",
+            "let message = public_message(&error);",
+        ),
+        source.replace("ProfileError::Database(_)", "ProfileError::Validation(_)"),
+        source.replace(
+            "ProfileError::Database(_) =>",
+            "ProfileError::Database(_) if allowed =>",
+        ),
+        source.replace("use crate::ProfileError;", "use other::ProfileError;"),
+        source.replace("graphql::GraphQLError", "other::GraphQLError"),
+        source.replace("use async_graphql::{FieldError", "use other::{FieldError"),
+        source.replace("fn map_profile_error", "fn unrelated_mapper"),
+        source.replace("match error {", "match other {"),
+        source.replace("internal_error(&message)", "internal_error(&other)"),
+        source
+            .replace(
+                "ProfileError::Database(_) => <FieldError",
+                "ProfileError::Database(_) => { let message = \"bounded\"; <FieldError",
+            )
+            .replace("internal_error(&message),", "internal_error(&message) },"),
+        source.replace("types::*", "other_types::*"),
+        format!("use other::*;\n{source}"),
+        format!("use other as async_graphql;\n{source}"),
+        format!("mod rustok_api {{}}\n{source}"),
+    ] {
+        assert!(selected(query, &clean).is_empty(), "{clean}");
+    }
+}

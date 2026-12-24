@@ -9910,3 +9910,30 @@ async fn profiles_storefront_profile_native() -> Result<Payload, ServerFnError> 
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn profiles_graphql_database_alias_security_projection_reuses_error_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-profiles/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::FieldError;
+use rustok_api::graphql::GraphQLError;
+use crate::ProfileError;
+fn map_profile_error(error: ProfileError) -> async_graphql::Error {
+    let SYNTHETIC_PROFILE_DB = error.to_string();
+    match error {
+        ProfileError::PresentationUnavailable | ProfileError::Database(_) => <FieldError as GraphQLError>::internal_error(&SYNTHETIC_PROFILE_DB),
+        _ => <FieldError as GraphQLError>::bad_user_input("bad request"),
+    }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PROFILE_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

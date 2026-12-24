@@ -3965,6 +3965,51 @@ Owner runtime code, dependencies and gates unchanged.
 Full workspace/runtime tests remain with maintainer. D07.8 remains
 evidence-led; D08 conditional on managed Rust CodeQL evidence.
 
+### D07.8: Profiles classified GraphQL database error alias — 2026-12-25
+
+Input main `1e22d110e8a45c6761c584ddc9a11382cdcb0ef7`.
+The canonical Profiles query and mutation `map_profile_error`
+adapters at `src/graphql/query.rs:211` and `src/graphql/mutation.rs:346`
+both accept ProfileError, first materialize `let message = error.to_string()`,
+then match the same error. The unguarded grouped internal arm explicitly
+includes ProfileError::Database(_) and passes &message to
+`<FieldError as GraphQLError>::internal_error`. ProfileError::Database
+is transparent over DbErr. The actual rustok_api GraphQLError implementation
+constructs FieldError::new(message) and sets INTERNAL_ERROR, without
+redacting that message.
+
+The query's profile_by_handle, me_profile and summary owner reads
+return ProfileResult through this adapter; explicit absence/privacy
+concealment remains separate. The mutation's observe_profile_write
+has a real Future<Output = ProfileResult<ProfileRecord>> bound and
+returns result.map_err(map_profile_error); the actual owner mutation
+service calls (including upsert_profile_with_event) return that result.
+Thus both adapters are live owner boundaries, not disconnected
+arbitrary Display helpers. The native SSR path is already covered.
+No unauthorized data access or deployed disclosure is claimed.
+
+Reuse P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE. At only these exact
+Profiles query/mutation files, require canonical ProfileError,
+FieldError and GraphQLError imports, the verified DTO glob when
+present and no competing roots. Select the unique typed
+map_profile_error with an immediately adjacent immutable whole-error
+Display alias, same error in the direct match, explicit unguarded
+Database(_) alternative (standalone or grouped) and canonical internal
+sink consuming that alias. Preserve ordinary validation/absence arms,
+fixed messages, transformed aliases, other owners, shadowing roots
+and guarded patterns; no arbitrary error flow is inferred.
+
+**Verification:** one focused source test (both exact owner paths,
+standalone/grouped database alternatives and negative controls) and
+52 security CLI tests pass (53 targeted tests). Strict scoped Clippy,
+formatting, documentation, remediation gate and strict new-hygiene
+delta pass. Across 46 owner scopes, 5,022 Rust files, all 1,921
+previous findings preserved plus two Profiles GraphQL candidates;
+no AST parse failures. Security coverage JSON unchanged (56 IDs).
+No owner runtime code, dependencies or gate changes. Full package/
+workspace/runtime tests remain with maintainer. D07.8 remains
+evidence-led; D08 conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

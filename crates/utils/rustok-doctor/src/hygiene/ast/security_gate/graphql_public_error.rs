@@ -5,6 +5,7 @@ mod alloy;
 mod messenger;
 mod newsletter;
 mod pages_authoring;
+mod profiles;
 use super::public_error_common::{ai_management_arity, error_arm};
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
 use crate::catalog::rule::RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE;
@@ -742,6 +743,13 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             }
             _ => {}
         }
+    }
+    if let Some(line) = profiles::scan(path, file, &symbols)
+        && !findings.iter().any(|finding| finding.line == line)
+    {
+        let mut finding = raw_finding(line);
+        finding.message = "The recognized Profiles GraphQL adapter classifies the Database variant as an internal error but forwards the previously formatted whole ProfileError message. The transparent database variant retains its backing diagnostic; the internal code does not redact it.".to_owned();
+        findings.push(finding);
     }
     let mut owner_lines = newsletter::scan(path, file, &symbols);
     owner_lines.extend(pages_authoring::scan(path, file, &symbols));

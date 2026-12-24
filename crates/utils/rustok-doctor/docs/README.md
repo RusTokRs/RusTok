@@ -155,6 +155,15 @@ An immutable adjacent code binding and the same error identity are
 required. Dynamic code selection, additional transformations, unrelated
 constructors and generic Storage or other owner Display policies are not
 inferred by this whole-error selector.
+At the exact Profiles GraphQL query/mutation owners, the typed
+`map_profile_error` adapter also materializes the whole Display into
+an adjacent immutable alias and classifies `ProfileError::Database(_)`
+in a direct match arm (including an unguarded grouped OR pattern).
+Forwarding that alias to the canonical `GraphQLError::internal_error`
+still exposes the backing diagnostic. Require canonical owner imports,
+unambiguous types and the explicit database alternative. Fixed messages,
+ordinary validation/absence classification, guarded cases and other
+owners are excluded.
 The exact Pages `map_pages_error` and `starter_error` adapters additionally
 match the typed PagesError's literal wildcard `PAGES_OPERATION_FAILED`
 code and the same raw-message plus code-extension structure. Its Database
