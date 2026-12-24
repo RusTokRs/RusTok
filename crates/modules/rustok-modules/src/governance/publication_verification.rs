@@ -3,7 +3,7 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 
 use super::helpers::*;
-use super::receipts::current_publication_stage_exists_sql;
+use super::receipts::{current_author_signature_exists_sql, current_publication_stage_exists_sql};
 use super::validation_evidence::{
     effective_validation_stage_status, owner_evidence_pass_exists_sql,
 };
@@ -257,13 +257,11 @@ pub(crate) async fn verify_publish_request_prerequisites(
                      WHERE author.request_id = {} AND author.authority = 'author_signature' \
                      AND author.subject_digest_sha256 = {} \
                      AND author.signature_digest_sha256 IS NOT NULL \
-                     AND author.created_at >= ( \
-                         SELECT request.submitted_at FROM registry_publish_requests AS request \
-                         WHERE request.id = author.request_id \
-                     ) \
+                     AND ({current_author}) \
                      LIMIT 1",
                 mark(1),
                 mark(2),
+                current_author = current_author_signature_exists_sql("author"),
             ),
             vec![
                 command.request_id.clone().into(),

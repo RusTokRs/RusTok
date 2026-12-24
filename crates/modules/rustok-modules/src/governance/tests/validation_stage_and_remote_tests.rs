@@ -42,6 +42,7 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
                 request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
              )",
@@ -68,15 +69,15 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
                      'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                      '2026-07-20 10:01:00')",
         "INSERT INTO registry_publication_evidence \
-                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at) VALUES \
+                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision) VALUES \
                 ('request-1', 'author_signature', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                 '2026-07-20 10:02:00'), \
+                 '2026-07-20 10:02:00', 2), \
                 ('request-1', 'platform_admission', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                  NULL, \
-                 '2026-07-20 10:03:00')",
+                 '2026-07-20 10:03:00', NULL)",
         "INSERT INTO registry_validation_stages \
                 (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, \
                  attempt_number, detail, runner_kind, created_at, updated_at) \
@@ -198,6 +199,7 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
                 staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
              )",
@@ -233,15 +235,15 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
                      'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', \
                      0, '2026-07-20 10:01:00')",
         "INSERT INTO registry_publication_evidence \
-                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at) VALUES \
+                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision) VALUES \
                 ('request-alloy', 'author_signature', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
-                 '2026-07-20 10:02:00'), \
+                 '2026-07-20 10:02:00', 2), \
                 ('request-alloy', 'platform_admission', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
                  NULL, \
-                 '2026-07-20 10:03:00')",
+                 '2026-07-20 10:03:00', NULL)",
         "INSERT INTO registry_validation_stages \
                 (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, \
                  attempt_number, detail, runner_kind, created_at, updated_at) \

@@ -892,6 +892,8 @@ pub struct RegistryPlatformBuildStageResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegistryAuthorSignatureEvidenceRequest {
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -906,6 +908,18 @@ pub struct RegistryAuthorSignatureEvidenceRequest {
     pub policy_revision: String,
     #[serde(rename = "idempotencyKey")]
     pub idempotency_key: Uuid,
+}
+
+/// Exact author-evidence operation receipt; preview publishes no evidence ID.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryAuthorSignatureEvidenceResponse {
+    pub request_id: String,
+    pub attachment_revision: Option<i64>,
+    pub request_revision: i64,
+    pub evidence_id: Option<String>,
+    pub recorded: bool,
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

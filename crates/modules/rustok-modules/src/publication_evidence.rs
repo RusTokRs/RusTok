@@ -697,6 +697,7 @@ mod tests {
             Ok(ModulePublicationEvidenceResult {
                 evidence_id: "build-evidence".to_string(),
                 recorded: true,
+                attachment_revision: None,
                 request_revision,
             })
         }
@@ -713,6 +714,7 @@ mod tests {
             Ok(ModulePublicationEvidenceResult {
                 evidence_id: "platform-evidence".to_string(),
                 recorded: true,
+                attachment_revision: None,
                 request_revision,
             })
         }
@@ -739,6 +741,7 @@ mod tests {
             Ok(ModulePublicationEvidenceResult {
                 evidence_id: "alloy-platform-evidence".to_string(),
                 recorded: true,
+                attachment_revision: None,
                 request_revision,
             })
         }

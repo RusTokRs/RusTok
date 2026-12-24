@@ -79,6 +79,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, evidence_reference TEXT NOT NULL,\
                 issuer_identity TEXT NOT NULL, policy_revision TEXT NOT NULL,\
@@ -204,9 +205,9 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                 "INSERT INTO registry_publication_evidence \
                  (id, request_id, authority, subject_digest_sha256, evidence_reference, \
                   issuer_identity, policy_revision, signature_digest_sha256, evidence_digest_sha256, \
-                  recorded_by_principal, created_at) \
+                  recorded_by_principal, created_at, attachment_revision) \
                  VALUES (?, 'request-1', ?, ?, 'evidence://fixture', 'fixture', \
-                         '{policy_revision}', ?, ?, '{{}}', {created_at})"
+                         '{policy_revision}', ?, ?, '{{}}', {created_at}, ?)"
             ),
             vec![
                 id.to_string().into(),
@@ -216,6 +217,13 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
                     .then(|| "f".repeat(64))
                     .into(),
                 hex::encode(Sha256::digest(id.as_bytes())).into(),
+                (authority == "author_signature")
+                    .then_some(if id == "rpe_author_current" {
+                        5_i64
+                    } else {
+                        2_i64
+                    })
+                    .into(),
             ],
         )
     };
@@ -251,7 +259,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
             .expect("publication evidence fixture");
     }
 
-    database.execute_unprepared("UPDATE registry_publication_evidence SET created_at = datetime('now', '-2 seconds'); UPDATE registry_publish_build_staging SET staged_at = datetime('now', '-2 seconds')").await.unwrap();
+    database.execute_unprepared("UPDATE registry_publication_evidence SET created_at = datetime('now', '-2 seconds') WHERE authority <> 'author_signature'; UPDATE registry_publish_build_staging SET staged_at = datetime('now', '-2 seconds')").await.unwrap();
     database
         .execute_raw(Statement::from_string(
             DbBackend::Sqlite,

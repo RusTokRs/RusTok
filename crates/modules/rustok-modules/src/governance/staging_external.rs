@@ -379,7 +379,7 @@ pub(crate) async fn external_prebuilt_supply_chain_evidence(
                       AND author.authority = 'author_signature' \
                       AND author.subject_digest_sha256 = request.artifact_checksum_sha256 \
                       AND author.signature_digest_sha256 IS NOT NULL \
-                      AND author.created_at >= request.submitted_at) AS author_signature_current, \
+                      AND ({current_author})) AS author_signature_current, \
                  EXISTS (SELECT 1 FROM registry_publication_evidence AS admission \
                     WHERE admission.request_id = request.id \
                       AND admission.authority = 'platform_admission' \
@@ -389,6 +389,7 @@ pub(crate) async fn external_prebuilt_supply_chain_evidence(
                    AND request.submitted_at IS NOT NULL \
                    AND request.artifact_checksum_sha256 IS NOT NULL",
                 mark(1), current_stage = current_publication_stage_sql(ModulePublicationArtifactOrigin::ExternalPrebuilt, "stage", "request"),
+                current_author = super::receipts::current_author_signature_sql("author", "request"),
             ),
             vec![request_id.to_string().into()],
         ))

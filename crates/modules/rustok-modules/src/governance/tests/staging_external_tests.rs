@@ -49,6 +49,7 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
                 staged_at TEXT NOT NULL, UNIQUE (request_id, idempotency_key)\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL, \
                 subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
              )",
@@ -367,6 +368,7 @@ async fn alloy_authored_stage_receipt_is_authority_scoped_and_idempotent() {
                 staged_at TEXT NOT NULL, UNIQUE (request_id, idempotency_key)\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL, \
                 subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
              )",

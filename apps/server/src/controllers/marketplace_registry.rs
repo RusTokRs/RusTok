@@ -34,16 +34,17 @@ use crate::middleware::registry_artifact_access::VerifiedRegistryRunnerAccess;
 use crate::modules::{CatalogManifestModule, ManifestManager};
 use crate::services::marketplace_catalog::{
     MarketplaceCatalogQuery, RegistryArtifactUploadResponse,
-    RegistryAuthorSignatureEvidenceRequest, RegistryCatalogModule, RegistryCatalogResponse,
-    RegistryExternalPrebuiltStageRequest, RegistryExternalPrebuiltStageResponse,
-    RegistryMutationResponse, RegistryOwnerTransferRequest, RegistryPlatformBuildStageRequest,
-    RegistryPlatformBuildStageResponse, RegistryPublishDecisionRequest, RegistryPublishRequest,
-    RegistryPublishStatusResponse, RegistryPublishValidationRequest, RegistryRunnerClaimPayload,
-    RegistryRunnerClaimRequest, RegistryRunnerClaimResponse, RegistryRunnerCompletionRequest,
-    RegistryRunnerHeartbeatRequest, RegistryRunnerMutationResponse, RegistryUnyankRequest,
-    RegistryValidationStageReportRequest, RegistryYankRequest, filter_catalog_modules,
-    registry_catalog_from_modules, registry_catalog_module_path, registry_catalog_path,
-    registry_owner_transfer_path, registry_publish_approve_path, registry_publish_artifact_path,
+    RegistryAuthorSignatureEvidenceRequest, RegistryAuthorSignatureEvidenceResponse,
+    RegistryCatalogModule, RegistryCatalogResponse, RegistryExternalPrebuiltStageRequest,
+    RegistryExternalPrebuiltStageResponse, RegistryMutationResponse, RegistryOwnerTransferRequest,
+    RegistryPlatformBuildStageRequest, RegistryPlatformBuildStageResponse,
+    RegistryPublishDecisionRequest, RegistryPublishRequest, RegistryPublishStatusResponse,
+    RegistryPublishValidationRequest, RegistryRunnerClaimPayload, RegistryRunnerClaimRequest,
+    RegistryRunnerClaimResponse, RegistryRunnerCompletionRequest, RegistryRunnerHeartbeatRequest,
+    RegistryRunnerMutationResponse, RegistryUnyankRequest, RegistryValidationStageReportRequest,
+    RegistryYankRequest, filter_catalog_modules, registry_catalog_from_modules,
+    registry_catalog_module_path, registry_catalog_path, registry_owner_transfer_path,
+    registry_publish_approve_path, registry_publish_artifact_path,
     registry_publish_author_signature_path, registry_publish_external_stage_path,
     registry_publish_hold_path, registry_publish_path, registry_publish_platform_build_stage_path,
     registry_publish_reject_path, registry_publish_request_changes_path,
@@ -782,7 +783,7 @@ async fn stage_platform_build(
         (
             status = 200,
             description = "Author signature evidence recorded or idempotently replayed for the current staged artifact",
-            body = RegistryMutationResponse
+            body = RegistryAuthorSignatureEvidenceResponse
         ),
         (
             status = 400,
@@ -808,7 +809,7 @@ async fn record_author_signature_evidence(
     headers: HeaderMap,
     auth_ext: Option<axum::Extension<AuthContextExtension>>,
     Json(request): Json<RegistryAuthorSignatureEvidenceRequest>,
-) -> Result<impl IntoResponse, Error> {
+) -> Result<Json<RegistryAuthorSignatureEvidenceResponse>, Error> {
     tracing::debug!(%request_id, "Handling marketplace registry author signature evidence request");
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
@@ -830,30 +831,34 @@ async fn record_author_signature_evidence(
             .preview_author_signature_evidence(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?;
-        return Ok((
-        StatusCode::OK,
-        Json(RegistryMutationResponse {
-                action: "author_signature".to_string(),
-                dry_run: true,
-                accepted: true,
-                request_id: Some(snapshot.request.id.clone()),
-                status: Some("dry_run".to_string()),
-                slug: snapshot.request.slug,
-                version: snapshot.request.version,
-                warnings: Vec::new(),
-                errors: Vec::new(),
-                next_step: Some(
-                    "Re-run with dry_run=false to bind the signature to the current staged artifact."
-                        .to_string(),
-                ),
-            }),
-        ));
+        if snapshot.attachment_revision.is_none()
+            || !matches!(
+                snapshot.request.status.as_str(),
+                "submitted" | "validating" | "approved"
+            )
+        {
+            return Err(Error::BadRequest(
+                "Author signature requires a current proven attachment in a signable request"
+                    .into(),
+            ));
+        }
+        return Ok(Json(RegistryAuthorSignatureEvidenceResponse {
+            request_id,
+            attachment_revision: snapshot.attachment_revision,
+            request_revision: snapshot.request.revision,
+            evidence_id: None,
+            recorded: false,
+            dry_run: true,
+        }));
     }
-    let snapshot = governance
+    let evidence = governance
         .record_author_signature_evidence(
             &request_id,
             &authority,
             RegistryAuthorSignatureEvidenceInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 evidence_reference: request.evidence_reference,
                 signature_digest_sha256: request.signature_digest_sha256,
@@ -863,21 +868,14 @@ async fn record_author_signature_evidence(
         )
         .await
         .map_err(map_registry_governance_error)?;
-    Ok((
-        StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "author_signature".to_string(),
-            dry_run: false,
-            accepted: true,
-            request_id: Some(snapshot.request.id.clone()),
-            status: Some(snapshot.request.status),
-            slug: snapshot.request.slug,
-            version: snapshot.request.version,
-            warnings: snapshot.request.warnings,
-            errors: snapshot.request.errors,
-            next_step: publish_status_next_step(&request_id, snapshot.next_action.as_ref()),
-        }),
-    ))
+    Ok(Json(RegistryAuthorSignatureEvidenceResponse {
+        request_id,
+        attachment_revision: evidence.attachment_revision,
+        request_revision: evidence.request_revision,
+        evidence_id: Some(evidence.evidence_id),
+        recorded: evidence.recorded,
+        dry_run: false,
+    }))
 }
 
 fn external_prebuilt_source_evidence(

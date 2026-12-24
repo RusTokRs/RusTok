@@ -307,6 +307,7 @@ pub(crate) async fn record_owner_transfer_receipt(
 pub(crate) struct AuthorSignatureEvidenceReceipt<'a> {
     pub(crate) command: &'a ModuleAuthorSignatureEvidenceCommand,
     pub(crate) subject_digest_sha256: String,
+    pub(crate) attachment_revision: i64,
 }
 
 pub(crate) async fn author_signature_evidence_replay(
@@ -322,8 +323,13 @@ pub(crate) async fn author_signature_evidence_replay(
                 "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, \
                  CAST(correlation_id AS TEXT) AS correlation_id, CAST(actor_principal AS TEXT) AS actor_principal, \
                  subject_digest_sha256, evidence_reference, signature_digest_sha256, signer_identity, \
-                 policy_revision, evidence_id, resulting_revision, recorded \
-                 FROM registry_author_signature_evidence_operations \
+                 policy_revision, evidence_id, resulting_revision, recorded, \
+                 (SELECT e.attachment_revision FROM registry_publication_evidence e
+                    WHERE e.id = operation.evidence_id AND e.request_id = operation.request_id
+                      AND e.authority = 'author_signature' AND e.subject_digest_sha256 = operation.subject_digest_sha256
+                      AND e.evidence_reference = operation.evidence_reference AND e.signature_digest_sha256 = operation.signature_digest_sha256
+                      AND e.issuer_identity = operation.signer_identity AND e.policy_revision = operation.policy_revision) AS attachment_revision \
+                 FROM registry_author_signature_evidence_operations operation \
                  WHERE request_id = {} AND idempotency_key = {}",
                 mark(1),
                 mark(2),
@@ -345,9 +351,13 @@ pub(crate) async fn author_signature_evidence_replay(
     )
     .map_err(store_error)?;
     if existing
-        .try_get::<i64>("", "expected_revision")
+        .try_get::<Option<i64>>("", "attachment_revision")
         .map_err(store_error)?
-        != receipt.command.expected_revision
+        != Some(receipt.attachment_revision)
+        || existing
+            .try_get::<i64>("", "expected_revision")
+            .map_err(store_error)?
+            != receipt.command.expected_revision
         || existing
             .try_get::<String>("", "actor_id")
             .map_err(store_error)?
@@ -381,6 +391,7 @@ pub(crate) async fn author_signature_evidence_replay(
         // A receipt replay never creates another immutable evidence fact,
         // even when the original delivery was the one that recorded it.
         recorded: false,
+        attachment_revision: Some(receipt.attachment_revision),
         request_revision: existing
             .try_get("", "resulting_revision")
             .map_err(store_error)?,
@@ -461,6 +472,21 @@ pub(crate) fn current_attachment_revision_sql(request_alias: &str) -> String {
             AND receipt.checksum_sha256 = {request_alias}.artifact_checksum_sha256
             AND receipt.artifact_size = {request_alias}.artifact_size
             AND receipt.content_type = {request_alias}.artifact_content_type)"
+    )
+}
+
+/// Author evidence is valid for the exact current attachment occurrence.
+pub(crate) fn current_author_signature_sql(evidence: &str, request: &str) -> String {
+    format!(
+        "{evidence}.attachment_revision = {} AND {evidence}.request_id = {request}.id AND {evidence}.subject_digest_sha256 = {request}.artifact_checksum_sha256 AND {evidence}.authority = 'author_signature' AND {evidence}.signature_digest_sha256 IS NOT NULL",
+        current_attachment_revision_sql(request)
+    )
+}
+
+pub(crate) fn current_author_signature_exists_sql(evidence: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests request WHERE {})",
+        current_author_signature_sql(evidence, "request")
     )
 }
 

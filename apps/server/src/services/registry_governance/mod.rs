@@ -123,6 +123,7 @@ pub struct RegistryPlatformBuildStageInput {
 /// derives it under the publish-request lock before creating immutable evidence.
 #[derive(Debug, Clone)]
 pub struct RegistryAuthorSignatureEvidenceInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub evidence_reference: String,
     pub signature_digest_sha256: String,

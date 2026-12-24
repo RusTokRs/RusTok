@@ -302,8 +302,11 @@ pub struct ModuleAuthorSignatureEvidenceCommand {
 pub struct ModulePublicationEvidenceResult {
     pub evidence_id: String,
     pub recorded: bool,
-    /// Current publish-request aggregate revision. A newly recorded fact
-    /// advances it once; an exact idempotent replay returns it unchanged.
+    /// Exact attachment occurrence for author-signature evidence. Other
+    /// evidence authorities do not yet have a generation witness.
+    pub attachment_revision: Option<i64>,
+    /// Settled aggregate revision for the recorded fact or original operation
+    /// receipt, not a later status snapshot.
     pub request_revision: i64,
 }
 

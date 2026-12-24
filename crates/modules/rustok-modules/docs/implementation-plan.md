@@ -1116,7 +1116,10 @@ Still outside the owner boundary:
   publication gate (whose schema rejects an author-signature row without that
   digest), and records a durable receipt containing the actor, trace,
   correlation, signature digest, signer, policy revision, and resulting
-  evidence. The platform
+  evidence. Migration 000346 binds the signature fingerprint to the current
+  attachment receipt revision; exact replay reauthorizes and requires the same
+  generation. Legacy unbound facts are historical only. Fresh commands must
+  carry the reviewed request revision even for duplicate facts. The platform
   evidence producer carries the source revision into the build-service fact and
   then carries that result revision into platform admission.
   marketplace approval cannot enter through a transport evidence command: the

@@ -600,8 +600,11 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   is at least the current attachment revision and below the request revision.
   Timestamp/digest fallback to earlier stages is forbidden. The request lock
   precedes sampling the correlated receipt proof, including upload settlement.
-  Remaining: bind publication evidence and platform-admission receipts to
-  the exact attachment and stage identities instead of timestamps.
+  Author-signature facts now require the exact attachment generation (migration
+  000346); validation, final publication and artifact-contract assembly share
+  that proof; same-byte reupload invalidates previous signatures and receipts.
+  Remaining: bind build-service attestation, platform-admission, approval
+  receipts and stage-pass outcomes to the exact stage and attachment identities.
   The origin-selected validation-stage projection now exposes
   `owner_evidence` and non-runnable status for every current publication profile;
   no current gate can be completed by an operator report or local Cargo run.
@@ -2767,8 +2770,10 @@ identity.
   build-service attestation plus platform-admission
   evidence share one exact OCI manifest subject; marketplace approval is added
   only inside that same final-release transaction. A reupload invalidates prior
-  evidence for promotion: the owner accepts only facts recorded after the
-  current staged-artifact timestamp.
+  author signatures and all prior staging, even for identical bytes. Signature
+  evidence is selected by the exact attachment witness, never by time.
+  Build and platform evidence still use timestamp freshness until their
+  exact-stage receipt cutover; they are not fully generation-fenced.
 - [x] Do not equate a valid signature with a trusted module; policy must verify
   who signed what under which build/provenance conditions. Admission accepts a
   decision only when its exact policy revisions match and signature, SLSA
@@ -3480,9 +3485,9 @@ multi-node reconciliation path consumed by those transports.
   same witness and CLI validates it before enqueue. The platform-authoring
   producer uses the same owner byte-upload boundary and retains tenant scope
   only for the completed build stage, with exact stage successor for enqueue
-  replay. Remaining: replace timestamp-only staging/publication evidence
-  freshness checks with this existing attachment witness, including identical
-  evidence across different generations.
+  replay. All staging and current author-signature reads now use the exact
+  attachment witness, including identical signature facts across generations.
+  External build/admission and approval evidence still require stage binding.
   Release yanking also dispatches directly to the owner. The command carries
   only authenticated principal/privilege facts; the owner locks the exact
   release, derives authorization from `modules.manage`, the current owner

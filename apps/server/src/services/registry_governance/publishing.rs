@@ -35,15 +35,14 @@ impl RegistryGovernanceService {
         request_id: &str,
         authority: &RegistryAuthority,
         input: RegistryAuthorSignatureEvidenceInput,
-    ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
+    ) -> anyhow::Result<rustok_modules::ModulePublicationEvidenceResult> {
         let request = self
             .preview_author_signature_evidence(request_id, authority)
             .await?;
-        let result = self
-            .publication_service()
+        self.publication_service()
             .record_author_signature_evidence(ModuleAuthorSignatureEvidenceCommand {
                 request_id: request.request.id.clone(),
-                expected_revision: request.request.revision,
+                expected_revision: input.expected_revision,
                 context: input.context,
                 actor_can_manage_modules: authority.can_manage_modules(),
                 evidence_reference: input.evidence_reference,
@@ -53,14 +52,7 @@ impl RegistryGovernanceService {
                 actor_principal: authority.principal().to_json_value(),
             })
             .await
-            .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, Some(authority))
-            .await?
-            .ok_or_else(|| anyhow!(
-                "owner-recorded author-signature evidence request '{}' disappeared at revision {}",
-                request.request.id,
-                result.request_revision
-            ))
+            .map_err(anyhow::Error::new)
     }
 
     #[tracing::instrument(

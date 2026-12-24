@@ -163,6 +163,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
             crate::services::marketplace_catalog::RegistryPlatformBuildStageRequest,
             crate::services::marketplace_catalog::RegistryPlatformBuildStageResponse,
             crate::services::marketplace_catalog::RegistryAuthorSignatureEvidenceRequest,
+            crate::services::marketplace_catalog::RegistryAuthorSignatureEvidenceResponse,
             crate::services::marketplace_catalog::RegistryPublishArtifactOrigin,
             crate::services::marketplace_catalog::RegistryPublishModuleRequest,
             crate::services::marketplace_catalog::RegistryPublishMarketplaceRequest,

@@ -212,6 +212,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 descriptor JSON NULL, lineage JSON NULL, created_at TEXT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL, subject_digest_sha256 TEXT NOT NULL,\
                 evidence_reference TEXT NOT NULL, signature_digest_sha256 TEXT NULL, evidence_digest_sha256 TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
@@ -361,9 +362,9 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                     DbBackend::Sqlite,
                     "INSERT INTO registry_publication_evidence \
                      (id, request_id, authority, subject_digest_sha256, evidence_reference, \
-                      signature_digest_sha256, evidence_digest_sha256, created_at) \
+                      signature_digest_sha256, evidence_digest_sha256, created_at, attachment_revision) \
                      VALUES (?, 'request-fork', ?, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'))"
+                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'), CASE WHEN ? = 'author_signature' THEN 2 ELSE NULL END)"
                         .to_string(),
                     vec![
                         format!("evidence-{authority}").into(),
@@ -371,6 +372,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                         authority.into(),
                         "f".repeat(64).into(),
                         marker.to_string().repeat(64).into(),
+                        authority.into(),
                     ],
                 ))
                 .await

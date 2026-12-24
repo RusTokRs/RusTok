@@ -2319,6 +2319,9 @@ try {
     !alloyOwnerSource.includes("ModuleAuthorSignatureEvidenceCommand") ||
     !alloyOwnerSource.includes("record_author_signature_evidence") ||
     !alloyOwnerSource.includes("author_signature_evidence_replay") ||
+    !alloyOwnerSource.includes("current_author_signature_sql") ||
+    alloyOwnerSource.includes("author.created_at >= request.submitted_at") ||
+    !/RegistryAuthorSignatureEvidenceInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController) ||
     !alloyOwnerSource.includes("record_author_signature_evidence_receipt") ||
     !alloyOwnerSource.includes("PublishRequestAuthorSignatureUnauthorized") ||
     !alloyOwnerSource.includes("author_signature.actor_can_manage_modules") ||
