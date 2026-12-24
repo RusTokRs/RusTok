@@ -1,6 +1,6 @@
 //! Governance transitions for publish request rejection, change requests, holds, and resumes.
 
-use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
 
 use super::mapping::principal_matches_governance_actor;
 
@@ -16,13 +16,11 @@ impl SeaOrmModuleGovernanceService {
     pub async fn reject_publish_request(
         &self,
         command: ModulePublishRequestRejectCommand,
-    ) -> Result<(), ModuleGovernanceError> {
+    ) -> Result<ModulePublishRequestDecisionResult, ModuleGovernanceError> {
         command.validate()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
-            .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -47,9 +45,9 @@ impl SeaOrmModuleGovernanceService {
             command.actor_can_manage_modules,
         )
         .await?;
-        if publish_request_review_replay(&tx, backend, &receipt).await? {
+        if let Some(result) = publish_request_review_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
-            return Ok(());
+            return Ok(result);
         }
         let request = tx
             .query_one_raw(Statement::from_sql_and_values(
@@ -175,7 +173,7 @@ impl SeaOrmModuleGovernanceService {
         ))
         .await
         .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        record_publish_request_review_receipt(
+        let result = record_publish_request_review_receipt(
             &self.infrastructure,
             &tx,
             backend,
@@ -188,7 +186,7 @@ impl SeaOrmModuleGovernanceService {
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        Ok(())
+        Ok(result)
     }
 
     /// Moves an approved publish request back to the publisher and records the
@@ -196,13 +194,11 @@ impl SeaOrmModuleGovernanceService {
     pub async fn request_publish_request_changes(
         &self,
         command: ModulePublishRequestChangesCommand,
-    ) -> Result<(), ModuleGovernanceError> {
+    ) -> Result<ModulePublishRequestDecisionResult, ModuleGovernanceError> {
         command.validate()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
-            .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -227,9 +223,9 @@ impl SeaOrmModuleGovernanceService {
             command.actor_can_manage_modules,
         )
         .await?;
-        if publish_request_review_replay(&tx, backend, &receipt).await? {
+        if let Some(result) = publish_request_review_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
-            return Ok(());
+            return Ok(result);
         }
         let request = tx
             .query_one_raw(Statement::from_sql_and_values(
@@ -337,7 +333,7 @@ impl SeaOrmModuleGovernanceService {
         ))
         .await
         .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        record_publish_request_review_receipt(
+        let result = record_publish_request_review_receipt(
             &self.infrastructure,
             &tx,
             backend,
@@ -350,7 +346,7 @@ impl SeaOrmModuleGovernanceService {
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        Ok(())
+        Ok(result)
     }
 
     /// Places an eligible publish request on hold while retaining the exact
@@ -358,13 +354,11 @@ impl SeaOrmModuleGovernanceService {
     pub async fn hold_publish_request(
         &self,
         command: ModulePublishRequestHoldCommand,
-    ) -> Result<(), ModuleGovernanceError> {
+    ) -> Result<ModulePublishRequestDecisionResult, ModuleGovernanceError> {
         command.validate()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
-            .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -389,9 +383,9 @@ impl SeaOrmModuleGovernanceService {
             command.actor_can_manage_modules,
         )
         .await?;
-        if publish_request_review_replay(&tx, backend, &receipt).await? {
+        if let Some(result) = publish_request_review_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
-            return Ok(());
+            return Ok(result);
         }
         let request = tx
             .query_one_raw(Statement::from_sql_and_values(
@@ -505,7 +499,7 @@ impl SeaOrmModuleGovernanceService {
         ))
         .await
         .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        record_publish_request_review_receipt(
+        let result = record_publish_request_review_receipt(
             &self.infrastructure,
             &tx,
             backend,
@@ -518,19 +512,17 @@ impl SeaOrmModuleGovernanceService {
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        Ok(())
+        Ok(result)
     }
 
     pub async fn resume_publish_request(
         &self,
         command: ModulePublishRequestResumeCommand,
-    ) -> Result<(), ModuleGovernanceError> {
+    ) -> Result<ModulePublishRequestDecisionResult, ModuleGovernanceError> {
         command.validate()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
-            .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -555,9 +547,9 @@ impl SeaOrmModuleGovernanceService {
             command.actor_can_manage_modules,
         )
         .await?;
-        if publish_request_review_replay(&tx, backend, &receipt).await? {
+        if let Some(result) = publish_request_review_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
-            return Ok(());
+            return Ok(result);
         }
         let request = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(), format!("SELECT slug, version, revision, status, artifact_origin, held_from_status, CAST(publisher_principal AS TEXT) AS publisher_principal FROM registry_publish_requests WHERE id = {}", mark(1)), vec![command.request_id.clone().into()])).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?.ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
         let slug: String = request
@@ -632,7 +624,7 @@ impl SeaOrmModuleGovernanceService {
                 .await?;
             }
         }
-        record_publish_request_review_receipt(
+        let result = record_publish_request_review_receipt(
             &self.infrastructure,
             &tx,
             backend,
@@ -645,7 +637,7 @@ impl SeaOrmModuleGovernanceService {
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-        Ok(())
+        Ok(result)
     }
 }
 

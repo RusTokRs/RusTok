@@ -512,6 +512,15 @@ the test transport fallback, and adding the inverse would contaminate the
 independent no-fallback proof. Treat that as a separate owner boundary
 rather than claiming a global ownership audit.
 
+
+A further owner adoption migrates the standalone Product/Channel/HTTP-host
+Index chain to the tested three-database supervisor. All four direct service
+processes (Channel, Product, HTTP host, Outbox relay) are registered before
+readiness polling. A shared `PostgresChild::try_wait` probe and focused
+synthetic child regression preserve liveness checks and cached exit status
+without transferring ownership. No external broker or full host execution
+is claimed; the existing manual command remains the gate.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

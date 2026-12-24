@@ -309,6 +309,7 @@ async fn publish(
         return Ok((
             StatusCode::ACCEPTED,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "publish".to_string(),
                 dry_run: false,
                 accepted: true,
@@ -329,6 +330,7 @@ async fn publish(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "publish".to_string(),
             dry_run: true,
             accepted: true,
@@ -1203,6 +1205,7 @@ async fn validate_publish_request_step(
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "validate".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1249,6 +1252,7 @@ async fn validate_publish_request_step(
     Ok((
         status_code,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "validate".to_string(),
             dry_run: false,
             accepted: validation.request_status != "rejected",
@@ -1363,6 +1367,7 @@ async fn report_validation_stage(
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "validation_stage".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1403,6 +1408,7 @@ async fn report_validation_stage(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "validation_stage".to_string(),
             dry_run: false,
             accepted: true,
@@ -1520,6 +1526,7 @@ async fn approve_publish_request(
         return Ok((
             StatusCode::OK,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "approve".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1565,18 +1572,11 @@ async fn approve_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "approve".to_string(),
-            dry_run: false,
-            accepted: approved.accepted,
-            request_id: Some(approved.request.id.clone()),
-            status: Some(approved.request.status),
-            slug: approved.request.slug,
-            version: approved.request.version,
-            warnings: approved.request.warnings,
-            errors: approved.request.errors,
-            next_step: publish_status_next_step(&request_id, approved.next_action.as_ref()),
-        }),
+        Json(registry_decision_mutation_response(
+            "approve",
+            approved,
+            Vec::new(),
+        )),
     ))
 }
 
@@ -1646,6 +1646,7 @@ async fn reject_publish_request(
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "reject".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1712,18 +1713,9 @@ async fn reject_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "reject".to_string(),
-            dry_run: false,
-            accepted: rejected.accepted,
-            request_id: Some(rejected.request.id.clone()),
-            status: Some(rejected.request.status),
-            slug: rejected.request.slug,
-            version: rejected.request.version,
-            warnings,
-            errors: rejected.request.errors,
-            next_step: publish_status_next_step(&request_id, rejected.next_action.as_ref()),
-        }),
+        Json(registry_decision_mutation_response(
+            "reject", rejected, warnings,
+        )),
     ))
 }
 
@@ -1794,6 +1786,7 @@ async fn request_changes_publish_request(
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "request_changes".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1861,18 +1854,11 @@ async fn request_changes_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "request_changes".to_string(),
-            dry_run: false,
-            accepted: updated.accepted,
-            request_id: Some(updated.request.id.clone()),
-            status: Some(updated.request.status),
-            slug: updated.request.slug,
-            version: updated.request.version,
+        Json(registry_decision_mutation_response(
+            "request_changes",
+            updated,
             warnings,
-            errors: updated.request.errors,
-            next_step: publish_status_next_step(&request_id, updated.next_action.as_ref()),
-        }),
+        )),
     ))
 }
 
@@ -1942,6 +1928,7 @@ async fn hold_publish_request(
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "hold".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -2007,18 +1994,9 @@ async fn hold_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "hold".to_string(),
-            dry_run: false,
-            accepted: updated.accepted,
-            request_id: Some(updated.request.id.clone()),
-            status: Some(updated.request.status),
-            slug: updated.request.slug,
-            version: updated.request.version,
-            warnings,
-            errors: updated.request.errors,
-            next_step: publish_status_next_step(&request_id, updated.next_action.as_ref()),
-        }),
+        Json(registry_decision_mutation_response(
+            "hold", updated, warnings,
+        )),
     ))
 }
 
@@ -2088,6 +2066,7 @@ async fn resume_publish_request(
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "resume".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -2155,18 +2134,9 @@ async fn resume_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "resume".to_string(),
-            dry_run: false,
-            accepted: updated.accepted,
-            request_id: Some(updated.request.id.clone()),
-            status: Some(updated.request.status),
-            slug: updated.request.slug,
-            version: updated.request.version,
-            warnings,
-            errors: updated.request.errors,
-            next_step: publish_status_next_step(&request_id, updated.next_action.as_ref()),
-        }),
+        Json(registry_decision_mutation_response(
+            "resume", updated, warnings,
+        )),
     ))
 }
 
@@ -2537,6 +2507,7 @@ async fn yank(
         return Ok((
             StatusCode::OK,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "yank".to_string(),
                 dry_run: false,
                 accepted: true,
@@ -2554,6 +2525,7 @@ async fn yank(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "yank".to_string(),
             dry_run: true,
             accepted: true,
@@ -2670,6 +2642,7 @@ async fn unyank(
         return Ok((
             StatusCode::OK,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "unyank".to_string(),
                 dry_run: false,
                 accepted: true,
@@ -2687,6 +2660,7 @@ async fn unyank(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "unyank".to_string(),
             dry_run: true,
             accepted: true,
@@ -2810,6 +2784,7 @@ async fn transfer_owner(
         return Ok((
             StatusCode::OK,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "owner_transfer".to_string(),
                 dry_run: false,
                 accepted: true,
@@ -2839,6 +2814,7 @@ async fn transfer_owner(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "owner_transfer".to_string(),
             dry_run: true,
             accepted: true,
@@ -3743,6 +3719,32 @@ fn runner_claim_payload(
     }
 }
 
+/// A completed review is a successful command, even if it rejects the
+/// publication request. Current status/errors/gates belong to a separate GET.
+fn registry_decision_mutation_response(
+    action: &str,
+    receipt: rustok_modules::ModulePublishRequestDecisionResult,
+    warnings: Vec<String>,
+) -> RegistryMutationResponse {
+    let next_step = format!(
+        "Inspect {} for current lifecycle before issuing another command.",
+        registry_publish_status_path().replace("{request_id}", &receipt.request_id)
+    );
+    RegistryMutationResponse {
+        action: action.to_owned(),
+        dry_run: false,
+        accepted: true,
+        request_id: Some(receipt.request_id),
+        status: Some(receipt.resulting_status),
+        resulting_request_revision: Some(receipt.resulting_revision),
+        slug: receipt.slug,
+        version: receipt.version,
+        warnings,
+        errors: Vec::new(),
+        next_step: Some(next_step),
+    }
+}
+
 fn publish_status_next_step(
     request_id: &str,
     next_action: Option<&rustok_modules::ModuleGovernancePublishRequestNextAction>,
@@ -3994,6 +3996,27 @@ mod marketplace_registry_tests {
         )
         .await;
         assert!(matches!(result, Err(crate::error::Error::Unauthorized(_))));
+    }
+
+    #[test]
+    fn review_response_confirms_original_rejected_decision_and_settled_revision() {
+        let receipt = rustok_modules::ModulePublishRequestDecisionResult {
+            request_id: "rpr_1".into(),
+            slug: "sample-module".into(),
+            version: "1.0.0".into(),
+            resulting_status: "rejected".into(),
+            resulting_revision: 8,
+        };
+        let response = super::registry_decision_mutation_response("reject", receipt, Vec::new());
+        let wire = serde_json::to_value(response).expect("decision wire");
+        assert_eq!(
+            wire["accepted"], true,
+            "reject is a successfully settled command"
+        );
+        assert_eq!(wire["status"], "rejected");
+        assert_eq!(wire["resultingRequestRevision"], 8);
+        assert_eq!(wire["request_id"], "rpr_1");
+        assert_eq!(wire["errors"], serde_json::json!([]));
     }
 
     fn preview_fixture(

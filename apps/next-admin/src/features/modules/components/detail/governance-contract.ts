@@ -195,8 +195,8 @@ export function requireGovernanceStatus(
   return status;
 }
 
-/** Only a matching owner receipt settles a command, including a non-accepted
- * result. The request schema version belongs to the request, not the receipt. */
+/** Only the exact owner receipt settles a command; reviewed live decisions
+ * must prove their original committed successor and semantic outcome. */
 export function requireGovernanceReceipt(
   result: RegistryMutationResult,
   command: GovernanceCommand
@@ -211,6 +211,24 @@ export function requireGovernanceReceipt(
         : command.action === 'unyank'
           ? 'active'
           : undefined;
+  const decision =
+    requestAction && command.action !== 'validate' && !command.dryRun;
+  const decisionStatus =
+    command.action === 'approve'
+      ? 'published'
+      : command.action === 'reject'
+        ? 'rejected'
+        : command.action === 'request_changes'
+          ? 'changes_requested'
+          : command.action === 'hold'
+            ? 'on_hold'
+            : null;
+  const matchesDecision = decisionStatus
+    ? result?.status === decisionStatus
+    : command.action === 'resume' &&
+      ['submitted', 'approved', 'changes_requested'].includes(
+        result?.status ?? ''
+      );
   if (
     !result ||
     result.action !== command.action ||
@@ -219,6 +237,16 @@ export function requireGovernanceReceipt(
     result.version !== command.version ||
     (requestAction && result.request_id !== command.requestId) ||
     (command.action === 'owner_transfer' && result.request_id != null) ||
+    (decision &&
+      (result.accepted !== true ||
+        !Number.isSafeInteger(command.expectedRequestRevision) ||
+        command.expectedRequestRevision! <= 0 ||
+        !Number.isSafeInteger(result.resultingRequestRevision) ||
+        result.resultingRequestRevision !==
+          command.expectedRequestRevision! + 1 ||
+        !matchesDecision)) ||
+    (!decision && result.resultingRequestRevision != null) ||
+    (command.dryRun && result.status !== 'dry_run') ||
     (!requestAction && result.accepted && result.status !== lifecycleStatus) ||
     typeof result.accepted !== 'boolean' ||
     !stringList(result.warnings) ||

@@ -47,7 +47,8 @@ module migration tests. Prefer `postgres_fixture::with_postgres_database` for
 an explicit disposable server: it reaps registered direct children, closes
 registered replica pools and drops only an exclusively created database,
 including on failure or cancellation. Spawn subprocesses with
-`PostgresDatabase::spawn_child`; a failed reap retains the database and
+`PostgresDatabase::spawn_child`; use `PostgresChild::try_wait().await` for a
+readiness-loop exit probe without relinquishing ownership. A failed reap retains the database and
 reports a typed cleanup error. Detached descendants are not supported. For a test using multiple databases or
 processes across independent database owners, use `with_postgres_databases` with
 a fixed array of distinct names, rather than nesting independent supervisors.

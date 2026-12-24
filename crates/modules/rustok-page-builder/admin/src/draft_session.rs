@@ -7194,9 +7194,10 @@ mod tests {
         let lock = lock_dir.join("tokSTALE01.lock");
         fs::create_dir(&lock).expect("lock path directory");
 
-        let outcome: Result<(), SsrDraftSessionError> = with_token_lock(&lock_dir, "tokSTALE01", || {
-            panic!("an invalid token lock must not run the action")
-        });
+        let outcome: Result<(), SsrDraftSessionError> =
+            with_token_lock(&lock_dir, "tokSTALE01", || {
+                panic!("an invalid token lock must not run the action")
+            });
         assert!(matches!(outcome, Err(SsrDraftSessionError::Io(_))));
         fs::remove_dir_all(&dir).expect("cleanup");
     }

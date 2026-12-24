@@ -31,6 +31,13 @@ impl PostgresChild {
         self.child.lock().await.wait().await
     }
 
+    /// Probe the direct child's exit status without waiting for it to exit.
+    /// The handle remains registered, even after the status is collected.
+    /// As with other operations, this waits for exclusive access to the child.
+    pub async fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        self.child.lock().await.try_wait()
+    }
+
     /// Kill a live child and wait for its exit, including during a deliberate
     /// service restart. The supervisor retries cleanup if this fails.
     pub async fn terminate(&self) -> io::Result<()> {
@@ -148,6 +155,39 @@ mod tests {
         let mut child = process.lock().await;
         assert!(child.id().is_none(), "registry must reap, not only signal");
         assert!(!child.wait().await.unwrap().success());
+    }
+
+    #[tokio::test]
+    async fn child_exit_probe_preserves_ownership_and_cached_status() {
+        let registry = ChildRegistry::default();
+        let running = registry.spawn(Command::new("sleep").arg("60")).unwrap();
+        assert!(running.try_wait().await.unwrap().is_none());
+
+        let exited = registry
+            .spawn(Command::new("sh").args(["-c", "exit 7"]))
+            .unwrap();
+        let status = tokio::time::timeout(REAP_TIMEOUT, async {
+            loop {
+                if let Some(status) = exited.try_wait().await.unwrap() {
+                    break status;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(status.code(), Some(7));
+        assert_eq!(exited.wait().await.unwrap(), status);
+        assert_eq!(exited.try_wait().await.unwrap(), Some(status));
+
+        let process = Arc::clone(&running.child);
+        drop(running);
+        assert!(registry.reap_all().await.is_empty());
+        assert!(
+            process.lock().await.id().is_none(),
+            "probe must not relinquish ownership"
+        );
+        assert_eq!(exited.try_wait().await.unwrap(), Some(status));
     }
 
     #[tokio::test]

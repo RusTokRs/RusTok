@@ -7041,3 +7041,115 @@ fn contract_review_cannot_drive_gates_annotations_or_patches() {
     let result = doctor(dir.path(), &["hotspots", "--include-contract-review"]);
     assert_eq!(result.status.code(), Some(2), "{result:?}");
 }
+
+#[test]
+fn rbac_scope_invalidity_fallback_is_opt_in_contract_review() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/services/rbac_service.rs";
+    fs::create_dir_all(root.join("apps/server/src/services")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use super::rbac_request_scope::permissions_for;
+use super::rbac_runtime::authorize_request;
+impl RbacService {
+    pub async fn has_permission(db: &Db, tenant: &Id, actor: &Id) -> Result<bool> {
+        if let Some(permissions) = permissions_for(tenant, actor) {
+            return Ok(permissions);
+        }
+        let outcome = authorize_request(db, tenant, actor, Check::Single).await?;
+        Ok(outcome)
+    }
+}
+"#,
+    )
+    .unwrap();
+    let output = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-RBAC-SCOPE-INVALIDITY-FALLBACK")
+    );
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-RBAC-SCOPE-INVALIDITY-FALLBACK")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn tenant_cache_payload_identity_is_opt_in_contract_review() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/middleware/tenant.rs";
+    fs::create_dir_all(root.join("apps/server/src/middleware")).unwrap();
+    fs::write(root.join(path), r#"use crate::context::TenantContext;
+struct CachedTenantContext;
+impl TenantCacheInfrastructure {
+    async fn get_or_load_with_coalescing(&self, cache_key: &str, loader: F) -> Result<TenantContext> {
+        let result = self.cache_service.load_enveloped_or_fill(
+            backend, cache_key, TENANT_CONTEXT_SCHEMA_VERSION, policy,
+            || async move {
+                let context = loader().await?;
+                let cached = CachedTenantContext::from(context);
+                CacheEnvelope::new(TENANT_CONTEXT_SCHEMA_VERSION, now, cached)
+            },
+        ).await?;
+        Ok(TenantContext::from(result.value))
+    }
+}
+"#).unwrap();
+    let output = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-TENANT-CACHE-PAYLOAD-IDENTITY")
+    );
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-TENANT-CACHE-PAYLOAD-IDENTITY")
+            .count(),
+        2
+    );
+}

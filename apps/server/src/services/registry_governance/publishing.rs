@@ -6,8 +6,9 @@ use rustok_modules::{
     ModulePublicationArtifactOrigin, ModulePublishArtifactAttachCommand,
     ModulePublishPlatformBuildStageCommand, ModulePublishPlatformBuildStageResult,
     ModulePublishRequestChangesCommand, ModulePublishRequestCreateCommand,
-    ModulePublishRequestHoldCommand, ModulePublishRequestPublicationCommand,
-    ModulePublishRequestRejectCommand, ModulePublishRequestResumeCommand,
+    ModulePublishRequestDecisionResult, ModulePublishRequestHoldCommand,
+    ModulePublishRequestPublicationCommand, ModulePublishRequestRejectCommand,
+    ModulePublishRequestResumeCommand,
 };
 
 impl RegistryGovernanceService {
@@ -231,7 +232,7 @@ impl RegistryGovernanceService {
         expected_revision: i64,
         expected_publisher_id: &str,
         override_input: (Option<&str>, Option<&str>),
-    ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
+    ) -> anyhow::Result<ModulePublishRequestDecisionResult> {
         // The owner is the authority for approval/replay. Do not substitute a
         // new snapshot revision, publisher, or stage evidence at the host.
         self.publication_service()
@@ -246,10 +247,7 @@ impl RegistryGovernanceService {
                 reason_code: override_input.1.map(ToString::to_string),
             })
             .await
-            .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(request_id, authority)
-            .await?
-            .ok_or_else(|| anyhow!("published registry publish request disappeared"))
+            .map_err(anyhow::Error::new)
     }
 
     pub async fn reject_publish_request(
@@ -260,15 +258,7 @@ impl RegistryGovernanceService {
         expected_revision: i64,
         reason: &str,
         reason_code: &str,
-    ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
-        let request = self
-            .authorized_publish_request_status_snapshot(
-                request_id,
-                authority,
-                RegistryPublishRequestPermission::Review,
-                "reject",
-            )
-            .await?;
+    ) -> anyhow::Result<ModulePublishRequestDecisionResult> {
         let normalized_reason = normalize_required_reason(reason, "Registry publish reject")?;
         let normalized_reason_code = normalize_reason_code(
             reason_code,
@@ -278,7 +268,7 @@ impl RegistryGovernanceService {
 
         self.publication_service()
             .reject_publish_request(ModulePublishRequestRejectCommand {
-                request_id: request.request.id.clone(),
+                request_id: request_id.to_string(),
                 expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
@@ -287,10 +277,7 @@ impl RegistryGovernanceService {
                 reason_code: normalized_reason_code,
             })
             .await
-            .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, authority)
-            .await?
-            .ok_or_else(|| anyhow!("rejected registry publish request disappeared"))
+            .map_err(anyhow::Error::new)
     }
 
     pub async fn request_changes_publish_request(
@@ -301,15 +288,7 @@ impl RegistryGovernanceService {
         expected_revision: i64,
         reason: &str,
         reason_code: &str,
-    ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
-        let request = self
-            .authorized_publish_request_status_snapshot(
-                request_id,
-                authority,
-                RegistryPublishRequestPermission::Review,
-                "request changes for",
-            )
-            .await?;
+    ) -> anyhow::Result<ModulePublishRequestDecisionResult> {
         let normalized_reason =
             normalize_required_reason(reason, "Registry publish request-changes")?;
         let normalized_reason_code = normalize_reason_code(
@@ -319,7 +298,7 @@ impl RegistryGovernanceService {
         )?;
         self.publication_service()
             .request_publish_request_changes(ModulePublishRequestChangesCommand {
-                request_id: request.request.id.clone(),
+                request_id: request_id.to_string(),
                 expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
@@ -328,10 +307,7 @@ impl RegistryGovernanceService {
                 reason_code: normalized_reason_code,
             })
             .await
-            .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, authority)
-            .await?
-            .ok_or_else(|| anyhow!("changed registry publish request disappeared"))
+            .map_err(anyhow::Error::new)
     }
 
     pub async fn hold_publish_request(
@@ -342,15 +318,7 @@ impl RegistryGovernanceService {
         expected_revision: i64,
         reason: &str,
         reason_code: &str,
-    ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
-        let request = self
-            .authorized_publish_request_status_snapshot(
-                request_id,
-                authority,
-                RegistryPublishRequestPermission::Review,
-                "hold",
-            )
-            .await?;
+    ) -> anyhow::Result<ModulePublishRequestDecisionResult> {
         let normalized_reason = normalize_required_reason(reason, "Registry publish hold")?;
         let normalized_reason_code = normalize_reason_code(
             reason_code,
@@ -359,7 +327,7 @@ impl RegistryGovernanceService {
         )?;
         self.publication_service()
             .hold_publish_request(ModulePublishRequestHoldCommand {
-                request_id: request.request.id.clone(),
+                request_id: request_id.to_string(),
                 expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
@@ -368,10 +336,7 @@ impl RegistryGovernanceService {
                 reason_code: normalized_reason_code,
             })
             .await
-            .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, authority)
-            .await?
-            .ok_or_else(|| anyhow!("held registry publish request disappeared"))
+            .map_err(anyhow::Error::new)
     }
 
     pub async fn resume_publish_request(
@@ -382,15 +347,7 @@ impl RegistryGovernanceService {
         expected_revision: i64,
         reason: &str,
         reason_code: &str,
-    ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
-        let request = self
-            .authorized_publish_request_status_snapshot(
-                request_id,
-                authority,
-                RegistryPublishRequestPermission::Review,
-                "resume",
-            )
-            .await?;
+    ) -> anyhow::Result<ModulePublishRequestDecisionResult> {
         let normalized_reason = normalize_required_reason(reason, "Registry publish resume")?;
         let normalized_reason_code = normalize_reason_code(
             reason_code,
@@ -399,7 +356,7 @@ impl RegistryGovernanceService {
         )?;
         self.publication_service()
             .resume_publish_request(ModulePublishRequestResumeCommand {
-                request_id: request.request.id.clone(),
+                request_id: request_id.to_string(),
                 expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
@@ -408,10 +365,7 @@ impl RegistryGovernanceService {
                 reason_code: normalized_reason_code,
             })
             .await
-            .map_err(anyhow::Error::new)?;
-        self.publish_request_status_snapshot_for_authority(&request.request.id, authority)
-            .await?
-            .ok_or_else(|| anyhow!("resumed registry publish request disappeared"))
+            .map_err(anyhow::Error::new)
     }
 }
 

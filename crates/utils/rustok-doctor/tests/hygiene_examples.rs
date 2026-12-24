@@ -7052,3 +7052,182 @@ fn test_skip_requires_unconditional_log_and_success_shaped_return() {
         .collect();
     assert_eq!(lines, [18]);
 }
+
+#[test]
+fn rbac_scope_invalidity_fallback_matches_only_the_host_owner_gate() {
+    const OWNER: &str = "apps/server/src/services/rbac_service.rs";
+    const RULE: &str = "P-RBAC-SCOPE-INVALIDITY-FALLBACK";
+    let source = r#"use super::rbac_request_scope::{permissions_for as scoped_permissions_for, checked_permissions_for};
+use super::rbac_runtime::authorize_request as authorize_rbac_request;
+impl RbacService {
+    pub async fn has_permission(db: &Db, tenant: &Id, actor: &Id) -> Result<bool> {
+        ensure_scope_authority(Some(db), tenant, actor).await?;
+        if let Some(permissions) = scoped_permissions_for(tenant, actor) {
+            return Ok(permissions);
+        }
+        let outcome = authorize_rbac_request(db, tenant, actor, Check::Single).await?;
+        Ok(outcome)
+    }
+}
+"#;
+    let findings = |path: &str, text: &str| {
+        rustok_doctor::scan_source(Path::new(path), text)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == RULE)
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(findings(OWNER, source), [6]);
+    assert_eq!(
+        findings(
+            OWNER,
+            &source
+                .replace(
+                    "scoped_permissions_for(tenant, actor)",
+                    "crate::services::rbac_request_scope::permissions_for(tenant, actor)"
+                )
+                .replace(
+                    "authorize_rbac_request(db, tenant, actor,",
+                    "super::rbac_runtime::authorize_request(db, tenant, actor,"
+                ),
+        ),
+        [6]
+    );
+    for method in ["has_any_permission", "has_all_permissions"] {
+        assert_eq!(
+            findings(
+                OWNER,
+                &source.replace("has_permission(", &format!("{method}("))
+            ),
+            [6]
+        );
+    }
+    let negative = [
+        source.replace("scoped_permissions_for(tenant, actor)", "checked_permissions_for(tenant, actor)?"),
+        source.replace("authorize_rbac_request(db, tenant, actor,", "authorize_rbac_request(db, tenant, other_actor,"),
+        source.replace("let outcome = authorize_rbac_request", "ensure_scope_not_invalidated(tenant, actor)?; let outcome = authorize_rbac_request"),
+        source.replace("return Ok(permissions);", "process(permissions);"),
+        source.replace("Check::Single).await?", "Check::Single)"),
+        source.replace("pub async fn has_permission", "pub fn has_permission"),
+        source.replace("use super::rbac_request_scope::", "use unrelated::rbac_request_scope::"),
+        source.replace("use super::rbac_runtime::", "use unrelated::rbac_runtime::"),
+        source.replace("if let Some(permissions)", "let scoped_permissions_for = unrelated_lookup; if let Some(permissions)"),
+        source.replace("if let Some(permissions)", "let authorize_rbac_request = unrelated_lookup; if let Some(permissions)"),
+        source.replace("pub async fn has_permission", "#[cfg(test)] pub async fn has_permission"),
+        source.replace("impl RbacService", "impl OtherService"),
+        source.replace("impl RbacService", "impl OtherTrait for RbacService"),
+        source.replace("has_permission(", "diagnostics("),
+        source.replace("let outcome = authorize_rbac_request(db, tenant, actor, Check::Single).await?;\n        Ok(outcome)", "Err(Denied)"),
+    ];
+    for case in negative {
+        assert!(
+            findings(OWNER, &case).is_empty(),
+            "unexpected match:\n{case}"
+        );
+    }
+    assert!(findings("src/rbac_service.rs", source).is_empty());
+    assert!(findings("tests/apps/server/src/services/rbac_service.rs", source).is_empty());
+}
+
+#[test]
+fn tenant_cache_payload_identity_checks_both_owner_boundaries() {
+    const OWNER: &str = "apps/server/src/middleware/tenant.rs";
+    const RULE: &str = "P-TENANT-CACHE-PAYLOAD-IDENTITY";
+    let source = r#"use crate::context::{TenantContext, TenantContextExtension};
+struct CachedTenantContext;
+impl TenantCacheInfrastructure {
+    async fn get_or_load_with_coalescing(&self, cache_key: &str, loader: F) -> Result<TenantContext> {
+        let result = self.cache_service.load_enveloped_or_fill(
+            backend, cache_key, TENANT_CONTEXT_SCHEMA_VERSION, policy,
+            || async move {
+                let context = loader().await?;
+                let cached = CachedTenantContext::from(context);
+                let generated_at = now()?;
+                CacheEnvelope::new(TENANT_CONTEXT_SCHEMA_VERSION, generated_at, cached)
+                    .and_then(|envelope| Ok(envelope)).map_err(to_core)
+            },
+        ).await.map_err(to_core)?;
+        match result.source { _ => {} }
+        Ok(TenantContext::from(result.value))
+    }
+}
+"#;
+    let observations = |path: &str, text: &str| {
+        rustok_doctor::scan_source(Path::new(path), text)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == RULE)
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(observations(OWNER, source), [9, 16]);
+    let fill_checked = source.replace(
+        "let cached = CachedTenantContext::from(context);",
+        "validate_loaded_tenant_context(&context, identifier)?;\n                let cached = CachedTenantContext::from(context);",
+    );
+    let return_checked = |text: &str| {
+        text.replace(
+            "Ok(TenantContext::from(result.value))",
+            "let context = TenantContext::from(result.value);\n        validate_loaded_tenant_context(&context, identifier).map_err(to_core)?;\n        Ok(context)",
+        )
+    };
+    assert_eq!(observations(OWNER, &fill_checked), [17]);
+    assert_eq!(observations(OWNER, &return_checked(source)), [9]);
+    assert!(observations(OWNER, &return_checked(&fill_checked)).is_empty());
+    let bound_without_gate = source.replace(
+        "Ok(TenantContext::from(result.value))",
+        "let context = TenantContext::from(result.value);\n        Ok(context)",
+    );
+    assert_eq!(observations(OWNER, &bound_without_gate), [9, 16]);
+    assert_eq!(
+        observations(
+            OWNER,
+            &bound_without_gate.replace("Ok(context)", "Ok(other)")
+        ),
+        [9]
+    );
+
+    for case in [
+        source.replace("impl TenantCacheInfrastructure", "impl OtherCache"),
+        source.replace("struct CachedTenantContext;", "struct OtherContext;"),
+        source.replace("use crate::context::", "use unrelated::context::"),
+        source.replace(
+            "async fn get_or_load_with_coalescing",
+            "#[cfg(test)] async fn get_or_load_with_coalescing",
+        ),
+        source.replace("get_or_load_with_coalescing(", "other_method("),
+        source.replace(
+            "self.cache_service.load_enveloped_or_fill(",
+            "self.other_service.load_enveloped_or_fill(",
+        ),
+        source.replace(
+            "self.cache_service.load_enveloped_or_fill(",
+            "self.cache_service.other_load(",
+        ),
+    ] {
+        assert!(observations(OWNER, &case).is_empty(), "{case}");
+    }
+    for case in [
+        source.replace(
+            "let cached = CachedTenantContext::from(context);",
+            "let cached = CachedTenantContext::from(other);",
+        ),
+        source.replace(
+            "let generated_at = now()?;",
+            "let cached = checked_payload()?;\n                let generated_at = now()?;",
+        ),
+        source.replace("generated_at, cached)", "generated_at, other)"),
+    ] {
+        let found = observations(OWNER, &case);
+        assert_eq!(found.len(), 1, "{case}");
+        assert!(!found.contains(&9), "{case}");
+    }
+    for case in [
+        source.replace("Ok(TenantContext::from(result.value))", "Ok(TenantContext::from(other.value))"),
+        source.replace("Ok(TenantContext::from(result.value))", "validate_loaded_tenant_context(&TenantContext::from(result.value.clone()), identifier)?;\n        Ok(TenantContext::from(result.value))"),
+        source.replace("Ok(TenantContext::from(result.value))", "let result = checked_result()?;\n        Ok(TenantContext::from(result.value))"),
+    ] {
+        assert_eq!(observations(OWNER, &case), [9], "{case}");
+    }
+    assert!(observations("src/middleware/tenant.rs", source).is_empty());
+    assert!(observations("tests/apps/server/src/middleware/tenant.rs", source).is_empty());
+}

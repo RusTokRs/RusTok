@@ -26,7 +26,8 @@
   primary and replica pools close and the owned database is dropped.
   Use `PostgresDatabase::spawn_child(&mut tokio::process::Command)` rather than
   spawning detached children. The returned `PostgresChild` supports cancellable
-  `wait`, explicit bounded `terminate` (including intentional service restart),
+  `wait`, non-exit-blocking `try_wait` status probes, explicit bounded
+  `terminate` (including intentional service restart),
   and consuming `wait_with_output` with concurrent piped output collection.
   Only direct children are supported; independent descendants are forbidden.
   If a child cannot be confirmed reaped, `CleanupFailure::ReapChild` retains

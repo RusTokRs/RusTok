@@ -629,6 +629,160 @@ Next review actual scheduled Rust extraction/results, then prioritize
 tenant/RBAC contract comparisons instead of indefinitely expanding a
 generic reference analyzer. D07.3 remains open.
 
+### D07.4: first native host RBAC authority contract — 2026-12-24
+
+Input main: `0b657bdfffbc0dbf39856fc7090169451639b1b5`.
+Start with the real security contract, not a generic search for
+authorization method names. The historical Channel REST fix
+[3e3c012](https://github.com/RusTokRs/RusTok/commit/3e3c0121fa9d817ca4c1001dcbcdde8684af1632)
+replaced unscoped persisted permission resolution with a token-effective
+gate. Current `apps/server/src/middleware/auth_context.rs` lines 222–244
+and 284 now create and install an authenticated request scope around the
+handler; `RbacService` validates the matching scope before resolving
+persisted authority. The old detection proposal for
+`P-TOKEN-CEILING` based on mere method use would therefore be inaccurate.
+The hygiene catalog now explicitly distinguishes scope-aware calls from
+unscoped re-resolution. Do not automate this older pattern by name.
+
+**Evidence-backed distinct contract.** The accepted
+[invalidated RBAC request-snapshot ADR](../../../../DECISIONS/2026-11-02-invalidated-rbac-request-scope.md)
+distinguishes missing scope (`Ok(None)`) from invalid matching scope
+(`Err`). The canonical host scope module exposes a checked lookup and
+a legacy Option-returning lookup. The latter can be legitimate when
+missing/invalid both deny; it is not a sound absent-scope sentinel
+before the owner grants fallback. The relevant historical change
+[580428f](https://github.com/RusTokRs/RusTok/commit/580428f69cc7c07cab2c4a30749a28f56aed00c5)
+changes all three permission gates to the fallible lookup. On the exact
+historical parent `f60aecb596ceeeff159b4f3c449000c6bbf83203`, the
+same host service has a direct Option read followed immediately by
+persisted authorization in `has_permission`, `has_any_permission`,
+and `has_all_permissions`. This is an already-fixed source witness;
+do not call the current platform vulnerable.
+
+**Ecosystem comparison.** The pinned Rust 1.100.1 Clippy strict
+(`-D warnings`) run on an independently authored minimal typed fixture
+with the same Option-returning and fallible scope APIs plus the same
+two alternative gate shapes passed without a diagnostic. This is
+Rust-valid code; its safety depends on the owner-defined absence versus
+invalidity contract. The previously resolved CodeQL Rust query inventory
+does not contain this RusToK authority-state contract. No CodeQL or
+Clippy run against the complete historical BSL server workspace is
+claimed; no new generic data-flow engine or external requirement is
+needed. Existing host lifecycle and authority source verifiers were
+searched: none checks this exact lossy-lookup/adjacent-fallback shape.
+They remain independent.
+
+Added `P-RBAC-SCOPE-INVALIDITY-FALLBACK` as a **ContractReview**
+native rule, High severity / heuristic confidence, using the existing
+AST scanner and report pipeline only. Scope is the canonical host
+`apps/server/src/services/rbac_service.rs` file and three permission
+gate entrypoints. The lookup must resolve syntactically through an
+explicit canonical import (including aliases) or qualified path; its
+successful direct Option branch returns `Ok` and the immediately
+following awaited, error-propagating persisted authorization call uses the same bare selector
+arguments. Skip conditional/ambiguous local item shapes, name shadows,
+unrelated imports, different selectors, checked lookup and nonadjacent
+fallback. No claim is made about other functions, dynamic call
+resolution, actual feasibility, or all possible authorization bypasses.
+The rule remains opt-in; no strict default or CI trigger changes.
+
+**Verified comparison:** shipped baseline (input main) on both exact
+historical service snapshots returned zero findings, no AST failures.
+Candidate reports three heuristic findings at lines 76, 140 and 205 on
+the parent; zero on the fixed snapshot. All other finding objects
+remain identical. Both versions on current `apps/server/src` scan 410
+Rust files, 129 inclusive findings, zero parse failures, byte-identical
+reports. The two focused Doctor tests passed (owner/alias/qualified paths,
+all three gates, negative mismatched selector, conditional test,
+shadowing, checked lookup, preceding guard, deny-only, unrelated file
+and CLI scope behavior). Scoped Doctor Clippy, formatter,
+documentation verification, remediation gate and strict new-finding
+check (six changed Rust files, zero findings) passed. Catalog coverage:
+834 = 219 native + 12 compiler + 603 owner review, including 71 native
+contract-review IDs (148 ordinary source IDs).
+
+The new diagnostic guards one historically demonstrated, current owner
+contract; D07.4 remains open for additional tenant/identity and authority
+boundaries. No full workspace tests, server/runtime authorization tests,
+CodeQL workflow dispatch, or production owner source changes occurred.
+
+### D07.4: tenant positive cache identity boundary — 2026-12-24
+
+Input main: `497e4a0b13e38f32d4dc90368bb380a08ca4f718`.
+The tenant isolation review first checked the historical Channel REST DTO
+split [c04f05c](https://github.com/RusTokRs/RusTok/commit/c04f05c8e694ec8671f44c46be409a687508fb01).
+Its before version already set the owner input's tenant from the admitted
+`CurrentTenant`; the split improved structural isolation but did not
+demonstrate a cross-tenant write on those bytes. Do not invent a rule
+claiming the mere use of an owner DTO in a transport is a vulnerability.
+
+**Real fixed witness:** [30a89cb](https://github.com/RusTokRs/RusTok/commit/30a89cb67454edeef7bb0cc48a868b8c886e4f2d)
+added local selector and active-state validation to the positive tenant
+cache path. The exact parent is
+`497bc7cbe03243ddfa89c4647c8407688026f527`. Before the fix,
+`TenantCacheInfrastructure::get_or_load_with_coalescing` converted the
+fresh context into the cache envelope directly and returned the converted
+cache result directly. A matching envelope schema/version and cache key
+are not proof of its payload identity. The canonical fixed routine gates
+the nonnil ID, requested UUID/slug/host and active state before a positive
+fill and again before returning hit, filled or coalesced results. Current
+owner documentation and implementation keep the cache generation freshness
+checks as a separate obligation. See [tenant cache source catalog entry](../../../../docs/standards/logic-hygiene-patterns.md)
+`P-TENANT-CACHE-PAYLOAD-IDENTITY`.
+
+**Ecosystem and existing checks.** The independent Rust 1.100.1 typed
+comparison on a minimal static-only crate with a toy cache envelope,
+the same direct fill/return shapes and an explicit identity/activity
+validator passed Clippy `-D warnings` entirely. Compiler validity and
+cache payload authority are different questions. The previously resolved
+CodeQL Rust query inventory has no RusToK-specific selector/positive
+cache contract; no standalone analysis of BSL owner code is claimed.
+The existing tenant FBA/cache architecture source verifiers already
+check owner port wiring, schema/version, canonical cache composition,
+typed envelopes and bounded generation operations, but do not check
+these specific absent-validator conversion shapes. They remain independent.
+
+Registered the existing owner catalog ID `P-TENANT-CACHE-PAYLOAD-IDENTITY`
+as a narrow **ContractReview** source observation (High, heuristic).
+Only the canonical `apps/server/src/middleware/tenant.rs` AST host
+`TenantCacheInfrastructure::get_or_load_with_coalescing` method is
+eligible. The first candidate must be the cache-service
+`load_enveloped_or_fill` loader closure, directly reading the loader's
+context and converting that binding into the positive envelope. The
+second candidate must decode the same awaited cache receipt's value and
+return it directly or via an immediate binding. Respect a visible local
+canonical validation, skip unrelated owners, conditional/ambiguous
+local structures, shadowing, different output bindings and other cache
+paths. The two independent observations describe absent visible identity
+admission, not exploitability or proof of faulty context at runtime.
+The checker does not prove that a visible validator checks the right
+value, propagates failure or is reachable; those remain owner concerns.
+No change to native general data flow, owner runtime, automatic gates or
+CI scheduling.
+
+**Evidence:** Doctor at input revision returned zero observations with
+zero AST failures on the before and fixed snapshots. The candidate
+reported exactly two heuristic observations on the historical parent
+(lines 645 and 678), zero on the fixed snapshot, with no other finding
+changes. On temporary copies of current tenant middleware, removing
+only the fill validation yields one fill observation; restoring the old
+direct return yields one return observation; both changes yield both.
+Removing only the current return-validation statement and retaining the
+decoded-context binding is also covered. These are static regression
+mutations, not modifications to production source. Actual current
+`apps/server/src` inclusive reports remain byte-identical (410 Rust
+files, 129 observations, zero parse failures).
+
+Two focused tests (positive/negative forms, independent boundaries,
+checked paths, path/owner/type controls, shadowed bindings and opt-in
+CLI scope), scoped Doctor Clippy/fmt, docs, remediation gate,
+catalog coverage and strict delta passed. Catalog remains 834 entries:
+220 native, 12 compiler, 602 owner-review, 72 native contract-review
+(148 default native IDs). Only the coverage disposition of this one
+existing catalog entry changed; the broader policy remains owner review.
+No full platform or server runtime tests were executed. D07.4 is still
+open for additional tenant-bound authority witnesses.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

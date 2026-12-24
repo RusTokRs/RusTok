@@ -76,7 +76,21 @@ At the same time, the platform is still at an early stage, so maintaining runtim
    transaction. Creation/enqueue success returns the original owner
    command identity and settled status; later lifecycle is a separate
    authorized GET, not retroactively substituted into a receipt.
-7. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
+7. **2026-12-24 decision result clarification:** live review and approval
+   return the owner-issued original committed result and exact successor
+   `resultingRequestRevision`, including on authorized exact replay. A
+   successful rejection is an accepted governance command with request status
+   `rejected`; current validation errors and capabilities belong to the
+   separate authorized GET. Review/result ledger rows are immutable, unique
+   per settled request revision, validated against the original transition,
+   and read back before commit. Publication receipt requires the exact release
+   and pinned approval witness; its result is the original reviewed successor.
+   Migration 000350 rejects future conflicting receipt writes and identity
+   rewrites, never repairs historic rows. Both Admin clients and CLI verify
+   the original status and revision before treating a decision as settled.
+   Missing/malformed/ambiguous historic evidence fails closed; later lifecycle
+   movement does not rewrite a valid original receipt.
+8. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
 
 ## Consequences
 

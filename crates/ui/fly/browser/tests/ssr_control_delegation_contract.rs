@@ -9,7 +9,9 @@ fn nested_component_selection_uses_one_nearest_canvas_target() {
     assert!(contains(
         "event.target.closest(\"[data-fly-canvas] [data-fly-component-id]\")"
     ));
-    assert!(contains("this.select(componentId, \"ssr-control\", componentElement)"));
+    assert!(contains(
+        "this.select(componentId, \"ssr-control\", componentElement)"
+    ));
     assert!(contains("event.preventDefault()"));
     assert!(!contains(
         "element.addEventListener(\"click\", () => this.select(componentId, \"ssr-control\")"

@@ -506,8 +506,13 @@ mod tests {
             .presets
             .extend([ModulePresetId::Commerce, ModulePresetId::Marketplace]);
         let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
-        // Marketplace no longer activates the independent Automation owner.
-        assert_eq!(preview.modules.len(), 36);
+        // Commerce includes Customer through the canonical catalog edge.
+        // Neither independent Automation nor Digital Case belongs to this union.
+        assert_eq!(preview.modules.len(), 37);
+        assert!(
+            preview.reasons["customer"]
+                .contains(&ModulePresetReason::Dependency("commerce".into()))
+        );
         assert!(!preview.modules.contains_key("automation"));
         assert!(!preview.modules.contains_key("digiseller_connector"));
         for preset in [ModulePresetId::Commerce, ModulePresetId::Marketplace] {

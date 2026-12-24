@@ -19,6 +19,7 @@ const contractPath = 'crates/modules/rustok-index/contracts/evidence/product-ref
 const guidePath = 'crates/modules/rustok-index/docs/m5-product-refresh-postgres-iggy-redelivery-evidence.md';
 const runnerPath = '.github/workflows/index-product-refresh-redelivery-evidence.yml';
 const harness = read(harnessPath);
+const standaloneChain = read('apps/server/tests/product_index_refresh_standalone_chain.rs');
 const contract = JSON.parse(read(contractPath));
 const guide = read(guidePath);
 const productOwner = read('crates/modules/rustok-product/src/module.rs');
@@ -106,6 +107,33 @@ for (const forbidden of [
 ]) {
   if (harness.includes(forbidden)) {
     fail(`evidence harness contains forbidden fallback/second-path marker: ${forbidden}`);
+  }
+}
+
+// The independently deployed Product/Channel/host chain uses three
+// databases and four direct processes. Keep their shared ownership boundary
+// separate from the redelivery fixture's broker behavior.
+for (const marker of [
+  'with_postgres_databases(',
+  'names.each_ref().map(String::as_str)',
+  'let owner_db = owner_fixture.connection();',
+  'let channel_db = channel_fixture.connection();',
+  'let host_db = host_fixture.connection();',
+  'let channel = channel_fixture.spawn_child(',
+  'let owner = owner_fixture.spawn_child(',
+  'let host = host_fixture.spawn_child(',
+  'let relay = owner_fixture.spawn_child(',
+  'process.try_wait().await?',
+]) {
+  requireMarker(standaloneChain, marker, 'standalone Product refresh fixture ownership');
+}
+for (const forbidden of [
+  'create_postgres_database',
+  'drop_postgres_database_if_exists',
+  '.spawn()',
+]) {
+  if (standaloneChain.includes(forbidden)) {
+    fail(`standalone Product refresh fixture bypasses ownership: ${forbidden}`);
   }
 }
 

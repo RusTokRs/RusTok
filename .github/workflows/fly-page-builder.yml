@@ -171,6 +171,11 @@ jobs:
       - name: Verify Pages SSR endpoint follows the opened page
         if: ${{ !cancelled() }}
         run: cargo test --locked -p rustok-pages-admin --lib open_page_follows_the_page_a_form_opens_or_creates
+      - name: Verify Pages permission template and native text contracts
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p rustok-pages-admin --lib contract_tests
+          cargo test --locked -p rustok-pages-admin --lib native_symbol_text::tests
 
   verify:
     name: Focused tests and source guards

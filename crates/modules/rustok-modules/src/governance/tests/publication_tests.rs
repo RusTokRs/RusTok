@@ -551,10 +551,14 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
     )
     .await
     .unwrap();
-    service
+    let receipt = service
         .publish_request(command.clone())
         .await
         .expect("published request replay");
+    assert_eq!(receipt.resulting_status, "published");
+    assert_eq!(receipt.resulting_revision, command.expected_revision + 1);
+    assert_eq!(receipt.request_id, command.request_id);
+
     // Tamper with a narrow fixture, not the real immutable approval table.
     database.execute_unprepared("UPDATE registry_publication_evidence SET stage_revision=3 WHERE authority='marketplace_approval' AND id <> 'rpe_legacy_marketplace'").await.unwrap();
     assert_eq!(

@@ -38,7 +38,33 @@ pub fn is_registry_review_receipt(
     status: &RegistryPublishStatus,
     dry_run: bool,
 ) -> bool {
-    result.action == action
+    let decision = !dry_run
+        && matches!(
+            action,
+            "approve" | "reject" | "request_changes" | "hold" | "resume"
+        );
+    let outcome_matches = match action {
+        "approve" => result.status.as_deref() == Some("published"),
+        "reject" => result.status.as_deref() == Some("rejected"),
+        "request_changes" => result.status.as_deref() == Some("changes_requested"),
+        "hold" => result.status.as_deref() == Some("on_hold"),
+        "resume" => matches!(
+            result.status.as_deref(),
+            Some("submitted" | "approved" | "changes_requested")
+        ),
+        _ => false,
+    };
+    let receipt_matches = if decision {
+        result.accepted
+            && outcome_matches
+            && (1..i64::MAX).contains(&status.revision)
+            && result.resulting_request_revision == status.revision.checked_add(1)
+    } else {
+        result.resulting_request_revision.is_none()
+            && (!dry_run || result.status.as_deref() == Some("dry_run"))
+    };
+    receipt_matches
+        && result.action == action
         && result.dry_run == dry_run
         && result.request_id.as_deref() == Some(status.request_id.as_str())
         && result.slug == status.slug
@@ -460,7 +486,7 @@ pub fn validation_stage_runner_xtask_hint(
 }
 
 pub fn registry_mutation_result_summary(result: &RegistryMutationResult, locale: Locale) -> String {
-    match result.status.as_deref() {
+    let summary = match result.status.as_deref() {
         Some(status) => format!(
             "{}: {}",
             tr(locale, "Action result", "Результат действия"),
@@ -471,6 +497,10 @@ pub fn registry_mutation_result_summary(result: &RegistryMutationResult, locale:
             tr(locale, "Action result", "Результат действия"),
             humanize_token(&result.action)
         ),
+    };
+    match result.resulting_request_revision {
+        Some(revision) => format!("{summary} · r{revision}"),
+        None => summary,
     }
 }
 
@@ -2547,6 +2577,7 @@ mod tests {
             accepted: true,
             request_id: Some("req_123".into()),
             status: Some("on_hold".into()),
+            resulting_request_revision: status.revision.checked_add(1),
             slug: "sample-module".into(),
             version: "1.0.0".into(),
             warnings: Vec::new(),
@@ -2554,6 +2585,11 @@ mod tests {
             next_step: None,
         };
         assert!(is_registry_review_receipt(&receipt, "hold", &status, false));
+        receipt.resulting_request_revision = Some(status.revision + 2);
+        assert!(!is_registry_review_receipt(
+            &receipt, "hold", &status, false
+        ));
+        receipt.resulting_request_revision = Some(status.revision + 1);
         receipt.version = "2.0.0".into();
         assert!(!is_registry_review_receipt(
             &receipt, "hold", &status, false
