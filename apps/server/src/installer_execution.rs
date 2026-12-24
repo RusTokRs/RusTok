@@ -6,7 +6,8 @@ use rustok_installer::{
     InstallSessionRecord, InstallState, InstallVerificationOutcome, InstallVerificationPort,
 };
 use rustok_installer_persistence::{
-    InstallerDeployment, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
+    InstallerDeployment, InstallerStaticModuleSettings, SeaOrmInstallerBootstrapPorts,
+    SeaOrmInstallerPorts,
     verify_installer_identity,
 };
 use sea_orm::DatabaseConnection;
@@ -231,11 +232,20 @@ impl InstallSeedPort<DatabaseConnection> for ServerInstallerPorts {
         runtime: &DatabaseConnection,
         plan: &InstallPlan,
     ) -> std::result::Result<InstallSeedOutcome, InstallExecutionError> {
+        let composition = rustok_distribution::composition_identity();
+        let static_settings = InstallerStaticModuleSettings::new(
+            rustok_installer::InstallComposition {
+                revision: composition.revision,
+                hash: composition.hash,
+            },
+            rustok_distribution::compiled_module_settings_schemas(),
+        );
         SeaOrmInstallerBootstrapPorts::new(
             runtime.clone(),
             &self.registry,
             plan.modules.enable.clone(),
         )
+        .with_static_settings_for_plan(&static_settings, plan)?
         .apply_seed_profile(plan, "installer")
         .await
     }

@@ -257,6 +257,11 @@ runtime URL fallback. Lock witnesses use registered one-session pools, and
 each spawned contender is owned by an abort-on-drop JoinSet. The existing
 scoped CI runs eleven integration cases and two exact library cases on a
 job-local PostgreSQL server; this is separate from external/full-host evidence.
+The isolated Taxonomy lifecycle case checks the fail-closed production Noop
+cleanup port and uses an explicitly test-owned attachment witness to prove
+rollback on cleanup failure and exact tenant-scoped deletion on success;
+it does not claim production Flex adapter runtime evidence.
+
 
 
 Current focused contracts cover, among other Blog behavior:

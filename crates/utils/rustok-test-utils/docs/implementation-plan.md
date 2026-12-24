@@ -590,6 +590,26 @@ identity regardless of join order. The existing CI runs the eleven ignored
 integration cases and two exact library cases, with strict count assertions.
 New revision CI pending.
 
+Exact [Channel run 51608902208](https://github.com/RusTokRs/RusTok/actions/runs/51608902208)
+on `93a2b9be0e57fc921b494f95233f8ea4278bcbe7` passed all six utility jobs:
+one cancellation regression, three real Channel PostgreSQL cases, one
+SQLite translation case, and standalone compile passed. On `3f5a4b6e`,
+the next CI passed five scoped jobs including the same Channel/Taxonomy
+and shared single-session PostgreSQL witnesses; Blog's extended job
+exposed a stale test using the production fail-closed Noop Category cleanup
+as success. Four of five database profiles and explicit admission passed.
+The test now requires Noop rejection, writes/deletes a test-only attached
+witness inside the actual callback transaction, checks rollback and foreign
+tenant isolation, and preserves the original Blog membership assertions.
+Full extended Blog CI rerun pending.
+
+Region's remaining manual database cleanup and Pricing's two standalone
+storefront scopes use the shared supervisor. Pricing registers all three
+direct child launches and socket/SQL lock tasks; explicit outage termination
+is preserved. Scoped CI executes one real Region PostgreSQL scenario and
+type-checks the Pricing service harness; full Product/Pricing process
+runtime remains maintainer work.
+
 
 ## Verification
 

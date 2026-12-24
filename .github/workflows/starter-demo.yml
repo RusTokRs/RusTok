@@ -27,6 +27,8 @@ on:
       - "crates/utils/rustok-installer-cli/**"
       - "crates/utils/rustok-installer-persistence/**"
       - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
+      - "crates/modules/rustok-distribution/src/static_settings.rs"
+      - "crates/modules/rustok-distribution/src/lib.rs"
       - "apps/server/src/graphql/starter.rs"
       - ".github/workflows/starter-demo.yml"
   pull_request:
@@ -54,6 +56,8 @@ on:
       - "crates/utils/rustok-installer-cli/**"
       - "crates/utils/rustok-installer-persistence/**"
       - "crates/modules/rustok-distribution/src/forum_taxonomy_port.rs"
+      - "crates/modules/rustok-distribution/src/static_settings.rs"
+      - "crates/modules/rustok-distribution/src/lib.rs"
       - "apps/server/src/graphql/starter.rs"
       - ".github/workflows/starter-demo.yml"
   workflow_dispatch:

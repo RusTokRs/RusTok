@@ -3,9 +3,8 @@ use rustok_region::dto::{
     CreateRegionInput, RegionCountryTaxPolicyInput, RegionTranslationInput, UpdateRegionInput,
 };
 use rustok_region::{RegionError, RegionService, RegionTranslationService};
-use rustok_test_utils::db::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, setup_test_db,
+use rustok_test_utils::{
+    assert_postgres_url, postgres_fixture::with_postgres_database, setup_test_db,
     unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
@@ -53,29 +52,16 @@ async fn postgres_create_and_resolve_region_by_country() {
     let url = std::env::var("RUSTOK_REGION_TEST_POSTGRES_URL")
         .expect("set RUSTOK_REGION_TEST_POSTGRES_URL to a PostgreSQL test instance");
     assert_postgres_url(&url);
-    let admin = connect_postgres(&url)
-        .await
-        .expect("connect to test instance");
     let database_name = unique_postgres_database_name("region_create_read");
-    create_postgres_database(&admin, &database_name)
-        .await
-        .expect("create disposable database");
-    let database_url = postgres_database_url(&url, &database_name);
-    let result = tokio::spawn(async move {
-        let db = connect_postgres(&database_url)
-            .await
-            .expect("connect to disposable database");
+    with_postgres_database(&url, &database_name, |fixture| async move {
+        let db = fixture.connection();
         support::apply_region_migrations(&db).await;
         assert_region_create_and_read(db.clone()).await;
         assert_region_projection_snapshot(&db).await;
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&admin, &database_name)
-        .await
-        .expect("remove disposable database");
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }
 
 async fn assert_region_projection_snapshot(db: &DatabaseConnection) {

@@ -21,6 +21,10 @@ on:
       - "crates/modules/rustok-taxonomy/tests/translation_target_postgres.rs"
       - "crates/modules/rustok-channel/tests/**"
       - "crates/modules/rustok-channel/Cargo.toml"
+      - "crates/modules/rustok-region/tests/**"
+      - "crates/modules/rustok-region/Cargo.toml"
+      - "crates/modules/rustok-pricing/tests/storefront_process.rs"
+      - "crates/modules/rustok-pricing/Cargo.toml"
       - "crates/libs/rustok-core/src/events/**"
       - "scripts/verify/verify-code-quality.sh"
   workflow_dispatch:
@@ -227,6 +231,19 @@ jobs:
           grep -Eq '^running 1 test$' channel-translation-sqlite.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' channel-translation-sqlite.log
           cargo check --locked -p rustok-channel --features service --test index_identity_postgres
+
+      - name: Verify isolated Region PostgreSQL owner read snapshot
+        env:
+          RUSTOK_REGION_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-region --test region_service_test postgres_create_and_resolve_region_by_country -- --ignored --exact | tee region-snapshot.log
+          grep -Eq '^running 1 test$' region-snapshot.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' region-snapshot.log
+
+      - name: Type-check supervised standalone Pricing processes
+        run: cargo check --locked -p rustok-pricing --features service --test storefront_process
 
   blog-postgres:
     name: Blog owner PostgreSQL contracts

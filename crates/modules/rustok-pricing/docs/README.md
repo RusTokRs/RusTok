@@ -464,3 +464,11 @@ The prior read-side summary above does not establish durable write receipts, pri
 CAS, complete list-change events, tax/customer eligibility or runtime certification.
 Those gaps are explicit in the crate README and active plan. Tests, Rust compilation,
 PostgreSQL concurrency and mounted evidence are unrun for this continuation.
+
+
+The two ignored standalone storefront process scenarios require explicit
+`RUSTOK_PRICING_EVIDENCE_DATABASE_URL` and use exclusively acquired supervised
+databases. The Product and Pricing children are registered before their
+readiness probes; deliberate Pricing termination remains part of the outage
+assertion, and outstanding socket/lock tasks abort on drop. The scoped Test
+utilities CI type-checks this harness without executing the external processes.

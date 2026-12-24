@@ -37,7 +37,8 @@ pub use prepared_update::{
     CoreUpdatePreparationPayload,
 };
 pub use seaorm_ports::{
-    SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
+    InstallerStaticModuleSettings, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
+    SeaOrmInstallerPorts,
     verify_installer_admin, verify_installer_identity,
 };
 

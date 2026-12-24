@@ -272,18 +272,48 @@ where
     .unwrap();
 }
 
-struct RejectAttachedCleanup;
+// This is a test-owned attachment witness, not a substitute for the
+// production host/Flex adapter. It exercises transaction propagation without
+// importing a foreign owner schema into the isolated Blog profile.
+struct FixtureAttachedCleanup {
+    fail_after_delete: bool,
+}
 
 #[async_trait]
-impl BlogCategoryDeleteCleanupPort for RejectAttachedCleanup {
+impl BlogCategoryDeleteCleanupPort for FixtureAttachedCleanup {
     async fn cleanup_in_tx(
         &self,
-        _txn: &DatabaseTransaction,
-        _tenant_id: Uuid,
-        _category_id: Uuid,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
     ) -> Result<(), BlogError> {
-        Err(BlogError::conflict("fixture rejected attached cleanup"))
+        let removed = txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM blog_fixture_attached_cleanup WHERE tenant_id = $1 AND category_id = $2",
+            [tenant_id.into(), category_id.into()],
+        )).await?;
+        if removed.rows_affected() != 1 {
+            return Err(BlogError::conflict(
+                "fixture attachment was not removed exactly once",
+            ));
+        }
+        if self.fail_after_delete {
+            return Err(BlogError::conflict("fixture rejected attached cleanup"));
+        }
+        Ok(())
     }
+}
+
+async fn fixture_attachment_exists(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    category_id: Uuid,
+) -> bool {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT EXISTS (SELECT 1 FROM blog_fixture_attached_cleanup WHERE tenant_id = $1 AND category_id = $2) AS present",
+        [tenant_id.into(), category_id.into()],
+    )).await.unwrap().unwrap().try_get("", "present").unwrap()
 }
 
 async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
@@ -295,10 +325,12 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     let categories = CategoryService::new(db.clone(), bus.clone())
         .with_taxonomy_port(port.clone())
-        .with_category_delete_cleanup(Arc::new(RejectAttachedCleanup));
+        .with_category_delete_cleanup(Arc::new(FixtureAttachedCleanup {
+            fail_after_delete: true,
+        }));
     let posts = PostService::new(db.clone(), bus.clone()).with_taxonomy_port(port.clone());
     let tags = TagService::new(db.clone(), bus).with_taxonomy_port(port);
-    let taxonomy = TaxonomyService::new(db);
+    let taxonomy = TaxonomyService::new(db.clone());
 
     let category_id = categories
         .create(
@@ -316,6 +348,16 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
         )
         .await
         .unwrap();
+    db.execute_unprepared("CREATE TABLE blog_fixture_attached_cleanup (tenant_id uuid NOT NULL, category_id uuid NOT NULL, PRIMARY KEY (tenant_id, category_id))").await.unwrap();
+    for owner in [tenant, foreign_tenant] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO blog_fixture_attached_cleanup VALUES ($1, $2)",
+            [owner.into(), category_id.into()],
+        ))
+        .await
+        .unwrap();
+    }
     let mut draft = draft_post("An expedition");
     draft.tags = vec!["Expedition".into()];
     draft.category_id = Some(category_id);
@@ -394,12 +436,32 @@ async fn embedded_taxonomy_lifecycle(db: DatabaseConnection) {
     assert_eq!(rolled_back.category_id, Some(category_id));
     assert_eq!(rolled_back.version, before.version);
 
+    assert!(fixture_attachment_exists(&db, tenant, category_id).await);
+    assert!(fixture_attachment_exists(&db, foreign_tenant, category_id).await);
+    // The production Noop is a fail-closed sentinel, not a successful adapter.
     let categories =
         categories.with_category_delete_cleanup(Arc::new(NoopBlogCategoryDeleteCleanupPort));
+    assert!(matches!(
+        categories.delete(tenant, category_id, admin.clone()).await,
+        Err(BlogError::CategoryCleanupUnavailable)
+    ));
+    assert!(fixture_attachment_exists(&db, tenant, category_id).await);
+    let still_attached = posts
+        .get_post(tenant, admin.clone(), post_id, "en")
+        .await
+        .unwrap();
+    assert_eq!(still_attached.category_id, Some(category_id));
+    assert_eq!(still_attached.version, before.version);
+
+    let categories = categories.with_category_delete_cleanup(Arc::new(FixtureAttachedCleanup {
+        fail_after_delete: false,
+    }));
     categories
         .delete(tenant, category_id, admin.clone())
         .await
         .unwrap();
+    assert!(!fixture_attachment_exists(&db, tenant, category_id).await);
+    assert!(fixture_attachment_exists(&db, foreign_tenant, category_id).await);
     tags.delete_tag(tenant, tag_id, admin.clone())
         .await
         .unwrap();

@@ -138,3 +138,14 @@ The installer and managed Core startup share
 the verification key; the verified envelope is not permission to serve.
 `CoreInstallTarget::require_endpoint` rejects redirected connection URLs;
 `CoreInstallTarget::inspect` measures the connected primary, not the URL.
+
+
+### Settings evidence for fresh module enablement
+
+Hosts supply `InstallerStaticModuleSettings` from their compiled distribution
+and use the exact reviewed composition identity. It is not a request DTO.
+The portable executor verifies and imports the admitted distribution before
+seeding. The seed adapter rejects mismatched identities and passes the
+owner-validated schema to the lifecycle writer so missing defaults are
+normalized transactionally. Unknown schema evidence still fails closed for a
+new enablement; existing immutable receipt replay retains its former behavior.

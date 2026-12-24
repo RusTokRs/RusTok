@@ -33,6 +33,8 @@ pub mod commerce_index;
 #[cfg(all(test, feature = "mod-digital_key", feature = "mod-accounting"))]
 mod digital_key_accounting_tests;
 mod generated_promotions;
+mod static_settings;
+pub use static_settings::{StaticModuleSettingsSchemas, compiled_module_settings_schemas};
 mod generation;
 #[cfg(all(feature = "mod-groups", feature = "mod-taxonomy"))]
 mod groups_taxonomy_port;
@@ -420,10 +422,13 @@ pub fn composition_identity() -> CompositionIdentity {
         })
         .collect::<Vec<_>>();
     let revision = format!("rustok-distribution@{}", env!("CARGO_PKG_VERSION"));
+    // v2 binds the settings authority to the signed host composition. An old
+    // v1 hash cannot be used to authorize a different embedded package schema.
     let snapshot = serde_json::json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "revision": &revision,
         "modules": &modules,
+        "settings_schema_digests": static_settings::settings_schema_digests(&modules),
     });
     let hash = rustok_api::manifest_hash::hash_manifest_snapshot(&snapshot);
 
