@@ -2373,17 +2373,22 @@ async fn run_product_search_catalog_evidence(
             assert_eq!(tenant_id, TENANT_ID);
             Ok(rustok_api::ModuleEffectivePolicyView {
                 policy_revision: "catalog-test".into(),
-                decisions: vec![rustok_api::ModuleEffectivePolicyDecisionView {
-                    module_slug: "search".into(),
-                    enabled: self.0,
-                    selection_source: if self.0 {
-                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault
-                    } else {
-                        rustok_api::ModuleEffectivePolicySelectionSource::Disabled
-                    },
-                    policy_revision: "catalog-test".into(),
-                    denial_reasons: vec![],
-                }],
+                // The storefront Search surface explicitly requires these three
+                // selected modules, not just the Search owner's policy decision.
+                decisions: ["search", "commerce", "product"]
+                    .into_iter()
+                    .map(|slug| rustok_api::ModuleEffectivePolicyDecisionView {
+                        module_slug: slug.into(),
+                        enabled: self.0,
+                        selection_source: if self.0 {
+                            rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault
+                        } else {
+                            rustok_api::ModuleEffectivePolicySelectionSource::Disabled
+                        },
+                        policy_revision: "catalog-test".into(),
+                        denial_reasons: vec![],
+                    })
+                    .collect(),
             })
         }
     }

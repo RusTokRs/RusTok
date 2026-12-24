@@ -148,6 +148,16 @@ mod tests {
         let admissions = extensions
             .get::<rustok_index::PostgresIndexQueryAdmissionCatalog>()
             .expect("Product+Channel selection must publish graph entity admissions");
+        assert_eq!(
+            admissions.len(),
+            2,
+            "Product must not register Channel-owned admission"
+        );
+        assert_eq!(admissions.link_availability_len(), 1);
+        crate::channel_index::register(&mut extensions).unwrap();
+        let admissions = extensions
+            .get::<rustok_index::PostgresIndexQueryAdmissionCatalog>()
+            .unwrap();
         assert_eq!(admissions.len(), 3);
         assert_eq!(admissions.link_availability_len(), 1);
         let registrations = extensions
