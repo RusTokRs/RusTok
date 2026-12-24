@@ -706,6 +706,83 @@ contract; D07.4 remains open for additional tenant/identity and authority
 boundaries. No full workspace tests, server/runtime authorization tests,
 CodeQL workflow dispatch, or production owner source changes occurred.
 
+### D07.4: tenant positive cache identity boundary — 2026-12-24
+
+Input main: `497e4a0b13e38f32d4dc90368bb380a08ca4f718`.
+The tenant isolation review first checked the historical Channel REST DTO
+split [c04f05c](https://github.com/RusTokRs/RusTok/commit/c04f05c8e694ec8671f44c46be409a687508fb01).
+Its before version already set the owner input's tenant from the admitted
+`CurrentTenant`; the split improved structural isolation but did not
+demonstrate a cross-tenant write on those bytes. Do not invent a rule
+claiming the mere use of an owner DTO in a transport is a vulnerability.
+
+**Real fixed witness:** [30a89cb](https://github.com/RusTokRs/RusTok/commit/30a89cb67454edeef7bb0cc48a868b8c886e4f2d)
+added local selector and active-state validation to the positive tenant
+cache path. The exact parent is
+`497bc7cbe03243ddfa89c4647c8407688026f527`. Before the fix,
+`TenantCacheInfrastructure::get_or_load_with_coalescing` converted the
+fresh context into the cache envelope directly and returned the converted
+cache result directly. A matching envelope schema/version and cache key
+are not proof of its payload identity. The canonical fixed routine gates
+the nonnil ID, requested UUID/slug/host and active state before a positive
+fill and again before returning hit, filled or coalesced results. Current
+owner documentation and implementation keep the cache generation freshness
+checks as a separate obligation. See [tenant cache source catalog entry](../../../../docs/standards/logic-hygiene-patterns.md)
+`P-TENANT-CACHE-PAYLOAD-IDENTITY`.
+
+**Ecosystem and existing checks.** The independent Rust 1.100.1 typed
+comparison on a minimal static-only crate with a toy cache envelope,
+the same direct fill/return shapes and an explicit identity/activity
+validator passed Clippy `-D warnings` entirely. Compiler validity and
+cache payload authority are different questions. The previously resolved
+CodeQL Rust query inventory has no RusToK-specific selector/positive
+cache contract; no standalone analysis of BSL owner code is claimed.
+The existing tenant FBA/cache architecture source verifiers already
+check owner port wiring, schema/version, canonical cache composition,
+typed envelopes and bounded generation operations, but do not check
+these specific absent-validator conversion shapes. They remain independent.
+
+Registered the existing owner catalog ID `P-TENANT-CACHE-PAYLOAD-IDENTITY`
+as a narrow **ContractReview** source observation (High, heuristic).
+Only the canonical `apps/server/src/middleware/tenant.rs` AST host
+`TenantCacheInfrastructure::get_or_load_with_coalescing` method is
+eligible. The first candidate must be the cache-service
+`load_enveloped_or_fill` loader closure, directly reading the loader's
+context and converting that binding into the positive envelope. The
+second candidate must decode the same awaited cache receipt's value and
+return it directly or via an immediate binding. Respect a visible local
+canonical validation, skip unrelated owners, conditional/ambiguous
+local structures, shadowing, different output bindings and other cache
+paths. The two independent observations describe absent visible identity
+admission, not exploitability or proof of faulty context at runtime.
+The checker does not prove that a visible validator checks the right
+value, propagates failure or is reachable; those remain owner concerns.
+No change to native general data flow, owner runtime, automatic gates or
+CI scheduling.
+
+**Evidence:** Doctor at input revision returned zero observations with
+zero AST failures on the before and fixed snapshots. The candidate
+reported exactly two heuristic observations on the historical parent
+(lines 645 and 678), zero on the fixed snapshot, with no other finding
+changes. On temporary copies of current tenant middleware, removing
+only the fill validation yields one fill observation; restoring the old
+direct return yields one return observation; both changes yield both.
+Removing only the current return-validation statement and retaining the
+decoded-context binding is also covered. These are static regression
+mutations, not modifications to production source. Actual current
+`apps/server/src` inclusive reports remain byte-identical (410 Rust
+files, 129 observations, zero parse failures).
+
+Two focused tests (positive/negative forms, independent boundaries,
+checked paths, path/owner/type controls, shadowed bindings and opt-in
+CLI scope), scoped Doctor Clippy/fmt, docs, remediation gate,
+catalog coverage and strict delta passed. Catalog remains 834 entries:
+220 native, 12 compiler, 602 owner-review, 72 native contract-review
+(148 default native IDs). Only the coverage disposition of this one
+existing catalog entry changed; the broader policy remains owner review.
+No full platform or server runtime tests were executed. D07.4 is still
+open for additional tenant-bound authority witnesses.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

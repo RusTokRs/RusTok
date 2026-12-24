@@ -7128,3 +7128,106 @@ impl RbacService {
     assert!(findings("src/rbac_service.rs", source).is_empty());
     assert!(findings("tests/apps/server/src/services/rbac_service.rs", source).is_empty());
 }
+
+#[test]
+fn tenant_cache_payload_identity_checks_both_owner_boundaries() {
+    const OWNER: &str = "apps/server/src/middleware/tenant.rs";
+    const RULE: &str = "P-TENANT-CACHE-PAYLOAD-IDENTITY";
+    let source = r#"use crate::context::{TenantContext, TenantContextExtension};
+struct CachedTenantContext;
+impl TenantCacheInfrastructure {
+    async fn get_or_load_with_coalescing(&self, cache_key: &str, loader: F) -> Result<TenantContext> {
+        let result = self.cache_service.load_enveloped_or_fill(
+            backend, cache_key, TENANT_CONTEXT_SCHEMA_VERSION, policy,
+            || async move {
+                let context = loader().await?;
+                let cached = CachedTenantContext::from(context);
+                let generated_at = now()?;
+                CacheEnvelope::new(TENANT_CONTEXT_SCHEMA_VERSION, generated_at, cached)
+                    .and_then(|envelope| Ok(envelope)).map_err(to_core)
+            },
+        ).await.map_err(to_core)?;
+        match result.source { _ => {} }
+        Ok(TenantContext::from(result.value))
+    }
+}
+"#;
+    let observations = |path: &str, text: &str| {
+        rustok_doctor::scan_source(Path::new(path), text)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == RULE)
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(observations(OWNER, source), [9, 16]);
+    let fill_checked = source.replace(
+        "let cached = CachedTenantContext::from(context);",
+        "validate_loaded_tenant_context(&context, identifier)?;\n                let cached = CachedTenantContext::from(context);",
+    );
+    let return_checked = |text: &str| {
+        text.replace(
+            "Ok(TenantContext::from(result.value))",
+            "let context = TenantContext::from(result.value);\n        validate_loaded_tenant_context(&context, identifier).map_err(to_core)?;\n        Ok(context)",
+        )
+    };
+    assert_eq!(observations(OWNER, &fill_checked), [17]);
+    assert_eq!(observations(OWNER, &return_checked(source)), [9]);
+    assert!(observations(OWNER, &return_checked(&fill_checked)).is_empty());
+    let bound_without_gate = source.replace(
+        "Ok(TenantContext::from(result.value))",
+        "let context = TenantContext::from(result.value);\n        Ok(context)",
+    );
+    assert_eq!(observations(OWNER, &bound_without_gate), [9, 16]);
+    assert_eq!(
+        observations(
+            OWNER,
+            &bound_without_gate.replace("Ok(context)", "Ok(other)")
+        ),
+        [9]
+    );
+
+    for case in [
+        source.replace("impl TenantCacheInfrastructure", "impl OtherCache"),
+        source.replace("struct CachedTenantContext;", "struct OtherContext;"),
+        source.replace("use crate::context::", "use unrelated::context::"),
+        source.replace(
+            "async fn get_or_load_with_coalescing",
+            "#[cfg(test)] async fn get_or_load_with_coalescing",
+        ),
+        source.replace("get_or_load_with_coalescing(", "other_method("),
+        source.replace(
+            "self.cache_service.load_enveloped_or_fill(",
+            "self.other_service.load_enveloped_or_fill(",
+        ),
+        source.replace(
+            "self.cache_service.load_enveloped_or_fill(",
+            "self.cache_service.other_load(",
+        ),
+    ] {
+        assert!(observations(OWNER, &case).is_empty(), "{case}");
+    }
+    for case in [
+        source.replace(
+            "let cached = CachedTenantContext::from(context);",
+            "let cached = CachedTenantContext::from(other);",
+        ),
+        source.replace(
+            "let generated_at = now()?;",
+            "let cached = checked_payload()?;\n                let generated_at = now()?;",
+        ),
+        source.replace("generated_at, cached)", "generated_at, other)"),
+    ] {
+        let found = observations(OWNER, &case);
+        assert_eq!(found.len(), 1, "{case}");
+        assert!(!found.contains(&9), "{case}");
+    }
+    for case in [
+        source.replace("Ok(TenantContext::from(result.value))", "Ok(TenantContext::from(other.value))"),
+        source.replace("Ok(TenantContext::from(result.value))", "validate_loaded_tenant_context(&TenantContext::from(result.value.clone()), identifier)?;\n        Ok(TenantContext::from(result.value))"),
+        source.replace("Ok(TenantContext::from(result.value))", "let result = checked_result()?;\n        Ok(TenantContext::from(result.value))"),
+    ] {
+        assert_eq!(observations(OWNER, &case), [9], "{case}");
+    }
+    assert!(observations("src/middleware/tenant.rs", source).is_empty());
+    assert!(observations("tests/apps/server/src/middleware/tenant.rs", source).is_empty());
+}

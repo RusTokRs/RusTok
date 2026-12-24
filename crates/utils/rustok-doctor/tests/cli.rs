@@ -7097,3 +7097,59 @@ impl RbacService {
         1
     );
 }
+
+#[test]
+fn tenant_cache_payload_identity_is_opt_in_contract_review() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/middleware/tenant.rs";
+    fs::create_dir_all(root.join("apps/server/src/middleware")).unwrap();
+    fs::write(root.join(path), r#"use crate::context::TenantContext;
+struct CachedTenantContext;
+impl TenantCacheInfrastructure {
+    async fn get_or_load_with_coalescing(&self, cache_key: &str, loader: F) -> Result<TenantContext> {
+        let result = self.cache_service.load_enveloped_or_fill(
+            backend, cache_key, TENANT_CONTEXT_SCHEMA_VERSION, policy,
+            || async move {
+                let context = loader().await?;
+                let cached = CachedTenantContext::from(context);
+                CacheEnvelope::new(TENANT_CONTEXT_SCHEMA_VERSION, now, cached)
+            },
+        ).await?;
+        Ok(TenantContext::from(result.value))
+    }
+}
+"#).unwrap();
+    let output = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-TENANT-CACHE-PAYLOAD-IDENTITY")
+    );
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-TENANT-CACHE-PAYLOAD-IDENTITY")
+            .count(),
+        2
+    );
+}

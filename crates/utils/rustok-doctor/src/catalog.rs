@@ -274,6 +274,7 @@ pub(crate) mod rule {
         STRUCTURED_TRACE = "P-STRUCTURED-TRACE" => Source, ContractReview,
         SYNC_LOCK_AWAIT = "P-SYNC-LOCK-AWAIT" => Source, CodeQuality,
         SYNC_SLEEP_AWAIT = "P-SYNC-SLEEP-AWAIT" => Source, CodeQuality,
+        TENANT_CACHE_PAYLOAD_IDENTITY = "P-TENANT-CACHE-PAYLOAD-IDENTITY" => Source, ContractReview,
         TENANT_FALLBACK_LEAK = "P-TENANT-FALLBACK-LEAK" => Source, ContractReview,
         TEST_SKIP_AS_PASS = "P-TEST-SKIP-AS-PASS" => Source, CodeQuality,
         THISERROR_SOURCE_FIELD_COLLISION = "P-THISERROR-SOURCE-FIELD-COLLISION" => Source, CodeQuality,

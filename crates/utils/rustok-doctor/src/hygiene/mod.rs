@@ -1325,6 +1325,11 @@ fn scan_crate_source_observed(
             && path.ends_with(Path::new("apps/server/src/services/rbac_service.rs"))
         {
             ast_findings.extend(ast::rbac_scope::scan(&parsed));
+        } else if !scan.test_file
+            && !scan.build_file
+            && path.ends_with(Path::new("apps/server/src/middleware/tenant.rs"))
+        {
+            ast_findings.extend(ast::tenant_cache::scan(&parsed));
         }
         let map = map_ast_evidence
             .then(|| crate::dataflow::SourceMap::new(content, &parsed))
