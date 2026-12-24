@@ -1969,6 +1969,121 @@ before proposing any additional native security class. D08 remains
 conditional on the prior CodeQL comparison; do not reopen a generic
 taint analyzer merely because owner-specific source checks exist.
 
+### D07.9–D07.10: executable coverage and independent evidence — 2026-12-24
+
+Input main `4d7cf465364141b1f8e0b3cda2c239494f4940ee`. Reconciled
+`doctor coverage --security --json` against the full canonical coverage
+report. Security coverage now derives family totals and counts the
+unclassified executable source/compiler rules alongside the already
+reported owner-review remainder. No new pattern IDs or scanner behavior;
+the individual profiles, ordinary catalog report, finding records and
+gates are unchanged. Counts represent rule registrations, not defects,
+checked source lines, risk or proof. The former initial ownership map
+above is historical: notably `P-ANTI-SWALLOW` remains ordinary, broad
+hygiene, not an explicitly security-classified rule; `P-TOKEN-CEILING`
+remains owner review.
+
+| Primary family (plan) | Source | Compiler | Contract review subset | Independent tool and unresolved/owner boundary |
+| --- | ---: | ---: | ---: | --- |
+| memory_safety (D07.1) | 10 | 1 | 0 | rustc/Clippy, CodeQL pointer/lifetime queries; allocator, lifetime, pinning and aliasing proof remain owner/selective Miri/Kani work. |
+| ffi (D07.2) | 1 | 0 | 0 | Compiler ABI/type checks; foreign allocator pairing, pointer/length contracts and callback lifetimes not established by unwind review. |
+| injection (D07.3) | 1 | 0 | 0 | CodeQL SQLx/Axum controls and the earlier SeaORM model gap; command, path, template and contextual escaping still require modeled sources/sinks or owner review. |
+| authorization (D07.4) | 8 | 0 | 8 | Local authority contracts; no general cross-function tenant/RBAC dominance, runtime policy, session or revocation proof. |
+| cryptography (D07.5) | 2 | 0 | 2 | CodeQL algorithm and cleartext queries; secret scanning, key management, entropy and protocol assurance independent/owner scope. |
+| network_filesystem (D07.6) | 5 | 0 | 4 | CodeQL path/SSRF/certificate queries; DNS/redirect, symlink, permissions and actual trust configuration require owner verification. |
+| resource_safety (D07.7) | 15 | 0 | 8 | Compiler/Clippy and allocation query; runtime cancellation, resource limits, races, deadlocks and backpressure are not comprehensively analyzed. |
+| error_security (D07.8) | 6 | 0 | 6 | Clippy/compiler error-result checks; owner distinction between denial, absence, outage and intentional recovery. |
+| information_exposure (D07.5/D07.8) | 4 | 0 | 4 | Debug/owner facts and visible HTTP/GraphQL message projections; CodeQL cleartext logging/transmission/storage and secret scanning independently own general sensitive-data flow. No arbitrary serialization, payload or cross-call taint proof. |
+| deployment_security (cross-cutting) | 1 | 0 | 1 | Release-aware host settings; workflow policy and runtime configuration checks independently owned. |
+| **Total classified** | **53** | **1** | **33** | All 54 explicit profiles present in the catalog. |
+
+The ordinary catalog has 241 source, 12 compiler and 600 owner-review
+records. Thus 188 executable source rules, 11 executable compiler rules
+and 600 owner-review records are outside this security projection, not
+certified safe. The executable report is authoritative for individual IDs
+and the current rollup; this table is a dated comparison, not another
+registry. D07.10 inventory reconciliation is distinct from D07 family
+implementation or complete security coverage.
+
+**Managed scan evidence.** The configured advanced workflow (ID 307423674)
+has no December 24 run in the repository Actions listing as of 17:59 UTC;
+its latest visible runs predate the current workflow. The prior managed
+[setup run](https://github.com/RusTokRs/RusTok/actions/runs/51542374432)
+on `38c086ce` failed the Rust job (159294158270): extraction reported
+macro-expansion/OUT_DIR limitations and the final error was a runner
+shutdown signal. Rust did not reach SARIF upload; the aggregate upload was
+skipped. Do not infer OOM, successful extraction, actual query coverage
+or a defect-free scan. The subsequent managed scanning run 51542522086
+succeeded for Actions only. Separately, [Code Quality run
+51638194595](https://github.com/RusTokRs/RusTok/actions/runs/51638194595)
+on the input main ran JavaScript/TypeScript and Python on push; that
+managed product is not the Rust security scan. The scheduled advanced
+workflow and sensitive-data comparison remain unverified. D08 stays
+conditional; no generic taint engine or duplicate scanner is approved.
+
+**Independent dependency evidence.** The scheduled Dependencies workflow
+checks the root Cargo.lock/Cargo.toml, including the existing advisory
+exception policy and all-feature cargo-deny. It does not cover the two
+separately tracked Cargo.lock roots: dormant Dioxus concept and standalone
+Athanor. At the input SHA explicitly replayed pinned cargo-audit 0.22.2
+(binary archive SHA-256
+`ab28a1bdb54db4d5d8ad5981cf1f959410370b3d28250dbd35f6a44248620e39`)
+against RustSec advisory database revision
+`bc59f0e1a3b483937cc168f612e1fee83e0216ec`, without building packages
+(`cargo audit --db <pinned-db> --no-fetch --file <lockfile> --json`;
+root/Dioxus exit 0, Athanor exit 1):
+
+| Lockfile | Dependencies | Vulnerability advisories | Warnings (unmaintained / unsound / yanked) |
+| --- | ---: | ---: | --- |
+| Cargo.lock | 1695 | 0 | 7 / 10 / 3 |
+| apps/dioxus-admin/Cargo.lock | 47 | 0 | 0 / 0 / 4 |
+| crates/modules/rustok-ai-athanor/Cargo.lock | 745 | 7 | 7 / 30 / incomplete |
+
+Athanor has ammonia 4.2.5 (RUSTSEC-2026-0716), serde_json 1.0.154
+(RUSTSEC-2026-0649/0650/0659), surrealdb 2.7.0 (RUSTSEC-2026-0453),
+surrealdb-core 2.7.0 (RUSTSEC-2026-0454) and surrealkv 0.9.3
+(RUSTSEC-2026-0452). These were reproduced in an explicitly advisory-only
+run with `--no-yanked`; exit 1. The full Athanor run reported missing
+crates in the local index during yanked checks, so its yanked count is
+not complete. Neither result establishes activated features or runtime
+reachability. Root cargo-deny's earlier failure on directly used
+unmaintained chrono/chrono-tz remains separate, not waived or re-run
+here. Independent npm audit [run 51624456136](https://github.com/RusTokRs/RusTok/actions/runs/51624456136)
+on `26770e81` successfully discovered all six lockfiles, with four jobs
+passing and two failed findings: Next Admin 11 (9 moderate, 2 high);
+Next Frontend 9 (8 moderate, 1 high). Counts are from that run, not the
+current main or a unique-advisory cross-root total.
+
+**D07.9 evidence contract:** keep native Doctor independent of advisory
+databases, network and builds. Retain independently generated reports
+with source revision and lockfile/manifest identity, tool and advisory
+database version/revision, exact invocation/profile and exit status,
+and distinguish an incomplete run from a completed run with findings.
+Record a CI run/job reference when available; keep sensitive evidence
+under its owning tool's access rules. No mandatory import/aggregation or
+new native rule needed for advisory coverage. Cargo-geiger can inventory
+unsafe use (not soundness); Miri/Kani are selective executed-path/proof
+harnesses, not dependency audits or universal proof. They remain optional
+owner verification, not installed or executed here. Follow up separately
+with the dependency-workflow owner on scheduled coverage for standalone
+lockfiles and with Athanor/Next owners on advisory disposition; do not
+apply automatic upgrades, change exceptions, enable dormant targets, or
+duplicate the scanner inside Doctor. D07.9 remains open for this
+independent coverage gap; no CI or owner source changes in this slice.
+D07.8 remains open only for demonstrated residual security classes after
+external comparison, including sensitive-data flows outside the explicit
+transport proof. Do not add native rules to fill the matrix.
+
+**Verification:** all 19 security CLI tests and the ordinary catalog CLI
+test passed on pinned Rust. The ordinary coverage JSON is byte-identical;
+all previous security coverage fields and 54 complete rule entries remain
+equal, with three additive fields only. New coverage reconciliation test
+derives the per-family and outside-projection counts independently from
+the two public reports, and checks text output parity. Doctor fmt,
+all-target Clippy, documentation links, staged remediation gate and
+strict new-hygiene delta (two Rust files, zero findings) passed. Full
+package/workspace/runtime tests and new CodeQL CI runs were not launched.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
@@ -9934,8 +10049,10 @@ from names, or add a rule solely to fill a matrix cell.
   absence or a passing Miri execution as universal safety proof. Do not run
   external tools implicitly, execute untrusted code or require a network/build
   for the native scanner.
-- [ ] D07.10 — Reconcile every security family against canonical catalog and
+- [x] D07.10 — Reconcile every security family against canonical catalog and
   document native, compiler/external, owner-review and not-yet-covered cases.
+  See the [dated reconciliation](#d079d0710-executable-coverage-and-independent-evidence--2026-12-24).
+  Inventory completion is not closure of the individual security families.
 
 Exit: security inventory has explicit dispositions, supported rules and
 verified tests; uncovered semantics remain visible, not falsely marked safe.
