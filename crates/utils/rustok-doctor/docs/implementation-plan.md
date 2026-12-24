@@ -121,7 +121,7 @@ scheduled workflow uses this exact pack or that its models cover RusToK.
 | D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
 | D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
 | D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
-| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND` (last two contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL` (last three contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
 | D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
 
 Source inspection of the pinned Rust model pack found explicit Axum remote
@@ -1617,6 +1617,51 @@ Full package, xtask and Blog owner integration remain unrun. Continue
 D07.8 with generic error classification and false-success boundaries;
 distinguish backend unavailability from invalid credentials or missing
 authority, and confirm a unique diagnostic class before adding a rule.
+
+### D07.8: unavailable credential verification versus denial — 2026-12-24
+
+- Added `P-RUST-CREDENTIAL-ERROR-AS-DENIAL` (ContractReview, ErrorSecurity,
+  ReviewCandidate). The Auth owner contract returns `Result<bool>` from
+  bounded synchronous and asynchronous password verification; the host
+  OAuth secret verifier delegates to the same owner. A successful negative
+  decision is distinct from credential-work admission or execution errors.
+  Detect direct qualified or explicitly imported verifier calls with a
+  constant denial mapping, false/default fallback, or false plus an identity
+  map. This is one reusable class across those APIs, not an owner-file
+  allowlist or a generic error-flow engine. Input decoding, classified
+  errors, side-effecting recovery, unrelated methods, mismatched await
+  shapes, conditional compilation, nested modules and ambiguous local
+  bindings/imports are not inferred.
+- Evidence: the parent of `07fd9f805550060332728873f5e41486bb2be747`
+  in the host OAuth token service converted every verifier failure into
+  `invalid_client` (line 437). The new rule detects it; the fixed and
+  current versions preserve operational failure classification and do not
+  trigger. Current Auth returns `Ok(false)` for negative verification
+  and a typed error when bounded work is unavailable. Existing
+  `P-RUST-AUTH-ERROR-AS-NOT-FOUND` concerns a different translation
+  (explicit access denial into missing entity); it and the owner UI
+  credential receipt rules remain unchanged.
+- A standalone Rust 1.100.1 Result truth-table microtest distinguishes
+  unavailable/executor failures from completed positive/negative decisions.
+  The equivalent wildcard mapping and false/default fallbacks compile
+  cleanly under pinned Clippy with warnings denied; this is outcome
+  classification rather than a competing Clippy lint. No standalone
+  CodeQL owner scan or claim about its alerts.
+- Verification: one native fixture (eight positive adapter shapes plus
+  negative/shadowing/test controls), twelve scoped security CLI tests,
+  Clippy and fmt. Before/after inclusive scans of server, Auth, Blog,
+  Forum and Modules: 2,104 files, all 631 existing finding records
+  unchanged, zero new current findings and zero AST parse failures.
+  Security coverage now selects 50 IDs (49 source and one compiler).
+  The new AST walk is skipped when neither verifier identifier occurs in
+  the source. The default gate is unchanged. Full workspace and owner
+  integration tests remain unrun. Initial main lockfile was stale for
+  unrelated Accounting/Marketplace dependencies; locally regenerated
+  only for scoped verification, with no lockfile changes in this commit.
+
+Continue D07.8 on reusable false-success and operational-error translation
+boundaries only with independent owner evidence. Preserve intentional public
+concealment and typed internal observability; no rule per historical defect.
 
 ### Verified state
 

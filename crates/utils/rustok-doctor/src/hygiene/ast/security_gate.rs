@@ -1,5 +1,6 @@
-//! Reusable advisory for a missing enforcement dependency in an async-graphql
-//! execution extension. Optional document classification alone is not a limiter.
+//! Reusable security-boundary advisories: missing GraphQL enforcement and
+//! loss of typed credential-verification outcomes.
+mod credential_errors;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
@@ -200,10 +201,17 @@ impl<'ast> Visit<'ast> for RateCheck<'_> {
     fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
 }
 
-pub(in crate::hygiene) fn scan(file: &syn::File) -> Vec<AstFinding> {
+pub(in crate::hygiene) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding> {
     let extension = graphql_import(file, "Extension");
     let next_execute = graphql_import(file, "NextExecute");
-    let mut findings = Vec::new();
+    // The recognized identifiers must occur verbatim in the source. Avoid
+    // an additional AST traversal for files without credential verifiers.
+    let mut findings =
+        if source.contains("verify_password") || source.contains("verify_client_secret") {
+            credential_errors::scan(file)
+        } else {
+            Vec::new()
+        };
     for item in &file.items {
         let Item::Impl(implementation) = item else {
             continue;

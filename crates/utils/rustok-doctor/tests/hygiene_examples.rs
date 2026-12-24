@@ -8672,3 +8672,75 @@ fn validation_success_fallback_covers_equivalent_direct_boolean_adapters() {
         [2, 3, 4, 5]
     );
 }
+
+#[test]
+fn credential_error_as_denial_distinguishes_unavailable_verification() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-CREDENTIAL-ERROR-AS-DENIAL")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use rustok_auth::verify_password_async;
+use crate::auth::verify_password;
+use crate::services::oauth_app::OAuthAppService;
+async fn authenticate() -> Result<(), Error> {
+    let first = verify_password_async(candidate, hash).await.map_err(|_| Error::InvalidCredentials)?;
+    let second = OAuthAppService::verify_client_secret_async(candidate, hash).await.map_err(|_| ProtocolError::invalid_client("denied"))?;
+    let third = rustok_auth::verify_password(candidate, hash).unwrap_or(false);
+    let fourth = crate::auth::verify_password_async(candidate, hash).await.unwrap_or_else(|_| { false });
+    let fifth = OAuthAppService::verify_client_secret(candidate, hash).unwrap_or_default();
+    let sixth = verify_password(candidate, hash).map_err(|_| Error::Unauthorized("denied".into()))?;
+    let seventh = verify_password(candidate, hash).map_or(false, |decision| decision);
+    let eighth = verify_password(candidate, hash).map_err(|_error| Error::InvalidCredentials)?;
+    let valid = verify_password_async(candidate, hash).await.map_err(Error::from)?;
+    let transformed_decision = verify_password(candidate, hash).map_or(false, |decision| !decision);
+    let classified = OAuthAppService::verify_client_secret_async(candidate, hash).await.map_err(|error| classify(error))?;
+    let unavailable = verify_password(candidate, hash).map_err(|_| Error::Unavailable)?;
+    let parse = Uuid::parse_str(input).map_err(|_| ProtocolError::invalid_client("malformed"))?;
+    let unrelated = other::verify_password(candidate, hash).unwrap_or(false);
+    let unrelated_method = verifier.verify_password(candidate, hash).unwrap_or(false);
+    let observed = verify_password(candidate, hash).unwrap_or_else(|_| { record_unavailable(); false });
+    let transformed = verify_password(candidate, hash).map_err(|_| custom_denial())?;
+    let unawaited = verify_password_async(candidate, hash).unwrap_or(false);
+    let wrong_await = verify_password(candidate, hash).await.unwrap_or(false);
+    Ok(())
+}
+#[cfg(test)]
+fn test_only() { verify_password(candidate, hash).unwrap_or(false); }
+fn shadowed(verify_password: fn(Candidate, Hash) -> Option<bool>) {
+    verify_password(candidate, hash).unwrap_or(false);
+}
+fn local_import() {
+    use other::verify_password;
+    verify_password(candidate, hash).unwrap_or_default();
+}
+mod nested {
+    fn unrelated() { verify_password(candidate, hash).unwrap_or(false); }
+}
+"#;
+    for path in ["apps/server/src/oauth.rs", "crates/module/src/auth.rs"] {
+        let hits = selected(path, source);
+        assert_eq!(
+            hits.iter().map(|finding| finding.line).collect::<Vec<_>>(),
+            [5, 6, 7, 8, 9, 10, 11, 12],
+            "{hits:?}"
+        );
+        assert!(hits.iter().all(|finding| finding.confidence
+            == rustok_doctor::Confidence::Heuristic
+            && finding.evidence == rustok_doctor::Evidence::Ast));
+    }
+    let unknown = source.replace(
+        "use crate::services::oauth_app::OAuthAppService;",
+        "use custom::OAuthAppService;",
+    );
+    assert_eq!(selected("src/auth.rs", &unknown).len(), 6);
+    assert!(
+        selected(
+            "src/auth.rs",
+            "fn unrelated() { verify_password(candidate, hash).unwrap_or(false); }"
+        )
+        .is_empty()
+    );
+    assert!(selected("tests/auth.rs", source).is_empty());
+}

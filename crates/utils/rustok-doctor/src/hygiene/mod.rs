@@ -1338,7 +1338,7 @@ fn scan_crate_source_observed(
         }
         if !scan.test_file && !scan.build_file {
             ast_findings.extend(ast::secret_debug::scan(path, &parsed));
-            ast_findings.extend(ast::security_gate::scan(&parsed));
+            ast_findings.extend(ast::security_gate::scan(&parsed, content));
             ast_findings.extend(ast::url_owner::scan(path, &parsed));
             ast_findings.extend(ast::http_body_owner::scan(path, &parsed));
             ast_findings.extend(ast::permit_owner::scan(path, &parsed));

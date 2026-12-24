@@ -8228,3 +8228,49 @@ impl Extension for Policy {
     assert_eq!(report["findings"][0]["pattern_id"], id);
     assert_eq!(report["security_rules"][id]["family"], "error_security");
 }
+
+#[test]
+fn credential_error_as_denial_security_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/auth.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use rustok_auth::verify_password_async;
+async fn authenticate() -> Result<bool, Error> {
+    verify_password_async(candidate, hash).await.map_err(|_| Error::Unauthorized("SYNTHETIC_CREDENTIAL_SENTINEL"))
+}
+"#,
+    ).unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&normal.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_CREDENTIAL_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_CREDENTIAL_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-CREDENTIAL-ERROR-AS-DENIAL";
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "error_security");
+    assert_eq!(
+        report["security_rules"][id]["evidence_level"],
+        "review_candidate"
+    );
+}
