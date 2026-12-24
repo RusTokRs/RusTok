@@ -5,19 +5,25 @@ use std::{io, process::Stdio};
 use rustok_runtime::NativeRoleProbeSnapshot;
 use tokio::process::{Child, Command};
 
+pub(crate) const NATIVE_DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[cfg(target_os = "linux")]
 mod group;
 
+mod stop_guard;
+pub(crate) use stop_guard::{NativeEofEscalation, NativeStopHandle};
 mod termination;
 pub(crate) use termination::{
     confirm_clean_exit, terminate_after_failure, terminate_owned_child, terminate_raw_child,
 };
 
 /// Stock native child ownership always includes a distinct Linux process
-/// group. Raw borrows are only for pipe access and non-reaping observation;
-/// settlement goes through the methods below.
+/// group. The raw child never escapes: pipe extraction, observation and
+/// settlement are distinct operations, so an independent watchdog cannot
+/// race a raw reaper or accidentally signal a reused numeric group.
 pub(crate) struct OwnedNativeChild {
     child: Child,
+    stop: NativeStopHandle,
     settlement: Settlement,
 }
 
@@ -30,21 +36,51 @@ enum Settlement {
 }
 
 impl OwnedNativeChild {
-    pub(crate) fn from_spawned(child: Child) -> io::Result<Self> {
-        let owned = Self {
-            child,
-            settlement: Settlement::Pending,
+    pub(crate) fn from_spawned(mut child: Child) -> io::Result<Self> {
+        let stop = match NativeStopHandle::new(&child) {
+            Ok(stop) => stop,
+            Err(error) => {
+                signal_abandoned_child(&mut child);
+                return Err(error);
+            }
         };
-        validate_drain_child(&owned.child)?;
-        Ok(owned)
+        Ok(Self {
+            child,
+            stop,
+            settlement: Settlement::Pending,
+        })
+    }
+
+    pub(crate) fn id(&self) -> Option<u32> {
+        self.child.id()
+    }
+
+    pub(crate) fn take_stdin(&mut self) -> Option<tokio::process::ChildStdin> {
+        self.child.stdin.take()
+    }
+
+    pub(crate) fn take_stdout(&mut self) -> Option<tokio::process::ChildStdout> {
+        self.child.stdout.take()
+    }
+
+    pub(crate) fn stop_handle(&self) -> NativeStopHandle {
+        self.stop.clone()
     }
 
     pub(crate) fn is_running(&mut self) -> io::Result<bool> {
+        if !self.stop.permits_observation()? {
+            return Ok(false);
+        }
+        #[cfg(target_os = "linux")]
         if !child_running(&mut self.child)? {
             return Ok(false);
         }
+        #[cfg(windows)]
+        if self.stop.try_reap(&mut self.child, true)?.is_some() {
+            return Ok(false);
+        }
         validate_drain_child(&self.child)?;
-        Ok(true)
+        self.stop.permits_observation()
     }
 
     pub(crate) async fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
@@ -57,7 +93,8 @@ impl OwnedNativeChild {
             }
             Settlement::Pending => {}
         }
-        match wait_clean_child(&mut self.child).await {
+        let result = self.wait_owned_clean().await;
+        match result {
             Ok(status) => {
                 self.settlement = Settlement::Observed;
                 Ok(status)
@@ -69,14 +106,54 @@ impl OwnedNativeChild {
         }
     }
 
+    async fn wait_owned_clean(&mut self) -> io::Result<std::process::ExitStatus> {
+        #[cfg(target_os = "linux")]
+        {
+            group::observe_clean(&self.child).await?;
+            self.stop
+                .try_reap(&mut self.child, true)?
+                .ok_or_else(|| io::Error::other("observed native leader exit missing"))
+        }
+        #[cfg(windows)]
+        {
+            self.wait_owned_windows(true).await
+        }
+    }
+
+    #[cfg(windows)]
+    async fn wait_owned_windows(&mut self, clean: bool) -> io::Result<std::process::ExitStatus> {
+        loop {
+            if let Some(status) = self.stop.try_reap(&mut self.child, clean)? {
+                return Ok(status);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        }
+    }
+
     pub(crate) async fn terminate(&mut self) -> io::Result<std::process::ExitStatus> {
         if matches!(self.settlement, Settlement::Observed | Settlement::Forced) {
             return self.cached_status();
         }
-        // Persist the non-clean disposition before any non-cancellable
-        // signal. A cancelled forced stop cannot become clean by retry.
+        // Persist the non-clean disposition before any non-cancellable signal.
         self.settlement = Settlement::Failed;
-        let status = terminate_raw_child(&mut self.child).await?;
+        drop(self.take_stdin());
+        #[cfg(target_os = "linux")]
+        let status = {
+            group::observe_forced(&self.child, || self.stop.force_owned()).await?;
+            self.stop
+                .try_reap(&mut self.child, false)?
+                .ok_or_else(|| io::Error::other("forced native leader exit missing"))?
+        };
+        #[cfg(windows)]
+        let status = {
+            self.stop.force_owned()?;
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                self.wait_owned_windows(false),
+            )
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "owned child reap timed out"))??
+        };
         self.settlement = Settlement::Forced;
         Ok(status)
     }
@@ -88,24 +165,12 @@ impl OwnedNativeChild {
     }
 }
 
-impl std::ops::Deref for OwnedNativeChild {
-    type Target = Child;
-    fn deref(&self) -> &Self::Target {
-        &self.child
-    }
-}
-
-impl std::ops::DerefMut for OwnedNativeChild {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.child
-    }
-}
-
 impl Drop for OwnedNativeChild {
     fn drop(&mut self) {
-        // Cancellation cannot await, but signal the exact unreaped group
-        // before Tokio's own direct-child kill-on-drop/reaper takes over.
-        signal_abandoned_child(&mut self.child);
+        // Seal the capability before Tokio drops/reaps the original Child.
+        if let Err(error) = self.stop.abandon() {
+            tracing::warn!(kind = ?error.kind(), "abandoned native child containment unconfirmed");
+        }
     }
 }
 

@@ -23,10 +23,7 @@ use rustok_product::{
 use rustok_product_ports::grpc::{
     GrpcProductCatalogReadConnectionConfig, ProductCatalogGrpcBearerToken,
 };
-use rustok_test_utils::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
-};
+use rustok_test_utils::{postgres_fixture::with_postgres_databases, unique_postgres_database_name};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tokio::{net::TcpListener, process::Command};
@@ -35,7 +32,7 @@ use super::*;
 
 const READ_TOKEN: &str = "catalog-read-fixture";
 const REPLAY_TOKEN: &str = "variant-replay-fixture";
-type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL databases and the compiled Product service binary"]
@@ -44,112 +41,104 @@ async fn standalone_product_variant_replay_materializes_in_a_separate_index_data
     let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
     let service_path = env::var_os("RUSTOK_PRODUCT_VARIANT_REPLAY_TEST_BINARY")
         .ok_or("RUSTOK_PRODUCT_VARIANT_REPLAY_TEST_BINARY is required")?;
-    let admin = connect_postgres(&admin_url).await?;
     let owner_name = unique_postgres_database_name("variant_replay_owner");
     let index_name = unique_postgres_database_name("variant_replay_index");
-    create_postgres_database(&admin, &owner_name).await?;
-    let result = async {
-        create_postgres_database(&admin, &index_name).await?;
-        let owner_url = postgres_database_url(&admin_url, &owner_name);
-        let owner = connect_postgres(&owner_url).await?;
-        let index = connect_postgres(&postgres_database_url(&admin_url, &index_name)).await?;
-        let tenant = Uuid::new_v4();
-        let first = Uuid::from_u128(1);
-        let second = Uuid::from_u128(2);
-        prepare_owner(&owner, tenant, [first, second]).await?;
-        index
-            .execute_unprepared("CREATE TABLE tenants (id uuid PRIMARY KEY)")
-            .await?;
-        index
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO tenants (id) VALUES ($1)",
-                [tenant.into()],
-            ))
-            .await?;
-        let index_manager = SchemaManager::new(&index);
-        for migration in IndexModule.migrations() {
-            migration.up(&index_manager).await?;
-        }
-        assert!(!index_manager.has_table("product_variants").await?);
-
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let bind = listener.local_addr()?;
-        drop(listener);
-        let mut command = Command::new(service_path);
-        for (key, _) in
-            env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("RUSTOK_"))
-        {
-            command.env_remove(key);
-        }
-        let mut child = command
-            .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", &owner_url)
-            .env("RUSTOK_PRODUCT_CATALOG_SERVICE_BIND", bind.to_string())
-            .env(
-                "RUSTOK_PRODUCT_CATALOG_SERVICE_ALLOW_INSECURE_LOOPBACK",
-                "true",
-            )
-            .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", READ_TOKEN)
-            .env(
-                "RUSTOK_PRODUCT_CATALOG_TRUSTED_SERVICE_ACTOR",
-                "test.catalog",
-            )
-            .env(
-                "RUSTOK_PRODUCT_VARIANT_REPLAY_GRPC_BEARER_TOKEN",
-                REPLAY_TOKEN,
-            )
-            .kill_on_drop(true)
-            .spawn()?;
-
-        let connection = GrpcProductCatalogReadConnectionConfig::new(format!("http://{bind}"))
-            .allow_insecure_loopback(true);
-        let remote = tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if let Some(status) = child.try_wait()? {
-                    return Err(std::io::Error::other(format!(
-                        "Product service exited: {status}"
-                    )));
-                }
-                if let Ok(remote) = connection.clone().connect().await {
-                    return Ok(remote);
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
+    with_postgres_databases(
+        &admin_url,
+        [&owner_name, &index_name],
+        move |[owner_fixture, index_fixture]| async move {
+            let owner = owner_fixture.connection();
+            let index = index_fixture.connection();
+            let tenant = Uuid::new_v4();
+            let first = Uuid::from_u128(1);
+            let second = Uuid::from_u128(2);
+            prepare_owner(&owner, tenant, [first, second]).await?;
+            index
+                .execute_unprepared("CREATE TABLE tenants (id uuid PRIMARY KEY)")
+                .await?;
+            index
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO tenants (id) VALUES ($1)",
+                    [tenant.into()],
+                ))
+                .await?;
+            let index_manager = SchemaManager::new(&index);
+            for migration in IndexModule.migrations() {
+                migration.up(&index_manager).await?;
             }
-        })
-        .await??;
+            assert!(!index_manager.has_table("product_variants").await?);
 
-        let denied = connection
-            .connect()
-            .await?
-            .with_variant_replay_authentication(ProductCatalogGrpcBearerToken::new(READ_TOKEN)?);
-        let error = denied
-            .load_variant_replay(replay_context(tenant), vec![first])
-            .await
-            .unwrap_err();
-        assert_eq!(error.kind, rustok_api::PortErrorKind::Forbidden);
-        let remote =
-            Arc::new(remote.with_variant_replay_authentication(
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let bind = listener.local_addr()?;
+            drop(listener);
+            let mut command = Command::new(service_path);
+            for (key, _) in
+                env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("RUSTOK_"))
+            {
+                command.env_remove(key);
+            }
+            command
+                .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", owner_fixture.url())
+                .env("RUSTOK_PRODUCT_CATALOG_SERVICE_BIND", bind.to_string())
+                .env(
+                    "RUSTOK_PRODUCT_CATALOG_SERVICE_ALLOW_INSECURE_LOOPBACK",
+                    "true",
+                )
+                .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", READ_TOKEN)
+                .env(
+                    "RUSTOK_PRODUCT_CATALOG_TRUSTED_SERVICE_ACTOR",
+                    "test.catalog",
+                )
+                .env(
+                    "RUSTOK_PRODUCT_VARIANT_REPLAY_GRPC_BEARER_TOKEN",
+                    REPLAY_TOKEN,
+                );
+            let child = owner_fixture.spawn_child(&mut command)?;
+
+            let connection = GrpcProductCatalogReadConnectionConfig::new(format!("http://{bind}"))
+                .allow_insecure_loopback(true);
+            let remote = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    if let Some(status) = child.try_wait().await? {
+                        return Err(std::io::Error::other(format!(
+                            "Product service exited: {status}"
+                        )));
+                    }
+                    if let Ok(remote) = connection.clone().connect().await {
+                        return Ok(remote);
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await??;
+
+            let denied = connection
+                .connect()
+                .await?
+                .with_variant_replay_authentication(ProductCatalogGrpcBearerToken::new(
+                    READ_TOKEN,
+                )?);
+            let error = denied
+                .load_variant_replay(replay_context(tenant), vec![first])
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, rustok_api::PortErrorKind::Forbidden);
+            let remote = Arc::new(remote.with_variant_replay_authentication(
                 ProductCatalogGrpcBearerToken::new(REPLAY_TOKEN)?,
             ));
-        assert!(
-            remote
-                .load_variant_replay(replay_context(Uuid::new_v4()), vec![first])
-                .await?
-                .is_empty()
-        );
+            assert!(
+                remote
+                    .load_variant_replay(replay_context(Uuid::new_v4()), vec![first])
+                    .await?
+                    .is_empty()
+            );
 
-        let outcome = verify_index(&owner, &index, remote, tenant, first, second).await;
-        let stop = child.kill().await;
-        outcome?;
-        stop?;
-        Ok::<_, Box<dyn Error>>(())
-    }
-    .await;
-    let index_cleanup = drop_postgres_database_if_exists(&admin, &index_name).await;
-    let owner_cleanup = drop_postgres_database_if_exists(&admin, &owner_name).await;
-    result?;
-    index_cleanup?;
-    owner_cleanup?;
+            // The group supervisor reaps the Product process before either store is dropped.
+            verify_index(&owner, &index, remote, tenant, first, second).await
+        },
+    )
+    .await?;
     Ok(())
 }
 

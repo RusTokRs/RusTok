@@ -610,6 +610,22 @@ is preserved. Scoped CI executes one real Region PostgreSQL scenario and
 type-checks the Pricing service harness; full Product/Pricing process
 runtime remains maintainer work.
 
+On exact `f67291d1b310af185f94fa42cdfa8b0c4c1393fe`,
+[Blog owner PostgreSQL CI 51612555691](https://github.com/RusTokRs/RusTok/actions/runs/51612555691)
+passed all eleven integration cases, prior two owner cases, explicit admission
+and localized filter library case. The scheduler filter matched zero tests
+because its module is runtime-gated; the workflow now selects the `runtime`
+feature and retains strict one-test count verification. No unexecuted scheduler
+case is claimed passed. Workspace formatting drift from main is corrected
+with the pinned toolchain, without changing behavior.
+
+Distribution's independent display-tag federation and Variant replay now use
+grouped exclusive Product and Index database ownership. Federation retains
+independent one-session pools and an abort-on-drop in-process gRPC task;
+replay registers the standalone Product child before readiness. The scoped
+CI runs one exact real PostgreSQL federation case and compiles the external
+replay harness without launching its binary. Fresh CI pending.
+
 
 ## Verification
 

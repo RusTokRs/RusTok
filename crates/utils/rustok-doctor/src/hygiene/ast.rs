@@ -21,6 +21,7 @@ pub(super) mod rbac_scope;
 pub(super) mod secret_debug;
 mod suppressions;
 pub(super) mod tenant_cache;
+pub(super) mod url_owner;
 
 use std::collections::{BTreeMap, BTreeSet};
 

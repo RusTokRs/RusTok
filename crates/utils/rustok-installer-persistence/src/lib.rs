@@ -38,8 +38,7 @@ pub use prepared_update::{
 };
 pub use seaorm_ports::{
     InstallerStaticModuleSettings, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
-    SeaOrmInstallerPorts,
-    verify_installer_admin, verify_installer_identity,
+    SeaOrmInstallerPorts, verify_installer_admin, verify_installer_identity,
 };
 
 pub use recovery_cutover::{

@@ -51,7 +51,16 @@ with exact serving adoption or next-generation owner evidence. Recovery
 has a non-renewable diagnostic hold and a separately bounded temporary
 traffic/ingress subwindow. Partial frames, missing host acknowledgement,
 lost owner authority and watchdog EOF cannot certify clean stop.
-Autonomous kernel/host hard-stop enforcement remains outstanding.
+Closing any stock managed control writer now also triggers a separately
+scheduled 15-second ordinary-shutdown grace period. If the owner has not
+settled and reaped the exact child when that period elapses, the escalation
+task signals the still-pinned Linux group (with bounded retries) or the
+duplicated Windows direct-process handle. Signal and final reap share one
+short ownership lock; the raw child cannot escape the owner, and force
+intent is irreversible even if the original leader exited with status zero.
+The watchdog signals but never reaps or certifies clean exit. Whole-agent
+or host failure enforcement, Linux kernel cgroup membership and Windows
+Job Object tree containment remain outstanding.
 Linux process-group inspection is bounded observational evidence and assumes
 trusted roles remain in that group and the supervisor can inspect their
 process table; it is not a kernel cgroup containment guarantee.

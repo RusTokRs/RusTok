@@ -1,7 +1,5 @@
 use anyhow::{Context, anyhow};
-use rustok_modules::{
-    ModuleControlPlane, ModuleGovernancePublishRequestStatusSnapshot, SeaOrmModuleGovernanceService,
-};
+use rustok_modules::{ModuleControlPlane, SeaOrmModuleGovernanceService};
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use sha2::{Digest, Sha256};
@@ -79,10 +77,6 @@ fn forbidden_error(message: impl Into<String>) -> anyhow::Error {
 
 fn not_found_error(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(RegistryGovernanceError::NotFound(message.into()))
-}
-
-fn conflict_error(message: impl Into<String>) -> anyhow::Error {
-    anyhow::Error::new(RegistryGovernanceError::Conflict(message.into()))
 }
 
 #[derive(Debug, Clone)]

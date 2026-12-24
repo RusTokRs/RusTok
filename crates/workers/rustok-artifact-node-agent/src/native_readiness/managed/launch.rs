@@ -39,7 +39,7 @@ use super::super::{
 };
 use super::{control_pipe::ControlPipe, first_install::FirstInstallFence, ingress::LocalIngress};
 use crate::native_lease::{REVISION, RPC_TIMEOUT, rpc_error, validate_protocol};
-use crate::native_process::OwnedNativeChild;
+use crate::native_process::{NATIVE_DRAIN_GRACE, OwnedNativeChild};
 use sha2::{Digest, Sha256};
 
 const INGRESS_RECHECK: Duration = Duration::from_millis(200);
@@ -1160,7 +1160,7 @@ impl ManagedSuccessorBoot {
     ) -> Result<NativeRecoveryExit, String> {
         crate::native_process::confirm_clean_exit(
             &mut self.child,
-            Duration::from_secs(15),
+            NATIVE_DRAIN_GRACE,
             "Recovery process",
         )
         .await?;
@@ -1184,7 +1184,7 @@ impl ManagedSuccessorBoot {
         if matches!(joined, Ok(Ok(()))) {
             match crate::native_process::confirm_clean_exit(
                 &mut self.child,
-                Duration::from_secs(15),
+                NATIVE_DRAIN_GRACE,
                 "managed successor after control withdrawal",
             )
             .await
@@ -1405,7 +1405,7 @@ impl ManagedSuccessorBoot {
         }
         crate::native_process::confirm_clean_exit(
             &mut self.child,
-            Duration::from_secs(15),
+            NATIVE_DRAIN_GRACE,
             "managed successor",
         )
         .await?;
@@ -1802,11 +1802,15 @@ impl NativeReadinessObserver {
         let mut child = OwnedNativeChild::from_spawned(child)
             .map_err(|_| "could not own the managed successor process group".to_string())?;
         let control = match child
-            .stdin
-            .take()
+            .take_stdin()
             .ok_or_else(|| "managed successor has no private control pipe".to_string())
-            .and_then(|writer| ControlPipe::start(writer, grant.deadline.min(hold_deadline)))
-        {
+            .and_then(|writer| {
+                ControlPipe::start_owned(
+                    writer,
+                    grant.deadline.min(hold_deadline),
+                    child.stop_handle(),
+                )
+            }) {
             Ok(control) => control,
             Err(error) => {
                 return Err(
@@ -1819,8 +1823,7 @@ impl NativeReadinessObserver {
                 .id()
                 .ok_or("managed successor process has no live handle")?;
             let stdout = child
-                .stdout
-                .take()
+                .take_stdout()
                 .ok_or("managed successor boot acknowledgement pipe is missing")?;
             let mut reader = BufReader::new(stdout);
             let mut reply = Vec::new();

@@ -787,7 +787,9 @@ fi
             .await
             .unwrap();
             let until = Instant::now() + Duration::from_secs(60);
-            let control = ControlPipe::start(child.stdin.take().unwrap(), until).unwrap();
+            let control =
+                ControlPipe::start_owned(child.take_stdin().unwrap(), until, child.stop_handle())
+                    .unwrap();
             let mut prepared = healthy.clone();
             prepared.claim_id = Uuid::new_v4();
             prepared.assignment.active_claim_id = Some(prepared.claim_id);

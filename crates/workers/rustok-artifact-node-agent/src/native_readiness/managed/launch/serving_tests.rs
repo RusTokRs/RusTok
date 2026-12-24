@@ -301,7 +301,7 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
         .unwrap();
     fence.child_started = true;
     let mut child = OwnedNativeChild::from_spawned(child).unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut output = BufReader::new(child.take_stdout().unwrap());
     timeout(Duration::from_secs(10), async {
         loop {
             let mut line = String::new();
@@ -330,9 +330,10 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
         .timeout(Duration::from_secs(1))
         .build()
         .unwrap();
-    let control = ControlPipe::start(
-        child.stdin.take().unwrap(),
+    let control = ControlPipe::start_owned(
+        child.take_stdin().unwrap(),
         Instant::now() + Duration::from_secs(30),
+        child.stop_handle(),
     )
     .unwrap();
     ManagedSuccessorBoot {

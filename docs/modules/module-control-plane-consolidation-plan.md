@@ -177,14 +177,20 @@ below wherever they differ.
   next-generation renewal inside the incumbent window. Recovery has no
   serving extension; its temporary ingress expires separately from its
   diagnostic hold. Uncertain multi-byte frame/host acknowledgement closes
-  the writer. Watchdog EOF never certifies clean stop. Autonomous hard-stop
+  the writer. Watchdog EOF never certifies clean stop. The writer closure
+  now also arms a separately scheduled 15-second grace timer followed by
+  bounded signals to the original pinned Linux group or duplicated Windows
+  direct-process handle. The sole child owner serializes force intent,
+  final nonblocking reap and abandonment; raw mutable child access is not
+  exposed. Force intent is irreversible even for a zero-status leader.
+  The timer never reaps or certifies exit. Autonomous kernel/host failure
   enforcement remains outstanding. Linux native launches
   additionally isolate cooperating roles in their own group and defer
   leader reaping until group settlement. An observed executing member
   after leader exit forces bounded group cleanup and prevents a clean stop
   receipt or launch-fence release. A raw reaped leader cannot authorize
-  group signaling. Windows tree control, escaped descendants, whole-process
-  freeze, autonomous worker termination, abrupt host/agent loss, external
+  group signaling. Windows tree control, escaped descendants, whole-runtime
+  freeze, verified worker quiescence, abrupt host/agent loss, external
   effects and sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded

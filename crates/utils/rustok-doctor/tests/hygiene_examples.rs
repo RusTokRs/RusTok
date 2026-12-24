@@ -7811,3 +7811,116 @@ fn restricted_http_client_builder(timeout: Duration) -> reqwest::ClientBuilder {
         2
     );
 }
+
+#[test]
+fn oauth_registered_callback_policy_owner_review_checks_membership_at_authority_boundaries() {
+    let controller = "apps/server/src/controllers/oauth.rs";
+    let issue = "apps/server/src/services/oauth_app.rs";
+    let token = "apps/server/src/services/oauth_token_service.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-OAUTH-REGISTERED-CALLBACK-POLICY")
+            .collect::<Vec<_>>()
+    };
+    let authorize = r#"async fn validate_authorize_request() -> Result<()> {
+    if !app.redirect_uris_list().contains(&redirect_uri) { return Err(error()); }
+    Ok(())
+}"#;
+    let hits = select(controller, authorize);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 2);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    let issuance = format!(
+        "impl OAuthAppService {{ {} }}",
+        authorize.replace("validate_authorize_request", "generate_authorization_code")
+    );
+    assert_eq!(select(issue, &issuance).len(), 1);
+    let initial = authorize
+        .replace("validate_authorize_request", "validate_authorization_code")
+        .replace("&redirect_uri", "&code.redirect_uri");
+    let commit = initial
+        .replace(
+            "validate_authorization_code",
+            "commit_authorization_code_exchange",
+        )
+        .replace("app.redirect_uris_list", "current_app.redirect_uris_list");
+    assert_eq!(select(token, &format!("{initial}\n{commit}")).len(), 2);
+    let fixed = authorize.replace(
+        "app.redirect_uris_list().contains(&redirect_uri)",
+        "registered_redirect_is_allowed(&app, &redirect_uri)",
+    );
+    assert!(select(controller, &fixed).is_empty());
+    let redundant = authorize.replace("    Ok(())", "    if !registered_redirect_is_allowed(&app, &redirect_uri) { return Err(error()); }\n    Ok(())");
+    assert!(select(controller, &redundant).is_empty());
+    for unknown in [
+        authorize.replace("validate_authorize_request", "different_method"),
+        authorize.replace("return Err(error());", "observe();"),
+        authorize.replace("contains(&redirect_uri)", "contains(&other_uri)"),
+        authorize.replace("app.redirect_uris_list()", "other.redirect_uris_list()"),
+        authorize.replace("    if", "    #[cfg(unix)] if"),
+    ] {
+        assert!(select(controller, &unknown).is_empty(), "{unknown}");
+    }
+    assert!(select("src/controllers/oauth.rs", authorize).is_empty());
+}
+
+#[test]
+fn remote_secret_url_construction_owner_review_checks_three_historical_templates() {
+    let path = "crates/utils/rustok-secrets/src/remote.rs";
+    let source = r#"impl VaultResolver {
+    async fn token(&self) {
+        let response = self.client.post(format!("{}/v1/auth/{}/login", self.endpoint, auth_mount.trim_matches('/'))).send().await;
+    }
+}
+impl SecretResolver for VaultResolver {
+    async fn resolve(&self, key: &str) {
+        let request = self.client.get(format!("{}/v1/{}/data/{}", self.endpoint, self.kv_mount.trim_matches('/'), path.trim_matches('/')));
+    }
+}
+impl SecretResolver for KubernetesSecretResolver {
+    async fn resolve(&self, key: &str) {
+        let response = self.client.get(format!("{}/api/v1/namespaces/{}/secrets/{}", self.api_server, self.namespace, name)).send().await;
+    }
+}
+"#;
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-REMOTE-SECRET-URL-CONSTRUCTION")
+            .collect::<Vec<_>>()
+    };
+    let hits = select(path, source);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [3, 8, 13]);
+    assert!(
+        hits.iter()
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    let fixed = source.replace("format!(\"{}/v1/auth/{}/login\", self.endpoint, auth_mount.trim_matches('/'))", "url")
+        .replace("format!(\"{}/v1/{}/data/{}\", self.endpoint, self.kv_mount.trim_matches('/'), path.trim_matches('/'))", "url")
+        .replace("format!(\"{}/api/v1/namespaces/{}/secrets/{}\", self.api_server, self.namespace, name)", "url");
+    assert!(select(path, &fixed).is_empty());
+    assert!(select("src/remote.rs", source).is_empty());
+    assert!(select(path, &source.replace("self.client", "other_client")).is_empty());
+    assert!(
+        select(
+            path,
+            &source
+                .replace("impl SecretResolver", "impl OtherResolver")
+                .replace("fn token", "fn other")
+        )
+        .is_empty()
+    );
+    assert!(select(path, &source.replace("format!", "unknown_format!")).is_empty());
+    assert!(
+        select(
+            path,
+            &source
+                .replace("let response", "#[cfg(unix)] let response")
+                .replace("let request", "#[cfg(unix)] let request")
+        )
+        .is_empty()
+    );
+}

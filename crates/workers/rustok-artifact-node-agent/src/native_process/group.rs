@@ -60,8 +60,11 @@ pub(super) fn running(child: &Child) -> io::Result<bool> {
 
 /// A group leader must still be our unreaped child AND have its own PGID.
 /// A foreign/escaped group is never targeted.
-fn exact_group(child: &Child) -> io::Result<libc::pid_t> {
-    let pid = child_pid(child)?;
+pub(super) fn exact_group(child: &Child) -> io::Result<libc::pid_t> {
+    exact_group_pid(child_pid(child)?)
+}
+
+fn exact_group_pid(pid: libc::pid_t) -> io::Result<libc::pid_t> {
     exited_without_reaping(pid)?;
     // SAFETY: getpgid observes the positive waitable child's group ID.
     let pgid = unsafe { libc::getpgid(pid) };
@@ -81,9 +84,15 @@ pub(super) fn validate(child: &Child) -> io::Result<()> {
 }
 
 pub(super) fn signal_owned_group(child: &Child) -> io::Result<()> {
-    let pid = exact_group(child)?;
+    signal_group(exact_group(child)?)
+}
+
+/// Only a retained, unreaped group leader (or a locked ownership guard)
+/// may supply this PID. Check it again immediately before signaling.
+pub(super) fn signal_group(pid: libc::pid_t) -> io::Result<()> {
+    let pid = exact_group_pid(pid)?;
     loop {
-        // SAFETY: exact_group proved this positive group identifier belongs
+        // SAFETY: exact_group_pid proved this positive group identifier belongs
         // to our still-waitable leader. No caller reaps concurrently.
         let result = unsafe { libc::kill(-pid, libc::SIGKILL) };
         if result == 0 {
@@ -169,7 +178,7 @@ async fn group_has_executing_members(child: &Child) -> io::Result<bool> {
 /// leader waitable on failure so the owner can still stop the exact group.
 /// Repeating inspection is a conservative observation, not atomic cgroup
 /// emptiness evidence; trusted processes must not change/escape this group.
-pub(super) async fn wait_clean(child: &mut Child) -> io::Result<ExitStatus> {
+pub(super) async fn observe_clean(child: &Child) -> io::Result<()> {
     let pid = exact_group(child)?;
     while !exited_without_reaping(pid)? {
         sleep(POLL).await;
@@ -185,26 +194,46 @@ pub(super) async fn wait_clean(child: &mut Child) -> io::Result<ExitStatus> {
             "native process-group did not remain quiescent",
         ));
     }
-    // No numeric-group signal after the leader is reaped.
-    child.wait().await
+    Ok(())
+}
+
+pub(super) async fn wait_clean(child: &mut Child) -> io::Result<ExitStatus> {
+    observe_clean(child).await?;
+    // Raw borrowed drain has exclusive ownership of the child.
+    reap_exited(child)
+}
+
+pub(super) fn reap_exited(child: &mut Child) -> io::Result<ExitStatus> {
+    child
+        .try_wait()?
+        .ok_or_else(|| io::Error::other("observed native leader exit could not be reaped"))
 }
 
 /// Force stop and verify the leader and observed group have ceased executing
 /// while the original leader still pins the identity. A timeout/inspection
 /// failure leaves the child waitable and must not become a clean receipt.
 pub(super) async fn terminate(child: &mut Child) -> io::Result<ExitStatus> {
+    observe_forced(child, || signal_owned_group(child)).await?;
+    reap_exited(child)
+}
+
+/// Observe quiescence while the leader remains pinned. Owned callers
+/// serialize every signal and the final synchronous reap with their guard.
+pub(super) async fn observe_forced(
+    child: &Child,
+    mut signal: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
     let pid = exact_group(child)?;
-    signal_owned_group(child)?;
+    signal()?;
     timeout(STOP_LIMIT, async {
         loop {
             if exited_without_reaping(pid)? && !group_has_executing_members(child).await? {
-                // Confirm twice without allowing a leader PID reuse.
                 sleep(POLL).await;
                 if !group_has_executing_members(child).await? {
-                    return child.wait().await;
+                    return Ok(());
                 }
             }
-            signal_owned_group(child)?;
+            signal()?;
             sleep(POLL).await;
         }
     })

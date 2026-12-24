@@ -29,10 +29,9 @@ use rustok_installer_persistence::{
     CoreUpdateTrafficHost, CoreUpdateWorkers, InstallerDeployment, InstallerOperationsTools,
     InstallerPersistenceService, InstallerStaticModuleSettings, PreparedCoreFiles,
     SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
-    authorize_core_recovery_launch_file,
-    authorize_core_update_launch_file, inspect_core_recovery_cutover,
-    inspect_core_recovery_ingress, inspect_core_update_activation, inspect_core_update_ingress,
-    inspect_core_update_serving,
+    authorize_core_recovery_launch_file, authorize_core_update_launch_file,
+    inspect_core_recovery_cutover, inspect_core_recovery_ingress, inspect_core_update_activation,
+    inspect_core_update_ingress, inspect_core_update_serving,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use rustok_worker_transport::MutualTlsClientConfig;

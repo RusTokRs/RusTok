@@ -563,6 +563,7 @@ async fn delete_category_values_in_tx(
 #[derive(Clone)]
 enum AttachedWriteAdmission {
     Detached,
+    #[cfg(feature = "mod-flex")]
     Serving(Option<rustok_core::ModuleRegistry>),
 }
 
@@ -602,9 +603,11 @@ impl AttachedWriteAdmission {
         };
 
         let owner = selected_local_donor_owner(entity_type)?;
-        let registry = match self {
+        let registry: Option<&rustok_core::ModuleRegistry> = match self {
             Self::Detached => None,
+            #[cfg(feature = "mod-flex")]
             Self::Serving(Some(registry)) => Some(registry),
+            #[cfg(feature = "mod-flex")]
             Self::Serving(None) => {
                 return Err(FlexError::Database(
                     "Flex attached write authority is unavailable".into(),

@@ -13,8 +13,8 @@ use rustok_product_ports::{
     },
 };
 use rustok_test_utils::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
+    postgres_fixture::{PostgresDatabase, with_postgres_databases},
+    unique_postgres_database_name,
 };
 use sea_orm::TransactionTrait;
 use tokio_stream::wrappers::TcpListenerStream;
@@ -62,31 +62,24 @@ async fn postgres_federates_display_tags_over_separate_databases() -> TestResult
     if !(admin_url.starts_with("postgres://") || admin_url.starts_with("postgresql://")) {
         return Err("M8 federation requires explicit disposable PostgreSQL".into());
     }
-    let admin = connect_postgres(&admin_url).await?;
     let owner_db = unique_postgres_database_name("m8_federation_product");
     let index_db = unique_postgres_database_name("m8_federation_index");
-    create_postgres_database(&admin, &owner_db).await?;
-    let outcome = async {
-        create_postgres_database(&admin, &index_db).await?;
-        let owner_url = postgres_database_url(&admin_url, &owner_db);
-        let owner = connect(&owner_url).await?;
-        let index = connect(&postgres_database_url(&admin_url, &index_db)).await?;
-        let result = exercise(&owner_url, &owner, &index).await;
-        owner.close().await?;
-        index.close().await?;
-        result
-    }
-    .await;
-    let index_cleanup = drop_postgres_database_if_exists(&admin, &index_db).await;
-    let owner_cleanup = drop_postgres_database_if_exists(&admin, &owner_db).await;
-    outcome?;
-    index_cleanup?;
-    owner_cleanup?;
+    with_postgres_databases(
+        &admin_url,
+        [&owner_db, &index_db],
+        |[owner, index]| async move {
+            // Preserve the single-session behavior of both independent stores.
+            let owner_db = owner.connect_single_session().await?;
+            let index_db = index.connect_single_session().await?;
+            exercise(&owner, &owner_db, &index_db).await
+        },
+    )
+    .await?;
     Ok(())
 }
 
 async fn exercise(
-    owner_url: &str,
+    owner_fixture: &PostgresDatabase,
     owner: &DatabaseConnection,
     index: &DatabaseConnection,
 ) -> TestResult<()> {
@@ -178,7 +171,8 @@ async fn exercise(
         )?,
     );
     let (stop, shutdown) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(async move {
+    let mut server = tokio::task::JoinSet::new();
+    server.spawn(async move {
         Server::builder()
             .add_service(service)
             .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
@@ -269,7 +263,7 @@ async fn exercise(
 
     // Real owner SQL blockage must not be converted into a successful empty
     // batch or affect either already-selected Index page.
-    let blocker = connect(owner_url).await?;
+    let blocker = owner_fixture.connect_single_session().await?;
     let locked = blocker.begin().await?;
     locked
         .execute_unprepared("LOCK TABLE product_tags IN ACCESS EXCLUSIVE MODE")
@@ -343,7 +337,9 @@ async fn exercise(
     assert_eq!(index_page(2).await?, second);
 
     let _ = stop.send(());
-    tokio::time::timeout(Duration::from_secs(3), server).await???;
+    tokio::time::timeout(Duration::from_secs(3), server.join_next())
+        .await?
+        .ok_or("missing registered federation server")???;
     let disconnected = tokio::time::timeout(
         Duration::from_secs(3),
         executor.hydrate_projected_tags(

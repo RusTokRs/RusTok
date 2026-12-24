@@ -130,3 +130,13 @@ owns draft checks, document conversion, revisions and receipts. The [Product bin
 uses the host-selected Product port profiles and restricts writes to localized
 copy. The [Media binding](../src/ai_media.rs) calls the Media localized import port.
 Media commits the upload and its recovery receipt together. Run the [verification commands](../../../../docs/modules/module-presets-plan.md#remaining-ai-pair-conversions).
+
+
+The independent Product/Index PostgreSQL display-tag federation and
+standalone Variant replay scenarios use a single exclusive two-database
+supervisor; partial acquisition cannot delete a foreign colliding database.
+Federation preserves its independent single-session pools and abort-on-drop
+gRPC server; standalone replay registers the direct Product process before
+readiness. The scoped Test utilities workflow executes the exact in-process
+gRPC federation case and compiles the replay harness. Live separate-process
+Variant replay remains maintainer evidence.

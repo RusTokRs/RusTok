@@ -130,7 +130,10 @@ pub struct InstallerStaticModuleSettings {
 impl InstallerStaticModuleSettings {
     pub fn new(
         composition: rustok_installer::InstallComposition,
-        schemas: BTreeMap<String, Result<HashMap<String, rustok_modules::ModuleSettingSpec>, String>>,
+        schemas: BTreeMap<
+            String,
+            Result<HashMap<String, rustok_modules::ModuleSettingSpec>, String>,
+        >,
     ) -> Self {
         Self {
             composition,
@@ -689,10 +692,8 @@ impl SeedModulePort for SeaOrmInstallerBootstrapPorts<'_> {
                             .to_string(),
                     )
                 });
-            lifecycle = lifecycle.with_static_settings_schema_result(
-                module_slug.to_string(),
-                schema,
-            );
+            lifecycle =
+                lifecycle.with_static_settings_schema_result(module_slug.to_string(), schema);
         }
         let context = ModuleCommandContext {
             actor_id,

@@ -4,6 +4,8 @@
 //! Only an acknowledged, still-authorized explicit EOF can contribute to a
 //! clean drain receipt; watchdog EOF is failure cleanup.
 
+use crate::native_process::{NATIVE_DRAIN_GRACE, NativeEofEscalation, NativeStopHandle};
+
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
     sync::{mpsc, oneshot, watch},
@@ -49,9 +51,26 @@ async fn expired(window: &mut watch::Receiver<Option<Instant>>) {
 }
 
 impl ControlPipe {
+    #[cfg(test)]
     pub(super) fn start<W: AsyncWrite + Unpin + Send + 'static>(
         writer: W,
         until: Instant,
+    ) -> Result<Self, String> {
+        Self::start_inner(writer, until, None)
+    }
+
+    pub(super) fn start_owned<W: AsyncWrite + Unpin + Send + 'static>(
+        writer: W,
+        until: Instant,
+        stop: NativeStopHandle,
+    ) -> Result<Self, String> {
+        Self::start_inner(writer, until, Some(stop.watchdog(NATIVE_DRAIN_GRACE)))
+    }
+
+    fn start_inner<W: AsyncWrite + Unpin + Send + 'static>(
+        writer: W,
+        until: Instant,
+        escalation: Option<NativeEofEscalation>,
     ) -> Result<Self, String> {
         if Instant::now() >= until {
             return Err("native control lease expired before supervision".into());
@@ -60,6 +79,9 @@ impl ControlPipe {
         let (commands, mut incoming) = mpsc::channel(1);
         let terminal = deadline.clone();
         let task = tokio::spawn(async move {
+            // Keep this sender alive until the sole writer is dropped;
+            // dropping it starts the separately scheduled grace timer.
+            let eof_escalation = escalation;
             let mut writer = writer;
             loop {
                 let command = tokio::select! {
@@ -90,6 +112,7 @@ impl ControlPipe {
                             // Even a partially delivered frame cannot be
                             // replayed. EOF is the fail-closed transition.
                             drop(writer);
+                            drop(eof_escalation);
                             terminal.send_replace(None);
                             let result = result
                                 .and(Err("native control lease expired during admission".into()));
@@ -113,6 +136,7 @@ impl ControlPipe {
                         // Missing authority still withdraws, but is not a
                         // requested clean drain.
                         drop(writer);
+                        drop(eof_escalation);
                         terminal.send_replace(None);
                         let result = if authorized {
                             Ok(())
@@ -127,6 +151,7 @@ impl ControlPipe {
                 }
             }
             drop(writer);
+            drop(eof_escalation);
             terminal.send_replace(None);
         });
         Ok(Self {
@@ -454,6 +479,55 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn writer_expiry_or_explicit_eof_escalates_a_child_ignoring_stdin() {
+        use crate::native_process::OwnedNativeChild;
+        use std::process::Stdio;
+        for explicit in [false, true] {
+            let raw = tokio::process::Command::new("/bin/sleep")
+                .process_group(0)
+                .arg("60")
+                .stdin(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
+            let pid = child.id().unwrap();
+            let writer = child.take_stdin().unwrap();
+            let signal = child.stop_handle().watchdog(Duration::from_millis(100));
+            let mut pipe = ControlPipe::start_inner(
+                writer,
+                Instant::now() + Duration::from_millis(if explicit { 1000 } else { 100 }),
+                Some(signal),
+            )
+            .unwrap();
+            if explicit {
+                // Writer joins promptly: escalation is still independent.
+                pipe.request_eof(None).await.unwrap();
+            }
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let stat = tokio::fs::read(format!("/proc/{pid}/stat")).await.unwrap();
+                    let close = stat.windows(2).rposition(|part| part == b") ").unwrap();
+                    if matches!(stat.get(close + 2), Some(b'Z' | b'X' | b'x')) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(child.wait().await.is_err());
+            assert!(
+                !crate::native_process::terminate_owned_child(&mut child)
+                    .await
+                    .unwrap()
+                    .success()
+            );
+        }
     }
 
     #[test]
