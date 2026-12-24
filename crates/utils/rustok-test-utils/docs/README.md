@@ -48,7 +48,10 @@ an explicit disposable server: it reaps registered direct children, closes
 registered replica pools and drops only an exclusively created database,
 including on failure or cancellation. Spawn subprocesses with
 `PostgresDatabase::spawn_child`; a failed reap retains the database and
-reports a typed cleanup error. Detached descendants are not supported.
+reports a typed cleanup error. Detached descendants are not supported. For a test using multiple databases or
+processes across independent database owners, use `with_postgres_databases` with
+a fixed array of distinct names, rather than nesting independent supervisors.
+One worker and shared child registry prevent early deletion of a sibling database.
 Do not use this helper against a production server. A whole-process or runtime
 shutdown may leave database recovery to the maintainer.
 

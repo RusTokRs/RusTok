@@ -38,6 +38,16 @@
   cleanup while the Tokio runtime remains alive. Whole-process/runtime failure
   can leave resources for operator recovery; the error identifies the fixture
   by name. Never drop a database to make room for creation.
+- `postgres_fixture::with_postgres_databases(admin_url, [name_a, name_b, ...], work)`: one
+  supervisor and one worker for a nonempty distinct-name group on the same explicitly
+  disposable PostgreSQL server. The worker receives a fixed-size array of
+  `PostgresDatabase` handles in requested order. Exclusive successful CREATEs are recorded
+  separately; partial acquisition rolls back only confirmed names. All handles share a
+  direct-child registry. Reap every child, close all pools, then drop confirmed databases
+  in reverse acquisition order. Unconfirmed child reaping retains every confirmed database.
+  `PostgresFixtureGroupError` reports requested/confirmed names, failing acquisition name,
+  typed primary and named cleanup errors with redacted default diagnostics. Do not nest
+  independent supervisors for workloads spanning databases.
 - `calls::ExpectedCalls`: owner-local port expectations, exact typed input
   and per-call result, shared cloneable recorder and fixture-local teardown.
   Unmatched calls fail before yielding a result; unused required expectations

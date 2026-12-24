@@ -460,6 +460,23 @@ and intentional service restart, plus the disposable PostgreSQL cancellation
 case now includes a real registered sleeping child. Runtime evidence and the
 three owner migrations remain pending.
 
+### Multi-database fixture follow-up
+
+Independent Product/Channel service evidence uses two separate owned databases,
+and Product/Channel/HTTP host chains use three. Nested independent supervisors
+can clean one database while another worker is still shutting down. The same
+fixture supervisor now accepts a nonempty fixed-size group of distinct names,
+acquires each exclusively, and registers all pools and direct children under
+one worker. On partial acquisition failure only confirmed CREATEs are dropped;
+uncertain child termination retains all confirmed databases. Named cleanup
+errors retain exact ownership information and default diagnostics redact payloads.
+
+Authored tests cover invalid group admission and safe diagnostics; the existing
+disposable PostgreSQL job expands from three to six cases, including partial
+acquisition with a surviving foreign sentinel, ordered group success, and group
+cancellation with real registered children. Product/Channel owner adoption and runtime evidence remain
+pending.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

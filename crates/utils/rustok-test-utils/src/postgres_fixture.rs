@@ -54,18 +54,16 @@ fn child_reap_failed(cleanup: &[CleanupFailure]) -> bool {
         .any(|failure| matches!(failure, CleanupFailure::ReapChild(_)))
 }
 
-impl<E> PostgresFixtureError<E> {
-    fn stage(&self) -> &'static str {
-        match &self.primary {
-            Some(FixtureFailure::ConnectAdmin(_)) => "admin connection failed",
-            Some(FixtureFailure::Create(_)) => "exclusive creation failed",
-            Some(FixtureFailure::ConnectDatabase(_)) => "fixture connection failed",
-            Some(FixtureFailure::Work(_)) => "fixture operation failed",
-            Some(FixtureFailure::Worker(_)) => "fixture task failed",
-            Some(FixtureFailure::Cancelled) => "fixture cancelled",
-            Some(FixtureFailure::Supervisor(_)) => "fixture supervisor stopped unexpectedly",
-            None => "fixture cleanup failed",
-        }
+fn fixture_stage<E>(primary: &Option<FixtureFailure<E>>) -> &'static str {
+    match primary {
+        Some(FixtureFailure::ConnectAdmin(_)) => "admin connection failed",
+        Some(FixtureFailure::Create(_)) => "exclusive creation failed",
+        Some(FixtureFailure::ConnectDatabase(_)) => "fixture connection failed",
+        Some(FixtureFailure::Work(_)) => "fixture operation failed",
+        Some(FixtureFailure::Worker(_)) => "fixture task failed",
+        Some(FixtureFailure::Cancelled) => "fixture cancelled",
+        Some(FixtureFailure::Supervisor(_)) => "fixture supervisor stopped unexpectedly",
+        None => "fixture cleanup failed",
     }
 }
 
@@ -75,7 +73,7 @@ impl<E> fmt::Display for PostgresFixtureError<E> {
             f,
             "{}: {}; {} cleanup failure(s)",
             self.database_name,
-            self.stage(),
+            fixture_stage(&self.primary),
             self.cleanup.len()
         )?;
         if child_reap_failed(&self.cleanup) {
@@ -91,7 +89,7 @@ impl<E> fmt::Debug for PostgresFixtureError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PostgresFixtureError")
             .field("database_name", &self.database_name)
-            .field("stage", &self.stage())
+            .field("stage", &fixture_stage(&self.primary))
             .field("cleanup_failures", &self.cleanup.len())
             .field(
                 "database_retained_after_child_failure",
@@ -103,21 +101,101 @@ impl<E> fmt::Debug for PostgresFixtureError<E> {
 
 impl<E> std::error::Error for PostgresFixtureError<E> {}
 
-fn finish_fixture<R, E>(
-    name: &str,
+/// A cleanup failure associated with the database whose resource failed to
+/// settle, or with the shared admin connection/direct-child registry.
+#[derive(Debug)]
+pub struct GroupCleanupFailure {
+    pub database_name: Option<String>,
+    pub failure: CleanupFailure,
+}
+
+/// Errors for a group of databases acquired together. Requested names alone
+/// are not proof of ownership. Confirmed names describe successful CREATEs
+/// during this invocation, not databases that necessarily still exist. When
+/// the supervisor itself fails, lack of confirmed names is not proof of absence.
+pub struct PostgresFixtureGroupError<E> {
+    pub requested_names: Vec<String>,
+    pub confirmed_names: Vec<String>,
+    pub failed_database: Option<String>,
+    pub primary: Option<FixtureFailure<E>>,
+    pub cleanup: Vec<GroupCleanupFailure>,
+}
+
+impl<E> PostgresFixtureGroupError<E> {
+    fn into_single(self, name: &str) -> PostgresFixtureError<E> {
+        PostgresFixtureError {
+            database_name: name.to_owned(),
+            primary: self.primary,
+            cleanup: self
+                .cleanup
+                .into_iter()
+                .map(|failure| failure.failure)
+                .collect(),
+        }
+    }
+
+    fn child_reap_failed(&self) -> bool {
+        self.cleanup
+            .iter()
+            .any(|entry| matches!(&entry.failure, CleanupFailure::ReapChild(_)))
+    }
+}
+
+impl<E> fmt::Display for PostgresFixtureGroupError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "fixtures {:?}; confirmed creation {:?}: {}; {} cleanup failure(s)",
+            self.requested_names,
+            self.confirmed_names,
+            fixture_stage(&self.primary),
+            self.cleanup.len()
+        )?;
+        if let Some(name) = &self.failed_database {
+            write!(f, "; failed acquisition for {name}")?;
+        }
+        if self.child_reap_failed() {
+            write!(
+                f,
+                "; child termination unconfirmed; confirmed databases retained"
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl<E> fmt::Debug for PostgresFixtureGroupError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PostgresFixtureGroupError")
+            .field("requested_names", &self.requested_names)
+            .field("confirmed_names", &self.confirmed_names)
+            .field("failed_database", &self.failed_database)
+            .field("stage", &fixture_stage(&self.primary))
+            .field("cleanup_failures", &self.cleanup.len())
+            .field(
+                "databases_retained_after_child_failure",
+                &self.child_reap_failed(),
+            )
+            .finish()
+    }
+}
+
+impl<E> std::error::Error for PostgresFixtureGroupError<E> {}
+
+fn finish_group_fixture<R, E>(
+    requested_names: Vec<String>,
+    confirmed_names: Vec<String>,
+    failed_database: Option<String>,
     outcome: Result<R, FixtureFailure<E>>,
-    cleanup: Vec<CleanupFailure>,
-) -> Result<R, PostgresFixtureError<E>> {
+    cleanup: Vec<GroupCleanupFailure>,
+) -> Result<R, PostgresFixtureGroupError<E>> {
     match outcome {
         Ok(value) if cleanup.is_empty() => Ok(value),
-        Ok(_) => Err(PostgresFixtureError {
-            database_name: name.to_owned(),
-            primary: None,
-            cleanup,
-        }),
-        Err(primary) => Err(PostgresFixtureError {
-            database_name: name.to_owned(),
-            primary: Some(primary),
+        outcome => Err(PostgresFixtureGroupError {
+            requested_names,
+            confirmed_names,
+            failed_database,
+            primary: outcome.err(),
             cleanup,
         }),
     }
@@ -129,7 +207,8 @@ async fn close_connection(db: DatabaseConnection) -> Result<(), DbErr> {
         .map_err(|_| DbErr::Custom("timed out closing fixture connection".into()))?
 }
 
-/// Connections owned by one fixture. Clones share the list of acquired pools.
+/// Connections owned by one fixture database. Clones share its acquired pools;
+/// all handles in a database group share the direct-child registry.
 #[derive(Clone)]
 pub struct PostgresDatabase {
     url: String,
@@ -160,7 +239,7 @@ impl PostgresDatabase {
 
     /// Spawn and register a direct child before any cancellable wait.
     /// The supervisor terminates and reaps remaining children before pool
-    /// cleanup and database deletion. Detached descendants are not supported.
+    /// cleanup and deletion of any database in the group. Detached descendants are not supported.
     pub fn spawn_child(&self, command: &mut Command) -> std::io::Result<PostgresChild> {
         self.children.spawn(command)
     }
@@ -192,106 +271,190 @@ where
     R: Send + 'static,
     E: Send + 'static,
 {
-    // Validate the identifiers before starting any external work.
-    let target_url = postgres_database_url(admin_url, database_name);
+    with_postgres_databases(admin_url, [database_name], move |[database]| work(database))
+        .await
+        .map_err(|error| error.into_single(database_name))
+}
+
+/// Acquire distinct named databases on the same explicitly disposable server
+/// before invoking a single worker. All registered pools and direct children
+/// belong to that worker: abort and join it, reap every child, then close pools
+/// and drop only databases whose exclusive CREATE succeeded. If any child
+/// cannot be reaped, retain all confirmed databases rather than racing it.
+///
+/// Names must be nonempty as a group, unique and valid identifiers. Partial
+/// acquisition failure never drops the colliding database and rolls back
+/// earlier confirmed acquisitions. Do not nest independent supervisors when
+/// work or child processes span databases; use this group instead.
+/// Whole-runtime shutdown still cannot guarantee asynchronous cleanup.
+pub async fn with_postgres_databases<const N: usize, F, Fut, R, E>(
+    admin_url: &str,
+    database_names: [&str; N],
+    work: F,
+) -> Result<R, PostgresFixtureGroupError<E>>
+where
+    F: FnOnce([PostgresDatabase; N]) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<R, E>> + Send + 'static,
+    R: Send + 'static,
+    E: Send + 'static,
+{
+    // Validate the complete request before external work. Duplicate requested
+    // names are a caller error, not a reason to create and then drop a database.
+    assert!(N > 0, "PostgreSQL fixture group must contain a database");
+    let requested_names: Vec<_> = database_names.iter().map(|name| name.to_string()).collect();
+    let targets: Vec<_> = requested_names
+        .iter()
+        .map(|name| (name.clone(), postgres_database_url(admin_url, name)))
+        .collect();
+    let unique: std::collections::HashSet<_> = requested_names.iter().collect();
+    assert_eq!(
+        unique.len(),
+        N,
+        "PostgreSQL fixture group names must be distinct"
+    );
+
+    let supervisor_names = requested_names.clone();
     let admin_url = admin_url.to_owned();
-    let name = database_name.to_owned();
     let (mut reply, result) = oneshot::channel();
 
     let _supervisor = tokio::spawn(async move {
-        let mut cleanup = Vec::new();
+        let mut confirmed_names = Vec::new();
+        let mut failed_database = None;
+        let mut named_cleanup = Vec::new();
         let outcome = async {
             let admin = connect_postgres(&admin_url)
                 .await
                 .map_err(FixtureFailure::ConnectAdmin)?;
-
-            // Ownership starts only after successful exclusive CREATE.
-            // Never issue a DROP for a failed or uncertain creation.
-            let outcome = match create_postgres_database(&admin, &name).await {
-                Err(error) => Err(FixtureFailure::Create(error)),
-                Ok(()) => {
-                    let outcome = if reply.is_closed() {
-                        Err(FixtureFailure::Cancelled)
-                    } else {
-                        match connect_postgres(&target_url).await {
-                            Err(error) => Err(FixtureFailure::ConnectDatabase(error)),
-                            Ok(db) if reply.is_closed() => {
-                                // The caller may have gone away while the primary
-                                // connection was being established. Do not invoke work.
-                                if let Err(error) = close_connection(db).await {
-                                    cleanup.push(CleanupFailure::CloseDatabase(error));
-                                }
-                                Err(FixtureFailure::Cancelled)
-                            }
-                            Ok(db) => {
-                                let pools = Arc::new(Mutex::new(vec![db.clone()]));
-                                let children = ChildRegistry::default();
-                                let database = PostgresDatabase {
-                                    url: target_url,
-                                    primary: db,
-                                    pools: Arc::clone(&pools),
-                                    children: children.clone(),
-                                };
-                                // Construct the future *inside* the worker so even a
-                                // synchronous panic in FnOnce cannot bypass cleanup.
-                                let mut worker = tokio::spawn(async move {
-                                    work(database).await
-                                });
-                                let result = tokio::select! {
-                                    result = &mut worker => match result {
-                                        Ok(result) => result.map_err(FixtureFailure::Work),
-                                        Err(error) => Err(FixtureFailure::Worker(error)),
-                                    },
-                                    () = reply.closed() => {
-                                        worker.abort();
-                                        match worker.await {
-                                            Err(error) if error.is_cancelled() => Err(FixtureFailure::Cancelled),
-                                            Err(error) => Err(FixtureFailure::Worker(error)),
-                                            Ok(result) => result.map_err(FixtureFailure::Work),
-                                        }
-                                    }
-                                };
-                                cleanup.extend(children.reap_all().await);
-                                let pools = std::mem::take(&mut *pools.lock().unwrap());
-                                for pool in pools {
-                                    if let Err(error) = close_connection(pool).await {
-                                        cleanup.push(CleanupFailure::CloseDatabase(error));
-                                    }
-                                }
-                                result
-                            }
+            let children = ChildRegistry::default();
+            let mut pool_registries = Vec::new();
+            let outcome = async {
+                let mut databases = Vec::with_capacity(N);
+                for (name, target_url) in targets {
+                    if reply.is_closed() {
+                        return Err(FixtureFailure::Cancelled);
+                    }
+                    // Never cancel CREATE midflight or drop an uncertain creation.
+                    if let Err(error) = create_postgres_database(&admin, &name).await {
+                        failed_database = Some(name);
+                        return Err(FixtureFailure::Create(error));
+                    }
+                    confirmed_names.push(name.clone());
+                    if reply.is_closed() {
+                        return Err(FixtureFailure::Cancelled);
+                    }
+                    let db = match connect_postgres(&target_url).await {
+                        Ok(db) => db,
+                        Err(error) => {
+                            failed_database = Some(name);
+                            return Err(FixtureFailure::ConnectDatabase(error));
                         }
                     };
+                    // Register the pool even if cancellation occurred during connect.
+                    let pools = Arc::new(Mutex::new(vec![db.clone()]));
+                    pool_registries.push((name, Arc::clone(&pools)));
+                    databases.push(PostgresDatabase {
+                        url: target_url,
+                        primary: db,
+                        pools,
+                        children: children.clone(),
+                    });
+                }
+                if reply.is_closed() {
+                    return Err(FixtureFailure::Cancelled);
+                }
 
-                    // Retain the owned database if a registered child might
-                    // still be using it. A failed reap is an explicit error.
-                    if !child_reap_failed(&cleanup) {
-                        match tokio::time::timeout(
-                            Duration::from_secs(10),
-                            drop_postgres_database_if_exists(&admin, &name),
-                        )
-                        .await
-                        {
-                            Ok(Ok(())) => {}
-                            Ok(Err(error)) => cleanup.push(CleanupFailure::DropDatabase(error)),
-                            Err(_) => cleanup.push(CleanupFailure::DropDatabase(DbErr::Custom(
-                                "fixture drop timed out; database outcome is uncertain".into(),
-                            ))),
+                // Construct work inside the worker so a synchronous FnOnce panic
+                // also reaches supervisor cleanup. Successful acquisition above
+                // creates exactly one handle for each requested name.
+                let mut worker = tokio::spawn(async move {
+                    let databases: [PostgresDatabase; N] =
+                        databases.try_into().unwrap_or_else(|_| {
+                            unreachable!("one fixture handle per requested database")
+                        });
+                    work(databases).await
+                });
+                tokio::select! {
+                    result = &mut worker => match result {
+                        Ok(result) => result.map_err(FixtureFailure::Work),
+                        Err(error) => Err(FixtureFailure::Worker(error)),
+                    },
+                    () = reply.closed() => {
+                        worker.abort();
+                        match worker.await {
+                            Err(error) if error.is_cancelled() => Err(FixtureFailure::Cancelled),
+                            Err(error) => Err(FixtureFailure::Worker(error)),
+                            Ok(result) => result.map_err(FixtureFailure::Work),
                         }
                     }
-                    outcome
                 }
-            };
+            }
+            .await;
+
+            // No child from any database may race with pool close or deletion
+            // of any other database in the group.
+            let mut cleanup = Vec::new();
+            cleanup.extend(children.reap_all().await);
+            for (name, pools) in pool_registries {
+                let pools = std::mem::take(&mut *pools.lock().unwrap());
+                for pool in pools {
+                    if let Err(error) = close_connection(pool).await {
+                        named_cleanup.push(GroupCleanupFailure {
+                            database_name: Some(name.clone()),
+                            failure: CleanupFailure::CloseDatabase(error),
+                        });
+                    }
+                }
+            }
+
+            if !child_reap_failed(&cleanup) {
+                for name in confirmed_names.iter().rev().cloned() {
+                    let failure = match tokio::time::timeout(
+                        Duration::from_secs(10),
+                        drop_postgres_database_if_exists(&admin, &name),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => None,
+                        Ok(Err(error)) => Some(CleanupFailure::DropDatabase(error)),
+                        Err(_) => Some(CleanupFailure::DropDatabase(DbErr::Custom(
+                            "fixture drop timed out; database outcome is uncertain".into(),
+                        ))),
+                    };
+                    if let Some(failure) = failure {
+                        named_cleanup.push(GroupCleanupFailure {
+                            database_name: Some(name),
+                            failure,
+                        });
+                    }
+                }
+            }
+            // Unscoped child failures precede per-database cleanup failures.
+            let database_cleanup = std::mem::take(&mut named_cleanup);
+            named_cleanup = cleanup
+                .into_iter()
+                .map(|failure| GroupCleanupFailure {
+                    database_name: None,
+                    failure,
+                })
+                .chain(database_cleanup)
+                .collect();
             if let Err(error) = close_connection(admin).await {
-                cleanup.push(CleanupFailure::CloseAdmin(error));
+                named_cleanup.push(GroupCleanupFailure {
+                    database_name: None,
+                    failure: CleanupFailure::CloseAdmin(error),
+                });
             }
             outcome
-        }.await;
+        }
+        .await;
 
-        let final_result = finish_fixture(&name, outcome, cleanup);
-
-        // A caller that dropped the future cannot receive the typed error.
-        // Surface possible retained resources without logging URLs or payloads.
+        let final_result = finish_group_fixture(
+            supervisor_names,
+            confirmed_names,
+            failed_database,
+            outcome,
+            named_cleanup,
+        );
         if let Err(Err(error)) = reply.send(final_result)
             && (!error.cleanup.is_empty()
                 || matches!(&error.primary, Some(FixtureFailure::Create(_))))
@@ -301,8 +464,10 @@ where
     });
 
     result.await.unwrap_or_else(|error| {
-        Err(PostgresFixtureError {
-            database_name: database_name.to_owned(),
+        Err(PostgresFixtureGroupError {
+            requested_names,
+            confirmed_names: Vec::new(),
+            failed_database: None,
             primary: Some(FixtureFailure::Supervisor(error)),
             cleanup: Vec::new(),
         })
@@ -312,6 +477,77 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn finish_fixture<R, E>(
+        name: &str,
+        outcome: Result<R, FixtureFailure<E>>,
+        cleanup: Vec<CleanupFailure>,
+    ) -> Result<R, PostgresFixtureError<E>> {
+        finish_group_fixture(
+            vec![name.to_owned()],
+            vec![name.to_owned()],
+            None,
+            outcome,
+            cleanup
+                .into_iter()
+                .map(|failure| GroupCleanupFailure {
+                    database_name: Some(name.to_owned()),
+                    failure,
+                })
+                .collect(),
+        )
+        .map_err(|error| error.into_single(name))
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "PostgreSQL fixture group names must be distinct")]
+    async fn group_rejects_duplicate_names_before_acquisition() {
+        with_postgres_databases(
+            "postgres://127.0.0.1/postgres",
+            ["duplicate", "duplicate"],
+            |_| async { Ok::<_, ()>(()) },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "PostgreSQL fixture group must contain a database")]
+    async fn group_rejects_empty_request_before_acquisition() {
+        with_postgres_databases("postgres://127.0.0.1/postgres", [], |_| async {
+            Ok::<_, ()>(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn group_error_names_failed_acquisition_and_only_confirmed_databases_without_payloads() {
+        let error = finish_group_fixture::<(), ()>(
+            vec!["owned".into(), "foreign".into()],
+            vec!["owned".into()],
+            Some("foreign".into()),
+            Err(FixtureFailure::Create(DbErr::Custom(
+                "SYNTHETIC_SECRET".into(),
+            ))),
+            vec![GroupCleanupFailure {
+                database_name: Some("owned".into()),
+                failure: CleanupFailure::DropDatabase(DbErr::Custom("SYNTHETIC_SECRET".into())),
+            }],
+        )
+        .unwrap_err();
+        assert_eq!(error.confirmed_names, ["owned"]);
+        assert_eq!(error.failed_database.as_deref(), Some("foreign"));
+        assert_eq!(error.cleanup[0].database_name.as_deref(), Some("owned"));
+        assert!(matches!(
+            &error.cleanup[0].failure,
+            CleanupFailure::DropDatabase(_)
+        ));
+        for diagnostic in [error.to_string(), format!("{error:?}")] {
+            assert!(diagnostic.contains("owned") && diagnostic.contains("foreign"));
+            assert!(!diagnostic.contains("SYNTHETIC_SECRET"));
+        }
+    }
 
     #[test]
     fn work_and_cleanup_failures_preserve_typed_details_without_logging_payloads() {
