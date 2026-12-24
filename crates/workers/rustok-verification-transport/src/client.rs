@@ -86,8 +86,11 @@ impl TrustVerifier for GrpcTrustVerifier {
         &self,
         request: TrustVerificationRequest,
     ) -> Result<TrustVerificationDecision, TrustVerificationError> {
-        let payload = serde_json::to_vec(&request)
-            .map_err(|error| TrustVerificationError::InvalidRequest(error.to_string()))?;
+        let payload = serde_json::to_vec(&request).map_err(|_| {
+            TrustVerificationError::InvalidRequest(
+                "verification request could not be encoded".into(),
+            )
+        })?;
         // Clone the lightweight HTTP/2 client per call. WorkerAdmission
         // owns the process-wide concurrency limit; a slow Verify RPC must
         // not monopolize a client-side mutex or block readiness.
@@ -103,10 +106,20 @@ impl TrustVerifier for GrpcTrustVerifier {
                     "verification worker request deadline exceeded".into(),
                 )
             })?
-            .map_err(|error| TrustVerificationError::Unavailable(error.to_string()))?
+            .map_err(map_verify_status)?
             .into_inner();
-        serde_json::from_slice(&response.trust_verification_decision_json)
-            .map_err(|error| TrustVerificationError::Unavailable(error.to_string()))
+        serde_json::from_slice(&response.trust_verification_decision_json).map_err(|_| {
+            TrustVerificationError::Unavailable("verification response JSON is invalid".into())
+        })
+    }
+}
+
+fn map_verify_status(status: tonic::Status) -> TrustVerificationError {
+    match status.code() {
+        tonic::Code::InvalidArgument | tonic::Code::FailedPrecondition => {
+            TrustVerificationError::InvalidRequest("verification request was rejected".into())
+        }
+        _ => TrustVerificationError::Unavailable("trust verification RPC is unavailable".into()),
     }
 }
 
@@ -173,7 +186,7 @@ mod client_tests {
     fn request() -> TrustVerificationRequest {
         serde_json::from_value(serde_json::json!({
             "reference": {"registry":"ghcr.io","repository":"rustok/test","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
-            "descriptor": {"schema_version": 1,"slug":"test-pkg","version":"1.0.0","payload_kind":"wasm_component","module_kind":"optional","runtime_abi":"wasm32-wasip2","platform_compatibility":"any","entrypoint":"test.wasm","artifact_digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+            "descriptor": {"schema_version": rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,"slug":"test_pkg","version":"1.0.0","payload_kind":"wasm_component","module_kind":"optional","runtime_abi":"rustok:module/runtime@1","platform_compatibility":"*","entrypoint":"test.wasm","artifact_digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
             "trust_policy_revision":1, "capability_policy_revision":2,
             "expected_alloy_workspace_provenance":null,
         })).unwrap()
@@ -234,5 +247,27 @@ mod client_tests {
         verifier.check_readiness().await.unwrap();
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
+    }
+    #[test]
+    fn rpc_rejection_and_infrastructure_failure_are_distinct() {
+        for status in [
+            tonic::Status::invalid_argument("internal"),
+            tonic::Status::failed_precondition("internal"),
+        ] {
+            assert!(matches!(
+                map_verify_status(status),
+                TrustVerificationError::InvalidRequest(_)
+            ));
+        }
+        for status in [
+            tonic::Status::unavailable("internal"),
+            tonic::Status::deadline_exceeded("internal"),
+            tonic::Status::resource_exhausted("internal"),
+        ] {
+            assert!(matches!(
+                map_verify_status(status),
+                TrustVerificationError::Unavailable(_)
+            ));
+        }
     }
 }

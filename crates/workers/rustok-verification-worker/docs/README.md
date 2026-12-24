@@ -17,7 +17,11 @@ Cosign default, which may select a bundle-only layout. This does not change
 configured trust roots, offline mode, or transparency-log verification.
 
 The worker reads `RUSTOK_VERIFICATION_POLICY_JSON` and fails startup when its
-allow-lists or trust root are incomplete. It requires all of the following
+allow-lists or trust root are incomplete. Configure `RUSTOK_COSIGN_PROGRAM`
+as an absolute non-symlink executable and `RUSTOK_COSIGN_PROGRAM_DIGEST` as
+the lowercase SHA-256 digest of the pinned binary; the former PATH fallback is
+removed. Startup fails if either is missing or invalid, or on a non-Linux
+host. Each invocation rechecks the exact deployment binary before launch. It requires all of the following
 listener variables; there is no plaintext fallback:
 
 - `RUSTOK_VERIFICATION_LISTEN_ADDR`;
@@ -42,8 +46,43 @@ health port.
 Admission is process-wide across all mTLS connections. Verification waits only
 for the bounded admission timeout before returning `RESOURCE_EXHAUSTED`, while
 readiness remains callable without a permit. SIGTERM or Ctrl+C starts tonic
-graceful shutdown, and cancellation drops a kill-on-drop Cosign child rather
-than leaving verification processes behind.
+graceful shutdown. The listener timeout is also the concrete verifier's
+single monotonic budget for the entire request (not a fresh timeout per root,
+identity or command). Signature stdout is bounded to 1 MiB and each
+attestation stdout to 16 MiB before accumulation; stdin and stderr are
+discarded. The shared `rustok-runtime` child owner retains the original
+Linux group while joining bounded stdout and non-reaping exit observation,
+then final reap. A late exit, malformed/oversized output, signal termination,
+or unconfirmed settlement cannot certify evidence. Timeouts and cancellation
+request forced stop and independent reap; process groups do not establish
+escaped-descendant, host-loss or remote-effect quiescence.
+
+Only ordinary candidate rejection permits another configured signer/root
+under the original deadline. The retiring root's exact exclusive Unix
+expiry is resampled at admission and caps its monotonic deadline; the window
+is checked through command execution, evidence validation, and final decision
+construction. Signer identity overlap does not substitute the active root
+for an expired retiring-root verification. The digest-pinned request is
+validated before subprocess execution; `--` terminates flags before the
+artifact argument. A zero-status Cosign signature must contain a nonempty
+JSON signature array whose signed manifest digests match the exact requested
+OCI manifest. In-toto v1 statements are required. CycloneDX checks include
+nested component licenses and reject malformed component or vulnerability
+collections instead of interpreting them as empty. This validates reported
+evidence, not vulnerability-scanner completeness.
+
+The verifier retains the deployment-owned registry/provider environment
+rather than introducing a parallel credential broker or inheriting any
+request-supplied settings. Protect its executable, environment, registry
+credentials and trust materials independently of module payloads. A future
+deployment isolation review must establish stronger environment/cache and
+whole-tree containment; local regressions do not exercise real Sigstore or KMS.
+
+Transport preserves invalid-request/policy rejection as `FAILED_PRECONDITION`
+(or malformed request framing as `INVALID_ARGUMENT`), and infrastructure
+unavailability as `UNAVAILABLE`. Both sides return category-safe diagnostics;
+do not upgrade the client separately from an older server that collapsed all
+failures into `FAILED_PRECONDITION`.
 
 ## Rollout
 

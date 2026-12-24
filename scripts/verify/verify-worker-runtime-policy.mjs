@@ -146,11 +146,6 @@ forbidMarkers("crates/workers/rustok-module-build-worker/src/main.rs", [
 ]);
 forbidMarkers("crates/workers/rustok-module-build-worker/src/lib.rs", ["mod admission;"]);
 
-requireMatchedCount(
-  "crates/workers/rustok-verification-worker/src/cosign.rs",
-  "Command::new(",
-  "kill_on_drop(true)",
-);
 requireMarkers("crates/workers/rustok-module-build-worker/src/runner.rs", [
   "let mut child = Command::new(&self.job_launcher_path)",
   ".kill_on_drop(true)",
@@ -166,22 +161,34 @@ for (const subprocessFile of [
   requireMatchedCount(subprocessFile, "Command::new(", "kill_on_drop(true)");
 }
 
-// Publication helpers have migrated from the direct Tokio kill-on-drop
+// Publication and verification helpers have migrated from the direct Tokio kill-on-drop
 // pattern to the runtime's exact OS child owner. Keep the check specific
 // to production code so subprocess fixtures do not count as launches.
 for (const [file, markers] of [
   ["crates/utils/rustok-build-publication/src/credentials.rs", [
+    "timeout_at(deadline, OwnedNativeChild::spawn(command))",
     ".observe_exit()",
     "timeout_at(deadline, child.wait())",
     "collect_broker_response(",
     "ensure_exchange_time(deadline)?",
   ]],
   ["crates/utils/rustok-build-publication/src/signing.rs", [
+    "timeout_at(deadline, OwnedNativeChild::spawn(command))",
     "timeout_at(deadline, child.wait())",
     "cache.take()",
     "run_cosign(&mut command, deadline).await?",
     "*cache = Some(trust_home)",
     "ensure_signing_authority(credentials, deadline)?",
+  ]],
+  ["crates/workers/rustok-verification-worker/src/cosign.rs", [
+    "timeout_at(window.deadline, OwnedNativeChild::spawn(command))",
+    "timeout_at(window.deadline, child.wait())",
+    "child.observe_exit().await",
+    "window.ensure_live()?",
+    "MAX_SIGNATURE_OUTPUT_BYTES",
+    "MAX_ATTESTATION_OUTPUT_BYTES",
+    "validate_signature(&signature, &request.reference.digest)",
+    "VerificationAttemptError::Unavailable",
   ]],
 ]) {
   const production = read(file).split("#[cfg(test)]")[0];
@@ -191,7 +198,6 @@ for (const [file, markers] of [
     failures.push(`${file}: each production command must use the shared exact child owner`);
   }
   for (const marker of [
-    "timeout_at(deadline, OwnedNativeChild::spawn(command))",
     "child.terminate().await",
     ...markers,
   ]) {

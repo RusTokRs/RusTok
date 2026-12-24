@@ -16,7 +16,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::from_str(&std::env::var("RUSTOK_VERIFICATION_POLICY_JSON")?)?;
     policy.validate()?;
     let worker = Arc::new(VerificationWorker::new(
-        CosignTrustVerifier::new(policy.clone()),
+        CosignTrustVerifier::new(
+            policy.clone(),
+            std::path::PathBuf::from(std::env::var("RUSTOK_COSIGN_PROGRAM")?),
+            std::env::var("RUSTOK_COSIGN_PROGRAM_DIGEST")?,
+            listener.request_timeout,
+        )?,
         policy,
     ));
     let admission = WorkerAdmission::from_listener(&listener)?;

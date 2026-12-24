@@ -35,7 +35,8 @@ Typed gRPC transport adapter for the RusToK trust verification port (`rustok_mod
 
 ### Errors / Failure Codes
 - `Status::invalid_argument`: Deserialization failure of `TrustVerificationRequest` from request payload.
-- `Status::failed_precondition`: Inner verifier rejected artifact verification (e.g., untrusted signature or failing policy).
+- `Status::failed_precondition`: Explicit inner verifier rejection, mapped to `InvalidRequest`.
+- `Status::unavailable`: Verifier or infrastructure unavailable, mapped to `Unavailable`. The transport does not forward internal diagnostics.
 - `Status::resource_exhausted`: Worker admission concurrency or timeout reached.
 - `Status::internal`: Serialization failure of `TrustVerificationDecision` to response payload.
 

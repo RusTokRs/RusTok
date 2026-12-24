@@ -139,7 +139,12 @@ checks the executable and the full remaining lease after waiting for its
 cache lock and staging inputs. Only timely successful settlement returns a
 TUF cache generation to the signer; interruption discards it. Static
 publication propagates its original deadline through credential acquisition,
-all artifacts/referrers and signature resolution. These local proofs do not
+all artifacts/referrers and signature resolution. Independent verification similarly requires a digest-pinned Linux Cosign
+binary, bounded exact output and a single request deadline across root
+alternatives; the retiring root's own wall expiry caps an original monotonic
+window through result admission. Signature output binds the exact OCI subject
+and the isolated worker returns typed rejection or unavailability separately.
+These local proofs do not
 establish registry/KMS quiescence or escaped-descendant containment. There is no
 worker-local alternate credential, signing, per-role publisher, or independently
 activated per-role release head.

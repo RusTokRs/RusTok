@@ -14,8 +14,8 @@ Isolated execution boundary for OCI artifact trust verification. Operates as an 
 
 ## Wire Protocol & Operational Framing
 - Communicates exclusively over mTLS with the control plane (`rustok-verification-transport`).
-- Strict fail-closed verification: process arguments are passed directly via `tokio::process::Command` without shell interpretation.
-- Child process lifecycle bounded with 30s timeout and `kill_on_drop(true)` ensuring orphaned processes are cleaned up upon cancellation or client disconnect.
+- Strict fail-closed verification: process arguments are passed directly via the shared native child owner without shell interpretation. The binary is an absolute digest-pinned executable validated at startup and before use.
+- One configured monotonic request deadline spans every command and root alternative. Linux cooperative process-group observation is joined with bounded stdout (1 MiB signature, 16 MiB per attestation) before final reap. Cancellation or timeout requests forced stop; escaped descendants, host loss and external effects are not certified.
 
 ## Minimum Contract Set
 
@@ -27,8 +27,8 @@ Isolated execution boundary for OCI artifact trust verification. Operates as an 
 - **Digest Pinning**: The OCI artifact reference MUST contain a valid lowercase SHA-256 digest (`sha256:<64 hex>`) matching the attestation subject.
 - **Fail-Closed Admission**: In-toto statements MUST match required predicate types (`https://slsa.dev/provenance/v1`, `https://cyclonedx.org/bom`).
 - **Policy Revision Match**: Incoming request policy revisions MUST strictly match the worker's mounted policy revisions.
-- **Signer Authorization**: The verified signer identity MUST match the active trust root or an unexpired retiring trust root.
-- **Transitive License Hygiene**: All declared CycloneDX component licenses MUST be members of `allowed_licenses`.
+- **Signer Authorization**: The exact used root must still be valid at result admission; retiring-root expiry caps its original monotonic window even when signer identities overlap. Signature output must be a nonempty JSON array binding the same digest-pinned OCI manifest.
+- **Transitive License Hygiene**: All declared CycloneDX component licenses, including nested components, MUST be members of `allowed_licenses`; malformed component and vulnerability collections are rejected.
 - **Vulnerability Threshold**: No reported vulnerability rating may exceed `maximum_vulnerability_severity`.
 - **Alloy Provenance Binding**: When `expected_alloy_workspace_provenance` is present, SLSA external parameters MUST match tenant ID, script ID, source revision, source digest, review digest, descriptor digest, and entrypoint.
 

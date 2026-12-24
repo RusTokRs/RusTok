@@ -1791,7 +1791,16 @@ of an admitted blob.
   message size. The shared process-wide admission semaphore bounds work across
   all connections and sheds after a deployment-bounded wait, while readiness
   remains available without a permit. SIGTERM/Ctrl+C performs tonic graceful
-  shutdown and cancelled Cosign futures kill their child process. Its same
+  shutdown and cancelled Cosign futures request exact owned-process stop.
+  Verification now requires an absolute digest-pinned binary on Linux, caps
+  raw evidence output, and retains the leader through stdout EOF and group
+  observation before reap. One original deadline spans every command and
+  root alternative; retiring-root expiry caps its own window, including final
+  result admission. Signature JSON must bind the exact OCI manifest; nested
+  CycloneDX components and malformed vulnerability collections cannot bypass
+  policy. Transport distinguishes explicit rejection from infrastructure
+  unavailability. Escaped descendants, deployment environment isolation and
+  live registry/KMS outcomes remain separate work. Its same
   mTLS-protected listener exposes a readiness RPC only
   after fail-closed startup validation, so deployment supervision uses the
   authenticated transport rather than a plaintext health port. The transport
@@ -2836,7 +2845,8 @@ identity.
   revisions, and fail-closed SLSA/CycloneDX allow-lists. `VerificationTrustRoots`
   requires one active root and permits only one explicit retiring root, which is
   evaluated with the same mode-specific checks strictly before its configured
-  Unix-second expiry; it is never an unbounded fallback.
+  Unix-second expiry and admitted only within the original monotonic root
+  window; it is never an unbounded fallback.
 - [x] Separate author signature, build-service attestation, marketplace approval,
   and platform admission decisions. `ModuleBuildPublicationReceipt` v6 now
   records only `build_service` as its signature authority; author signature and

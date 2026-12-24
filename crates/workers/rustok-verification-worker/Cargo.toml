@@ -26,8 +26,10 @@ thiserror.workspace = true
 tokio.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }
 rustok-modules.workspace = true
+rustok-runtime.workspace = true
 rustok-verification-transport = { path = "../rustok-verification-transport" }
 rustok-worker-transport.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 uuid.workspace = true

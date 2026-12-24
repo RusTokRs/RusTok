@@ -53,6 +53,13 @@ where
                 VerificationWorkerError::SignerDenied.to_string(),
             ));
         }
+        if decision.trust_policy_revision != self.policy.trust_policy_revision
+            || decision.capability_policy_revision != self.policy.capability_policy_revision
+        {
+            return Err(TrustVerificationError::InvalidRequest(
+                VerificationWorkerError::PolicyRevisionMismatch.to_string(),
+            ));
+        }
         if !decision.admitted() {
             return Err(TrustVerificationError::InvalidRequest(
                 VerificationWorkerError::RequiredEvidenceMissing.to_string(),

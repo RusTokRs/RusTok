@@ -18,7 +18,13 @@ Clone the shared HTTP/2 client for each call instead of holding a client mutex;
 `WorkerAdmission` still owns process-wide concurrency, and readiness is
 independent. A timeout returns a transport failure to the owner rather than
 admitting the artifact. Cancellation does not establish remote quiescence.
-The server's configured request timeout may be shorter.
+The server's configured request timeout may be shorter. Explicit request
+rejection uses `FAILED_PRECONDITION` (malformed framing uses
+`INVALID_ARGUMENT`) and maps to `InvalidRequest`. Infrastructure failure,
+deadline, admission pressure and other transport errors map to
+`Unavailable`. Both sides use category-safe diagnostics rather than
+forwarding internal error text. Deploy worker and client together; older
+worker versions collapsed all failures into `FAILED_PRECONDITION`.
 The serialized decision carries independent signature, provenance, SBOM,
 license-policy, and vulnerability-policy outcomes. Missing outcome fields are
 not defaulted by the transport and therefore fail decoding rather than weakening

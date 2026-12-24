@@ -5,19 +5,19 @@ use rustok_modules::{
 };
 
 use crate::{
-    CosignTrustVerifier, VerificationPolicy, VerificationRetiringTrustRoot, VerificationTrustRoot,
+    VerificationPolicy, VerificationRetiringTrustRoot, VerificationTrustRoot,
     VerificationTrustRoots, VerificationWorker,
 };
 
 fn sample_descriptor() -> ModuleArtifactDescriptor {
     serde_json::from_value(serde_json::json!({
-        "schema_version": 1,
-        "slug": "sample-mod",
+        "schema_version": rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+        "slug": "sample_mod",
         "version": "1.0.0",
         "payload_kind": "wasm_component",
         "module_kind": "optional",
-        "runtime_abi": "wasm32-wasip2",
-        "platform_compatibility": "any",
+        "runtime_abi": "rustok:module/runtime@1",
+        "platform_compatibility": "*",
         "entrypoint": "sample.wasm",
         "artifact_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }))
@@ -150,6 +150,20 @@ impl std::fmt::Debug for DummyVerifier {
     }
 }
 
+struct WrongRevisionVerifier;
+
+#[async_trait]
+impl TrustVerifier for WrongRevisionVerifier {
+    async fn verify(
+        &self,
+        request: TrustVerificationRequest,
+    ) -> Result<TrustVerificationDecision, TrustVerificationError> {
+        let mut decision = DummyVerifier.verify(request).await?;
+        decision.trust_policy_revision += 1;
+        Ok(decision)
+    }
+}
+
 #[tokio::test]
 async fn worker_enforces_policy_revisions_and_fails_closed() {
     let policy = sample_policy();
@@ -190,15 +204,38 @@ async fn worker_enforces_policy_revisions_and_fails_closed() {
         expected_alloy_workspace_provenance: None,
     };
 
-    let decision = worker.verify(req_valid).await.expect("valid verification");
+    let decision = worker
+        .verify(req_valid.clone())
+        .await
+        .expect("valid verification");
     assert_eq!(decision.signer_identity, "signer@rustok.dev");
     assert!(decision.signature_verified);
+    let wrong = VerificationWorker::new(WrongRevisionVerifier, sample_policy());
+    assert!(matches!(
+        wrong.verify(req_valid).await,
+        Err(TrustVerificationError::InvalidRequest(_))
+    ));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn cosign_verifier_debug_formatting() {
+    use crate::CosignTrustVerifier;
+    use sha2::{Digest, Sha256};
     let policy = sample_policy();
-    let verifier = CosignTrustVerifier::new(policy);
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("cosign");
+    let bytes = b"#!/bin/sh\nexit 0\n";
+    std::fs::write(&program, bytes).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let verifier = CosignTrustVerifier::new(
+        policy,
+        program,
+        format!("sha256:{}", hex::encode(Sha256::digest(bytes))),
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
     let debug_output = format!("{verifier:?}");
     assert!(debug_output.contains("CosignTrustVerifier"));
     assert!(debug_output.contains("program"));
