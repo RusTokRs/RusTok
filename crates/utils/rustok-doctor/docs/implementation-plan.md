@@ -2927,6 +2927,64 @@ Full workspace/package and actual runtime integration tests remain
 with the maintainer. D07.8 remains open for residual evidence;
 D08 remains conditional on managed Rust CodeQL.
 
+### D07.8: Messenger service errors forwarded to GraphQL — 2026-12-24
+
+Input main `f4feb3797afcbf671d4e71f11d9046805590b03a`.
+Messenger's typed MessengerResult carries MessengerError, whose
+Database(SeaORM DbErr) and Internal(String) Display variants keep
+the backend diagnostic. The same owner's existing From<MessengerError>
+for rustok_web::HttpError deliberately logs these variants and returns
+fixed, non-disclosing messages; validation and intentional public
+refusals are distinct. Ten direct awaited MessengerService calls in
+the canonical GraphQL roots instead map the entire error's to_string
+into FieldError::new: mutation lines 64, 190, 238, 282, 320 and query
+lines 37, 61, 126, 204, 219. The previous Doctor did not select them.
+No real deployed backend payload, user message or credential was
+queried. These are review candidates for the demonstrated transport
+contract discrepancy, not ten proven sensitive disclosures.
+
+Reuse `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`. At exact Messenger
+query/mutation owner Object implementations, share the existing
+GraphQL sink and raw binding proof. Recognize only an immutable
+visible MessengerService::new local with the canonical import or
+qualification, or the typed MessengerGraphqlRuntimeData obtained
+from the admitted GraphQL Context; its service field is declared as
+MessengerService. Inspect the immediate next statement, permitting
+the exact owner same-type device-key builder shadow (both branches
+return MessengerService) and the direct pagination branch calls
+inside that next statement. Match the ten reviewed MessengerResult
+methods and arities; a rebind, macro reference to the receiver,
+unknown owner, intervening statement, different builder, deferred
+closure/async body, explicit public message and other receiver
+are outside the selector. The two real E2EE DeviceKeyRegistry
+projections are not selected: the inspected registration and prekey
+claim paths return intentional validation/not-found outcomes,
+not database diagnostics. Do not infer arbitrary errors solely from
+the shared MessengerError alias or build a generic receiver engine.
+Calculate file imports once; deduplicate against existing sink lines.
+
+**Independent evidence:** pinned thiserror 2.0.21 fixture replicates
+the declared Database and Internal Display formats with a synthetic
+storage marker. Both raw strings preserve it; the owner's bounded
+HTTP messages remove it, and validation stays meaningful. Fixture
+and strict Clippy passed. The prior pinned async-graphql schema
+fixture already verified the standard error constructor's public
+message behavior; no real Messenger API or storage service was
+called. General sensitive-data flow and external CodeQL evaluation
+remain distinct.
+
+**Verification:** five focused GraphQL hygiene tests including AI
+and existing boundaries, 32 security CLI tests, one isolated Display
+test (38 distinct tests), scoped strict Clippy and formatter passed.
+Across 40 selected scopes at this input, 4,701 Rust files, every
+one of 1,742 previous complete findings preserved and exactly ten
+new Messenger review candidates, zero AST parse failures. Security
+coverage JSON is identical (56 executable IDs). Documentation
+governance and strict new-hygiene delta passed. No owner source,
+dependency pin, workflows or default gate changed. Full package
+and runtime tests remain with the maintainer. D07.8 remains open
+for residual evidence; D08 remains conditional on managed Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

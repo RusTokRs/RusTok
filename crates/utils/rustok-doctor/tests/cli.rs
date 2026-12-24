@@ -9157,3 +9157,48 @@ impl AiQuery {
         "information_exposure"
     );
 }
+
+#[test]
+fn messenger_graphql_owner_error_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-messenger/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use async_graphql::{FieldError, Object, Result};
+use crate::services::MessengerService;
+#[Object]
+impl MessengerQuery {
+    async fn list(&self) -> Result<()> {
+        let service = MessengerService::new(db, 1);
+        let rows = service.list_conversations(tenant, user, 100, 0).await.map_err(|e| FieldError::new(e.to_string()))?; let marker = "SYNTHETIC_MESSENGER_ERROR";
+        Ok(())
+    }
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_MESSENGER_ERROR"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_MESSENGER_ERROR"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}

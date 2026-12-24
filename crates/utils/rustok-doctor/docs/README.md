@@ -163,6 +163,16 @@ bound failure. AiError can retain database, runtime, provider and
 transport diagnostics. The structured policy PortError code, explicit
 bounded messages, unrelated validation calls and deferred closures
 remain distinct; no general call-target or local-result flow is inferred.
+At Messenger's canonical GraphQL query and mutation roots, the same
+review separately recognizes the immediate next statement after a
+visible MessengerService constructor or the typed GraphQL runtime-data
+service binding, including the exact same-type device-key builder
+branch and the direct message-pagination alternatives. Reviewed
+MessengerResult methods must have the expected argument counts and
+receiver; the raw GraphQL message conflicts with the sibling HTTP
+adapter's bounded Database/Internal messages. Unknown or shadowed
+receivers, intervening statements, deferred bodies, E2EE registry
+validation and explicitly safe messages remain outside that selector.
 
 The `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` advisory applies the same
 public-message distinction to the canonical `rustok_web::HttpError`

@@ -1,5 +1,6 @@
 //! Source evidence for the RusToK GraphQL error-message boundary. The
 //! internal-error code does not sanitize its public message.
+mod messenger;
 use super::public_error_common::error_arm;
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
 use crate::catalog::rule::RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE;
@@ -359,16 +360,17 @@ fn ai_management_result(expr: &Expr) -> bool {
     call.args.len() == arity
 }
 
-fn ai_graphql_owner(
-    path: &std::path::Path,
-    file: &syn::File,
-) -> Option<(&'static str, &'static str)> {
+fn graphql_owner(path: &std::path::Path, file: &syn::File) -> Option<(&'static str, &'static str)> {
     let owner = if path.ends_with("crates/modules/rustok-ai/src/graphql/query.rs") {
         ("AiQuery", "Object")
     } else if path.ends_with("crates/modules/rustok-ai/src/graphql/mutation.rs") {
         ("AiMutation", "Object")
     } else if path.ends_with("crates/modules/rustok-ai/src/graphql/subscription.rs") {
         ("AiSubscription", "Subscription")
+    } else if path.ends_with("crates/modules/rustok-messenger/src/graphql/query.rs") {
+        ("MessengerQuery", "Object")
+    } else if path.ends_with("crates/modules/rustok-messenger/src/graphql/mutation.rs") {
+        ("MessengerMutation", "Object")
     } else {
         return None;
     };
@@ -561,11 +563,15 @@ enum ScanContext {
     FreeFunction,
     OtherMethod,
     AiMethod,
+    MessengerMethod,
 }
 
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
     let symbols = Symbols::from_file(file);
-    let ai_owner = ai_graphql_owner(path, file);
+    let owner = graphql_owner(path, file);
+    let messenger_origins = owner
+        .filter(|(name, _)| name.starts_with("Messenger"))
+        .map(|_| messenger::Origins::from_file(file));
     let mut findings = Vec::new();
     let mut scan = |sig: &syn::Signature,
                     block: &syn::Block,
@@ -584,6 +590,16 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
         scope.visit_signature(sig);
         scope.visit_block(block);
         if !scope.ambiguous {
+            if context == ScanContext::MessengerMethod
+                && let Some(origins) = &messenger_origins
+            {
+                let mut seen: std::collections::BTreeSet<_> = scope.lines.iter().copied().collect();
+                scope.lines.extend(
+                    messenger::scan(origins, sig, block, &symbols)
+                        .into_iter()
+                        .filter(|line| seen.insert(*line)),
+                );
+            }
             if context == ScanContext::FreeFunction
                 && let Some(line) = symbols.classified_database_adapter(sig, block)
             {
@@ -618,24 +634,34 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                 if !conditional_attributes(&implementation.attrs)
                     && !shadowing_generics(&implementation.generics) =>
             {
-                let ai_management = ai_owner.is_some_and(|(name, attribute)| {
-                    implementation.trait_.is_none()
-                        && implementation.generics.params.is_empty()
-                        && matches!(implementation.self_ty.as_ref(), syn::Type::Path(ty)
+                let owner_context = owner
+                    .filter(|(name, attribute)| {
+                        implementation.trait_.is_none()
+                            && implementation.generics.params.is_empty()
+                            && matches!(implementation.self_ty.as_ref(), syn::Type::Path(ty)
                             if ty.qself.is_none() && ty.path.is_ident(name))
-                        && implementation
-                            .attrs
-                            .iter()
-                            .any(|attr| attr.path().is_ident(attribute))
-                });
+                            && implementation
+                                .attrs
+                                .iter()
+                                .any(|attr| attr.path().is_ident(attribute))
+                    })
+                    .map_or(ScanContext::OtherMethod, |(name, _)| {
+                        if name.starts_with("Messenger") {
+                            ScanContext::MessengerMethod
+                        } else {
+                            ScanContext::AiMethod
+                        }
+                    });
                 for item in &implementation.items {
                     if let syn::ImplItem::Fn(method) = item {
                         scan(
                             &method.sig,
                             &method.block,
                             &method.attrs,
-                            if ai_management && method.sig.asyncness.is_some() {
-                                ScanContext::AiMethod
+                            if method.sig.asyncness.is_some()
+                                && method.sig.generics.params.is_empty()
+                            {
+                                owner_context
                             } else {
                                 ScanContext::OtherMethod
                             },

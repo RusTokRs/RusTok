@@ -10039,3 +10039,122 @@ impl AiQuery {
         [5, 6]
     );
 }
+
+#[test]
+fn graphql_messenger_service_error_disclosure_requires_visible_adjacent_owner() {
+    let path = "crates/modules/rustok-messenger/src/graphql/query.rs";
+    let source = r#"use async_graphql::{Context, FieldError, Object, Result};
+use crate::services::MessengerService;
+use super::runtime_data::MessengerGraphqlRuntimeData;
+#[Object]
+impl MessengerQuery {
+    async fn list(&self, ctx: &Context<'_>) -> Result<()> {
+        let service = MessengerService::new(db.clone(), 1);
+        let rows = service.list_conversations(tenant, user, 100, 0).await.map_err(|e| FieldError::new(e.to_string()))?; // report
+        Ok(())
+    }
+    async fn overview(&self, ctx: &Context<'_>) -> Result<()> {
+        let service = MessengerService::new(db.clone(), 1);
+        let service = if let Some(reg) = device_registry { service.with_device_keys(reg) } else { service };
+        let count = service.get_overview_counts(tenant).await.map_err(|e| FieldError::new(e.to_string()))?; // report
+        Ok(())
+    }
+    async fn pagination(&self, ctx: &Context<'_>) -> Result<()> {
+        let service = MessengerService::new(db.clone(), 1);
+        let rows = if let Some(seq) = since_seq {
+            let sync = service.fast_sync(tenant, user, request).await.map_err(|e| FieldError::new(e.to_string()))?; // report
+            sync.messages
+        } else {
+            service.list_messages(tenant, user, query).await.map_err(|e| FieldError::new(e.to_string()))? // report
+        };
+        Ok(())
+    }
+    async fn runtime(&self, ctx: &Context<'_>) -> Result<()> {
+        let runtime = ctx.data::<MessengerGraphqlRuntimeData>()?;
+        let result = runtime.service.send_message(tenant, user, input).await.map_err(|e| FieldError::new(e.to_string()))?; // report
+        Ok(())
+    }
+    async fn safe(&self, ctx: &Context<'_>) -> Result<()> {
+        let service = MessengerService::new(db.clone(), 1);
+        let rows = service.list_conversations(tenant, user, 100, 0).await.map_err(|_| FieldError::new("unavailable"))?;
+        let key = device_registry.register_device_keys(user, input).map_err(|e| FieldError::new(e.to_string()))?;
+        Ok(())
+    }
+    async fn other(&self, ctx: &Context<'_>) -> Result<()> {
+        let service = OtherService::new(db.clone(), 1);
+        let rows = service.list_conversations(tenant, user, 100, 0).await.map_err(|e| FieldError::new(e.to_string()))?;
+        Ok(())
+    }
+    async fn shadow(&self, ctx: &Context<'_>) -> Result<()> {
+        let service = MessengerService::new(db.clone(), 1);
+        let rows = { let service = other; service.list_conversations(tenant, user, 100, 0).await.map_err(|e| FieldError::new(e.to_string()))? };
+        Ok(())
+    }
+    async fn deferred(&self, ctx: &Context<'_>) -> Result<()> {
+        let service = MessengerService::new(db.clone(), 1);
+        let result = || async { service.list_conversations(tenant, user, 100, 0).await.map_err(|e| FieldError::new(e.to_string())) };
+        Ok(())
+    }
+    async fn intervening(&self, ctx: &Context<'_>) -> Result<()> {
+        let service = MessengerService::new(db.clone(), 1);
+        observe(&service);
+        let rows = service.list_conversations(tenant, user, 100, 0).await.map_err(|e| FieldError::new(e.to_string()))?;
+        Ok(())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| line.contains("// report").then_some(i + 1))
+        .collect();
+    assert_eq!(selected(path, source), expected);
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    assert!(selected(path, &source.replace("MessengerQuery", "OtherQuery")).is_empty());
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                "use crate::services::MessengerService;",
+                "use other::MessengerService;"
+            )
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        selected(
+            path,
+            &source.replace("ctx: &Context<'_>", "ctx: &OtherContext")
+        )
+        .len(),
+        4
+    );
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                "service.with_device_keys(reg)",
+                "other.with_device_keys(reg)"
+            )
+        )
+        .len(),
+        4
+    );
+    assert_eq!(selected(path, &source.replace("let rows = service.list_conversations(tenant, user, 100, 0).await.map_err(|e| FieldError::new(e.to_string()))?; // report", "let rows = service.list_conversations(tenant, user, 100).await.map_err(|e| FieldError::new(e.to_string()))?;")).len(), 4);
+    let mutation = source.replace("MessengerQuery", "MessengerMutation");
+    assert_eq!(
+        selected(
+            "crates/modules/rustok-messenger/src/graphql/mutation.rs",
+            &mutation
+        ),
+        expected
+    );
+}
