@@ -5,6 +5,7 @@
 pub mod attached_values;
 pub mod catalog_query_input;
 pub mod category_image;
+pub mod channel_visibility;
 pub mod dto;
 pub mod inventory_error;
 pub mod inventory_lifecycle;
@@ -15,7 +16,7 @@ pub mod media;
 pub mod media_presentation;
 pub mod ports;
 pub mod pricing_lifecycle;
-pub mod public_error;
+mod public_error;
 pub mod schema;
 mod shipping_profile;
 pub mod storefront_catalog;

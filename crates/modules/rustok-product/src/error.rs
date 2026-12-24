@@ -88,8 +88,7 @@ impl From<rustok_product_ports::ProductPricingFailure<sea_orm::DbErr, CoreError>
 pub type CommerceResult<T> = Result<T, CommerceError>;
 
 pub(crate) use rustok_product_ports::inventory_error::{
-    inventory_deletion_blocker, inventory_deletion_error_code, inventory_quantity_blocker,
-    inventory_quantity_error_code,
+    inventory_deletion_error_code, inventory_quantity_error_code,
 };
 pub use rustok_product_ports::inventory_error::{
     inventory_deletion_port_error, inventory_deletion_public_failure,

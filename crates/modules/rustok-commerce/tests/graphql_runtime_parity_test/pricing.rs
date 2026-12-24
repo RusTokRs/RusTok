@@ -1360,6 +1360,7 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
     use sea_orm::{EntityTrait, PaginatorTrait};
     type Lifecycle = Arc<rustok_product::NativeProductPricingPort>;
     type Command = Arc<dyn rustok_product_ports::ProductCatalogCommandPort>;
+    type ProductRead = Arc<dyn rustok_product_ports::ProductCatalogReadPort>;
 
     let (db, _, _) = setup().await;
     let tenant = Uuid::new_v4();
@@ -1391,6 +1392,15 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
     };
     let command: Command = compose_command(Some(participant.clone()));
     let without_pricing: Command = compose_command(None);
+    let catalog_read: ProductRead =
+        rustok_product::ProductCatalogReadRuntime::in_process_with_collaborators(
+            db.clone(),
+            events.clone(),
+            Some(participant.clone()),
+            Some(inventory.clone()),
+            None,
+        )
+        .read_port();
     let reader = rustok_pricing::in_process_pricing_read_port(
         db.clone(),
         events.clone(),
@@ -1447,6 +1457,27 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
         .await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let created = result.data.into_json().unwrap()["createProduct"]["id"].clone();
+    let product_read =
+        format!(r#"{{ product(tenantId:"{tenant}",id:{created},locale:"en") {{ id }} }}"#);
+    for request in [
+        Request::new(&product_read),
+        Request::new(&product_read)
+            .data(catalog_read.clone())
+            .data(None::<ProductRead>),
+    ] {
+        let result = schema.execute(request).await;
+        assert_eq!(
+            result.errors.len(),
+            1,
+            "missing or withdrawn Product reads must fail: {:?}",
+            result.errors
+        );
+    }
+    let selected = schema
+        .execute(Request::new(&product_read).data(Some(catalog_read)))
+        .await;
+    assert!(selected.errors.is_empty(), "{:?}", selected.errors);
+    assert_eq!(selected.data.into_json().unwrap()["product"]["id"], created);
     let read = format!(
         r#"{{ adminPricingProduct(tenantId:"{tenant}",id:{created},currencyCode:"EUR") {{
             variants {{ effectivePrice {{ amount }} }}

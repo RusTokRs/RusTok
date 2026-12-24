@@ -21,7 +21,7 @@ function read(relativePath) {
 
 function requireAll(source, markers, description) {
   for (const marker of markers) {
-    if (!source.includes(marker)) failures.push(`${description}: missing ${marker}`);
+    if (!source.replace(/\s+/g, "").replace(/,\)/g, ")").includes(marker.replace(/\s+/g, "").replace(/,\)/g, ")"))) failures.push(`${description}: missing ${marker}`);
   }
 }
 
@@ -117,10 +117,10 @@ requireAll(host, [
   "host.shared_get::<rustok_product::ProductCatalogReadRuntime>()",
   "server.shared_get::<rustok_product::ProductCatalogReadRuntime>()",
   "rustok_product::ProductCatalogReadRuntime::in_process",
-  "selected.then(|| runtime.read_port())",
-  "selected.then(|| runtime.storefront_detail_read_port())",
-  ".then(|| runtime.storefront_http_read_port())",
-  "selected.then(|| list.clone())",
+  "select_product_capability(&host, server, selected, Some(runtime.read_port()))",
+  "select_product_capability( &host, server, selected, Some(runtime.storefront_detail_read_port()), )",
+  "select_product_capability(&host, server, selected, runtime.storefront_http_read_port())",
+  "select_product_capability(&host, server, selected, Some(list.clone()))",
   ".with_shared_value(detail_port)",
   ".with_shared_value(http_read)",
   ".with_shared_value(selected_list)",

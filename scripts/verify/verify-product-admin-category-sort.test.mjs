@@ -23,7 +23,7 @@ const files = [
   `${admin}/catalog_transport.rs`,
   `${admin}/transport/admin_catalog_graphql.rs`,
   `${admin}/transport/admin_catalog_native.rs`,
-  "crates/modules/rustok-product/src/services/catalog/types.rs",
+  "crates/modules/rustok-product/ports/src/catalog_query_input.rs",
   "crates/modules/rustok-product/src/services/catalog/admin_queries.rs",
   "crates/modules/rustok-commerce/src/graphql/product_catalog.rs",
   "crates/modules/rustok-product/docs/implementation-plan.md",

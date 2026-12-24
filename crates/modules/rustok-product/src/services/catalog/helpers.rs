@@ -6,7 +6,6 @@ use crate::entities;
 use crate::error::{CommerceError, CommerceResult};
 use crate::index_channel_visibility::{
     MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES, MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS,
-    ProductChannelVisibility, decode_product_visibility,
 };
 use crate::ports::AsTaxonomyConnection;
 use crate::ports::NativeProductTaxonomyPort;
@@ -57,66 +56,10 @@ pub(super) fn validate_storefront_brand(brand_id: Option<Uuid>) -> CommerceResul
     Ok(())
 }
 
-pub fn normalize_public_channel_slug(channel_slug: Option<&str>) -> Option<String> {
-    channel_slug
-        .map(str::trim)
-        .filter(|slug| !slug.is_empty())
-        .map(|slug| slug.to_ascii_lowercase())
-}
-
-pub fn extract_allowed_channel_slugs(metadata: &Value) -> Vec<String> {
-    let Some(values) = metadata
-        .as_object()
-        .and_then(|object| object.get("channel_visibility"))
-        .and_then(|value| value.as_object())
-        .and_then(|object| object.get("allowed_channel_slugs"))
-        .and_then(|value| value.as_array())
-    else {
-        return Vec::new();
-    };
-
-    let mut normalized = std::collections::BTreeSet::new();
-    for value in values {
-        if let Some(raw_slug) = value.as_str()
-            && let Some(slug) = normalize_public_channel_slug(Some(raw_slug))
-                .filter(|slug| slug.as_str() == raw_slug)
-        {
-            normalized.insert(slug);
-        }
-    }
-
-    normalized.into_iter().collect()
-}
-
-pub fn is_allowlist_visible_for_public_channel(
-    allowed_channel_slugs: &[String],
-    public_channel_slug: Option<&str>,
-) -> bool {
-    if allowed_channel_slugs.is_empty() {
-        return true;
-    }
-
-    let Some(public_channel_slug) = normalize_public_channel_slug(public_channel_slug) else {
-        return false;
-    };
-
-    allowed_channel_slugs
-        .iter()
-        .any(|slug| slug == &public_channel_slug)
-}
-
-pub fn is_metadata_visible_for_public_channel(
-    metadata: &Value,
-    public_channel_slug: Option<&str>,
-) -> bool {
-    match decode_product_visibility(metadata) {
-        Ok(ProductChannelVisibility::Unrestricted) => true,
-        Ok(ProductChannelVisibility::Restricted(slugs)) => {
-            is_allowlist_visible_for_public_channel(&slugs, public_channel_slug)
-        }
-        Err(_) => false,
-    }
-}
+pub use rustok_product_ports::channel_visibility::{
+    extract_allowed_channel_slugs, is_allowlist_visible_for_public_channel,
+    is_metadata_visible_for_public_channel, normalize_public_channel_slug,
+};
 use sea_orm::{
     AccessMode, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     DbBackend, DbErr, EntityTrait, FromQueryResult, IsolationLevel, QueryFilter, QueryOrder,

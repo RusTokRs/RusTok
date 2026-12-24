@@ -49,7 +49,7 @@ const GRID_FACET_TS = "packages/rustok-ui-grid/src/facet.ts";
 const NEXT_TYPES = "apps/next-frontend/packages/rustok-product/src/api/types.ts";
 const NEXT_PRODUCTS = "apps/next-frontend/packages/rustok-product/src/api/products.ts";
 const NEXT_FACETS = "apps/next-frontend/packages/rustok-product/src/catalog/facets.ts";
-const OWNER_FILTER_LIMITS = "crates/modules/rustok-product/src/services/catalog/types.rs";
+const OWNER_FILTER_LIMITS = "crates/modules/rustok-product/ports/src/catalog_query_input.rs";
 const OWNER_ATTRIBUTE_FILTERS =
   "crates/modules/rustok-product/src/services/catalog/attribute_filters.rs";
 const OWNER_TERM_RESOLUTION =
@@ -229,6 +229,7 @@ impl CatalogReadPort for DatabaseConnection {
 `;
 
 const OWNER_PORT_TYPES_SOURCE = (options) => `
+pub const MAX_ATTRIBUTE_FILTERS: usize = 8;
 /// Facets are counted for the whole filtered catalog, so the pagination fields of \`query\` are
 /// ignored by the owner.
 pub struct StorefrontCatalogFacetsRequest {
@@ -303,7 +304,7 @@ const FACET_POPULATION_SOURCE = `async fn facet_population(filters: &[ProductAtt
 const OWNER_FACETS_SOURCE = (options) => `
 pub use rustok_product_ports::{StorefrontCatalogFacet, StorefrontCatalogFacetValue};
 pub const MAX_CATALOG_FACETS: usize = MAX_ATTRIBUTE_FILTERS;
-pub const MAX_CATALOG_FACET_VALUES: usize = 20;
+pub const MAX_CATALOG_FACET_VALUES: usize = rustok_product_ports::MAX_STOREFRONT_FACET_VALUES;
 ${options.facetPathSkipsSelection ? "" : FACET_POPULATION_SOURCE}`;
 
 const COMMERCE_FACETS_SOURCE = (options) => `
@@ -1052,6 +1053,10 @@ function fixture(options = {}) {
   write(root, OWNER_PORT_CONTRACTS, OWNER_PORT_CONTRACTS_SOURCE);
   write(root, OWNER_FACETS, OWNER_FACETS_SOURCE(options));
   write(root, OWNER_FILTER_LIMITS, OWNER_FILTER_LIMITS_SOURCE(options));
+  write(root, "crates/modules/rustok-product/ports/src/storefront_filters.rs",
+    `pub const MAX_STOREFRONT_FACET_VALUES: usize = 20;
+` + (options.entryBoundMissing ? "" : `pub const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =
+    crate::MAX_ATTRIBUTE_FILTERS * MAX_STOREFRONT_FACET_VALUES;`));
   write(root, OWNER_ATTRIBUTE_FILTERS, OWNER_ATTRIBUTE_FILTERS_SOURCE(options));
   write(root, OWNER_TERM_RESOLUTION, OWNER_TERM_RESOLUTION_SOURCE(options));
   write(root, OWNER_STOREFRONT_LIST, OWNER_LIST_SOURCE);
@@ -1224,7 +1229,7 @@ test("the gate rejects an attribute selection that ANDs one attribute's values",
 test("the gate rejects a reintroduced duplicate-code rejection", () => {
   expectFailure(
     { attributeFilterRejectsRepeats: true },
-    /services\/catalog\/types\.rs: forbidden occurs more than once/,
+    /ports\/src\/catalog_query_input\.rs: forbidden occurs more than once/,
   );
 });
 
@@ -1252,7 +1257,7 @@ test("the gate rejects an index shadow that keys the resolution by entry", () =>
 test("the gate rejects a selection whose entry bound is derived from the code bound only", () => {
   expectFailure(
     { entryBoundMissing: true },
-    /attribute selection contract\): missing pub\(crate\) const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =/,
+    /portable filter cap contract: missing pub const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =/,
   );
 });
 
@@ -1365,12 +1370,12 @@ test("both facet scopes are built from the owner DTO, not from a second counting
 });
 
 test("the caps of the grid, the panels and the owner agree", () => {
-  const ownerFilters = read("crates/modules/rustok-product/src/services/catalog/types.rs");
+  const ownerFilters = read(OWNER_PORT_TYPES);
   const ownerFacets = read(OWNER_FACETS);
   const ownerFacetCap = Number(
     ownerFilters.match(/MAX_ATTRIBUTE_FILTERS: usize = (\d+);/)[1],
   );
-  const ownerValueCap = Number(ownerFacets.match(/MAX_CATALOG_FACET_VALUES: usize = (\d+);/)[1]);
+  const ownerValueCap = Number(read("crates/modules/rustok-product/ports/src/storefront_filters.rs").match(/MAX_STOREFRONT_FACET_VALUES: usize = (\d+);/)[1]);
   const gridFacetCap = Number(read(GRID_FACET_RS).match(/MAX_GRID_FACETS: usize = (\d+);/)[1]);
   const gridValueCap = Number(
     read(GRID_FACET_RS).match(/MAX_GRID_FACET_VALUES: usize = (\d+);/)[1],
@@ -1543,8 +1548,8 @@ test("the owner resolves one selection per attribute code on every read path", (
   const limits = readFileSync(path.join(repoRoot, ...OWNER_FILTER_LIMITS.split("/")), "utf8");
   // The entry bound is derived from the two caps the gate already pins (8 attributes x 20 values).
   assert.match(
-    limits,
-    /pub\(crate\) const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =\s*MAX_ATTRIBUTE_FILTERS \* super::facets::MAX_CATALOG_FACET_VALUES;/,
+    read("crates/modules/rustok-product/ports/src/storefront_filters.rs"),
+    /pub const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =\s*crate::MAX_ATTRIBUTE_FILTERS \* MAX_STOREFRONT_FACET_VALUES;/,
   );
   // The grouping lives in one place, and a repeated code is not an error any more.
   assert.match(limits, /pub fn group_product_attribute_filters\(/);

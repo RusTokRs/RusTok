@@ -8,7 +8,7 @@ pub use rustok_product_ports::{
     StorefrontProductSortDirection,
 };
 
-pub(crate) use rustok_product_ports::{MAX_ATTRIBUTE_FILTER_ENTRIES, MAX_ATTRIBUTE_FILTERS};
+pub(crate) use rustok_product_ports::MAX_ATTRIBUTE_FILTERS;
 
 pub(crate) use rustok_product_ports::catalog_query_input::effective_product_title_search;
 pub use rustok_product_ports::catalog_query_input::{

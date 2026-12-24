@@ -24,11 +24,12 @@ import { spawnSync } from "node:child_process";
 
 const repositoryRoot = path.resolve(".");
 const verifier = path.resolve("scripts/verify/verify-product-storefront-search-bound.mjs");
-const typesPath = "crates/modules/rustok-product/src/services/catalog/types.rs";
+const typesPath = "crates/modules/rustok-product/ports/src/catalog_query_input.rs";
 const ownerPath = "crates/modules/rustok-product/src/services/catalog/queries.rs";
 const shadowPath = "crates/modules/rustok-distribution/src/product_index/storefront_shadow.rs";
 const files = [
   typesPath,
+  "crates/modules/rustok-product/src/services/catalog/types.rs",
   ownerPath,
   shadowPath,
   "crates/modules/rustok-index/src/application/validation.rs",
@@ -111,7 +112,7 @@ test("accepts the current owner and the unrelated row truncation", () => {
 test("rejects validation placed after the owner query inside the entry point", () => {
   const result = rejects((root) =>
     rewrite(root, ownerPath, (source) => {
-      const entry = source.indexOf("pub async fn list_published_products_with_query(");
+      const entry = source.indexOf("pub async fn list_published_products_with_axis_selection(");
       assert.ok(entry >= 0, "the Storefront search entry point must exist");
       const before = source.slice(0, entry);
       const body = source.slice(entry);
@@ -129,7 +130,7 @@ test("rejects validation placed after the owner query inside the entry point", (
 test("rejects an owner file that lost the Storefront search validation", () => {
   const result = rejects((root) =>
     rewrite(root, ownerPath, (source) => {
-      const entry = source.indexOf("pub async fn list_published_products_with_query(");
+      const entry = source.indexOf("pub async fn list_published_products_with_axis_selection(");
       assert.ok(entry >= 0, "the Storefront search entry point must exist");
       const head = source.slice(0, entry);
       const body = source.slice(entry).replace(`${VALIDATION}\n`, "");
@@ -147,12 +148,12 @@ test("rejects truncating the search value instead of rejecting it", () => {
   const result = rejects((root) =>
     rewrite(root, typesPath, (source) =>
       source.replace(
-        `pub(crate) fn validate_storefront_product_search(search: Option<&str>) -> CommerceResult<()> {
-    let Some(search) = search.map(str::trim).filter(|search| !search.is_empty()) else {
+        `pub fn validate_storefront_product_search(search: Option<&str>) -> ProductQueryResult<()> {
+    let Some(search) = effective_product_title_search(search) else {
         return Ok(());
     };`,
-        `pub(crate) fn validate_storefront_product_search(search: Option<&str>) -> CommerceResult<()> {
-    let Some(search) = search.map(str::trim).filter(|search| !search.is_empty()) else {
+        `pub fn validate_storefront_product_search(search: Option<&str>) -> ProductQueryResult<()> {
+    let Some(search) = effective_product_title_search(search) else {
         return Ok(());
     };
     let search = search.chars().take(MAX_STOREFRONT_PRODUCT_SEARCH_BYTES).collect::<String>();
@@ -163,7 +164,7 @@ test("rejects truncating the search value instead of rejecting it", () => {
   assert.equal(result.status, 1);
   assert.match(
     result.stderr,
-    /types\.rs must reject over-bound Storefront search instead of truncating it/,
+    /catalog_query_input\.rs must reject over-bound Storefront search instead of truncating it/,
   );
 });
 
@@ -187,11 +188,11 @@ test("rejects a second search bound owned by the Index shadow", () => {
   const result = rejects((root) =>
     rewrite(root, shadowPath, (source) =>
       source.replace(
-        "services::MAX_STOREFRONT_PRODUCT_SEARCH_BYTES",
-        "const MAX_TEXT_LIKE_PATTERN_BYTES: usize = 1024;\n    services::MAX_STOREFRONT_PRODUCT_SEARCH_BYTES",
+        "pub(crate) fn reject_owner_title_search(",
+        "const MAX_TEXT_LIKE_PATTERN_BYTES: usize = 1024;\npub(crate) fn reject_owner_title_search(",
       ),
     ),
   );
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /must consume the Product-owned search bound/);
+  assert.match(result.stderr, /must keep the differently escaped Product title search on its owner/);
 });

@@ -94,7 +94,7 @@ for (const forbidden of [
   }
 }
 
-requireMarkers('crates/modules/rustok-product/src/services/catalog/types.rs', [
+requireMarkers('crates/modules/rustok-product/ports/src/catalog_query_input.rs', [
   'pub const MAX_STOREFRONT_PRODUCT_SEARCH_BYTES: usize = 1022;',
 ]);
 requireMarkers('crates/modules/rustok-index/src/application/postgres_value_sql.rs', [
