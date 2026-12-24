@@ -7,7 +7,11 @@ support only and must not contain production runtime or domain behavior.
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the
 [implementation plan](./implementation-plan.md). The [HTTP and GraphQL test interface](./implementation-plan.md#mounted-consumer-tests)
-is planned. The examples there describe the target syntax.
+is being implemented. The mounted fixture syntax is still planned.
+
+For existing consumers, the transport-neutral `response::ResponseCheck`
+validates supplied status, content type and bounded collected bytes before
+decoding; it does not execute routes or authenticate requests.
 
 `db` also owns bounded PostgreSQL connections plus validated isolated-database
 name, URL, create, force-drop, and information-schema assertion helpers for

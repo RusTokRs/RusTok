@@ -27,6 +27,7 @@ pub mod fixtures;
 pub mod helpers;
 #[cfg(feature = "jwt")]
 pub mod jwt;
+pub mod response;
 pub mod translation;
 
 pub use db::{
