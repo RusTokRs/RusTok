@@ -9,8 +9,9 @@ and `ports`.
 
 - `AccountingModule` declares optional native registration and permissions.
 - `AccountingMigrationSource` contributes the tenant-local journal schema.
-- `AccountingJournalService` implements `AccountingJournalPort` and
-  `AccountingBalanceReadPort`. It owns storage, replay and rule resolution.
+- `AccountingJournalService` implements the portable `AccountingJournalPort`,
+  `AccountingJournalReadPort` and native `AccountingBalanceReadPort`. It owns storage, replay and rule resolution.
+- `in_process_accounting_journal_runtime` supplies the selected native raw journal read/command pair; the DTOs and validation live in `rustok-accounting-ports`.
 - `in_process_document_posting_port` supplies the embedded implementation of
   the [document posting contract](./ports/README.md).
 - The host registers `controllers::axum_router` from the package manifest.
@@ -25,7 +26,7 @@ provided and applies the chart's dimension requirements.
 
 ## Primary Public Types and Signatures
 
-- `AccountingJournalPort::{post_transaction,post_storno_reversal}`
+- `AccountingJournalPort::{post_transaction,post_storno_reversal}` and `AccountingJournalReadPort::read_transaction` in `rustok-accounting-ports`
 - `rustok_accounting_ports::AccountingDocumentPostingPort::post_document`
   applies the tenant rule and returns the committed journal UUID.
 - `AccountingDocumentPostingPort::post_linked_refund` posts a refund against a
@@ -77,7 +78,7 @@ provided and applies the chart's dimension requirements.
   identifies journal replay. Entries produced by an already committed receipt
   survive lost responses without a second financial effect.
 - A generated journal number belongs to the committing transaction. A rollback
-  leaves the number available. One storno is permitted per original entry.
+  leaves the number available. One full storno is permitted per original journal; `reverses_transaction_id` reports the persisted link. Partial corrections never use full storno.
 
 ### Events / Outbox Side Effects
 

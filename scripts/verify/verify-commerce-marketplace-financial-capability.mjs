@@ -234,6 +234,21 @@ for (const manifest of [commerceCargo, read("crates/modules/rustok-marketplace/C
     "production Balance consumers must use the published package");
 }
 
+const accountingPorts = read("crates/modules/rustok-accounting/ports/Cargo.toml");
+forbidMatch(accountingPorts, /sea-orm|rustok-core|rustok-accounting\s*=/,
+  "Accounting journal contracts must not import owner or storage");
+const accountingJournalPort = read("crates/modules/rustok-accounting/ports/src/journal.rs");
+requireMatch(accountingJournalPort, /pub trait AccountingJournalPort[\s\S]*post_transaction[\s\S]*post_storno_reversal[\s\S]*pub trait AccountingJournalReadPort/,
+  "Accounting must publish the real raw journal and immutable original read, not substitute document posting");
+const balanceManifest = read("crates/modules/rustok-marketplace-balance/Cargo.toml").split("[dev-dependencies]")[0];
+forbidMatch(balanceManifest, /^rustok-accounting\s*=|dep:rustok-accounting"/m,
+  "Balance must not import Accounting runtime");
+requireMatch(balanceManifest, /rustok-accounting-ports\s*=/, "Balance must consume the published Accounting contract");
+const accountingBridge = read("crates/modules/rustok-marketplace-balance/src/accounting_bridge.rs");
+requireMatch(accountingBridge, /verify_raw_journal_response\(tenant, &input, &response\)/,
+  "Bridge must validate exact response accounting lines");
+requireMatch(accountingBridge, /read_transaction\([\s\S]*verify_full_storno_request\([\s\S]*\.post_storno_reversal\([\s\S]*verify_full_storno_response\(/,
+  "Bridge must verify the immutable original and exact inverse before full storno");
 const payoutManifest = read("crates/modules/rustok-marketplace-payout/ports/Cargo.toml");
 forbidMatch(payoutManifest, /sea-orm|rustok-core|rustok-marketplace-balance|rustok-marketplace-payout\s*=/,
   "published Payout contracts must be storage and foreign-runtime free");

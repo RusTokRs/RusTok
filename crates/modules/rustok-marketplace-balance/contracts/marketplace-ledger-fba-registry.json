@@ -43,10 +43,11 @@
     },
     {
       "module": "accounting",
-      "port": "AccountingJournalPort",
-      "usage": ["post_transaction", "post_storno_reversal"],
-      "declaration_location": "owner_runtime",
-      "strict_fba_blocker": true
+      "ports": ["AccountingJournalReadPort", "AccountingJournalPort"],
+      "usage": ["read_transaction", "post_transaction", "post_storno_reversal"],
+      "public_contract_package": "rustok-accounting-ports",
+      "exact_posting_evidence_verified": true,
+      "partial_correction_never_full_storno": true
     }
   ],
   "ports": [

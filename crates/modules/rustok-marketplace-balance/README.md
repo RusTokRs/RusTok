@@ -154,5 +154,4 @@ precondition. Exact response evidence includes one clearing debit, commission
 credit and seller payable credit per assessment. Historical receipts without
 the required listing evidence fail closed on verified requests and require
 reconciliation; unbound legacy replay remains supported. The raw Accounting
-journal/storno API still resides in Accounting runtime and is a tracked strict
-FBA blocker, not a document-posting contract.
+journal/storno API is published in `rustok-accounting-ports`, distinct from the document-posting contract. The explicit bridge selects a read/command pair, validates exact GL responses and refuses partial corrections as full storno.

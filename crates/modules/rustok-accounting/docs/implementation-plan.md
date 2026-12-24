@@ -16,6 +16,13 @@ bounded trial-balance reads with period, opening and closing balances, and
 dimension filters. Operator routes can provision a chart and rules, record,
 find and inspect a journal, reverse a posting and request trial balance.
 
+## Raw journal contract publication (2026-12-24)
+
+- Existing `rustok-accounting-ports` now publishes the actual raw journal/read/storno DTOs, direction and checked validation, alongside the unchanged document-posting contract. The native service remains the owner of accounts, permission admission, receipt, journal linkage and immutable storage.
+- Marketplace Balance consumes the selected `AccountingJournalRuntime` instead of Accounting runtime. It checks the persisted source and exact response postings, omits zero-value lines without inventing a zero-amount journal, and refuses to translate partial refunds into whole-journal storno. Full storno requires an immutable original read and exact inverse posting facts; persisted `reverses_transaction_id` verifies the returned relationship.
+- The bridge remains an explicit capability, not an auto-mounted financial side effect. An explicit raw correction posting is not a linked document refund; no automatic reconciliation or payout processing is introduced.
+- Verification: 156 distinct scoped Rust tests passed, including seven isolated PostgreSQL 16.13 tests. The real Balance + Accounting bridge refused partial storno with no new journal, explicitly posted the exact partial correction, accepted a full zero-fee reversal as a two-line storno and replayed it without duplication. Existing native journal, stock-link and Flex annotation PostgreSQL coverage passed. The portable journal currency grammar matches Core, the pure graph excludes storage/owner runtimes, both strict layouts and 94 source regressions passed. Locked full Marketplace + Commerce financial server/SSR check passed on the merged local main (15m09s including the broad rebuild); the staged architecture gate passed.
+
 ## Release and Data Rollback Readiness
 
 - Rollback unit: Component.

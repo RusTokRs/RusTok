@@ -14,6 +14,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn published_journal_currency_grammar_matches_platform_money() {
+        for code in [
+            "USD", " eur ", "JPY", "RUB", "", "US", "USDD", "US1", "€UR", " U S ",
+        ] {
+            assert_eq!(
+                rustok_accounting_ports::normalize_journal_currency(code).ok(),
+                rustok_core::money::normalize_currency_code(code).ok(),
+                "currency {code:?}",
+            );
+        }
+    }
+
+    #[test]
     fn test_posting_direction_helpers() {
         assert!(PostingDirection::Debit.is_debit());
         assert!(!PostingDirection::Debit.is_credit());
