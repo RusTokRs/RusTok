@@ -23,7 +23,10 @@ async fn isolated_recorders_model_timeout_cancellation_and_stable_retry_identity
     let operation_id = Uuid::new_v4();
     let first = ExpectedCalls::new(
         "first client",
-        [(operation_id, Duration::from_secs(5)), (operation_id, Duration::ZERO)],
+        [
+            (operation_id, Duration::from_secs(5)),
+            (operation_id, Duration::ZERO),
+        ],
     );
     let second = ExpectedCalls::new("second client", [(operation_id, 7)]);
     let first_recorder = first.recorder();

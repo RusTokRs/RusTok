@@ -30,8 +30,7 @@ use rustok_server::{
 #[cfg(feature = "mod-translation")]
 use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
-    assert_postgres_url, unique_postgres_database_name,
-    postgres_fixture::with_postgres_database,
+    assert_postgres_url, postgres_fixture::with_postgres_database, unique_postgres_database_name,
 };
 use rustok_translation_targets::{
     TranslationFieldPatch, TranslationPatchRequest, provider_support::field_hash,

@@ -32,9 +32,18 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
     .unwrap();
     let path = format!("/api/blog/posts/{created}");
     let original = http(app.clone(), "GET", &path, Value::Null, StatusCode::OK).await;
-    assert_eq!(original.check().json_at::<String>("/status").unwrap(), "draft");
-    assert_eq!(original.check().json_at::<String>("/title").unwrap(), "Original");
-    assert_eq!(original.check().json_at::<Uuid>("/tenant_id").unwrap(), tenant.id);
+    assert_eq!(
+        original.check().json_at::<String>("/status").unwrap(),
+        "draft"
+    );
+    assert_eq!(
+        original.check().json_at::<String>("/title").unwrap(),
+        "Original"
+    );
+    assert_eq!(
+        original.check().json_at::<Uuid>("/tenant_id").unwrap(),
+        tenant.id
+    );
     assert_eq!(original.check().json_at::<i32>("/version").unwrap(), 1);
     let mut patch = json!({
         "command_id": Uuid::new_v4(), "version": 1, "locale": "en",
@@ -50,11 +59,17 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
     let mut denied = auth.clone();
     denied.permissions.clear();
     let denied_app = router(db.clone(), bus.clone(), tenant.clone(), Some(denied));
-    http(denied_app, "PUT", &path, patch.clone(), StatusCode::FORBIDDEN)
-        .await
-        .check()
-        .json::<rustok_web::ErrorBody>()
-        .unwrap();
+    http(
+        denied_app,
+        "PUT",
+        &path,
+        patch.clone(),
+        StatusCode::FORBIDDEN,
+    )
+    .await
+    .check()
+    .json::<rustok_web::ErrorBody>()
+    .unwrap();
     // Second authorized tenant, same database and same post ID; no fixture
     // authority is ambient between mounted requests.
     let (other_tenant, other_actor) = seed_transport_actor(&db).await;
@@ -69,16 +84,32 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
     assert!(!anonymous.check().text("text/plain").unwrap().is_empty());
 
     patch["title"] = json!("Rebound");
-    http(app.clone(), "PUT", &path, patch.clone(), StatusCode::CONFLICT)
-        .await
-        .check()
-        .json::<rustok_web::ErrorBody>()
-        .unwrap();
+    http(
+        app.clone(),
+        "PUT",
+        &path,
+        patch.clone(),
+        StatusCode::CONFLICT,
+    )
+    .await
+    .check()
+    .json::<rustok_web::ErrorBody>()
+    .unwrap();
     patch.as_object_mut().unwrap().remove("command_id");
-    let malformed = http(app.clone(), "PUT", &path, patch, StatusCode::UNPROCESSABLE_ENTITY).await;
+    let malformed = http(
+        app.clone(),
+        "PUT",
+        &path,
+        patch,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
     assert!(!malformed.check().text("text/plain").unwrap().is_empty());
     let current = http(app, "GET", &path, Value::Null, StatusCode::OK).await;
-    assert_eq!(current.check().json_at::<String>("/title").unwrap(), "Edited");
+    assert_eq!(
+        current.check().json_at::<String>("/title").unwrap(),
+        "Edited"
+    );
     assert_eq!(current.check().json_at::<i32>("/version").unwrap(), 2);
     let row = db
         .query_one_raw(Statement::from_string(
@@ -130,12 +161,14 @@ async fn graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirm
     for _ in 0..2 {
         let result = schema.execute(execute(patch.clone(), writer.clone())).await;
         let response = serde_json::to_value(result).unwrap();
-        assert!(GraphqlCheck::new("updatePost", &response)
-            .unwrap()
-            .assert_no_errors()
-            .unwrap()
-            .data_at::<bool>("/updatePost")
-            .unwrap());
+        assert!(
+            GraphqlCheck::new("updatePost", &response)
+                .unwrap()
+                .assert_no_errors()
+                .unwrap()
+                .data_at::<bool>("/updatePost")
+                .unwrap()
+        );
     }
     let mut denied = writer.clone();
     denied.permissions.clear();
@@ -165,8 +198,12 @@ async fn graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirm
     let rejected = serde_json::to_value(&first).unwrap();
     let rejected_check = GraphqlCheck::new("rejected updatePost", &rejected).unwrap();
     rejected_check.assert_error_count(1).unwrap();
-    rejected_check.error_extension(0, "/extensions/outcome", "rejected").unwrap();
-    rejected_check.error_path(0, &[json!("updatePost")]).unwrap();
+    rejected_check
+        .error_extension(0, "/extensions/outcome", "rejected")
+        .unwrap();
+    rejected_check
+        .error_path(0, &[json!("updatePost")])
+        .unwrap();
     rejected_check.data_missing("/updatePost").unwrap();
     let again = schema.execute(execute(patch, writer)).await;
     assert_eq!(first.errors, again.errors);

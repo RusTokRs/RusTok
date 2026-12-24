@@ -28,7 +28,11 @@ fn failure(error: ResponseError, assertion: &str, path: Option<&str>) {
 #[test]
 fn correct_status_cannot_hide_invalid_json() {
     for body in [b"SYNTHETIC_SECRET".as_slice(), b"{", b"true false", b""] {
-        failure(json(body).json::<Value>().unwrap_err(), "invalid JSON", None);
+        failure(
+            json(body).json::<Value>().unwrap_err(),
+            "invalid JSON",
+            None,
+        );
     }
     assert!(json(b"true").json::<bool>().unwrap());
     assert_eq!(json(b"\"created\"").json::<String>().unwrap(), "created");
@@ -91,11 +95,11 @@ fn status_body_limit_and_collection_fail_closed() {
             .json::<bool>()
             .unwrap()
     );
-    failure(
-        check(201, Ok(b"true".as_slice()), 4).err().unwrap(),
-        "unexpected HTTP status",
-        None,
-    );
+    let mismatch = check(201, Ok(b"SYNTHETIC_SECRET".as_slice()), 4)
+        .err()
+        .unwrap();
+    assert!(mismatch.to_string().contains("expected 200, actual 201"));
+    failure(mismatch, "unexpected HTTP status", None);
     failure(
         check(200, Ok(b"true ".as_slice()), 4).err().unwrap(),
         "body exceeds byte limit",
@@ -111,8 +115,7 @@ fn status_body_limit_and_collection_fail_closed() {
 #[test]
 fn formats_are_explicit() {
     let check = |content_type: Option<&'static str>, body: &'static [u8]| {
-        ResponseCheck::new("edit post", 204, 204, content_type, Ok::<_, ()>(body), 16)
-            .unwrap()
+        ResponseCheck::new("edit post", 204, 204, content_type, Ok::<_, ()>(body), 16).unwrap()
     };
     check(None, b"").empty().unwrap();
     failure(
@@ -121,12 +124,16 @@ fn formats_are_explicit() {
         None,
     );
     failure(
-        check(Some("text/plain"), b"true").json::<bool>().unwrap_err(),
+        check(Some("text/plain"), b"true")
+            .json::<bool>()
+            .unwrap_err(),
         "unexpected content type",
         None,
     );
     assert_eq!(
-        check(Some("text/plain"), b"hello").text("text/plain").unwrap(),
+        check(Some("text/plain"), b"hello")
+            .text("text/plain")
+            .unwrap(),
         "hello"
     );
     assert_eq!(
@@ -136,7 +143,9 @@ fn formats_are_explicit() {
         b"\xff"
     );
     failure(
-        check(Some("text/plain"), b"\xff").text("text/plain").unwrap_err(),
+        check(Some("text/plain"), b"\xff")
+            .text("text/plain")
+            .unwrap_err(),
         "invalid UTF-8 text",
         None,
     );
@@ -166,23 +175,52 @@ fn graphql_errors_and_partial_data_are_independent() {
         }]
     });
     let check = GraphqlCheck::new("edit post", &value).unwrap();
-    failure(check.assert_no_errors().err().unwrap(), "unexpected GraphQL error count", Some("/errors"));
+    failure(
+        check.assert_no_errors().err().unwrap(),
+        "unexpected GraphQL error count",
+        Some("/errors"),
+    );
     check.assert_error_count(1).unwrap();
     check.error_code(0, "DENIED").unwrap();
-    check.error_path(0, &[json!("result"), json!("denied")]).unwrap();
+    check
+        .error_path(0, &[json!("result"), json!("denied")])
+        .unwrap();
     check.data_null("/result/denied").unwrap();
     check.data_missing("/result/missing").unwrap();
     assert_eq!(check.data_at::<u32>("/result/public").unwrap(), 3);
-    failure(check.error_code(0, "WRONG").unwrap_err(), "unexpected GraphQL error extension", Some("/extensions/code"));
-    failure(check.error_path(0, &[json!("wrong")]).unwrap_err(), "unexpected GraphQL error path", Some("/errors/path"));
-    failure(check.data_missing("/result/denied").unwrap_err(), "expected missing JSON path", Some("/result/denied"));
+    failure(
+        check.error_code(0, "WRONG").unwrap_err(),
+        "unexpected GraphQL error extension",
+        Some("/extensions/code"),
+    );
+    failure(
+        check.error_path(0, &[json!("wrong")]).unwrap_err(),
+        "unexpected GraphQL error path",
+        Some("/errors/path"),
+    );
+    failure(
+        check.data_missing("/result/denied").unwrap_err(),
+        "expected missing JSON path",
+        Some("/result/denied"),
+    );
     let leaked = json!({"data":{"denied":"SYNTHETIC_SECRET"},"errors":[{"message":"denied"}]});
     failure(
-        GraphqlCheck::new("edit post", &leaked).unwrap().data_null("/denied").unwrap_err(),
-        "expected JSON null", Some("/denied")
+        GraphqlCheck::new("edit post", &leaked)
+            .unwrap()
+            .data_null("/denied")
+            .unwrap_err(),
+        "expected JSON null",
+        Some("/denied"),
     );
     let success = json!({"data":{"created":true}});
-    assert!(GraphqlCheck::new("edit post", &success).unwrap().assert_no_errors().unwrap().data_at::<bool>("/created").unwrap());
+    assert!(
+        GraphqlCheck::new("edit post", &success)
+            .unwrap()
+            .assert_no_errors()
+            .unwrap()
+            .data_at::<bool>("/created")
+            .unwrap()
+    );
 }
 
 #[cfg(feature = "axum")]
@@ -194,23 +232,62 @@ async fn mounted_adapter_rejects_invalid_json_and_stream_failures() {
     };
     use rustok_test_utils::response::axum::collect;
 
-    let response = |body| Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", "application/json")
-        .body(body)
+    let response = |body| {
+        Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap()
+    };
+    let mismatch = collect(
+        "edit post",
+        StatusCode::CREATED,
+        response(Body::from("SYNTHETIC_SECRET")),
+        4,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(mismatch.to_string().contains("expected 201, actual 200"));
+    failure(mismatch, "unexpected HTTP status", None);
+    let exact = collect("edit post", StatusCode::OK, response(Body::from("true")), 4)
+        .await
         .unwrap();
-    let exact = collect("edit post", StatusCode::OK, response(Body::from("true")), 4).await.unwrap();
     assert!(exact.check().json::<bool>().unwrap());
-    let invalid = collect("edit post", StatusCode::OK, response(Body::from("SYNTHETIC_SECRET")), 32).await.unwrap();
-    failure(invalid.check().json::<Value>().unwrap_err(), "invalid JSON", None);
-    let too_large = collect("edit post", StatusCode::OK, response(Body::from("true ")), 4).await;
-    failure(too_large.err().unwrap(), "bounded body collection failed", None);
+    let invalid = collect(
+        "edit post",
+        StatusCode::OK,
+        response(Body::from("SYNTHETIC_SECRET")),
+        32,
+    )
+    .await
+    .unwrap();
+    failure(
+        invalid.check().json::<Value>().unwrap_err(),
+        "invalid JSON",
+        None,
+    );
+    let too_large = collect(
+        "edit post",
+        StatusCode::OK,
+        response(Body::from("true ")),
+        4,
+    )
+    .await;
+    failure(
+        too_large.err().unwrap(),
+        "bounded body collection failed",
+        None,
+    );
     let broken = Body::from_stream(futures_util::stream::iter([
         Ok(Bytes::from_static(b"true")),
-        Err(std::io::Error::other("SYNTHETIC_SECRET"))
+        Err(std::io::Error::other("SYNTHETIC_SECRET")),
     ]));
     failure(
-        collect("edit post", StatusCode::OK, response(broken), 32).await.err().unwrap(),
+        collect("edit post", StatusCode::OK, response(broken), 32)
+            .await
+            .err()
+            .unwrap(),
         "bounded body collection failed",
         None,
     );

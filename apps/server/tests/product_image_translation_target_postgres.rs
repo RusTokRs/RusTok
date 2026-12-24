@@ -21,8 +21,9 @@ use rustok_test_utils::translation::{
     assert_change_cursor_replay, assert_trimmed_patch_text_bounds,
 };
 use rustok_test_utils::{
-    assert_postgres_url, unique_postgres_database_name,
+    assert_postgres_url,
     postgres_fixture::{PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
