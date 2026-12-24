@@ -388,7 +388,7 @@ feature-disabled, integrity and not-found outcomes must retain their semantics.
 - Unique slug constraints per tenant and locale prevent routing collisions.
 - Published state requires pre-compiled, validated deterministic landing artifacts.
 
-### Events
+### Events / Outbox Side Effects
 
 - Page creation, public metadata updates, publication transitions, rollbacks and deletion publish domain events via `TransactionalEventBus`.
 - Event payloads adhere to platform-wide JSON schema invariants.
