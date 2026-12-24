@@ -13,8 +13,8 @@ for (const [key, marker, replacement] of [
   ["runtime", "return data.pricing_write_port.clone()", "return local_pricing()"],
   ["runtime", "return selected_pricing_read_from_host(inputs.host())", "return local_pricing()"],
   ["runtime", "return selected_pricing_write_from_host(inputs.host())", "return local_pricing()"],
-  ["runtime", "ctx.data_opt::<Option<ProductPricing>>()", "ctx.data_opt::<ProductPricing>()"],
-  ["runtime", "let pricing = detached_product_pricing_port(ctx);", "let pricing = in_process_product_pricing_port(db);"],
+  ["runtime", "ctx.data_opt::<Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()", "ctx.data_opt::<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>()"],
+  ["runtime", "return selected_product_read_from_host(inputs.host())", "return in_process_product_pricing_port(db);"],
   ["queryShim", "selected_pricing_read_port(ctx)", "in_process_pricing_read_port(db)"],
   ["http", "pricing_read_port: crate::graphql_runtime::selected_pricing_read_from_host(runtime)", "pricing_read_port: Some(in_process_pricing_read_port(db))"],
 ]) {

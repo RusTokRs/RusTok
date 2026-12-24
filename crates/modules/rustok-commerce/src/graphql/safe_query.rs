@@ -86,9 +86,9 @@ pub(super) async fn resolve_cart_shipping_channel(
 
 /// Typed GraphQL product error mapper owned by the query boundary, mirroring the
 /// root GraphQL facade mapper: the public envelope stays static and bounded.
-pub(crate) fn map_product_service_error(
-    error: rustok_product::CommerceError,
+pub(crate) fn map_product_query_input_error(
+    error: rustok_product_ports::ProductQueryInputError,
     operation: &'static str,
 ) -> ::async_graphql::Error {
-    super::map_product_service_error(error, operation)
+    super::map_product_query_input_error(error, operation)
 }

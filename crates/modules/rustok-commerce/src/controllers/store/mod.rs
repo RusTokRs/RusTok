@@ -645,7 +645,7 @@ pub(crate) fn current_shipping_selections(
 
 #[cfg(test)]
 pub(crate) struct StoreLineItemResolution<'a> {
-    pub(crate) product_catalog_read_port: &'a dyn rustok_product::ProductCatalogReadPort,
+    pub(crate) product_catalog_read_port: &'a dyn rustok_product_ports::ProductCatalogReadPort,
     pub(crate) pricing_read_port: &'a dyn PricingReadPort,
     pub(crate) pricing_context: &'a PriceResolutionContext,
     pub(crate) locale: &'a str,

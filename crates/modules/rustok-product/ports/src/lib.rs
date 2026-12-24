@@ -3,14 +3,19 @@
 //! Canonical FBA ports, DTOs, and transport adapters for the RusTok Product module.
 
 pub mod attached_values;
+pub mod catalog_query_input;
 pub mod category_image;
 pub mod dto;
+pub mod inventory_error;
 pub mod inventory_lifecycle;
 pub mod inventory_reference;
 pub mod locale_replay;
 pub mod media;
+#[cfg(feature = "presentation")]
+pub mod media_presentation;
 pub mod ports;
 pub mod pricing_lifecycle;
+pub mod public_error;
 pub mod schema;
 mod shipping_profile;
 pub mod storefront_catalog;
@@ -26,6 +31,9 @@ pub mod variant_replay;
 pub mod grpc;
 
 pub use attached_values::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
+pub use catalog_query_input::{
+    AdminProductListQueryInputExt, ProductQueryInputError, StorefrontProductListQueryInputExt,
+};
 pub use category_image::*;
 pub use dto::*;
 pub use inventory_lifecycle::*;
@@ -34,6 +42,7 @@ pub use locale_replay::*;
 pub use media::*;
 pub use ports::*;
 pub use pricing_lifecycle::*;
+pub use public_error::ProductPublicError;
 pub use schema::*;
 pub use shipping_profile::*;
 pub use storefront_catalog::*;

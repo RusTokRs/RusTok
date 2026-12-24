@@ -42,7 +42,7 @@ export function verifyCommercePricingBoundary(s) {
     forbid("portable Pricing", s.ports, marker);
   }
   // Only known, explicitly cfg(test) helpers may call the owner factories.
-  const testHelper = between(s.runtime, "#[cfg(test)]\npub(crate) fn native_pricing_channel_runtime(", "// Detached Product composition");
+  const testHelper = between(s.runtime, "#[cfg(test)]\npub(crate) fn native_pricing_channel_runtime(", "type RelationsRead");
   const runtime = s.runtime.split("\n#[cfg(test)]\nmod product_port_selection_tests")[0].replace(testHelper, "");
   const testHttp = between(s.http, "#[cfg(test)]\n    pub fn in_process(", "    /// Replaces the stock owner");
   const http = s.http.replace(testHttp, "");
@@ -63,17 +63,15 @@ export function verifyCommercePricingBoundary(s) {
     need(label, body, "unwrap_or_else(|| ctx.data_opt::<" + alias + ">().cloned())");
     for (const marker of ["DatabaseConnection", "TransactionalEventBus", "in_process", "detached_product_catalog_read_runtime"]) forbid(label, body, marker);
   }
-  const lifecycle = between(runtime, "fn detached_product_pricing_port(", "// Explicit compatibility baseline");
-  need("native lifecycle", lifecycle, "ctx.data_opt::<Option<ProductPricing>>()");
-  need("native lifecycle", lifecycle, "unwrap_or_else(|| ctx.data_opt::<ProductPricing>().cloned())");
-  for (const [label, body] of [
-    ["Product read", between(runtime, "fn detached_product_catalog_read_runtime(", "type RelationsRead")],
-    ["Product command", between(runtime, "fn detached_product_command_runtime(", "// Compatibility with explicit embedded fixtures")],
+  for (const [label, body, port, selected] of [
+    ["Product read", between(runtime, "fn selected_product_catalog_read_port(", "fn selected_product_schema_read_port("), "ProductCatalogReadPort", "selected_product_read_from_host"],
+    ["Product command", between(runtime, "fn selected_product_command_port(", "fn selected_product_schema_write_port("), "ProductCatalogCommandPort", "selected_product_command_from_host"],
   ]) {
-    need(label, body, "let pricing = detached_product_pricing_port(ctx)");
-    need(label, body, "pricing, Some(inventory), None");
-    forbid(label, body, "Some(pricing)");
+    need(label, body, "ctx.data_opt::<Option<Arc<dyn rustok_product_ports::" + port + ">>>()");
+    need(label, body, "return " + selected + "(inputs.host())");
+    forbid(label, body, "in_process");
   }
+  for (const marker of ["detached_product_pricing_port", "detached_product_catalog_read_runtime", "detached_product_command_runtime"]) forbid("Product composition", runtime, marker);
   for (const key of ["cart", "checkout", "mutation"]) need(key, s[key], "selected_pricing_read_port(ctx)");
   need("mutation", s.mutation, "selected_pricing_write_port(ctx)");
   need("query", s.query, "selected_pricing_query_port(ctx)");

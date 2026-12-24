@@ -44,15 +44,13 @@ pub struct StorefrontCheckoutRuntime {
 
 impl StorefrontCheckoutRuntime {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        let port =
-            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone())
-                .read_port();
+        // Shipping compatibility grants no Product authority. An embedded caller
+        // selects its Product catalog port explicitly before fresh checkout.
         Self::with_shipping_option_read_port(
             db.clone(),
             event_bus,
             rustok_fulfillment::in_process_shipping_option_read_port(db),
         )
-        .with_product_catalog_read_port(Some(port))
     }
 
     pub fn from_host_shipping_option_reader(
@@ -64,10 +62,9 @@ impl StorefrontCheckoutRuntime {
             event_bus,
             crate::graphql_runtime::cart_shipping_runtime_from_host(host),
         )
-        .with_product_catalog_read_port(
-            host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
-                .flatten(),
-        )
+        .with_product_catalog_read_port(crate::graphql_runtime::selected_product_read_from_host(
+            host,
+        ))
         .with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
         .with_host_stored_channel_admission(Some(host))
     }

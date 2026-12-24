@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_cart::{CartLineFulfillmentRequirement, CartLineItemResponse, CartResponse};
-use rustok_product::{
+use rustok_product_ports::{
     ProductFulfillmentRequirement, ProductStatus, dto::ProductResponse,
     services::catalog::helpers::is_metadata_visible_for_public_channel,
 };

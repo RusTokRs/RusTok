@@ -8,6 +8,21 @@ use std::sync::Arc;
 
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
+// An explicitly selected Product capability (including withdrawal) is never
+// replaced by the native default. Disabled modules cannot expose stale ports.
+#[cfg(feature = "mod-product")]
+fn select_product_capability<T: Clone + Send + Sync + 'static>(
+    host: &HostRuntimeContext,
+    selected: bool,
+    fallback: Option<T>,
+) -> Option<T> {
+    if !selected {
+        return None;
+    }
+    host.shared_get::<Option<T>>()
+        .unwrap_or_else(|| host.shared_get::<T>().or(fallback))
+}
+
 /// Attach the host-composed commerce provider registries and owner runtimes to a capability
 /// runtime.
 ///
@@ -657,13 +672,17 @@ pub fn attach_commerce_provider_registries(
                     .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
                     .is_none_or(|registry| registry.contains("product"));
                 let read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> =
-                    selected.then(|| runtime.read_port());
-                let schema_port = selected.then(|| runtime.schema_read_port()).flatten();
-                let detail_port = selected.then(|| runtime.storefront_detail_read_port());
-                let http_read = selected
-                    .then(|| runtime.storefront_http_read_port())
-                    .flatten();
-                let selected_list = selected.then(|| list.clone());
+                    select_product_capability(&host, selected, Some(runtime.read_port()));
+                let schema_port =
+                    select_product_capability(&host, selected, runtime.schema_read_port());
+                let detail_port = select_product_capability(
+                    &host,
+                    selected,
+                    Some(runtime.storefront_detail_read_port()),
+                );
+                let http_read =
+                    select_product_capability(&host, selected, runtime.storefront_http_read_port());
+                let selected_list = select_product_capability(&host, selected, Some(list.clone()));
                 let structural_port: Option<
                     Arc<rustok_product::NativeProductStructuralReferencePort>,
                 > = selected
@@ -678,23 +697,45 @@ pub fn attach_commerce_provider_registries(
                     .with_shared_value(selected_list)
                     .with_shared_value(structural_port)
             }
-            None => host
-                .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>)
-                .with_shared_value(
+            None => {
+                let selected = host
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                    .is_none_or(|registry| registry.contains("product"));
+                let capability_0 = select_product_capability(
+                    &host,
+                    selected,
+                    None::<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
+                );
+                let capability_1 = select_product_capability(
+                    &host,
+                    selected,
                     None::<Arc<dyn rustok_product_ports::ProductCatalogSchemaReadPort>>,
-                )
-                .with_shared_value(
+                );
+                let capability_2 = select_product_capability(
+                    &host,
+                    selected,
                     None::<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>,
-                )
-                .with_shared_value(
+                );
+                let capability_3 = select_product_capability(
+                    &host,
+                    selected,
                     None::<Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>>,
-                )
-                .with_shared_value(
+                );
+                let capability_4 = select_product_capability(
+                    &host,
+                    selected,
                     None::<rustok_product_ports::ProductStorefrontCatalogListRuntime>,
-                )
-                .with_shared_value(
-                    None::<Arc<rustok_product::NativeProductStructuralReferencePort>>,
-                ),
+                );
+                host.with_shared_value(capability_0)
+                    .with_shared_value(capability_1)
+                    .with_shared_value(capability_2)
+                    .with_shared_value(capability_3)
+                    .with_shared_value(capability_4)
+                    .with_shared_value(
+                        None::<Arc<rustok_product::NativeProductStructuralReferencePort>>,
+                    )
+            }
         }
     };
 
@@ -1129,22 +1170,41 @@ pub fn attach_commerce_provider_registries(
                     .shared_get::<rustok_core::ModuleRegistry>()
                     .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
                     .is_none_or(|registry| registry.contains("product"));
-                let command = selected.then(|| runtime.command_port());
-                let schema = selected.then(|| runtime.schema_write_port()).flatten();
-                let maintenance = selected.then(|| runtime.media_maintenance_port()).flatten();
+                let command =
+                    select_product_capability(&host, selected, Some(runtime.command_port()));
+                let schema =
+                    select_product_capability(&host, selected, runtime.schema_write_port());
+                let maintenance =
+                    select_product_capability(&host, selected, runtime.media_maintenance_port());
                 host.with_shared_value(runtime)
                     .with_shared_value(command)
                     .with_shared_value(schema)
                     .with_shared_value(maintenance)
             }
-            None => host
-                .with_shared_value(None::<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>)
-                .with_shared_value(
+            None => {
+                let selected = host
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                    .is_none_or(|registry| registry.contains("product"));
+                let capability_0 = select_product_capability(
+                    &host,
+                    selected,
+                    None::<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>,
+                );
+                let capability_1 = select_product_capability(
+                    &host,
+                    selected,
                     None::<Arc<dyn rustok_product_ports::ProductCatalogSchemaWritePort>>,
-                )
-                .with_shared_value(
+                );
+                let capability_2 = select_product_capability(
+                    &host,
+                    selected,
                     None::<Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>,
-                ),
+                );
+                host.with_shared_value(capability_0)
+                    .with_shared_value(capability_1)
+                    .with_shared_value(capability_2)
+            }
         }
     };
 

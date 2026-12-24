@@ -13,7 +13,7 @@ for(const [key,marker,wrong] of [
  ["order","stored_channel_admission: None,","stored_channel_admission: Some(native_owner()),"],
  ["plan","stored_channel_admission: None,","stored_channel_admission: Some(native_owner()),"],
  ["journal","legacy_checkout.selected_stored_channel_admission()","None"],
- ["runtime","ctx.data_opt::<Option<ProductPricing>>()","native_runtime()"],
+ ["runtime","ctx.data_opt::<Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()","native_runtime()"],
  ["channel","host.shared_get::<Option<ActiveChannelRead>>()","host.shared_get::<ActiveChannelRead>()"],
  ["dispatch","Some(active) => runtime.with_active_selection(active)","Some(_) => runtime"],
  ["host","shared_get::<Option<ShopRoutes>>()","shared_get::<ShopRoutes>()"],

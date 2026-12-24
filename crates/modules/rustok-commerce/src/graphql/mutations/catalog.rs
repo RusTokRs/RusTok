@@ -43,19 +43,16 @@ pub(crate) fn product_command_port(
     context: &PortContext,
     operation: &'static str,
 ) -> Result<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>> {
-    let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-    let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-    crate::graphql_runtime::selected_product_command_port(ctx, db.clone(), event_bus.clone())
-        .ok_or_else(|| {
-            product_command_port_error(
-                context,
-                PortError::unavailable(
-                    "product.command_port_unavailable",
-                    "Product command provider is unavailable",
-                ),
-                operation,
-            )
-        })
+    crate::graphql_runtime::selected_product_command_port(ctx).ok_or_else(|| {
+        product_command_port_error(
+            context,
+            PortError::unavailable(
+                "product.command_port_unavailable",
+                "Product command provider is unavailable",
+            ),
+            operation,
+        )
+    })
 }
 
 fn product_command_context(
@@ -203,8 +200,10 @@ pub(crate) fn product_command_port_error(
         ),
     };
 
-    let deletion_failure = rustok_product::error::inventory_deletion_public_failure(&error)
-        .or_else(|| rustok_product::error::inventory_quantity_public_failure(&error));
+    let deletion_failure =
+        rustok_product_ports::inventory_error::inventory_deletion_public_failure(&error).or_else(
+            || rustok_product_ports::inventory_error::inventory_quantity_public_failure(&error),
+        );
     let (message, code) = if let Some((message, code, _)) = deletion_failure {
         (message, code)
     } else {
@@ -263,24 +262,21 @@ fn product_schema_write_port(
     ctx: &Context<'_>,
     context: &PortContext,
 ) -> Result<std::sync::Arc<dyn ProductCatalogSchemaWritePort>> {
-    let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-    let events = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
-    crate::graphql_runtime::selected_product_schema_write_port(ctx, db.clone(), events.clone())
-        .ok_or_else(|| {
-            tracing::error!(
-                correlation_id = %context.correlation_id,
-                tenant_id = %context.tenant_id,
-                code = "product.schema_write_port_unavailable",
-                "Product GraphQL schema-write capability is unavailable"
-            );
-            async_graphql::Error::new("Product data is temporarily unavailable").extend_with(
-                |_, extensions| {
-                    extensions.set("code", "PRODUCT_TEMPORARILY_UNAVAILABLE");
-                    extensions.set("retryable", true);
-                    extensions.set("correlation_id", context.correlation_id.clone());
-                },
-            )
-        })
+    crate::graphql_runtime::selected_product_schema_write_port(ctx).ok_or_else(|| {
+        tracing::error!(
+            correlation_id = %context.correlation_id,
+            tenant_id = %context.tenant_id,
+            code = "product.schema_write_port_unavailable",
+            "Product GraphQL schema-write capability is unavailable"
+        );
+        async_graphql::Error::new("Product data is temporarily unavailable").extend_with(
+            |_, extensions| {
+                extensions.set("code", "PRODUCT_TEMPORARILY_UNAVAILABLE");
+                extensions.set("retryable", true);
+                extensions.set("correlation_id", context.correlation_id.clone());
+            },
+        )
+    })
 }
 
 /// Validates one GraphQL idempotency key for a scoped catalog write command.
@@ -2667,7 +2663,7 @@ mod product_error_outcome_tests {
 #[cfg(test)]
 mod deletion_errors {
     use super::*;
-    use rustok_product::ProductInventoryDeletionBlocker;
+    use rustok_product_ports::ProductInventoryDeletionBlocker;
 
     fn context() -> PortContext {
         PortContext::new(
@@ -2682,9 +2678,11 @@ mod deletion_errors {
     fn graphql_deletion_refusals_use_fixed_copy_and_current_correlation() {
         let context = context();
         for reason in ProductInventoryDeletionBlocker::ALL {
-            let mut owner = rustok_product::error::inventory_deletion_port_error(&reason);
+            let mut owner =
+                rustok_product_ports::inventory_error::inventory_deletion_port_error(&reason);
             owner.message = "private-provider-details".into();
-            let expected = rustok_product::error::inventory_deletion_public_policy(&reason);
+            let expected =
+                rustok_product_ports::inventory_error::inventory_deletion_public_policy(&reason);
             let error = product_command_port_error(&context, owner, "delete_product");
             assert_eq!(error.message, reason.message());
             let extensions = error.extensions.as_ref().unwrap();
@@ -2708,7 +2706,7 @@ mod deletion_errors {
     #[test]
     fn contradictory_provider_retry_hint_is_not_a_finalized_outcome() {
         let context = context();
-        let mut owner = rustok_product::error::inventory_deletion_port_error(
+        let mut owner = rustok_product_ports::inventory_error::inventory_deletion_port_error(
             &ProductInventoryDeletionBlocker::HistoryPresent,
         );
         owner.retryable = true;
@@ -2730,7 +2728,7 @@ mod deletion_errors {
 #[cfg(test)]
 mod quantity_errors {
     use super::*;
-    use rustok_product::ProductInventoryQuantityBlocker;
+    use rustok_product_ports::ProductInventoryQuantityBlocker;
 
     fn context() -> PortContext {
         PortContext::new(
@@ -2745,9 +2743,11 @@ mod quantity_errors {
     fn quantity_graphql_has_fixed_copy_current_correlation_and_finite_public_code() {
         let context = context();
         for reason in ProductInventoryQuantityBlocker::ALL {
-            let mut port = rustok_product::error::inventory_quantity_port_error(&reason);
+            let mut port =
+                rustok_product_ports::inventory_error::inventory_quantity_port_error(&reason);
             port.message = "private-provider-details".into();
-            let expected = rustok_product::error::inventory_quantity_public_policy(&reason);
+            let expected =
+                rustok_product_ports::inventory_error::inventory_quantity_public_policy(&reason);
             let error = product_command_port_error(&context, port, "update_variant");
             assert_eq!(error.message, reason.message());
             let extensions = error.extensions.as_ref().unwrap();
@@ -2771,7 +2771,7 @@ mod quantity_errors {
     #[test]
     fn quantity_graphql_retry_hint_does_not_certify_original_command_outcome() {
         let context = context();
-        let mut port = rustok_product::error::inventory_quantity_port_error(
+        let mut port = rustok_product_ports::inventory_error::inventory_quantity_port_error(
             &ProductInventoryQuantityBlocker::InsufficientStock,
         );
         port.retryable = true;

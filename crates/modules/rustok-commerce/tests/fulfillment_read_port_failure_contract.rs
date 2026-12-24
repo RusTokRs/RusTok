@@ -280,9 +280,12 @@ fn host_runtime(
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
 ) -> HostRuntimeContext {
     let event_bus = mock_transactional_event_bus();
-    host_runtime_without_product_commands(db, fulfillment_port, &event_bus).with_shared_value(
-        rustok_product::ProductCatalogCommandRuntime::in_process(db.clone(), event_bus),
-    )
+    let owner =
+        rustok_product::ProductCatalogCommandRuntime::in_process(db.clone(), event_bus.clone());
+    host_runtime_without_product_commands(db, fulfillment_port, &event_bus)
+        .with_shared_value(Some(owner.command_port()))
+        .with_shared_value(owner.schema_write_port())
+        .with_shared_value(owner.media_maintenance_port())
 }
 
 fn host_runtime_without_product_commands(
@@ -290,9 +293,13 @@ fn host_runtime_without_product_commands(
     fulfillment_port: Arc<dyn FulfillmentReadPort>,
     event_bus: &rustok_core::events::TransactionalEventBus,
 ) -> HostRuntimeContext {
-    host_runtime_without_product_runtime(db, fulfillment_port, event_bus).with_shared_value(
-        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone()),
-    )
+    let owner =
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
+    host_runtime_without_product_runtime(db, fulfillment_port, event_bus)
+        .with_shared_value(Some(owner.read_port()))
+        .with_shared_value(Some(owner.storefront_detail_read_port()))
+        .with_shared_value(owner.storefront_http_read_port())
+        .with_shared_value(owner.schema_read_port())
 }
 
 fn host_runtime_without_product_runtime(
@@ -520,12 +527,18 @@ async fn commerce_http_requires_host_selected_product_commands() {
     assert!(matches!(
         axum_router(&host),
         Err(CommerceControllerError::MissingHostDependency(
-            "ProductCatalogCommandRuntime"
+            "ProductCatalogCommandPort"
         ))
     ));
-    let host = host.with_shared_value(rustok_product::ProductCatalogCommandRuntime::in_process(
-        db, event_bus,
+    let owner = rustok_product::ProductCatalogCommandRuntime::in_process(db, event_bus);
+    let legacy = host.clone().with_shared_value(owner.clone());
+    assert!(matches!(
+        axum_router(&legacy),
+        Err(CommerceControllerError::MissingHostDependency(
+            "ProductCatalogCommandPort"
+        ))
     ));
+    let host = host.with_shared_value(Some(owner.command_port()));
     assert!(axum_router(&host).is_ok());
 }
 
@@ -2074,8 +2087,8 @@ async fn product_brand_queries_propagate_the_selected_owner_failure() {
     seed_tenant(&db, tenant_id).await;
     enable_module(&db, tenant_id, "brand").await;
     let host = host_runtime(&db, Arc::new(ScriptedFulfillmentReadPort::recording()))
-        .with_shared_value(rustok_product::ProductCatalogReadRuntime::external(
-            Arc::new(UnavailableProduct),
+        .with_shared_value(Some(
+            Arc::new(UnavailableProduct) as Arc<dyn rustok_product_ports::ProductCatalogReadPort>
         ));
     let runtime_data =
         rustok_commerce::graphql_runtime::attach_schema_data(&GraphqlRuntimeInputs::new(host))

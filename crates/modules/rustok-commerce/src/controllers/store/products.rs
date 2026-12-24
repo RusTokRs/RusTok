@@ -9,7 +9,7 @@ use rustok_api::{
 };
 use rustok_cart::CartStorefrontReadRequest;
 use rustok_fulfillment_ports::ListShippingOptionProjectionsRequest;
-use rustok_product::{
+use rustok_product_ports::{
     LegacyStorefrontHttpProductsRequest, StorefrontProductProjectionRequest,
     StorefrontProductProjectionSubject,
 };

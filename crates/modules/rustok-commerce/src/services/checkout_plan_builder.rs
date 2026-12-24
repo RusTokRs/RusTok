@@ -10,7 +10,7 @@ use rustok_cart::{
 use rustok_fulfillment::in_process_shipping_option_read_port;
 use rustok_fulfillment_ports::{ReadShippingOptionProjectionRequest, ShippingOptionReadPort};
 use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
-use rustok_product::{
+use rustok_product_ports::{
     ProductCatalogReadPort, ProductProjectionRequest, VariantProductProjectionRequest,
 };
 use sea_orm::DatabaseConnection;

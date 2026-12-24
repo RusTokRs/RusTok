@@ -38,6 +38,7 @@ server = [
     "dep:rustok-customer-ports",
     "dep:rustok-product",
     "dep:rustok-product-ports",
+    "rustok-product-ports/presentation",
     "dep:rustok-product-relations-ports",
     "dep:rustok-brand-ports",
     "dep:rustok-media-ports",

@@ -440,7 +440,7 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
 
     fn product_storefront_http_read_port(
         &self,
-    ) -> Option<std::sync::Arc<dyn rustok_product::ProductStorefrontHttpReadPort>> {
+    ) -> Option<std::sync::Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>> {
         self.product_http_read_port.clone()
     }
 
@@ -614,13 +614,11 @@ impl CommerceHttpRuntime {
             ),
             shipment_projector.clone(),
         );
-        let selected_product_catalog_command_port = match runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>() {
-            Some(selected) => selected,
-            None => Some(runtime.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
-                .ok_or(CommerceControllerError::MissingHostDependency("ProductCatalogCommandRuntime"))?.command_port()),
-        };
+        let selected_product_catalog_command_port = runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()
+            .or_else(|| runtime.shared_get::<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>().map(Some))
+            .ok_or(CommerceControllerError::MissingHostDependency("ProductCatalogCommandPort"))?;
         let product_media_maintenance_port = runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>>()
-            .unwrap_or_else(|| runtime.shared_get::<rustok_product::ProductCatalogCommandRuntime>().and_then(|owner| owner.media_maintenance_port()));
+            .unwrap_or_else(|| runtime.shared_get::<std::sync::Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>());
         #[cfg(feature = "marketplace-financial")]
         let marketplace_financial_runtime = runtime
             .shared_get::<crate::MarketplaceFinancialRuntime>()

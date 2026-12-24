@@ -18,7 +18,7 @@ use rustok_order::error::OrderError;
 use rustok_payment::PaymentService;
 use rustok_payment::error::PaymentError;
 use rustok_payment::providers::{PaymentProviderOperationRequest, PaymentProviderRegistry};
-use rustok_product::{
+use rustok_product_ports::{
     ProductCatalogReadPort, ProductProjectionRequest, VariantProductProjectionRequest,
 };
 use sea_orm::DatabaseConnection;
@@ -115,6 +115,14 @@ impl CheckoutService {
         &self,
     ) -> Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>> {
         self.stored_channel_admission.clone()
+    }
+
+    pub(crate) fn selected_product_catalog_read_port(&self) -> Arc<dyn ProductCatalogReadPort> {
+        self.product_catalog_read_port.clone()
+    }
+
+    pub(crate) fn selected_inventory_reservation_port(&self) -> Arc<dyn InventoryReservationPort> {
+        self.inventory_reservation_port.clone()
     }
 
     pub(crate) fn selected_tenant_read_binding(

@@ -1359,6 +1359,7 @@ async fn detached_pricing_requires_explicit_independent_read_and_write_owners() 
 async fn detached_product_pricing_lifecycle_requires_selected_transaction_participant() {
     use sea_orm::{EntityTrait, PaginatorTrait};
     type Lifecycle = Arc<rustok_product::NativeProductPricingPort>;
+    type Command = Arc<dyn rustok_product_ports::ProductCatalogCommandPort>;
 
     let (db, _, _) = setup().await;
     let tenant = Uuid::new_v4();
@@ -1369,6 +1370,27 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
         events.clone(),
         None,
     );
+    let inventory = rustok_inventory::in_process_product_inventory_port(
+        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        db.clone(),
+        events.clone(),
+    );
+    let compose_command = |pricing| {
+        rustok_product::ProductCatalogCommandRuntime::in_process_with_collaborators(
+            db.clone(),
+            events.clone(),
+            pricing,
+            Some(inventory.clone()),
+            None,
+        )
+        .with_shipping_profile_port(Arc::new(rustok_commerce::ShippingProfileService::new(
+            db.clone(),
+        )))
+        .unwrap()
+        .command_port()
+    };
+    let command: Command = compose_command(Some(participant.clone()));
+    let without_pricing: Command = compose_command(None);
     let reader = rustok_pricing::in_process_pricing_read_port(
         db.clone(),
         events.clone(),
@@ -1384,7 +1406,6 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
         EmptySubscription,
     )
     .data(db.clone())
-    .data(events)
     .data(tenant_context(tenant))
     .data(request_context(tenant, "en"))
     .data(auth)
@@ -1403,10 +1424,12 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
     // receipt lease. Use independent keys to exercise both negative paths;
     // neither may publish the Product or write its initial price.
     for request in [
-        Request::new(document.replace("price-lifecycle", "missing-lifecycle")),
+        Request::new(document.replace("price-lifecycle", "missing-lifecycle")).data(participant),
         Request::new(document.replace("price-lifecycle", "withdrawn-lifecycle"))
-            .data(participant.clone())
-            .data(None::<Lifecycle>),
+            .data(command.clone())
+            .data(None::<Command>),
+        Request::new(document.replace("price-lifecycle", "missing-pricing"))
+            .data(Some(without_pricing.clone())),
     ] {
         let result = schema.execute(request).await;
         assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
@@ -1420,7 +1443,7 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
         );
     }
     let result = schema
-        .execute(Request::new(document).data(Some(participant)))
+        .execute(Request::new(document).data(Some(command)))
         .await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let created = result.data.into_json().unwrap()["createProduct"]["id"].clone();
@@ -1436,7 +1459,7 @@ async fn detached_product_pricing_lifecycle_requires_selected_transaction_partic
         "31"
     );
     let replay = schema
-        .execute(Request::new(document).data(None::<Lifecycle>))
+        .execute(Request::new(document).data(Some(without_pricing)))
         .await;
     assert!(replay.errors.is_empty(), "{:?}", replay.errors);
     assert_eq!(

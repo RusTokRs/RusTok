@@ -54,8 +54,8 @@ export function verifyCommerceChannelBoundary(s) {
   need("journal","with_stored_channel_admission(self.stored_channel_admission.clone())");
   need("channel","host.shared_get::<Option<ActiveChannelRead>>()");
   need("runtime","return data.stored_channel_admission.clone()");
-  need("runtime","ctx.data_opt::<Option<ProductPricing>>()");
-  need("runtime","detached_product_pricing_port(ctx)");
+  need("runtime","ctx.data_opt::<Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()");
+  need("runtime","selected_product_command_from_host(inputs.host())");
   need("native","with_host_stored_channel_admission(Some(host))");
   need("http","stored_channel_admission: crate::storefront_channel::selected_channel_admission_from_host(runtime)");
   need("host","shared_get::<Option<Active>>()");
