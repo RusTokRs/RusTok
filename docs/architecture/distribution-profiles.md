@@ -359,8 +359,10 @@ It runs only on manual dispatch with `signed_install` selected, never on code
 or workflow pushes and never with deployed credentials. A default manual
 dispatch runs the settings and native-process preflights without linking the
 release pair. The [Content Native Fixture Check](../../.github/workflows/content-native-fixture-check.yml)
-type-checks the signed fixture on targeted fixture changes without provisioning
-PostgreSQL, building the release binaries or executing installation.
+type-checks the signed fixture and executes the exact managed Core exit
+classification regression on relevant changes. It verifies owned child
+settlement and retained failure fencing without provisioning PostgreSQL,
+building the release binaries or executing installation.
 Use [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
 for iterative compile and installer contract feedback on Core, Content, or
 Digital Case; it does not admit a signed native installation.

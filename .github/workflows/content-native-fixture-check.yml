@@ -7,11 +7,15 @@ on:
       - ".github/workflows/content-native-fixture-check.yml"
       - "crates/utils/rustok-installer-persistence/tests/postgres_base_distribution_import.rs"
       - "crates/utils/rustok-installer-persistence/tests/support/native_handoff.rs"
+      - "crates/libs/rustok-runtime/src/managed_startup.rs"
+      - "crates/workers/rustok-artifact-node-agent/src/native_process/termination.rs"
   pull_request:
     paths:
       - ".github/workflows/content-native-fixture-check.yml"
       - "crates/utils/rustok-installer-persistence/tests/postgres_base_distribution_import.rs"
       - "crates/utils/rustok-installer-persistence/tests/support/native_handoff.rs"
+      - "crates/libs/rustok-runtime/src/managed_startup.rs"
+      - "crates/workers/rustok-artifact-node-agent/src/native_process/termination.rs"
   workflow_dispatch:
 
 permissions:
@@ -30,7 +34,7 @@ env:
 
 jobs:
   fixture:
-    name: Type-check native installer fixture only
+    name: Native fixture and classified exit contract
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -46,3 +50,13 @@ jobs:
           shared-key: test-utils-installer-persistence-typecheck
       - name: Compile native prepared Core fixture without linking or database execution
         run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features
+
+      - name: Verify bounded managed Core exit classification after owned process settlement
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-artifact-node-agent --lib \
+            native_process::termination::tests::clean_nonzero_and_previously_reaped_children_remain_distinct \
+            -- --exact | tee "$RUNNER_TEMP/managed-core-exit.log"
+          grep -Eq '^running 1 test$' "$RUNNER_TEMP/managed-core-exit.log"
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/managed-core-exit.log"

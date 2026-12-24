@@ -533,7 +533,9 @@ impl Fixture {
                 .get("storefrontHomePage")
                 .ok_or("missing homepage projection")?;
             let blog = &data["publicBlogPosts"];
-            let article = data.get("article").ok_or("missing Blog article projection")?;
+            let article = data
+                .get("article")
+                .ok_or("missing Blog article projection")?;
             let forum = &data["forumStorefrontAudienceTopics"];
             let posts = blog["items"]
                 .as_array()
@@ -648,7 +650,9 @@ impl Fixture {
         );
         let replies = &discussion["data"]["replies"];
         assert!(replies["nextCursor"].is_null());
-        let items = replies["items"].as_array().ok_or("missing public replies")?;
+        let items = replies["items"]
+            .as_array()
+            .ok_or("missing public replies")?;
         assert_eq!(items.len(), 1);
         let accepted = &items[0];
         assert_eq!(accepted["id"], reply_id.to_string());
