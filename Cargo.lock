@@ -18025,6 +18025,7 @@ dependencies = [
  "rustok-forum",
  "rustok-navigation",
  "rustok-outbox",
+ "rustok-page-builder",
  "rustok-pages",
  "rustok-taxonomy",
  "rustok-test-utils",
