@@ -10009,3 +10009,37 @@ impl SiemWebhookExporter {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn security_siem_batch_allocation_uses_existing_resource_family() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct SecurityAudit { siem: SiemConfig }
+impl SecurityAudit {
+    async fn run(mut self) {
+        let batch_size = match &self.siem {
+            SiemConfig::Webhook(cfg) => cfg.batch_size.max(1),
+            SiemConfig::Disabled => 1,
+        };
+        let mut batch: Vec<AuditEvent> = Vec::with_capacity(batch_size);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let output = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let id = "P-UNBOUNDED-ALLOC-OOM";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+}

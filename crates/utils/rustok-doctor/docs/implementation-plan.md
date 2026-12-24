@@ -4113,6 +4113,43 @@ changes, dependencies or gate changes. Full workspace/runtime tests
 remain with maintainer. D07.5 remains evidence-led; D08 conditional
 on managed Rust CodeQL evidence.
 
+### D07.7: SIEM batch allocation admission — 2026-12-25
+
+Input main `2c7fa80e565a0df2485e1ba5be23ad37031a93af` (refreshed through `9bf301bb`, Next lockfiles only).
+The core audit processor `crates/libs/rustok-core/src/security/audit.rs`
+selects an unrestricted `SiemWebhookConfig::batch_size: usize` from
+the Webhook variant (line 455), applies only `.max(1)`, and immediately
+allocates `Vec<AuditEvent>::with_capacity(batch_size)` (line 459).
+The disabled arm selects one. This value also controls accumulation
+before flushing, so an arbitrary configured maximum is not a
+bounded resource policy. A standalone Rust witness with the same
+match and typed vector compiles under locked Clippy with warnings
+denied; `try_reserve_exact(usize::MAX)` confirms capacity overflow
+without intentionally requesting a large allocation. This is a
+configuration admission candidate, not evidence of attacker control
+or deployed SIEM use. The optional exporter remains disabled by default.
+
+Reuse `P-UNBOUNDED-ALLOC-OOM` with the resource family and existing
+gate policy. Match the exact SecurityAudit owner, typed configuration,
+two-arm Webhook/Disabled match, immutable size binding, adjacent
+typed event vector allocation, and the known optional preceding
+exporter construction. The startup macro is bounded to literal/shallow
+fields and still admits the URL-redacted form. Abstain on unrelated
+types, shadowed roots, local items, intervening validation, upper
+clamps, fixed capacities and other control flow. This covers the
+owner-specific resource policy rather than duplicating a generalized
+allocation or configuration analysis. No new executable rule ID,
+runtime owner changes, dependencies or gate changes.
+
+**Verification:** three focused SIEM source tests and 55 security CLI
+tests passed (58 targeted tests). Strict scoped Clippy, fmt, docs,
+remediation gate and strict new-hygiene delta pass. 46 owner scopes,
+5,027 Rust files, all 1,938 previous findings preserved plus exactly
+one SIEM allocation candidate, no AST parse failures. Security
+coverage remains 56 IDs; the resource rule description now includes
+the SIEM owner. Full workspace/runtime tests remain with maintainer.
+D07.7 remains evidence-led; D08 conditional on managed Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

@@ -4082,7 +4082,7 @@ Detect mixed features with
 `cargo tree -e features -i rustls -p rustok-artifact-node-controller`;
 verify the configured listener with a real mTLS handshake.
 
-## P-UNBOUNDED-ALLOC-OOM — Validate length before allocating network buffers
+## P-UNBOUNDED-ALLOC-OOM — Validate length before allocating buffers
 
 - **Category:** Memory bounds and DoS prevention.
 - **Logic dimensions:** Preconditions and bounds, calculation correctness.
@@ -4110,6 +4110,17 @@ if payload.len() > MAX_IFRAME_MESSAGE_BYTES {
 }
 let message: BridgeMessage = serde_json::from_str(payload)?;
 ```
+
+The exact [core SIEM audit processor](../../crates/libs/rustok-core/src/security/audit.rs)
+also allocates a typed event vector from `SiemWebhookConfig::batch_size`.
+The configuration field is an unrestricted `usize`; `.max(1)` is a
+minimum, not an allocation ceiling. An excessively large configured
+value may fail during initial vector allocation, before any audit event.
+Doctor recognizes the direct Webhook match and adjacent typed allocation
+in `SecurityAudit::run`; arbitrary configuration/allocator flows are
+not inferred. Use an explicit owner maximum for capacity and batch
+accumulation, with predictable rejection or bounded normalization.
+SIEM is optional; the candidate is not a claim about active deployments.
 
 Detection: `cargo xtask doctor hygiene`, `rg -n 'from_(be|le)_bytes' crates/ apps/`, or
 `rg -n 'serde_json::from_str|postMessage|onmessage' crates/ apps/`.

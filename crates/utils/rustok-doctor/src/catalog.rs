@@ -494,7 +494,7 @@ pub(crate) mod rule {
         TXN_ROLLBACK_SWALLOW = "P-TXN-ROLLBACK-SWALLOW" => Source, CodeQuality,
         TYPED_DOMAIN_ERROR = "P-TYPED-DOMAIN-ERROR" => Source, ContractReview,
         UNBOUNDED_ALLOC_OOM = "P-UNBOUNDED-ALLOC-OOM" => Source, CodeQuality; ResourceSafety, PotentialVulnerability,
-            "A recognized network length reaches allocation without a visible upper-bound guard in the local window.",
+            "A recognized network length or SIEM batch size reaches allocation without a visible upper-bound guard.",
             "Enforce a maximum before allocating; verify malformed and oversized input handling.",
         UNFINISHED_CODE = "P-UNFINISHED-CODE" => Source, CodeQuality,
         UNSAFE_VEC_SETLEN = "P-UNSAFE-VEC-SETLEN" => Source, CodeQuality; MemorySafety, ReviewCandidate,

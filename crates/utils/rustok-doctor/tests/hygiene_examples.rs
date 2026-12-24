@@ -12271,3 +12271,78 @@ impl SecurityAudit {
         .is_empty()
     );
 }
+
+#[test]
+fn siem_batch_allocation_requires_an_upper_admission_bound() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct SecurityAudit { siem: SiemConfig }
+impl SecurityAudit {
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => {
+                tracing::info!(url = %cfg.url, batch_size = cfg.batch_size, "enabled");
+                Some(SiemWebhookExporter::new(cfg.clone()))
+            }
+            SiemConfig::Disabled => None,
+        };
+        let batch_size = match &self.siem {
+            SiemConfig::Webhook(cfg) => cfg.batch_size.max(1),
+            SiemConfig::Disabled => 1,
+        };
+        let mut batch: Vec<AuditEvent> = Vec::with_capacity(batch_size);
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-UNBOUNDED-ALLOC-OOM")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [19]);
+    assert_eq!(
+        selected(path, &source.replace("url = %cfg.url, ", "")),
+        [19]
+    );
+    assert_eq!(selected(path, &source.replace("%cfg.url", "true")), [19]);
+    assert_eq!(
+        selected(path, &source.replace("url: String", "url: SafeUrl")),
+        [19]
+    );
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace("cfg.batch_size.max(1)", "cfg.batch_size.clamp(1, 1024)"),
+        source.replace(
+            "cfg.batch_size.max(1)",
+            "cfg.batch_size.max(1).min(MAX_BATCH_SIZE)",
+        ),
+        source.replace(
+            "let mut batch:",
+            "if batch_size > MAX_BATCH_SIZE { return; }\n        let mut batch:",
+        ),
+        source.replace(
+            "let exporter =",
+            "validate_batch(&self.siem)?;\n        let exporter =",
+        ),
+        source.replace("Vec::with_capacity(batch_size)", "Vec::with_capacity(10)"),
+        source.replace("Vec<AuditEvent>", "Vec<OtherEvent>"),
+        source.replace("batch_size: usize", "batch_size: BoundedBatchSize"),
+        source.replace(
+            "struct SecurityAudit { siem: SiemConfig }",
+            "struct SecurityAudit { siem: OtherConfig }",
+        ),
+        format!("use other::Vec;\n{source}"),
+        source.replace("let mut batch:", "use other::Vec;\n        let mut batch:"),
+        source.replace(
+            "let exporter =",
+            "#[cfg(feature = \"other\")] let exporter =",
+        ),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}

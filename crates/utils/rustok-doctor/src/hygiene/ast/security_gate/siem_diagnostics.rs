@@ -10,13 +10,13 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Item, Member, Pat, Stmt, Type};
 
-fn type_path(ty: &Type, names: &[&str]) -> bool {
+pub(super) fn type_path(ty: &Type, names: &[&str]) -> bool {
     matches!(ty, Type::Path(path) if path.qself.is_none()
         && path_matches(&path.path, names)
         && path.path.segments.iter().all(|part| part.arguments.is_empty()))
 }
 
-fn field_type(file: &syn::File, owner: &str, field: &str, ty: &[&str]) -> bool {
+pub(super) fn field_type(file: &syn::File, owner: &str, field: &str, ty: &[&str]) -> bool {
     let mut declarations = file.items.iter().filter_map(|item| match item {
         Item::Struct(item) if item.ident == owner => Some(item),
         _ => None,
@@ -33,7 +33,7 @@ fn field_type(file: &syn::File, owner: &str, field: &str, ty: &[&str]) -> bool {
         })
 }
 
-fn webhook_variant(file: &syn::File) -> bool {
+pub(super) fn webhook_variant(file: &syn::File) -> bool {
     let mut declarations = file.items.iter().filter_map(|item| match item {
         Item::Enum(item) if item.ident == "SiemConfig" => Some(item),
         _ => None,
@@ -87,6 +87,10 @@ fn admitted(file: &syn::File) -> bool {
         "SecurityAudit",
         "Err",
     ];
+    unshadowed_roots(file, &roots)
+}
+
+pub(super) fn unshadowed_roots(file: &syn::File, roots: &[&str]) -> bool {
     roots.iter().all(|root| {
         let mut budget = 1024;
         !file.items.iter().any(|item| match item {
@@ -103,10 +107,19 @@ fn admitted(file: &syn::File) -> bool {
             Item::Mod(item) => item.ident == *root,
             Item::Struct(item) => {
                 item.ident == *root
-                    && !["SiemWebhookConfig", "SiemWebhookExporter", "SecurityAudit"].contains(root)
+                    && ![
+                        "SiemWebhookConfig",
+                        "SiemWebhookExporter",
+                        "SecurityAudit",
+                        "AuditEvent",
+                    ]
+                    .contains(root)
             }
             Item::Enum(item) => item.ident == *root && *root != "SiemConfig",
             Item::Type(item) => item.ident == *root,
+            Item::Fn(item) => item.sig.ident == *root,
+            Item::Const(item) => item.ident == *root,
+            Item::Static(item) => item.ident == *root,
             Item::Trait(item) => item.ident == *root,
             Item::TraitAlias(item) => item.ident == *root,
             Item::ExternCrate(item) => {
@@ -118,7 +131,7 @@ fn admitted(file: &syn::File) -> bool {
     })
 }
 
-fn field_chain(expr: &Expr, names: &[&str]) -> bool {
+pub(super) fn field_chain(expr: &Expr, names: &[&str]) -> bool {
     let Some((last, rest)) = names.split_last() else {
         return false;
     };
@@ -134,7 +147,11 @@ fn field_chain(expr: &Expr, names: &[&str]) -> bool {
             && field_chain(&field.base, rest))
 }
 
-fn method<'a>(expr: &'a Expr, name: &str, count: usize) -> Option<&'a syn::ExprMethodCall> {
+pub(super) fn method<'a>(
+    expr: &'a Expr,
+    name: &str,
+    count: usize,
+) -> Option<&'a syn::ExprMethodCall> {
     let Expr::MethodCall(call) = direct(expr)? else {
         return None;
     };

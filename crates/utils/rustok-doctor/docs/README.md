@@ -288,6 +288,16 @@ short direct field expressions. URL-redacted and bounded error
 facts are clean. This does not infer generic secret logging or
 whether SIEM is enabled in a deployment.
 
+The existing `P-UNBOUNDED-ALLOC-OOM` resource check additionally
+recognizes the SIEM audit processor's configured batch length:
+`SiemWebhookConfig::batch_size: usize`, selected from the Webhook
+variant with only `.max(1)`, immediately used for a typed
+`Vec<AuditEvent>` capacity. Require that exact owner and local
+allocation shape (including the known exporter initialization).
+A bounded clamp, intervening validation, unrelated vector or
+noncanonical owner is outside this candidate. This does not infer
+generic configuration taint or a deployed denial of service.
+
 The cryptography family includes two advisory Auth owner contracts:
 `P-AUTH-PHC-REHASH-DIMENSIONS` detects the recognized password rehash
 classifier when its canonical cost predicate omits the salt or digest

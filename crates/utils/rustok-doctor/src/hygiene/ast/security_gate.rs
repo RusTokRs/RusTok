@@ -9,6 +9,7 @@ mod http_public_error;
 mod public_error_common;
 mod server_fn_public_error;
 mod siem_diagnostics;
+mod siem_resources;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
@@ -259,6 +260,9 @@ pub(in crate::hygiene) fn scan(
     }
     if source.contains("SiemWebhookExporter") {
         findings.extend(siem_diagnostics::scan(path, file));
+    }
+    if source.contains("SiemConfig") && source.contains("with_capacity") {
+        findings.extend(siem_resources::scan(path, file));
     }
     for item in &file.items {
         let Item::Impl(implementation) = item else {
