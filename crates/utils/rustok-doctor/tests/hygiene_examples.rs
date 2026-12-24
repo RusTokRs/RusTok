@@ -8814,3 +8814,79 @@ fn fixture(error: Error) { match error { OwnerError::Database(inner) => FieldErr
     // Only the fully qualified real constructors survive the unrelated imports.
     assert_eq!(hits.len(), 2, "{hits:?}");
 }
+
+#[test]
+fn http_internal_error_disclosure_requires_canonical_500_and_raw_binding() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use rustok_web::HttpError;
+use axum::http::StatusCode;
+use crate::error::http_error;
+fn internal_error(description: impl Into<String>) -> Error {
+    http_error(HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", description))
+}
+fn typed(error: OwnerError) -> HttpError {
+    match error {
+        OwnerError::Database(inner) => HttpError::internal(inner.to_string()),
+        OwnerError::Validation(message) => HttpError::bad_request("invalid", message),
+        OwnerError::Storage(inner) => HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", inner.to_string()),
+        OwnerError::Internal(inner) => { tracing::warn!(%inner); HttpError::internal(inner.to_string()) }
+        _ => HttpError::internal("bounded"),
+    }
+}
+async fn read() -> Result<Record, Error> {
+    let one = repo.load(id).await.map_err(|error| internal_error(format!("load failed: {error}")))?;
+    let two = repo.load(id).await.map_err(|error| HttpError::internal(format!("load failed: {:?}", error)))?;
+    let three = repo.load(id).await.map_err(|error| HttpError::internal(format!("escaped {{error}}")))?;
+    let four = repo.load(id).await.map_err(|error| HttpError::internal(format!("{error}", error = "bounded")))?;
+    let five = repo.load(id).await.map_err(|error| HttpError::new(StatusCode::CONFLICT, "conflict", error.to_string()))?;
+    let six = repo.load(id).await.map_err(|error| OtherError::internal_error(error.to_string()))?;
+    let seven = repo.load(id).await.map_err(|error| HttpError::internal(sanitize(error)))?;
+    Ok(one)
+}
+fn alias(error: OwnerError) -> HttpError {
+    let message = error.to_string();
+    match error {
+        OwnerError::Database(_) | OwnerError::Storage(_) => HttpError::internal(message),
+        OwnerError::Internal(_) => HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", message),
+        OwnerError::Validation(message) => HttpError::internal(message),
+        OwnerError::Conflict(_) => HttpError::conflict("conflict", message),
+    }
+}
+fn no_alias(error: OwnerError) -> HttpError {
+    let message = public_message(&error);
+    match error { OwnerError::Database(_) => HttpError::internal(message) }
+}
+fn replaced_alias(error: OwnerError) -> HttpError {
+    let mut message = error.to_string();
+    message = public_message(&error);
+    match error { OwnerError::Database(_) => HttpError::internal(message) }
+}
+fn observed_alias(error: OwnerError) -> HttpError {
+    let message = error.to_string();
+    observe();
+    match error { OwnerError::Database(_) => HttpError::internal(message) }
+}
+fn controlled(error: AdminError) -> (StatusCode, String) {
+    (StatusCode::INTERNAL_SERVER_ERROR, format!("ServerError|{error}"))
+}
+#[cfg(test)]
+fn test_only() { let _ = get().map_err(|error| HttpError::internal(error.to_string())); }
+"#;
+    for path in ["apps/server/src/controllers.rs", "crates/other/src/http.rs"] {
+        let hits = selected(path, source);
+        let mut lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, [9, 11, 12, 17, 18, 29, 30], "{hits:?}");
+        assert!(
+            hits.iter()
+                .all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic)
+        );
+    }
+    let unrelated = source.replace("use rustok_web::HttpError;", "use custom::HttpError;");
+    assert!(selected("src/http.rs", &unrelated).is_empty());
+}

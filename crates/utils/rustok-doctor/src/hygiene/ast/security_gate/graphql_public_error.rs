@@ -1,11 +1,12 @@
 //! Source evidence for the RusToK GraphQL error-message boundary. The
 //! internal-error code does not sanitize its public message.
+use super::public_error_common::error_arm;
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
 use crate::catalog::rule::RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE;
 use crate::syntax::{conditional_attributes, expression_attributes, is_test_item};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Expr, Item, Pat, Stmt};
+use syn::{Expr, Item, Stmt};
 
 struct Symbols {
     error: bool,
@@ -194,53 +195,6 @@ fn raw_argument(expr: &Expr, target: &syn::Ident) -> bool {
             && call.turbofish.is_none()
             && !conditional_attributes(&call.attrs)
             && direct(&call.receiver).and_then(ident) == Some(target))
-}
-
-fn error_arm(pat: &Pat) -> Option<(&syn::Ident, bool)> {
-    let Pat::TupleStruct(pattern) = pat else {
-        return None;
-    };
-    if !pattern.attrs.is_empty() || pattern.qself.is_some() || pattern.elems.len() != 1 {
-        return None;
-    }
-    let inner = pattern.elems.first()?;
-    if pattern.path.is_ident("Err") {
-        return binding(inner)
-            .map(|name| (name, false))
-            .or_else(|| internal_variant(inner));
-    }
-    internal_variant(pat)
-}
-
-fn internal_variant(pat: &Pat) -> Option<(&syn::Ident, bool)> {
-    let Pat::TupleStruct(pattern) = pat else {
-        return None;
-    };
-    if !pattern.attrs.is_empty()
-        || pattern.qself.is_some()
-        || pattern.elems.len() != 1
-        || pattern.path.segments.len() < 2
-    {
-        return None;
-    }
-    let variant = &pattern.path.segments.last()?.ident;
-    matches!(
-        variant.to_string().as_str(),
-        "Database"
-            | "Storage"
-            | "Backend"
-            | "Core"
-            | "Rich"
-            | "Configuration"
-            | "Internal"
-            | "Serialization"
-            | "Io"
-            | "Transport"
-            | "Provider"
-            | "Network"
-    )
-    .then_some(())?;
-    Some((binding(pattern.elems.first()?)?, true))
 }
 
 struct Scope<'a> {

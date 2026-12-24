@@ -121,7 +121,7 @@ scheduled workflow uses this exact pack or that its models cover RusToK.
 | D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
 | D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
 | D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
-| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK`, `P-RUST-OPERATION-ERROR-AS-NOT-FOUND`, `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` (last six contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK`, `P-RUST-OPERATION-ERROR-AS-NOT-FOUND`, `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`, `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` (last seven contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
 | D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
 
 Source inspection of the pinned Rust model pack found explicit Axum remote
@@ -1863,6 +1863,63 @@ boundary (e.g. historic installer correction
 SEO HTTP error mapper). Require actual transport-specific error
 classification; do not turn every format!/error.to_string/log into
 an information-exposure rule.
+
+### D07.8: the canonical HTTP 500 message boundary — 2026-12-24
+
+- Added `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` (ContractReview,
+  InformationExposure, PotentialVulnerability). Recognize the canonical
+  `rustok_web::HttpError::internal` or `HttpError::new` with an identified
+  explicit HTTP 500 status and raw error binding, direct to_string, or
+  direct format! interpolation. A file-local one-argument helper is
+  recognized only when its visible body forwards that argument to the
+  canonical constructor, including the host's explicitly imported
+  `crate::error::http_error` conversion (IntoResponse delegates the
+  Http variant). Also recognize an immediately adjacent error.to_string
+  alias followed by a match on the same named failure, used directly in
+  a canonical 500 response. No arbitrary dataflow, type resolution,
+  inferred custom status variable, generic logging, non-500 validation
+  or conflict string rule. Replaced/shadowed aliases and intervening
+  operations are outside the selector. Format arguments and literal capture
+  inspection are bounded, and wrapper names are indexed rather than
+  repeatedly searched. GraphQL and HTTP share the
+  existing conventional typed-error pattern selector unchanged.
+- **Evidence:** parent of installer correction
+  `3e5ceb5d870bee17e28b7b4340995db7298caf59` matched all five raw HTTP
+  error forwarding sites (lines 109, 137, 317, 356, 510), corrected
+  file matched none. Current main yields eight review candidates:
+  two in Navigation `src/controllers.rs:314,325`; six in Pages
+  (`src/controllers/mod.rs:215,236,657`, `src/http.rs:220,230,254`).
+  Navigation Database wraps DbErr; the Pages mappers forward whole
+  error Display and two raw response-construction errors. The owner
+  sources are not changed; actual sensitive contents and reachable
+  failures require owner review. Code 500 alone is not evidence of a
+  leak: Index's controlled static AdminError wire tuple, Pages' static
+  preview error, and ordinary 400/409 responses are not selected.
+- **Runtime/complementary-tool control:** standalone fixture uses the
+  unchanged canonical HttpError and ErrorBody implementations from
+  rustok-web and pinned Axum **0.8.9**, Tokio **1.54.1**. A synthetic raw
+  diagnostic marker appears in the actual serialized JSON response at
+  HTTP 500 with the internal_error code; fixed public message preserves
+  status and code without the marker. The targeted response test passes
+  and pinned Clippy accepts both adapters with warnings denied. This is
+  a narrow transport contract, not a general sensitive-data taint or
+  logging checker. Existing ecosystem checks remain separate; no
+  standalone CodeQL owner-scan claim.
+- Verification: two native source fixtures (GraphQL regression and HTTP
+  source/control cases), 17 security CLI tests, scoped Clippy and fmt.
+  Inclusive scans over 19 scopes (server, Alloy, Auth, Blog, Forum,
+  Modules, Outbox, Product, Commerce, Media, Secrets, Content, Content
+  Orchestration, SEO, AI, Profiles, Pages, Navigation, Index): 3,737 files,
+  all 1,334 prior findings unchanged, exactly eight new candidates, no
+  AST parse failures. Security inventory now selects 54 IDs (53 source,
+  one compiler). No default gate, owner source or heavy CI changed;
+  full workspace/owner integration remains unrun.
+
+Next D07.8: review locally defined HTTP response carriers (the SEO
+`SeoHttpError` 500 constructor and IntoResponse envelope are concrete
+evidence) only when the visible forwarding/serialization contract is
+established. Do not classify an arbitrary function named internal_error
+or every 500-tuple formatting of a controlled public error.
 
 ### Verified state
 
