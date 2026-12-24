@@ -43,6 +43,8 @@ name = "starter_import_integration"
 required-features = ["mod-blog", "mod-forum", "mod-pages", "mod-navigation"]
 
 [dev-dependencies]
+rustok-content-orchestration = { workspace = true, features = ["mod-blog"] }
+rustok-distribution = { workspace = true, features = ["mod-forum"] }
 rustok-taxonomy.workspace = true
 rustok-outbox.workspace = true
 tokio.workspace = true

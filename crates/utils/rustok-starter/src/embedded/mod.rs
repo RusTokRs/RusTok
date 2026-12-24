@@ -25,6 +25,14 @@ pub fn default_starter_for_build() -> StarterBlueprint {
     if !cfg!(feature = "mod-navigation") {
         blueprint.content.navigation = None;
     }
+    if let Some(pages) = &mut blueprint.content.pages {
+        for page in pages {
+            filter_unavailable_links(&mut page.body.document);
+            for translation in page.translations.values_mut() {
+                filter_unavailable_links(&mut translation.body.document);
+            }
+        }
+    }
     if let Some(navigation) = &mut blueprint.content.navigation {
         for menu in &mut navigation.menus {
             menu.items.retain(|item| match item.url.as_str() {
@@ -36,6 +44,33 @@ pub fn default_starter_for_build() -> StarterBlueprint {
         }
     }
     blueprint
+}
+
+// Built-in only: user-authored blueprints are not rewritten.
+fn filter_unavailable_links(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Array(items) => {
+            items.retain(|item| {
+                match item
+                    .pointer("/attributes/href")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    Some("/modules/blog") => cfg!(feature = "mod-blog"),
+                    Some("/modules/forum") => cfg!(feature = "mod-forum"),
+                    _ => true,
+                }
+            });
+            for item in items {
+                filter_unavailable_links(item);
+            }
+        }
+        serde_json::Value::Object(fields) => {
+            for field in fields.values_mut() {
+                filter_unavailable_links(field);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -93,6 +128,8 @@ mod tests {
         let pages = content.pages.expect("pages should be present");
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].slug, "home");
+        assert!(pages[0].assign_as_homepage);
+        assert!(pages[0].translations.contains_key("en"));
 
         let blog = content.blog.expect("blog should be present");
         assert_eq!(blog.posts.len(), 5);

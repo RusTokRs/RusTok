@@ -747,6 +747,33 @@ pub async fn verify_installer_identity(
     Ok((tenant, admin_user_id))
 }
 
+/// Resolve an existing active tenant administrator for an operator-initiated starter import.
+pub async fn verify_installer_admin(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    email: &str,
+) -> Result<Uuid, InstallExecutionError> {
+    let snapshot = match db.get_database_backend() {
+        DbBackend::Postgres => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+        }
+        DbBackend::Sqlite => db.begin().await,
+        backend => {
+            return Err(InstallExecutionError::new(format!(
+                "installer administrator verification does not support {backend:?}"
+            )));
+        }
+    }
+    .map_err(execution_error)?;
+    let id = verify_installer_admin_on(&snapshot, tenant_id, email).await?;
+    snapshot.commit().await.map_err(execution_error)?;
+    Ok(id)
+}
+
 async fn verify_installer_admin_on(
     snapshot: &DatabaseTransaction,
     tenant_id: Uuid,

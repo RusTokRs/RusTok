@@ -77,6 +77,11 @@ impl StarterMutation {
         let tenant = ctx.data::<TenantContext>().map_err(|_| {
             <FieldError as GraphQLError>::internal_error("Starter import is not configured")
         })?;
+        if auth.tenant_id != tenant.id || auth.user_id.is_nil() {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Starter author is not bound to the tenant",
+            ));
+        }
         let db = ctx
             .data::<DatabaseConnection>()
             .map_err(|_| {
@@ -108,6 +113,12 @@ impl StarterMutation {
             .clone();
 
         let engine = rustok_starter::StarterEngine::new(db, event_bus);
+        let engine =
+            if let Some(inputs) = ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>() {
+                engine.with_runtime_taxonomy_ports(inputs.host())
+            } else {
+                engine
+            };
         let mut security = rustok_core::SecurityContext::system();
         security.user_id = Some(auth.user_id);
 

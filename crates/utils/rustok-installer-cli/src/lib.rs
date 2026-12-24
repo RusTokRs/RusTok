@@ -1098,19 +1098,32 @@ impl CommandProvider for InstallerCommandProvider {
             ));
         }
 
+        let profile = option(options, "profile")
+            .as_deref()
+            .map(SeedProfile::parse_cli_value)
+            .transpose()
+            .map_err(input)?
+            .unwrap_or(SeedProfile::Dev);
+        // Demo environments provision the built-in demonstration by default;
+        // local/test profiles keep explicit opt-in and production is rejected above.
+        let starter_name = option(options, "starter").or_else(|| {
+            (seed_environment == InstallEnvironment::Demo && profile == SeedProfile::Dev)
+                .then(|| "default".to_owned())
+        });
+        let starter_name = match starter_name.as_deref() {
+            Some("default") => Some("default"),
+            Some("none") | None => None,
+            Some(name) => return Err(input(format!("Unknown starter blueprint: {name}"))),
+        };
+
         if request.dry_run {
-            let profile = option(options, "profile")
-                .as_deref()
-                .map(SeedProfile::parse_cli_value)
-                .transpose()
-                .map_err(input)?
-                .unwrap_or(SeedProfile::Dev);
             return Ok(CommandOutcome::success(
                 "Seed profile validated; dry run does not mutate state.",
             )
             .with_data(serde_json::json!({
                 "environment": seed_environment.as_str(),
                 "profile": profile,
+                "starter": starter_name,
             })));
         }
 
@@ -1119,12 +1132,6 @@ impl CommandProvider for InstallerCommandProvider {
             .require_host()
             .map_err(|error| failed(error.to_string()))?;
         let db = db_clone(host);
-        let profile = option(options, "profile")
-            .as_deref()
-            .map(SeedProfile::parse_cli_value)
-            .transpose()
-            .map_err(input)?
-            .unwrap_or(SeedProfile::Dev);
         let password = option(options, "password")
             .or_else(|| environment("SEED_ADMIN_PASSWORD"))
             .or_else(|| environment("SUPERADMIN_PASSWORD"))
@@ -1157,16 +1164,26 @@ impl CommandProvider for InstallerCommandProvider {
             password: password.clone(),
         });
         let registry = rustok_distribution::build_registry();
-        let ports = SeaOrmInstallerBootstrapPorts::new(
-            db.clone(),
-            &registry,
-            profile.default_enabled_modules(),
-        );
+        let mut enabled_modules = profile.default_enabled_modules();
+        if starter_name.is_some() {
+            for module in ["pages", "blog", "forum", "navigation"] {
+                if !registry.contains(module) {
+                    return Err(input(format!(
+                        "Default starter requires the {module} module in this build"
+                    )));
+                }
+                if !enabled_modules.iter().any(|enabled| enabled == module) {
+                    enabled_modules.push(module.to_owned());
+                }
+            }
+        }
+        let ports =
+            SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, enabled_modules.clone());
         let result = execute_seed_profile(
             SeedExecutionRequest {
                 profile,
                 tenant,
-                enabled_modules: profile.default_enabled_modules(),
+                enabled_modules,
                 disabled_modules: Vec::new(),
                 admin,
                 demo_customer_password,
@@ -1189,19 +1206,18 @@ impl CommandProvider for InstallerCommandProvider {
         .await
         .map_err(failed)?;
 
-        let starter_name = option(options, "starter");
-        let starter_report = if let Some(starter_name) = starter_name {
-            let blueprint = if starter_name == "default" {
-                rustok_starter::default_starter()
-            } else {
-                return Err(input(format!(
-                    "Unknown starter blueprint: {}",
-                    starter_name
-                )));
-            };
+        let starter_report = if starter_name.is_some() {
+            let blueprint = rustok_starter::default_starter();
             let event_bus = runtime_publisher(host).await.map_err(failed)?;
-            let engine = rustok_starter::StarterEngine::new(db, event_bus);
-            let security = rustok_core::SecurityContext::system();
+            let engine = starter_engine(host, event_bus);
+            let mut security = rustok_core::SecurityContext::system();
+            security.user_id = Some(
+                result
+                    .admin
+                    .as_ref()
+                    .ok_or_else(|| failed("starter import requires the provisioned administrator"))?
+                    .id,
+            );
             let report = engine
                 .import_blueprint(result.tenant.id, &security, &blueprint)
                 .await
@@ -1352,9 +1368,17 @@ impl InstallerCommandProvider {
             .await
             .map_err(|err| failed(format!("Tenant `{}` not found: {}", tenant_slug, err)))?;
 
+        let email = option(options, "email")
+            .or_else(|| environment("SUPERADMIN_EMAIL"))
+            .unwrap_or_else(|| "admin@demo.local".to_owned());
+        let author_id =
+            rustok_installer_persistence::verify_installer_admin(&db, tenant.id, &email)
+                .await
+                .map_err(failed)?;
         let event_bus = runtime_publisher(host).await.map_err(failed)?;
-        let engine = rustok_starter::StarterEngine::new(db, event_bus);
-        let security = rustok_core::SecurityContext::system();
+        let engine = starter_engine(host, event_bus);
+        let mut security = rustok_core::SecurityContext::system();
+        security.user_id = Some(author_id);
 
         let report = engine
             .import_blueprint(tenant.id, &security, &blueprint)
@@ -1366,6 +1390,34 @@ impl InstallerCommandProvider {
                 .with_data(serde_json::to_value(&report).map_err(failed)?),
         )
     }
+}
+
+fn starter_engine(
+    host: &rustok_runtime::HostRuntimeContext,
+    event_bus: rustok_core::events::TransactionalEventBus,
+) -> rustok_starter::StarterEngine {
+    let engine = rustok_starter::StarterEngine::new(db_clone(host), event_bus)
+        .with_runtime_taxonomy_ports(host);
+    #[cfg(any(feature = "content", feature = "full-distribution"))]
+    {
+        let registry = rustok_distribution::build_registry();
+        let mut engine = engine;
+        if registry.contains("blog") && registry.contains("taxonomy") {
+            let port = host.shared_get().unwrap_or_else(|| {
+                rustok_content_orchestration::in_process_blog_taxonomy_port(db_clone(host))
+            });
+            engine = engine.with_blog_taxonomy_port(port);
+        }
+        if registry.contains("forum") && registry.contains("taxonomy") {
+            let port = host.shared_get().unwrap_or_else(|| {
+                rustok_distribution::in_process_forum_taxonomy_port(db_clone(host))
+            });
+            engine = engine.with_forum_taxonomy_port(port);
+        }
+        engine
+    }
+    #[cfg(not(any(feature = "content", feature = "full-distribution")))]
+    engine
 }
 
 fn option(options: &serde_json::Value, name: &str) -> Option<String> {
@@ -1881,6 +1933,28 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE));
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE));
+    }
+
+    #[tokio::test]
+    async fn demo_seed_selects_default_starter_only_in_demo_dev_profile() {
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        for (environment, profile, requested, expected) in [
+            ("demo", "dev", None, Some("default")),
+            ("local", "dev", None, None),
+            ("test", "dev", None, None),
+            ("demo", "minimal", None, None),
+            ("demo", "dev", Some("none"), None),
+            ("local", "dev", Some("default"), Some("default")),
+        ] {
+            let outcome = provider.execute(CommandRequest {
+                namespace: "seed".into(),
+                name: "apply".into(),
+                args: serde_json::json!({"options": {"environment": environment, "profile": profile, "starter": requested}}),
+                dry_run: true,
+            }).await.expect("seed dry-run without database");
+            assert_eq!(outcome.data["starter"].as_str(), expected);
+        }
     }
 
     #[tokio::test]

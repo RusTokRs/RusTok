@@ -57,8 +57,20 @@ pub struct PageStarter {
     pub template: Option<String>,
     #[serde(default = "default_true")]
     pub publish: bool,
+    /// Bind the published page to the default channel site slot, if unassigned.
+    #[serde(default)]
+    pub assign_as_homepage: bool,
     #[serde(default)]
     pub channels: Option<Vec<String>>,
+    pub body: PageBodyStarter,
+    /// Additional exact-locale metadata and authored Fly bodies of the same page.
+    #[serde(default)]
+    pub translations: std::collections::BTreeMap<String, PageStarterTranslation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PageStarterTranslation {
+    pub title: String,
     pub body: PageBodyStarter,
 }
 

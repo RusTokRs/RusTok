@@ -19,6 +19,7 @@ pub use importer::StarterEngine;
 pub use model::{
     BlogPostStarter, BlogPostTranslationStarter, BlogStarter, ForumCategoryStarter,
     ForumReplyStarter, ForumStarter, ForumTopicStarter, NavigationMenuItemStarter,
-    NavigationMenuStarter, NavigationStarter, PageBodyStarter, PageStarter, StarterBlueprint,
-    StarterContent, StarterExecutionReport, TaxonomyCategoryStarter, TaxonomyStarter,
+    NavigationMenuStarter, NavigationStarter, PageBodyStarter, PageStarter, PageStarterTranslation,
+    StarterBlueprint, StarterContent, StarterExecutionReport, TaxonomyCategoryStarter,
+    TaxonomyStarter,
 };
