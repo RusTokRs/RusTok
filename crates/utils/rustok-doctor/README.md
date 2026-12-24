@@ -119,6 +119,11 @@ thread-local allocations without changing source admission, rule output or
 report ordering. Waiting source buffers, regex caches, active finding
 materialization and retained result records have separate costs; even with
 the aggregate retention guard this is not an RSS/address-space cap.
+Filesystem discovery for hygiene and hotspots uses an iterative directory
+walk, retaining pending paths rather than an open directory handle per
+ancestor. Descendant symlinks and `target`, `node_modules`, and `.git`
+directories are not traversed; selected Rust paths remain sorted. Discovery
+errors stop the command instead of emitting a partial selection.
 The scanner selects full files in Git modes and
 reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots

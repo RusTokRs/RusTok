@@ -1967,6 +1967,51 @@ failure for another. No new diagnostic ID, dependency, owner or Product
 scan/change, manual full CI, or full package/workspace test. D09 remains
 open; this slice bounds a distinct compiler evidence expansion path.
 
+### D09: close ancestor directory descriptors during discovery — 2026-12-24
+
+Input main `4defbe83f0287766d0f45242342957b8d25953bf`. The shared
+filesystem selector recursively called itself while iterating each
+ancestor's `ReadDir`. A valid selection only 128 directories deep
+therefore exhausted the process open-file limit before either hygiene
+or hotspots could read its Rust sources. Reproduce with two Rust files
+(one deep and one at the root), excluded child directories and an
+ancestor directory symlink. Both commands returned operational exit 2
+with `Too many open files` at 32 and 64 available descriptors; both
+succeeded at 1,024. This is a discovery/resource defect independent of
+the earlier per-source, compiler and completed-report budgets.
+
+Replace recursive descent with a depth-first pending path worklist.
+Enumerate one directory at a time; no ancestor `ReadDir`, `DirEntry`
+or recursive stack frame remains while opening the next directory.
+Preserve explicit file selection and skip descendant symlinks and
+`target`, `node_modules`, `.git` directories exactly as before.
+The shared target set still sorts and deduplicates all paths. Propagate
+directory enumeration and entry metadata errors with path context; no
+partial selection is emitted. Git index/diff selection remains separate
+and unchanged. The worklist is not a bound on the number or total bytes
+of selected/pending paths, nor on all process file descriptors.
+
+With the same fixtures and caps (32, 64, 1,024), the locked Debug
+candidate returns exit 0 for both commands, with JSON byte-identical to
+the baseline at 1,024. The Linux CLI regression exercises a 128-deep
+selection with a limit of 32 descriptors, a sibling branch, excluded
+directories, symlink cycle and file alias, explicit file selection, and
+complete hygiene/hotspots report parity against the uncapped invocation.
+The new regression, seven hotspots controls, and two crate-selection
+controls passed (ten focused tests). Locked warnings-denied Doctor
+Clippy all-targets, formatting, strict delta and remediation/architecture
+checks passed. The two-file strict delta returned zero new findings,
+three baseline matches, zero parse failures and identical 1/4-worker JSON.
+Seven previous non-Product selections give identical reports at both
+entry points: 1,172 scanned/ranked files, 319 hygiene findings and
+257,960/165,150 hygiene/hotspots JSON bytes respectively.
+
+No new rule, dependency or owner/Product scan/change, full package or
+workspace test, or manual full CI dispatch. D09 stays open: high worker
+active allocation and total discovery/report input bounds remain
+separate resource questions; the directory-depth descriptor defect is
+resolved.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
