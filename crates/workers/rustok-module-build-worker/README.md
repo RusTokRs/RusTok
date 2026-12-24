@@ -35,8 +35,9 @@ copy; the final job source is freshly extracted from the exact CAS after
 preparation. Two source copies and scoped cache share the local input byte
 budget. Cargo metadata and the launcher use private HOME and target paths,
 with project configuration and cache structure rechecked before launch. Only
-lock-checksummed crates.io archives and the needed sparse-index records are
-imported into a fresh metadata home. Unpacked provider sources and git data
+lock-checksummed crates.io archives enter a fresh metadata home. Sparse-index
+records are derived only from the verified published manifests for locked
+versions; provider index data is not used. Unpacked provider sources and git data
 are never copied. A second fresh build home is reconstructed from the exact
 verified inputs after metadata; its digest and the pinned rustc are bound to
 OCI receipt v7. CAS,
@@ -71,7 +72,7 @@ new tool pins. The deployment must protect tool paths and ancestors; digest
 checks are not an atomic exec-by-descriptor guarantee. Linux procfs is
 required for exact file-handle reopening. The dependency materializer must mount only its own source/cache subtree,
 never the final build job or attempt root. Read-only source/cache mounting,
-immutable OCI copy/mount of the verified cold cache, independently authenticated sparse-index features, whole-job filesystem quotas, actual remote cache freeze, process containment, gVisor/Kata/provider
+immutable OCI copy/mount of the verified cold cache, independent registry publication/yank status evidence, whole-job filesystem quotas, actual remote cache freeze, process containment, gVisor/Kata/provider
 execution and physical settlement remain separate deployment evidence.
 
 See [local documentation](./docs/README.md) and the
@@ -92,3 +93,10 @@ matching the source-authoring owner. Git and alternate registry sources may be
 represented by policy, but cannot be imported without an independently
 verified provider; the worker returns infrastructure uncertainty rather than
 pretending they are verified. The offline materializer's receipt remains v3.
+
+
+The local sparse cache is derived for already locked versions, not a substitute
+for the live crates.io registry. Generated records conservatively mark every
+version yanked (Cargo permits locked yanked versions) and do not assert actual
+registry publication status. Unsupported dependency declaration semantics
+fail closed. Local receipt scope v5 rejects prior index-input contracts.

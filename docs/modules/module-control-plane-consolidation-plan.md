@@ -4835,3 +4835,17 @@ and initial cache digest; local receipt scope v4 rejects older unbound receipts.
 The current authoring profile uses crates.io; Git/alternate registries remain
 unverified infrastructure. Actual OCI mounts, index feature metadata trust,
 provider quiescence and complete disk quota enforcement still require evidence.
+
+
+### Derived sparse index follow-up (2026-12-24)
+
+Cargo sparse metadata is now derived from the checksum-verified normalized
+manifests and immutable lock identities, not copied from the provider.
+Only already locked versions are emitted using current Cargo sparse cache
+format 3/index format 2. Dependency aliases, kinds, targets, optional/default
+features, extended feature syntax, MSRV and links are preserved; unsupported
+or ambiguous declarations fail closed. Synthetic yanked status is a restriction
+on new resolution, not evidence of live registry status. OCI receipt v7 still
+binds the initial cold cache digest; local receipt scope v5 rejects prior
+provider-index receipts. Real OCI mounting and provider settlement remain
+deployment proofs.

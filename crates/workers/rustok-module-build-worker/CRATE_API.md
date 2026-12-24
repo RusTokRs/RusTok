@@ -108,8 +108,8 @@ quotas, dependency-content verification and cache immutability.
 
 ### Verified offline dependency input
 
-The worker imports only exact lock-checksummed crates.io archives and required
-sparse-index records into a fresh metadata home, bounds archive expansion and
+The worker imports only exact lock-checksummed crates.io archives and derives required
+sparse-index records from verified manifests into a fresh metadata home, bounds archive expansion and
 preflights package manifests before host Cargo. Metadata identifies only locked
 packages and edges. Cargo receives a separately pinned absolute rustc with
 an exact requested version. The worker constructs another fresh build home
@@ -118,3 +118,16 @@ The v7 OCI receipt must bind the independently verified complete initial
 cache digest and rustc digest. The current importer refuses Git/custom registry
 inputs as unverified infrastructure, not terminal policy denial. Deployment
 must independently prove actual mount immutability and remote settlement.
+
+
+### Derived sparse-index semantics
+
+Only locked registry archives are imported. The worker derives the current
+Cargo sparse-cache records from the checksum-verified normalized Cargo.toml,
+including dependency aliases, version requirements, optional and default
+features, target/kind and extended feature expressions. It rejects ambiguous
+or unsupported declaration semantics. The v2 index records expose only already
+locked versions, marked yanked for new resolution; they do not attest registry
+publication status. Provider index bytes are never accepted as execution
+inputs. The cold-home digest still uses the v7 OCI receipt; local receipt scope
+v5 refuses unresolved receipts created with provider index bytes.

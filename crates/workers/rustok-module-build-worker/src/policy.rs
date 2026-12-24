@@ -689,7 +689,7 @@ pub(crate) fn inspect_cached_manifest(
     expected_version: &str,
     has_build_script: bool,
     policy: &ModuleBuildDependencyPolicy,
-) -> Result<(), SourcePolicyError> {
+) -> Result<toml::Value, SourcePolicyError> {
     let denied = || SourcePolicyError::DependencyPolicyDenied;
     if contents.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(denied());
@@ -717,7 +717,8 @@ pub(crate) fn inspect_cached_manifest(
     if !policy.allow_native_links && package.contains_key("links") {
         return Err(SourcePolicyError::NativeLinkDenied);
     }
-    inspect_manifest_table(table, policy)
+    inspect_manifest_table(table, policy)?;
+    Ok(manifest)
 }
 
 fn inspect_manifest_table(
@@ -727,7 +728,8 @@ fn inspect_manifest_table(
     for (key, value) in table {
         match key.as_str() {
             "patch" | "replace" => return Err(SourcePolicyError::DependencyPolicyDenied),
-            "dependencies" | "dev-dependencies" | "build-dependencies" => {
+            "dependencies" | "dev-dependencies" | "build-dependencies" | "dev_dependencies"
+            | "build_dependencies" => {
                 inspect_dependency_value(value, policy)?;
             }
             _ => inspect_manifest_value(value, policy)?,
@@ -764,11 +766,18 @@ fn inspect_dependency_value(
                         return Err(SourcePolicyError::DependencyPolicyDenied);
                     }
                     "path" => return Err(SourcePolicyError::DependencyPolicyDenied),
-                    "registry" | "registry-index" => {
+                    "registry" | "registry-index" | "registry_index" => {
                         let registry = value
                             .as_str()
                             .ok_or(SourcePolicyError::DependencyPolicyDenied)?;
-                        if !registry_is_allowed(registry, policy) {
+                        let crates_io_alias = ((key == "registry" && registry == "crates-io")
+                            || (key != "registry"
+                                && registry == "sparse+https://index.crates.io/"))
+                            && policy
+                                .allowed_registries
+                                .iter()
+                                .any(|allowed| allowed == "https://crates.io");
+                        if !crates_io_alias && !registry_is_allowed(registry, policy) {
                             return Err(SourcePolicyError::DependencyPolicyDenied);
                         }
                     }

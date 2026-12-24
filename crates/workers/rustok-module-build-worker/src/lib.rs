@@ -8,6 +8,7 @@ pub mod policy;
 mod process;
 pub mod runner;
 pub mod source;
+mod sparse_index;
 mod tool;
 
 #[cfg(test)]

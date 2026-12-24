@@ -7464,3 +7464,17 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
 - **Verification:** registry_import_excludes_preunpacked_sources_and_rechecks_every_staged_byte,
   immutable_cached_manifest_cannot_redirect_host_cargo_to_a_path_dependency,
   real_cargo_metadata_uses_only_checked_cold_cache.
+
+
+### P-BUILD-DERIVED-SPARSE-INDEX — archived bytes do not verify index feature metadata
+
+- **Observed defect:** Lock-checksummed archives were copied into a cold Cargo
+  home, but the provider's sparse index could change default or optional
+  features, dependency alias/target/kind, or version selection data without
+  changing archive bytes.
+- **Remediation:** Derive only locked-version records from checked normalized
+  crate manifests and exact checksums, preserve resolver-relevant semantics,
+  reject unsupported/ambiguous forms and never read the provider index. The
+  generated yanked flag prevents new resolution, not proof of registry status.
+- **Verification:** generated_records_match_real_registry_manifest_semantics,
+  real_cargo_resolves_authenticated_renamed_and_weak_features.

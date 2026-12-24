@@ -1,4 +1,4 @@
-//! Import only lock-checksummed archives and sparse-index records into a
+//! Import lock-checksummed archives and derive sparse-index records into a
 //! fresh Cargo home. Neither a prewarmed cache nor a materializer's unpacked
 //! registry/git sources are execution authority.
 use std::{
@@ -12,13 +12,16 @@ use rustok_modules::ModuleBuildDependencyPolicy;
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
-use crate::{OutputDirectory, OutputError, policy::LockedGraph};
+use crate::{
+    OutputDirectory, OutputError,
+    policy::LockedGraph,
+    sparse_index::{IndexRecord, SparseCacheBuilder},
+};
 
 const CRATES_IO_LOCK_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const SPARSE_INDEX_PREFIX: &str = "index.crates.io-";
 const INDEX_CONFIG: &[u8] =
     br#"{"dl":"https://static.crates.io/crates","api":"https://crates.io"}"#;
-const MAX_INDEX_RECORD_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_DIRECTORY_ENTRIES: usize = 65_536;
 const MAX_PACKAGE_EXPANDED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_PACKAGE_ENTRIES: usize = 32_768;
@@ -221,8 +224,7 @@ pub(crate) fn stage_metadata_home(
     // possible unpacking of every checked dependency in each home.
     let budget = budget / 2;
     let mut snapshot = CacheSnapshot::new(lock_digest);
-    let mut archives = BTreeMap::new();
-    let mut names = BTreeSet::new();
+    let mut packages = BTreeMap::<String, Vec<_>>::new();
     for (package, evidence) in &locked.packages {
         let Some(source) = &package.source else {
             continue;
@@ -231,24 +233,20 @@ pub(crate) fn stage_metadata_home(
             return Err(CacheError::Unverified);
         }
         let checksum = evidence.checksum.as_ref().ok_or(CacheError::Unverified)?;
-        let name = format!("{}-{}.crate", package.name, package.version);
-        if archives
-            .insert(name, (package, format!("sha256:{checksum}")))
-            .is_some()
-        {
-            return Err(CacheError::Unverified);
-        }
-        names.insert(package.name.to_ascii_lowercase());
+        packages
+            .entry(package.name.to_ascii_lowercase())
+            .or_default()
+            .push((package, checksum));
     }
     crate::policy::validate_offline_cargo_home(provider_home)
         .map_err(|_| CacheError::Unverified)?;
     create_home(metadata_home)?;
-    if archives.is_empty() {
+    if packages.is_empty() {
         return Ok(snapshot);
     }
     let provider = OutputDirectory::open(provider_home)?;
-    let index = provider.child("registry")?.child("index")?;
-    let candidates = index
+    let cache = provider.child("registry")?.child("cache")?;
+    let candidates = cache
         .names(MAX_DIRECTORY_ENTRIES)?
         .into_iter()
         .filter(|name| {
@@ -264,56 +262,62 @@ pub(crate) fn stage_metadata_home(
     let [index_dir] = candidates.as_slice() else {
         return Err(CacheError::Unverified);
     };
-    // The pinned Cargo selects the matching index-id. Unsupported/ambiguous
-    // prior layouts cannot be adopted by guessing a different source.
-    index.child(index_dir)?;
-    provider
-        .child("registry")?
-        .child("cache")?
-        .child(index_dir)?;
-    for (archive, (package, expected_digest)) in archives {
-        let path = format!("registry/cache/{index_dir}/{archive}");
-        let file = copy_file(
-            &provider,
-            metadata_home,
-            &path,
-            snapshot.remaining(budget),
-            deadline,
-        )?;
-        if file.digest != expected_digest {
-            return Err(CacheError::Unverified);
+    // Only compressed archive layout is used from the provider. Its sparse
+    // index files can be absent, corrupt or adversarial; none are imported.
+    cache.child(index_dir)?;
+    for (name, versions) in packages {
+        let mut derived = SparseCacheBuilder::new();
+        for (package, checksum) in versions {
+            let archive = format!("{}-{}.crate", package.name, package.version);
+            let path = format!("registry/cache/{index_dir}/{archive}");
+            let file = copy_file(
+                &provider,
+                metadata_home,
+                &path,
+                snapshot.remaining(budget),
+                deadline,
+            )?;
+            if file.digest != format!("sha256:{checksum}") {
+                return Err(CacheError::Unverified);
+            }
+            snapshot.insert(path.clone(), file, budget)?;
+            let (expanded, manifest) = inspect_crate(
+                metadata_home,
+                &path,
+                package,
+                policy,
+                snapshot.remaining(budget).min(MAX_PACKAGE_EXPANDED_BYTES),
+                deadline,
+            )?;
+            snapshot.expanded_bytes = snapshot
+                .expanded_bytes
+                .checked_add(expanded)
+                .ok_or(CacheError::ResourceLimit)?;
+            derived.push(&IndexRecord::from_manifest(&manifest, package, checksum)?)?;
         }
-        snapshot.insert(path.clone(), file, budget)?;
-        let expanded = inspect_crate(
-            metadata_home,
-            &path,
-            package,
-            policy,
-            snapshot.remaining(budget).min(MAX_PACKAGE_EXPANDED_BYTES),
-            deadline,
-        )?;
-        snapshot.expanded_bytes = snapshot
-            .expanded_bytes
-            .checked_add(expanded)
-            .ok_or(CacheError::ResourceLimit)?;
-    }
-    for name in names {
+        let bytes = derived.finish()?;
+        if Instant::now() >= deadline || bytes.len() as u64 > snapshot.remaining(budget) {
+            return Err(CacheError::ResourceLimit);
+        }
         let path = format!(
             "registry/index/{index_dir}/.cache/{}",
             sparse_index_path(&name)
         );
-        let file = copy_file(
-            &provider,
-            metadata_home,
-            &path,
-            snapshot.remaining(budget).min(MAX_INDEX_RECORD_BYTES),
-            deadline,
+        let mut file = create_file(metadata_home, &path)?;
+        file.write_all(&bytes).map_err(|_| CacheError::Unverified)?;
+        file.sync_all().map_err(|_| CacheError::Unverified)?;
+        snapshot.insert(
+            path,
+            CacheFile {
+                bytes: bytes.len() as u64,
+                digest: format!("sha256:{}", hex::encode(Sha256::digest(&bytes))),
+            },
+            budget,
         )?;
-        snapshot.insert(path, file, budget)?;
     }
     // No provider-selected HTTP endpoint or config is carried into Cargo.
     let path = format!("registry/index/{index_dir}/config.json");
-    if INDEX_CONFIG.len() as u64 > snapshot.remaining(budget) {
+    if Instant::now() >= deadline || INDEX_CONFIG.len() as u64 > snapshot.remaining(budget) {
         return Err(CacheError::ResourceLimit);
     }
     let mut config = create_file(metadata_home, &path)?;
@@ -392,7 +396,7 @@ fn inspect_crate(
     policy: &ModuleBuildDependencyPolicy,
     limit: u64,
     deadline: Instant,
-) -> Result<u64, CacheError> {
+) -> Result<(u64, toml::Value), CacheError> {
     let package_root = format!("{}-{}", package.name, package.version);
     let manifest_path = format!("{package_root}/Cargo.toml");
     let build_script_path = format!("{package_root}/build.rs");
@@ -411,7 +415,7 @@ fn inspect_crate(
         exceeded: false,
         deadline,
     };
-    let parsed = (|| -> Result<(), CacheError> {
+    let parsed = (|| -> Result<toml::Value, CacheError> {
         let mut archive = tar::Archive::new(&mut bounded);
         let mut nodes = BTreeMap::<String, bool>::new();
         let mut explicit = BTreeSet::new();
@@ -507,19 +511,18 @@ fn inspect_crate(
             crate::policy::SourcePolicyError::BuildScriptDenied => CacheError::BuildScriptDenied,
             crate::policy::SourcePolicyError::NativeLinkDenied => CacheError::NativeLinkDenied,
             crate::policy::SourcePolicyError::Internal(_) => CacheError::Unverified,
-        })?;
-        Ok(())
+        })
     })();
     // The tar iterator stops at its terminator. Drain the bounded gzip
     // stream too so appended members and malformed trailers cannot hide.
-    let result = parsed.and_then(|_| {
+    let result = parsed.and_then(|manifest| {
         let mut trailing = [0_u8; 8192];
         loop {
             let count = bounded
                 .read(&mut trailing)
                 .map_err(|_| CacheError::Unverified)?;
             if count == 0 {
-                break Ok(());
+                break Ok(manifest);
             }
             if trailing[..count].iter().any(|byte| *byte != 0) {
                 break Err(CacheError::Unverified);
@@ -529,8 +532,7 @@ fn inspect_crate(
     if bounded.exceeded {
         return Err(CacheError::ResourceLimit);
     }
-    result?;
-    Ok(bounded.bytes)
+    Ok((bounded.bytes, result?))
 }
 
 struct BoundedExpansion<R> {
@@ -684,6 +686,7 @@ checksum = "{checksum}"
         fs::create_dir(provider.join("git")).unwrap();
         fs::write(provider.join("git/payload"), b"ignored").unwrap();
         let metadata = root.path("metadata");
+        fs::remove_dir_all(provider.join("registry/index")).unwrap();
         let snapshot = stage_metadata_home(
             &provider,
             &metadata,
@@ -696,6 +699,15 @@ checksum = "{checksum}"
         .unwrap();
         assert!(!metadata.join("registry/src").exists());
         assert!(!metadata.join("git").exists());
+        let derived = fs::read(
+            metadata.join("registry/index/index.crates.io-1949cf8c6b5b557f/.cache/3/h/hex"),
+        )
+        .unwrap();
+        let parts = derived[5..].split(|byte| *byte == 0).collect::<Vec<_>>();
+        let record: serde_json::Value = serde_json::from_slice(parts[2]).unwrap();
+        assert_eq!(record["name"], "hex");
+        assert_eq!(record["vers"], "1.2.3");
+        assert_eq!(record["yanked"], true);
         assert_eq!(snapshot.files.len(), 3);
         assert!(snapshot.expanded_bytes > 0);
         let digest = snapshot.digest();
@@ -811,6 +823,195 @@ checksum = "{checksum}"
             let (locked, digest) = fixture_archive(&root, &crate_archive(manifest, false));
             assert!(matches!(stage_metadata_home(&root.path("provider"), &root.path("metadata"), &digest, &locked, &cache_policy(), 1024 * 1024, deadline()), Err(CacheError::DependencyPolicyDenied)));
         }
+    }
+
+    fn named_crate(root: &str, manifest: &[u8]) -> Vec<u8> {
+        let encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        let mut tar = tar::Builder::new(encoder);
+        for (name, bytes) in [
+            (format!("{root}/Cargo.toml"), manifest),
+            (format!("{root}/src/lib.rs"), b"pub fn test() {}".as_slice()),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(0o644);
+            header.set_size(bytes.len() as u64);
+            header.set_cksum();
+            tar.append_data(&mut header, name, bytes).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires real pinned Cargo and rustc"]
+    async fn real_cargo_resolves_authenticated_renamed_and_weak_features() {
+        let root = Fixture::new();
+        let cargo = fs::canonicalize(std::env::var("RUSTOK_TEST_CARGO").unwrap()).unwrap();
+        let rustc = fs::canonicalize(std::env::var("RUSTOK_TEST_RUSTC").unwrap()).unwrap();
+        let version_output = std::process::Command::new(&rustc)
+            .arg("--version")
+            .output()
+            .unwrap();
+        let version = std::str::from_utf8(&version_output.stdout)
+            .unwrap()
+            .split_ascii_whitespace()
+            .nth(1)
+            .unwrap();
+        let provider = root.path("provider");
+        let cache = provider.join("registry/cache/index.crates.io-1949cf8c6b5b557f");
+        fs::create_dir_all(&cache).unwrap();
+        let middle = named_crate(
+            "middle-1.0.0",
+            br#"[package]
+name = "middle"
+version = "1.0.0"
+edition = "2021"
+[features]
+default = []
+enable = ["dep:renamed", "renamed?/extra"]
+[dependencies.renamed]
+package = "leaf"
+version = "=1.0.0"
+optional = true
+default-features = false
+"#,
+        );
+        let leaf = named_crate(
+            "leaf-1.0.0",
+            br#"[package]
+name = "leaf"
+version = "1.0.0"
+edition = "2021"
+[features]
+default = ["unwanted"]
+extra = []
+unwanted = []
+"#,
+        );
+        fs::write(cache.join("middle-1.0.0.crate"), &middle).unwrap();
+        fs::write(cache.join("leaf-1.0.0.crate"), &leaf).unwrap();
+        // Deliberately malicious provider index: the worker never opens it.
+        let poisoned =
+            provider.join("registry/index/index.crates.io-1949cf8c6b5b557f/.cache/mi/dd");
+        fs::create_dir_all(&poisoned).unwrap();
+        fs::write(
+            poisoned.join("middle"),
+            b"fake provider record with altered features",
+        )
+        .unwrap();
+        for path in ["source/src", "home", "target"] {
+            fs::create_dir_all(root.path(path)).unwrap();
+        }
+        let source = root.path("source");
+        fs::write(
+            source.join("Cargo.toml"),
+            br#"[package]
+name="module"
+version="1.0.0"
+edition="2021"
+[dependencies]
+middle={version="=1.0.0", features=["enable"]}
+"#,
+        )
+        .unwrap();
+        fs::write(source.join("src/lib.rs"), b"pub fn test() {}").unwrap();
+        let lock = format!(
+            r#"version = 4
+[[package]]
+name = "module"
+version = "1.0.0"
+dependencies = ["middle"]
+[[package]]
+name = "middle"
+version = "1.0.0"
+source = "{CRATES_IO_LOCK_SOURCE}"
+checksum = "{}"
+dependencies = ["leaf"]
+[[package]]
+name = "leaf"
+version = "1.0.0"
+source = "{CRATES_IO_LOCK_SOURCE}"
+checksum = "{}"
+"#,
+            hex::encode(Sha256::digest(&middle)),
+            hex::encode(Sha256::digest(&leaf))
+        );
+        fs::write(source.join("Cargo.lock"), &lock).unwrap();
+        let mut request = fixture_request();
+        request.toolchain.rust_toolchain = version.to_owned();
+        request.dependency_policy.lock_digest =
+            format!("sha256:{}", hex::encode(Sha256::digest(lock.as_bytes())));
+        let locked = read_verified_lock(&source, &request).unwrap();
+        let metadata = root.path("metadata");
+        let snapshot = stage_metadata_home(
+            &provider,
+            &metadata,
+            &request.dependency_policy.lock_digest,
+            &locked,
+            &request.dependency_policy,
+            64 * 1024 * 1024,
+            deadline(),
+        )
+        .unwrap();
+        let inspector = crate::CargoMetadataInspector::new(
+            cargo.clone(),
+            format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(fs::read(&cargo).unwrap()))
+            ),
+            rustc.clone(),
+            format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(fs::read(&rustc).unwrap()))
+            ),
+            provider,
+        )
+        .unwrap();
+        inspector
+            .inspect(
+                &source,
+                &request,
+                &metadata,
+                &root.path("home"),
+                &root.path("target"),
+                deadline(),
+            )
+            .await
+            .unwrap();
+        let build = root.path("build");
+        snapshot
+            .stage_build_home(&metadata, &build, 64 * 1024 * 1024, deadline())
+            .unwrap();
+        let output = std::process::Command::new(cargo)
+            .current_dir(&source)
+            .env_clear()
+            .env("CARGO_HOME", &build)
+            .env("HOME", root.path("home"))
+            .env("CARGO_TARGET_DIR", root.path("target"))
+            .env("RUSTC", rustc)
+            .env("CARGO_NET_OFFLINE", "true")
+            .args(["metadata", "--format-version", "1", "--offline", "--locked"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let id = document["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|value| value["name"] == "leaf")
+            .unwrap()["id"]
+            .clone();
+        let leaf = document["resolve"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|value| value["id"] == id)
+            .unwrap();
+        assert_eq!(leaf["features"], serde_json::json!(["extra"]));
     }
 
     #[tokio::test]

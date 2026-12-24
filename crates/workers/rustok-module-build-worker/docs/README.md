@@ -245,7 +245,7 @@ delete them merely because a gRPC call returned or a lease expired.
 
 The owner never replaces a running claim, even after expiry. The read-only
 recovery RPC requires a matching local receipt and does not start tools or
-create a workspace. The local scope v4 rejects receipts from older cache/tool contracts.
+create a workspace. The local scope v5 rejects receipts from older cache/tool/index contracts.
 OCI receipt v7 and materializer receipt v3 require the fence digest through
 `RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST` and
 `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_EXECUTION_FENCE_DIGEST` respectively.
@@ -449,8 +449,8 @@ exact checked input; provider/cache-freeze proofs remain open.
 ### Verified cold Cargo cache (current worker contract)
 
 The prewarmed default Cargo home and scoped materializer output are input
-providers, not execution caches. The worker accepts the crates.io sparse
-registry layout (one unambiguous index.crates.io-<16 lowercase hex> directory).
+providers, not execution caches. The worker accepts the crates.io compressed archive cache layout (one
+unambiguous index.crates.io-<16 lowercase hex> directory under registry/cache).
 The current authoring owner selects crates.io with Git disabled. Git checkouts,
 alternate registries and unsupported/ambiguous layouts require a separate
 verified importer; the current worker fails closed as infrastructure uncertainty.
@@ -460,11 +460,12 @@ exact name/version archive through a retained regular-file handle into a fresh
 metadata-cargo-home, hashing actual bytes and comparing the lock checksum. It
 rejects symlinks, linked files, missing archives and unbounded gzip/tar
 expansion. It checks package paths and identity, manifest dependency policy,
-build scripts and native links before host Cargo sees them. Only the required
-sparse-index records and a fixed crates.io config.json are copied; provider
+build scripts and native links before host Cargo sees them. The worker derives only the required locked-version sparse-index records from
+the verified published manifests and writes a fixed crates.io config.json.
+Provider index files are not opened or copied; provider
 registry/src, git databases, Cargo configuration, credentials, executables and
-lock/scratch state never enter the metadata home. Index records are bounded
-data, not cryptographic proof of feature metadata supplied by a registry.
+lock/scratch state never enter the metadata home. Derived index records are bounded, deterministic data, not assertions about
+the live registry publication or yank state.
 
 The resolved metadata package identities and edges must be a subset of the
 exact verified lock graph; ambiguous short dependency identities, unknown
@@ -497,5 +498,32 @@ Cargo with offline/locked constraints, reject extra files and links, and report
 the independently checked digest in the receipt. It must physically isolate the
 verified inputs from materializer and other jobs, using private writable scratch
 as required by Cargo. A receipt alone is not provider mount or quiescence proof.
-Stop/drain the previous worker and launcher before the v7/v4 cutover; reconcile
+Stop/drain the previous worker and launcher before the v7/v5 cutover; reconcile
 older unresolved local receipts rather than replaying their execution.
+
+
+### Derived sparse-cache records (2026-12-24)
+
+A valid archive checksum does not authenticate a provider's sparse index.
+The worker derives the index directly from the normalized Cargo.toml inside
+each verified compressed archive. The index JSON schema follows the
+[Cargo Book registry index specification](https://doc.rust-lang.org/cargo/reference/registry-index.html).
+Dependency version requirements are normalized through semver. Declared aliases,
+dependency kinds, target predicates, optional/default features, links, MSRV,
+and explicit feature expressions (including dep: and weak ?/ syntax) are
+preserved. Legacy dependency table/default-feature spellings are checked,
+and conflicting or unsupported declarations fail closed instead of dropping
+semantics. Only locked versions are emitted; case aliases and semver build
+metadata duplicates cannot become competing records. The sparse cache framing
+uses cache format 3, index format 2, a synthetic local revision, NUL-terminated
+version and JSON pairs. The pinned Cargo must support this encoding. Every
+synthetic record is marked yanked to permit only an existing locked choice,
+not a new resolution. The worker neither imports provider index bytes nor
+asserts registry publication/yank status or publication time.
+
+The same initial cold-home digest is verified for OCI receipt v7; the worker
+local scope is now v5 so an unresolved receipt created with untrusted provider
+index inputs is not accepted by the current worker. Stop/drain older worker
+processes and reconcile older unresolved attempts; the launcher digest contract
+is unchanged. Provider cache provenance, compile-job mount isolation, complete
+resource quota and remote effect settlement still require deployment evidence.

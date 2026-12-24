@@ -213,3 +213,18 @@ unbound local-result replay. Materializer receipt v3 remains unchanged.
 Drain previous deployments before coordinated worker/launcher cutover.
 Real launcher/cache mount and package feature-metadata trust, remote
 quiescence and complete filesystem quotas remain deployment obligations.
+
+
+## Derive locked sparse index semantics (2026-12-24)
+
+A SHA-256 checked archive does not authenticate the provider index's feature
+graph. The worker now derives the required sparse-cache entries exclusively
+from checksum-verified normalized crate manifests and the lock identities.
+No provider index contents are imported. The local cache uses the current
+Cargo encoding and index schema with normalized dependencies, features,
+target/kind, alias, MSRV and links data. Unsupported or ambiguous declaration
+semantics fail closed. Only the already locked versions are emitted, marked
+yanked for new resolution; this does not attest the live registry state or
+publication time. The existing v7 launcher digest binds the derived initial
+cache tree. Local receipt scope v5 separates older provider-index results;
+coordinate worker replacement and reconcile older unresolved attempts.

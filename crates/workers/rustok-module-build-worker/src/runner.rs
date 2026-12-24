@@ -581,7 +581,7 @@ impl OciJobBuildWorker {
             ModuleBuildProtocolError::Transport("local receipt scope encoding failed".into())
         })?;
         let mut hasher = Sha256::new();
-        hasher.update(b"rustok.module.build.local-receipt-scope.v4\0");
+        hasher.update(b"rustok.module.build.local-receipt-scope.v5\0");
         hasher.update(bytes);
         Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
     }

@@ -290,12 +290,15 @@ try {
   const dependencyPolicy = fs.readFileSync(path.join(workerRoot, 'src/policy.rs'), 'utf8');
   for (const marker of [
     'CRATES_IO_LOCK_SOURCE',
-    'file.digest != expected_digest',
+    'file.digest != format!("sha256:{checksum}")',
     'inspect_crate(',
     'inspect_cached_manifest',
     'stage_build_home(',
     'self.verify_home(build_home, deadline)',
     'real_cargo_metadata_uses_only_checked_cold_cache',
+    'IndexRecord::from_manifest(&manifest, package, checksum)',
+    'SparseCacheBuilder::new()',
+    'real_cargo_resolves_authenticated_renamed_and_weak_features',
     'rustok.module.build.offline-cache.v1',
   ]) {
     if (!offlineCache.includes(marker)) fail('offline cache proof missing ' + marker);
@@ -307,6 +310,21 @@ try {
     '.env("RUSTC", self.rustc.path())',
   ]) {
     if (!dependencyPolicy.includes(marker)) fail('metadata or lock proof missing ' + marker);
+  }
+  const sparseIndex = fs.readFileSync(path.join(workerRoot, 'src/sparse_index.rs'), 'utf8');
+  for (const marker of [
+    'struct IndexRecord',
+    'features2',
+    'collect_dependencies(',
+    'default_features',
+    'yanked: true',
+    'generated_records_match_real_registry_manifest_semantics',
+  ]) {
+    if (!sparseIndex.includes(marker)) fail('derived sparse index proof missing ' + marker);
+  }
+  if (offlineCache.includes('provider.child("registry")?.child("index")')
+      || !jobLauncher.includes('rustok.module.build.local-receipt-scope.v5')) {
+    fail('provider index cannot authorize dependency resolution or old unverified receipt recovery');
   }
   const processOwner = fs.readFileSync(processOwnerPath, 'utf8');
   if (
