@@ -45,6 +45,8 @@ release-safety cutover below removes that second layout authority.
   it is a named cutover gap, not the target source-CAS owner.
 - `ArchiveLimits` supplies the caller-owned archive, extraction, and entry caps.
 - `CasArchiveStore::materialize` returns only a digest and bounded-count receipt.
+- `CasArchiveStore::materialize_with_tree` additionally returns the exact
+  entry paths, types, lengths and digests from the same authenticated stream.
 - `SourceArchiveBuilder::write` produces the canonical local source archive and
   its immutable digest receipt.
 - `SourceArchiveInspector::inspect` validates and hashes a standalone archive

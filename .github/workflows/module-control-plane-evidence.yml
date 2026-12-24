@@ -1,7 +1,8 @@
 name: Module Control Plane Evidence
 
 # Explicit evidence run, not a new required full-platform gate. Changes to
-# this workflow trigger only the owner job; unrelated pushes never restart it.
+# this workflow select the owner job by default, or explicitly tagged worker
+# evidence. Unrelated pushes never restart it.
 on:
   workflow_dispatch:
     inputs:
@@ -39,7 +40,9 @@ env:
 
 jobs:
   dynamic-build:
-    if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'dynamic-build')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'dynamic-build'))
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[evidence:dynamic-build]'))
     name: Dynamic build, source, publication and transport evidence
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -90,6 +93,7 @@ jobs:
           cargo test --locked -p rustok-module-build-worker --lib \
             -- --test-threads=4 | tee "$RUNNER_TEMP/module-build-worker.log"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/module-build-worker.log"
+          grep -Eq 'test .*::exact_source_tree_rejects_content_identity_and_path_drift \.\.\. ok$' "$RUNNER_TEMP/module-build-worker.log"
 
       - name: Real pinned Cargo and local launcher boundary
         shell: bash
@@ -118,19 +122,26 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Shared source, publication, dispatcher and transport regressions
-        run: >-
-          cargo test --locked
-          -p rustok-build-source
-          -p rustok-build-publication
-          -p rustok-module-build-transport
-          -p rustok-module-build-dispatcher
-          --lib -- --test-threads=4
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked \
+            -p rustok-build-source \
+            -p rustok-build-publication \
+            -p rustok-module-build-transport \
+            -p rustok-module-build-dispatcher \
+            --lib -- --test-threads=4 | tee "$RUNNER_TEMP/module-build-shared.log"
+          grep -Eq 'test .*::materialized_tree_is_derived_from_authenticated_payloads \.\.\. ok$' "$RUNNER_TEMP/module-build-shared.log"
 
       - name: Strict dynamic build worker Clippy
         run: cargo clippy --locked -p rustok-module-build-worker --tests --no-deps -- -D warnings
 
   modules-owner:
-    if: github.event_name == 'push' || inputs.suite == 'all' || inputs.suite == 'owner'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'owner'))
+      || (github.event_name == 'push'
+      && !contains(github.event.head_commit.message, '[evidence:dynamic-build]')
+      && !contains(github.event.head_commit.message, '[evidence:static-distribution]'))
     name: Module owner SQLite and disposable PostgreSQL
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -205,7 +216,9 @@ jobs:
         run: cargo clippy --locked -p rustok-modules --all-targets --no-deps -- -D warnings
 
   static-distribution:
-    if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'static-distribution')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'static-distribution'))
+      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[evidence:static-distribution]'))
     name: Static distribution worker and native workspace
     runs-on: ubuntu-24.04
     timeout-minutes: 45

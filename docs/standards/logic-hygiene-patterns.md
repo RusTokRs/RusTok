@@ -7485,6 +7485,11 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   implicit directories, and reject path/file-directory aliases in every ingress.
   Do not expose the final build source to the network-scoped materializer;
   freshly extract it from verified CAS afterward and repeat config/cache checks.
+  Archive identity is not a persistent tree snapshot: use the parser's exact
+  payload digest and directory manifest to recheck complete materialized
+  trees before and after local execution, retaining inode/version evidence.
+  Do not classify source failures from a changed tree.
+
 - **Verification:** opened_archive_is_not_replaced_between_hash_and_extraction,
   exact_stream_bounds_include_every_terminator_byte,
   dependency_source_and_final_build_source_are_independently_materialized.

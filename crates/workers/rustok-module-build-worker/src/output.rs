@@ -1,12 +1,15 @@
 //! Descriptor-relative build output access. The worker opens the directory
 //! before any external build tool starts and never follows a job-selected link.
+use rustok_build_source::{SourceTreeEntry, SourceTreeManifest};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
+use tokio::time::Instant;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OutputError {
@@ -52,6 +55,51 @@ impl FileVersion {
             Err(OutputError::Unavailable(io::ErrorKind::Unsupported))
         }
     }
+}
+
+// Enumerate the complete bounded tree using retained directory handles. Every
+// leaf is bound to its expected input digest, including empty files and dirs.
+pub(crate) fn verify_exact_tree(
+    root: &OutputDirectory,
+    expected: &SourceTreeManifest,
+    maximum_directory_entries: usize,
+    deadline: Instant,
+) -> Result<BTreeMap<PathBuf, FileVersion>, OutputError> {
+    let mut versions = BTreeMap::new();
+    let mut pending = vec![(PathBuf::new(), root.clone())];
+    while let Some((prefix, directory)) = pending.pop() {
+        if Instant::now() >= deadline {
+            return Err(OutputError::ResourceLimit);
+        }
+        let before = directory.version()?;
+        for name in directory.names(maximum_directory_entries)? {
+            if Instant::now() >= deadline {
+                return Err(OutputError::ResourceLimit);
+            }
+            let path = prefix.join(&name);
+            match expected.get(&path) {
+                Some(SourceTreeEntry::Directory) => pending.push((path, directory.child(&name)?)),
+                Some(SourceTreeEntry::File { bytes, digest }) => {
+                    let (length, actual_digest, version) =
+                        directory.stream_with_version(&name, &mut io::sink(), *bytes, deadline)?;
+                    if length != *bytes
+                        || &actual_digest != digest
+                        || versions.insert(path, version).is_some()
+                    {
+                        return Err(OutputError::Invalid);
+                    }
+                }
+                None => return Err(OutputError::Invalid),
+            }
+        }
+        if directory.version()? != before || versions.insert(prefix, before).is_some() {
+            return Err(OutputError::Invalid);
+        }
+    }
+    if versions.len() != expected.len() + 1 {
+        return Err(OutputError::Invalid);
+    }
+    Ok(versions)
 }
 
 #[derive(Clone, Debug)]
@@ -221,7 +269,9 @@ impl OutputDirectory {
     ) -> Result<(u64, String, FileVersion), OutputError> {
         let mut file = self.open_leaf(name, false)?;
         let before = file.metadata().map_err(classify)?;
-        if !is_private_regular(&before) || before.len() == 0 {
+        // An exact zero-byte source entry is valid; callers providing a
+        // positive upper bound still require nonempty artifact/cache bytes.
+        if !is_private_regular(&before) || (before.len() == 0 && maximum_bytes != 0) {
             return Err(OutputError::Invalid);
         }
         if before.len() > maximum_bytes {

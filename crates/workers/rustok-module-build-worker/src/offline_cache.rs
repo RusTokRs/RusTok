@@ -8,13 +8,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rustok_build_source::{SourceTreeEntry, SourceTreeManifest};
 use rustok_modules::ModuleBuildDependencyPolicy;
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::{
     OutputDirectory, OutputError,
-    output::FileVersion,
+    output::{FileVersion, verify_exact_tree},
     policy::LockedGraph,
     sparse_index::{IndexRecord, SparseCacheBuilder},
 };
@@ -73,7 +74,7 @@ pub(crate) struct CacheSnapshot {
 pub(crate) struct CacheSeed {
     path: PathBuf,
     directory: OutputDirectory,
-    versions: BTreeMap<String, FileVersion>,
+    versions: BTreeMap<PathBuf, FileVersion>,
 }
 
 impl CacheSnapshot {
@@ -191,66 +192,53 @@ impl CacheSnapshot {
         &self,
         home: &OutputDirectory,
         deadline: Instant,
-    ) -> Result<BTreeMap<String, FileVersion>, CacheError> {
-        let mut directories = BTreeSet::new();
-        for path in self.files.keys() {
-            for parent in Path::new(path)
+    ) -> Result<BTreeMap<PathBuf, FileVersion>, CacheError> {
+        let mut tree = SourceTreeManifest::new();
+        let mut bytes = 0_u64;
+        for (relative, file) in &self.files {
+            if Instant::now() >= deadline {
+                return Err(CacheError::ResourceLimit);
+            }
+            let path = PathBuf::from(relative);
+            if file.bytes == 0
+                || tree
+                    .insert(
+                        path.clone(),
+                        SourceTreeEntry::File {
+                            bytes: file.bytes,
+                            digest: file.digest.clone(),
+                        },
+                    )
+                    .is_some()
+            {
+                return Err(CacheError::Unverified);
+            }
+            bytes = bytes
+                .checked_add(file.bytes)
+                .ok_or(CacheError::ResourceLimit)?;
+            for parent in path
                 .ancestors()
                 .skip(1)
                 .filter(|part| !part.as_os_str().is_empty())
             {
-                directories.insert(parent.to_str().ok_or(CacheError::Unverified)?.to_owned());
-            }
-        }
-        let mut pending = vec![(String::new(), home.clone())];
-        let mut versions = BTreeMap::new();
-        let mut observed = BTreeSet::new();
-        let mut observed_dirs = BTreeSet::new();
-        let mut bytes = 0_u64;
-        while let Some((prefix, directory)) = pending.pop() {
-            if Instant::now() >= deadline {
-                return Err(CacheError::ResourceLimit);
-            }
-            let before = directory.version()?;
-            for name in directory.names(MAX_DIRECTORY_ENTRIES)? {
-                if Instant::now() >= deadline {
-                    return Err(CacheError::ResourceLimit);
-                }
-                let path = if prefix.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{prefix}/{name}")
-                };
-                if let Some(expected) = self.files.get(&path) {
-                    let (length, digest, version) = directory.stream_with_version(
-                        &name,
-                        &mut io::sink(),
-                        expected.bytes,
-                        deadline,
-                    )?;
-                    if length != expected.bytes
-                        || digest != expected.digest
-                        || !observed.insert(path.clone())
-                        || versions.insert(path, version).is_some()
-                    {
-                        return Err(CacheError::Unverified);
-                    }
-                    bytes = bytes.checked_add(length).ok_or(CacheError::ResourceLimit)?;
-                } else if directories.contains(&path) && observed_dirs.insert(path.clone()) {
-                    pending.push((path, directory.child(&name)?));
-                } else {
+                if *tree
+                    .entry(parent.to_path_buf())
+                    .or_insert(SourceTreeEntry::Directory)
+                    != SourceTreeEntry::Directory
+                {
                     return Err(CacheError::Unverified);
                 }
             }
-            if directory.version()? != before || versions.insert(prefix, before).is_some() {
-                return Err(CacheError::Unverified);
-            }
         }
-        if observed.len() != self.files.len() || observed_dirs != directories || bytes != self.bytes
-        {
+        if bytes != self.bytes {
             return Err(CacheError::Unverified);
         }
-        Ok(versions)
+        Ok(verify_exact_tree(
+            home,
+            &tree,
+            MAX_DIRECTORY_ENTRIES,
+            deadline,
+        )?)
     }
 }
 

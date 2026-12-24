@@ -246,7 +246,7 @@ delete them merely because a gRPC call returned or a lease expired.
 
 The owner never replaces a running claim, even after expiry. The read-only
 recovery RPC requires a matching local receipt and does not start tools or
-create a workspace. The local scope v6 rejects receipts from older cache/tool/index contracts.
+create a workspace. The local scope v7 rejects receipts from older cache/tool/index contracts.
 OCI receipt v8 and materializer receipt v3 require the fence digest through
 `RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST` and
 `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_EXECUTION_FENCE_DIGEST` respectively.
@@ -568,3 +568,11 @@ demonstrate local observations, including the real-Cargo worker entry point
 with a local launcher and mutated seed/guest receipt fixtures; independently
 verify the actual OCI mount,
 job confinement/termination and whole-job disk quotas in deployment.
+
+
+The exact archive-derived source tree is checked at local validation and
+execution boundaries through retained directory handles, including all paths,
+file bytes, empty files, directory entries and local inode/version evidence.
+Persistent drift or an uncertain check refuses settlement. Both dependency
+and final source copies are independently verified. Local checks cannot
+certify a remote mount or a privileged writer's quiescence.

@@ -43,6 +43,7 @@ To guarantee bit-for-bit reproducible source digests across different build host
   Validates `cas://<sha256>` URIs and rejects any digest mismatch before committing to CAS.
 - **Safe Workspace Extraction**:
   `CasArchiveStore::materialize` unpacks the CAS archive into an isolated destination directory with strict boundary checks, ensuring extracted files remain within the destination root.
+  `materialize_with_tree` returns local, non-wire logical tree evidence (including directories and empty files) alongside the existing compact receipt, computed from actual payload bytes in the authenticated stream.
 
 ## 5. Universal Logic Dimensions Verification
 

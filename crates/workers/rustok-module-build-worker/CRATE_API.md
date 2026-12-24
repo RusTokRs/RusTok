@@ -131,7 +131,7 @@ or unsupported declaration semantics. The v2 index records expose only already
 locked versions, marked yanked for new resolution; they do not attest registry
 publication status. Provider index bytes are never accepted as execution
 inputs. The cold seed digest is retained in the v8 OCI receipt; local receipt
-scope v6 refuses legacy receipts, including those created with provider index bytes.
+scope v7 refuses legacy receipts, including those created with provider index bytes.
 
 ### Launcher input and result contract (v8)
 
@@ -144,3 +144,11 @@ bytes before parsing or publishing the result. Attestation v2 requires
 `read_only_cargo_seed`, `private_writable_cargo_home` and
 `private_supervisor_receipt` to be true. These checks are not proof of actual
 external mount isolation or job termination.
+
+
+The exact archive-derived source tree is checked at local validation and
+execution boundaries through retained directory handles, including all paths,
+file bytes, empty files, directory entries and local inode/version evidence.
+Persistent drift or an uncertain check refuses settlement. Both dependency
+and final source copies are independently verified. Local checks cannot
+certify a remote mount or a privileged writer's quiescence.

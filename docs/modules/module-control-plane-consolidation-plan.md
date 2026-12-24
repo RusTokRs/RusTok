@@ -4867,3 +4867,13 @@ stdout result digest. Attestation v2 declares the required isolation controls;
 local scope v6 fences older receipts. Changes/uncertain checks fail closed
 without terminal settlement. Real gVisor/Kata copy/mount controls, complete
 resource limits, physical quiescence and operator recovery remain open.
+
+
+Local source-tree evidence continuation (2026-12-25): the shared archive
+parser yields per-entry bytes/digests and directory identities from the exact
+CAS stream. The dynamic worker rechecks the retained exact tree during
+validation, around dependency preparation, metadata and the OCI launcher.
+Source drift or missing evidence remains transport uncertainty; local receipt
+scope v7 refuses earlier results. The external OCI receipt v8 and isolation
+attestation v2 are unchanged. Physical read-only source mounts, protected
+ancestors and remote settlement still require deployment evidence.

@@ -315,13 +315,16 @@ declare production release admission.
 is an explicit scoped workflow, not the full CI aggregate or a new branch
 protection requirement. Run it on main from Actions and choose `all`,
 `owner`, `dynamic-build`, or `static-distribution`. Commits changing the
-workflow itself trigger only the owner suite; other main pushes never trigger
-or cancel it. Worker jobs are run manually when their evidence needs refreshing.
+workflow itself trigger the owner suite by default. A workflow-changing commit
+can explicitly select only worker evidence using `[evidence:dynamic-build]`
+or `[evidence:static-distribution]` in its commit message. Other main pushes
+never trigger or cancel it. Worker jobs can also be run manually.
 Each job checks out the exact run SHA and uses Rust 1.100.1.
 
 - Dynamic build worker regressions, the real pinned Cargo sparse-cache
   corpus and local launcher fixture, source/publication/dispatcher/transport
-  library tests, strict worker Clippy and eight architecture guards.
+  library tests, strict worker Clippy and eight architecture guards. Exact
+  authenticated-source tree and local drift regressions must execute.
 - Owner library tests including normally ignored PostgreSQL tests, serially
   against a disposable PostgreSQL 17 service with schema/role/database
   fixture privileges. The workflow requires specific fence, governance and

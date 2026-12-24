@@ -258,3 +258,23 @@ mount or process termination. Local receipt scope v6 rejects older results;
 drain previous workers and reconcile old attempts before coordinated cutover.
 Materializer receipt v3 is unchanged. Actual OCI mount isolation, launcher
 provider-side settlement and whole-job quotas remain deployment evidence.
+
+
+## Recheck authenticated source tree at local execution boundaries (2026-12-25)
+
+Archive SHA-256 authenticates the extracted input bytes, not subsequent
+pathname reads. The shared parser must produce the precise logical tree from
+that same verified archive stream, including implicit and explicit directories,
+empty files, and each file's byte length and SHA-256. The worker retains an
+opened source root and the local inode/version facts of the exact tree. It
+checks the tree after source-dependent validation, after scoped dependency
+preparation, before and after host Cargo metadata, immediately before and
+after successful OCI launcher execution. A changed or unverifiable tree is
+transport uncertainty and cannot produce a source denial or a replayable
+terminal result. The dependency source remains separately materialized.
+The local receipt scope v7 separates prior results without changing OCI v8,
+attestation v2, or materializer v3 wire schemas. Drain existing workers and
+reconcile older attempts before replacement. These checks do not prove
+atomic snapshots or remote read-only mounts; deployment still owns protected
+ancestors, read-only source mounts and physical settlement. Time and entry
+limits apply to every check.

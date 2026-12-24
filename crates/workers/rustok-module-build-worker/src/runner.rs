@@ -588,7 +588,7 @@ impl OciJobBuildWorker {
             ModuleBuildProtocolError::Transport("local receipt scope encoding failed".into())
         })?;
         let mut hasher = Sha256::new();
-        hasher.update(b"rustok.module.build.local-receipt-scope.v6\0");
+        hasher.update(b"rustok.module.build.local-receipt-scope.v7\0");
         hasher.update(bytes);
         Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
     }
@@ -608,11 +608,11 @@ impl OciJobBuildWorker {
         );
         let prepared = if scoped_materialization {
             self.source_materializer
-                .materialize_dependency_source(request, workspace)
+                .materialize_dependency_source(request, workspace, execution_deadline)
                 .await
         } else {
             self.source_materializer
-                .materialize(request, workspace)
+                .materialize(request, workspace, execution_deadline)
                 .await
         };
         let mut source = match prepared {
@@ -652,32 +652,41 @@ impl OciJobBuildWorker {
                 ModuleBuildFailureCode::ResourceLimitExceeded,
             ));
         };
-        let artifact_descriptor =
-            match ArtifactDescriptorFinalizer::load(source.source_dir(), request).await {
-                Ok(descriptor) => descriptor,
-                Err(ArtifactDescriptorError::Invalid) => {
-                    return Ok(failed_result(
-                        request,
-                        ModuleBuildFailureCode::SourceManifestInvalid,
-                    ));
-                }
-                Err(ArtifactDescriptorError::ResourceLimit) => {
-                    return Ok(failed_result(
-                        request,
-                        ModuleBuildFailureCode::ResourceLimitExceeded,
-                    ));
-                }
-                Err(ArtifactDescriptorError::Internal(error)) => {
-                    return Err(ModuleBuildProtocolError::Transport(error));
-                }
-            };
-        match validate_source_scenario(
+        let descriptor_result =
+            ArtifactDescriptorFinalizer::load(source.source_dir(), request).await;
+        source
+            .verify_tree(execution_deadline)
+            .await
+            .map_err(ModuleBuildProtocolError::Transport)?;
+        let artifact_descriptor = match descriptor_result {
+            Ok(descriptor) => descriptor,
+            Err(ArtifactDescriptorError::Invalid) => {
+                return Ok(failed_result(
+                    request,
+                    ModuleBuildFailureCode::SourceManifestInvalid,
+                ));
+            }
+            Err(ArtifactDescriptorError::ResourceLimit) => {
+                return Ok(failed_result(
+                    request,
+                    ModuleBuildFailureCode::ResourceLimitExceeded,
+                ));
+            }
+            Err(ArtifactDescriptorError::Internal(error)) => {
+                return Err(ModuleBuildProtocolError::Transport(error));
+            }
+        };
+        let scenario_result = validate_source_scenario(
             source.source_dir(),
             &request.scenario,
             artifact_descriptor.capabilities(),
         )
-        .await
-        {
+        .await;
+        source
+            .verify_tree(execution_deadline)
+            .await
+            .map_err(ModuleBuildProtocolError::Transport)?;
+        match scenario_result {
             Ok(()) => {}
             Err(ScenarioContractError::Invalid) => {
                 return Ok(failed_result(
@@ -695,7 +704,12 @@ impl OciJobBuildWorker {
                 return Err(ModuleBuildProtocolError::Transport(error));
             }
         }
-        match SourcePolicyPreflight::inspect(source.source_dir(), request).await {
+        let source_policy = SourcePolicyPreflight::inspect(source.source_dir(), request).await;
+        source
+            .verify_tree(execution_deadline)
+            .await
+            .map_err(ModuleBuildProtocolError::Transport)?;
+        match source_policy {
             Ok(()) => {}
             Err(SourcePolicyError::DependencyPolicyDenied) => {
                 return Ok(failed_result(
@@ -733,7 +747,7 @@ impl OciJobBuildWorker {
                     ));
                 };
                 workspace.external_started = true;
-                match materializer
+                let materialization = materializer
                     .materialize(
                         source.source_dir(),
                         source.job_dir(),
@@ -742,8 +756,12 @@ impl OciJobBuildWorker {
                         cache_budget,
                         execution_deadline,
                     )
+                    .await;
+                source
+                    .verify_tree(execution_deadline)
                     .await
-                {
+                    .map_err(ModuleBuildProtocolError::Transport)?;
+                match materialization {
                     Ok(cargo_home) => cargo_home,
                     Err(DependencyMaterializationError::EndpointDenied) => {
                         return Ok(failed_result(
@@ -769,7 +787,7 @@ impl OciJobBuildWorker {
             // its separate, create-only job directory after that tool returns.
             source = self
                 .source_materializer
-                .materialize(request, workspace)
+                .materialize(request, workspace, execution_deadline)
                 .await
                 .map_err(|_| {
                     ModuleBuildProtocolError::Transport(
@@ -837,6 +855,12 @@ impl OciJobBuildWorker {
                 ModuleBuildProtocolError::Transport("offline cache preparation unconfirmed".into())
             })?
         };
+        if staged.is_err() {
+            source
+                .verify_tree(execution_deadline)
+                .await
+                .map_err(ModuleBuildProtocolError::Transport)?;
+        }
         let (cache_snapshot, remaining_cache_budget) = match staged {
             Ok(staged) => staged,
             Err(crate::offline_cache::CacheError::ResourceLimit) => {
@@ -882,8 +906,12 @@ impl OciJobBuildWorker {
                 .await
                 .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         }
+        source
+            .verify_tree(execution_deadline)
+            .await
+            .map_err(ModuleBuildProtocolError::Transport)?;
         workspace.external_started = true;
-        match self
+        let metadata_result = self
             .cargo_metadata
             .inspect(
                 source.source_dir(),
@@ -893,8 +921,12 @@ impl OciJobBuildWorker {
                 &metadata_target_dir,
                 execution_deadline,
             )
+            .await;
+        source
+            .verify_tree(execution_deadline)
             .await
-        {
+            .map_err(ModuleBuildProtocolError::Transport)?;
+        match metadata_result {
             Ok(()) => {}
             Err(CargoMetadataError::DependencyPolicyDenied) => {
                 return Ok(failed_result(
@@ -967,6 +999,12 @@ impl OciJobBuildWorker {
                 ModuleBuildProtocolError::Transport("final offline cache copy unconfirmed".into())
             })?
         };
+        if prepared.is_err() {
+            source
+                .verify_tree(execution_deadline)
+                .await
+                .map_err(ModuleBuildProtocolError::Transport)?;
+        }
         let (cache_snapshot, seed) = match prepared {
             Ok(prepared) => prepared,
             Err(crate::offline_cache::CacheError::ResourceLimit) => {
@@ -1078,6 +1116,10 @@ impl OciJobBuildWorker {
             .env("CARGO_TERM_COLOR", "never")
             .env("HOME", &home_dir)
             .env("RUSTUP_TOOLCHAIN", &request.toolchain.rust_toolchain);
+        source
+            .verify_tree(execution_deadline)
+            .await
+            .map_err(ModuleBuildProtocolError::Transport)?;
         let output = run_process(
             &mut command,
             Some(request_json),
@@ -1095,6 +1137,10 @@ impl OciJobBuildWorker {
         // Verify the retained directory and exact input versions before any
         // result parsing, terminal receipt or publication.
         verify_cache_seed(cache_snapshot, seed, execution_deadline).await?;
+        source
+            .verify_tree(execution_deadline)
+            .await
+            .map_err(ModuleBuildProtocolError::Transport)?;
         output_files
             .ensure_current_path(&output_dir)
             .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
@@ -2659,6 +2705,12 @@ exit 99
 "#,
                 "RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR",
             ),
+            (
+                "source",
+                r#"printf 'substitute' > "$RUSTOK_MODULE_BUILD_SOURCE_DIR/src/lib.rs"
+"#,
+                "RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR",
+            ),
             ("guest", "", "RUSTOK_MODULE_BUILD_OUTPUT_DIR"),
         ] {
             request.request_id = Uuid::new_v4();
@@ -2776,10 +2828,10 @@ printf '%s' '{stdout}'
                     result
                 );
             } else {
-                let expected_error = if mode == "mutated" {
-                    "OCI cache seed"
-                } else {
-                    "OCI job receipt"
+                let expected_error = match mode {
+                    "mutated" => "OCI cache seed",
+                    "source" => "source tree changed",
+                    _ => "OCI job receipt",
                 };
                 assert!(
                     matches!(&observed, Err(ModuleBuildProtocolError::Transport(message)) if message.contains(expected_error)),
@@ -2834,7 +2886,11 @@ printf '%s' '{stdout}'
         );
         let mut workspace = materializer.reserve(&request).await.unwrap();
         let dependency = materializer
-            .materialize_dependency_source(&request, &workspace)
+            .materialize_dependency_source(
+                &request,
+                &workspace,
+                tokio::time::Instant::now() + Duration::from_secs(5),
+            )
             .await
             .unwrap();
         assert_eq!(dependency.extracted_bytes(), 9);
@@ -2842,9 +2898,19 @@ printf '%s' '{stdout}'
         // A preparation tool can mutate its own copy without determining the
         // source bytes passed to the subsequent isolated build launcher.
         fs::write(dependency.source_dir().join("code.rs"), b"substitute").unwrap();
+        assert!(
+            dependency
+                .verify_tree(tokio::time::Instant::now() + Duration::from_secs(5))
+                .await
+                .is_err()
+        );
         workspace.external_started = true;
         let final_source = materializer
-            .materialize(&request, &workspace)
+            .materialize(
+                &request,
+                &workspace,
+                tokio::time::Instant::now() + Duration::from_secs(5),
+            )
             .await
             .unwrap();
         assert_ne!(dependency.source_dir(), final_source.source_dir());
@@ -2853,9 +2919,17 @@ printf '%s' '{stdout}'
             b"immutable"
         );
         assert_eq!(final_source.extracted_bytes(), dependency.extracted_bytes());
+        final_source
+            .verify_tree(tokio::time::Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
         assert!(
             materializer
-                .materialize(&request, &workspace)
+                .materialize(
+                    &request,
+                    &workspace,
+                    tokio::time::Instant::now() + Duration::from_secs(5)
+                )
                 .await
                 .is_err()
         );
