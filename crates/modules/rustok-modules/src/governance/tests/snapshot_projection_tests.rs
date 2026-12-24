@@ -122,7 +122,7 @@ async fn owner_rejects_unprivileged_publish_request_creation_before_writing() {
             .execute_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 "CREATE TABLE registry_module_owners (\
-                    slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL, \
+                    slug TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, owner_principal TEXT NOT NULL, \
                     bound_by_principal TEXT NOT NULL, bound_at TEXT NOT NULL, updated_at TEXT NOT NULL\
                  )"
                 .to_string(),
@@ -158,7 +158,7 @@ async fn unowned_slug_publish_request_creation_requires_module_manager() {
             .execute_raw(Statement::from_string(
                 DbBackend::Sqlite,
                 "CREATE TABLE registry_module_owners (\
-                    slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL, \
+                    slug TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, owner_principal TEXT NOT NULL, \
                     bound_by_principal TEXT NOT NULL, bound_at TEXT NOT NULL, updated_at TEXT NOT NULL\
                  )"
                 .to_string(),
@@ -205,7 +205,7 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
                 submitted_at TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT NULL\
              )",
         "CREATE TABLE registry_module_owners (\
-                slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL, bound_by_principal TEXT NOT NULL,\
+                slug TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, owner_principal TEXT NOT NULL, bound_by_principal TEXT NOT NULL,\
                 bound_at TEXT NOT NULL, updated_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_validation_stages (\

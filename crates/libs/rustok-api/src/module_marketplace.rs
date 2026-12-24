@@ -134,6 +134,7 @@ pub struct RegistryGovernanceActionLifecycle {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryOwnerLifecycle {
+    pub revision: i64,
     pub owner: String,
     pub bound_by: String,
     pub bound_at: String,
@@ -242,6 +243,7 @@ pub struct RegistryPublishRequestLifecycle {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryReleaseLifecycle {
+    pub revision: i64,
     pub version: String,
     pub status: String,
     pub publisher: String,

@@ -687,72 +687,36 @@ pub async fn resume_registry_publish_request(
 }
 
 pub async fn transfer_registry_owner(
-    slug: String,
-    new_owner_user_id: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryOwnerReviewInput,
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<RegistryMutationResult, ApiError> {
     let token = token.ok_or(ApiError::Unauthorized)?;
-    transfer_registry_owner_native(
-        token,
-        tenant_slug.unwrap_or_default(),
-        slug,
-        new_owner_user_id,
-        reason,
-        reason_code,
-        dry_run,
-    )
-    .await
-    .map_err(|error| ApiError::Graphql(error.to_string()))
+    transfer_registry_owner_native(token, tenant_slug.unwrap_or_default(), review)
+        .await
+        .map_err(|error| ApiError::Graphql(error.to_string()))
 }
 
 pub async fn yank_registry_release(
-    slug: String,
-    version: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryReleaseReviewInput,
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<RegistryMutationResult, ApiError> {
     let token = token.ok_or(ApiError::Unauthorized)?;
-    yank_registry_release_native(
-        token,
-        tenant_slug.unwrap_or_default(),
-        slug,
-        version,
-        reason,
-        reason_code,
-        dry_run,
-    )
-    .await
-    .map_err(|error| ApiError::Graphql(error.to_string()))
+    yank_registry_release_native(token, tenant_slug.unwrap_or_default(), review)
+        .await
+        .map_err(|error| ApiError::Graphql(error.to_string()))
 }
 
 pub async fn unyank_registry_release(
-    slug: String,
-    version: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryReleaseReviewInput,
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<RegistryMutationResult, ApiError> {
     let token = token.ok_or(ApiError::Unauthorized)?;
-    unyank_registry_release_native(
-        token,
-        tenant_slug.unwrap_or_default(),
-        slug,
-        version,
-        reason,
-        reason_code,
-        dry_run,
-    )
-    .await
-    .map_err(|error| ApiError::Graphql(error.to_string()))
+    unyank_registry_release_native(token, tenant_slug.unwrap_or_default(), review)
+        .await
+        .map_err(|error| ApiError::Graphql(error.to_string()))
 }
 
 const TRANSITION_CHECKPOINT_QUERY: &str = r#"

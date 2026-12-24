@@ -30,21 +30,6 @@ where
 }
 
 #[cfg(feature = "ssr")]
-pub async fn registry_governance_request_native<B, T>(
-    method: reqwest::Method,
-    path: String,
-    token: String,
-    tenant: String,
-    body: &B,
-) -> Result<T, ServerFnError>
-where
-    B: Serialize + ?Sized,
-    T: DeserializeOwned,
-{
-    registry_governance_http_request_native(method, path, token, tenant, Some(body), None).await
-}
-
-#[cfg(feature = "ssr")]
 static HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> =
     std::sync::LazyLock::new(reqwest::Client::new);
 
@@ -138,6 +123,8 @@ pub struct RegistryDecisionRequestPayload {
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug, Serialize)]
 pub struct RegistryOwnerTransferPayload {
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: i64,
     #[serde(rename = "schema_version")]
     pub schema_version: u32,
     #[serde(rename = "dry_run")]
@@ -152,6 +139,8 @@ pub struct RegistryOwnerTransferPayload {
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug, Serialize)]
 pub struct RegistryYankPayload {
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: i64,
     #[serde(rename = "schema_version")]
     pub schema_version: u32,
     #[serde(rename = "dry_run")]
@@ -1285,41 +1274,31 @@ pub async fn resume_registry_publish_request_native(
 pub async fn transfer_registry_owner_native(
     token: String,
     tenant: String,
-    slug: String,
-    new_owner_user_id: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryOwnerReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
             "/v2/catalog/owner-transfer".to_string(),
             token,
             tenant,
-            &RegistryOwnerTransferPayload {
+            Some(&RegistryOwnerTransferPayload {
+                expected_revision: review.expected_revision,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                slug,
-                new_owner_user_id,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                slug: review.slug,
+                new_owner_user_id: review.new_owner_user_id,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (
-            token,
-            tenant,
-            slug,
-            new_owner_user_id,
-            reason,
-            reason_code,
-            dry_run,
-        );
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-transfer-owner requires the `ssr` feature",
         ))
@@ -1330,33 +1309,31 @@ pub async fn transfer_registry_owner_native(
 pub async fn yank_registry_release_native(
     token: String,
     tenant: String,
-    slug: String,
-    version: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryReleaseReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
             "/v2/catalog/yank".to_string(),
             token,
             tenant,
-            &RegistryYankPayload {
+            Some(&RegistryYankPayload {
+                expected_revision: review.expected_revision,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                slug,
-                version,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                slug: review.slug,
+                version: review.version,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, slug, version, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-yank-release requires the `ssr` feature",
         ))
@@ -1367,33 +1344,31 @@ pub async fn yank_registry_release_native(
 pub async fn unyank_registry_release_native(
     token: String,
     tenant: String,
-    slug: String,
-    version: String,
-    reason: String,
-    reason_code: String,
-    dry_run: bool,
+    review: RegistryReleaseReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
             "/v2/catalog/unyank".to_string(),
             token,
             tenant,
-            &RegistryYankPayload {
+            Some(&RegistryYankPayload {
+                expected_revision: review.expected_revision,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                slug,
-                version,
-                reason: Some(reason),
-                reason_code: Some(reason_code),
-            },
+                dry_run: review.dry_run,
+                slug: review.slug,
+                version: review.version,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, slug, version, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-unyank-release requires the `ssr` feature",
         ))

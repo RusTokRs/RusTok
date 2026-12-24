@@ -2341,6 +2341,7 @@ async fn yank(
                 )
             })?;
         let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+        let expected_revision = request.expected_revision.filter(|revision| (1..i64::MAX).contains(revision)).ok_or_else(|| Error::BadRequest("Live registry action requires positive expectedRevision from the reviewed lifecycle".into()))?;
         let idempotency_key = required_non_nil_idempotency_key(&headers)?;
         let command_context = auth
             .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -2352,8 +2353,8 @@ async fn yank(
             .yank_release(
                 &request.slug,
                 &request.version,
-                reason,
-                reason_code,
+                expected_revision,
+                (reason, reason_code),
                 &authority,
                 command_context,
             )
@@ -2471,6 +2472,7 @@ async fn unyank(
                 )
             })?;
         let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+        let expected_revision = request.expected_revision.filter(|revision| (1..i64::MAX).contains(revision)).ok_or_else(|| Error::BadRequest("Live registry action requires positive expectedRevision from the reviewed lifecycle".into()))?;
         let idempotency_key = required_non_nil_idempotency_key(&headers)?;
         let command_context = auth
             .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -2482,8 +2484,8 @@ async fn unyank(
             .unyank_release(
                 &request.slug,
                 &request.version,
-                reason,
-                reason_code,
+                expected_revision,
+                (reason, reason_code),
                 &authority,
                 command_context,
             )
@@ -2600,6 +2602,7 @@ async fn transfer_owner(
                 )
         })?;
         let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+        let expected_revision = request.expected_revision.filter(|revision| (1..i64::MAX).contains(revision)).ok_or_else(|| Error::BadRequest("Live registry action requires positive expectedRevision from the reviewed lifecycle".into()))?;
         let idempotency_key = required_non_nil_idempotency_key(&headers)?;
         let command_context = auth
             .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -2619,8 +2622,8 @@ async fn transfer_owner(
             .transfer_registry_slug_owner(
                 &request.slug,
                 &new_owner,
-                reason,
-                reason_code,
+                expected_revision,
+                (reason, reason_code),
                 &authority,
                 command_context,
             )
@@ -3733,6 +3736,7 @@ mod marketplace_registry_tests {
     #[test]
     fn owner_transfer_rejects_nil_new_owner_before_dry_run_or_live_mutation() {
         let request = super::RegistryOwnerTransferRequest {
+            expected_revision: None,
             schema_version: 1,
             dry_run: true,
             slug: "valid-module".to_string(),

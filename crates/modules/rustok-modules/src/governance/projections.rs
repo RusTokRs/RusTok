@@ -160,7 +160,7 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(owner_principal AS TEXT) AS owner_principal, \
+                    "SELECT revision, CAST(owner_principal AS TEXT) AS owner_principal, \
                             CAST(bound_by_principal AS TEXT) AS bound_by_principal, \
                             bound_at, updated_at \
                      FROM registry_module_owners WHERE slug = {} LIMIT 1",
@@ -202,12 +202,12 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT version, status, \
+                    "SELECT release.version, release.status, witness.revision, \
                             CAST(publisher_principal AS TEXT) AS publisher_principal, \
                             checksum_sha256, published_at, yanked_reason, \
                             CAST(yanked_by_principal AS TEXT) AS yanked_by_principal, yanked_at \
-                     FROM registry_module_releases WHERE slug = {} \
-                     ORDER BY published_at DESC, id DESC LIMIT 1",
+                     FROM registry_module_releases AS release LEFT JOIN registry_release_authority_revisions AS witness ON witness.slug = release.slug AND witness.version = release.version WHERE release.slug = {} \
+                     ORDER BY release.published_at DESC, release.id DESC LIMIT 1",
                     mark(1)
                 ),
                 vec![slug.into()],
@@ -333,7 +333,7 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(owner_principal AS TEXT) AS owner_principal, \
+                    "SELECT revision, CAST(owner_principal AS TEXT) AS owner_principal, \
                             CAST(bound_by_principal AS TEXT) AS bound_by_principal, \
                             bound_at, updated_at \
                      FROM registry_module_owners WHERE slug = {} LIMIT 1",
@@ -462,7 +462,7 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(owner_principal AS TEXT) AS owner_principal, \
+                    "SELECT revision, CAST(owner_principal AS TEXT) AS owner_principal, \
                             CAST(bound_by_principal AS TEXT) AS bound_by_principal, \
                             bound_at, updated_at \
                      FROM registry_module_owners WHERE slug = {} LIMIT 1",

@@ -157,6 +157,8 @@ pub enum ModuleGovernanceError {
     ReleaseYankUnauthorized,
     #[error("registry release-yank idempotency key was reused for a different immutable command")]
     ReleaseYankIdempotencyConflict,
+    #[error("registry governance revision conflict: expected {expected}, current {current}")]
+    RegistryGovernanceRevisionConflict { expected: i64, current: i64 },
     #[error("published release in status `{0}` cannot be yanked")]
     ReleaseCannotBeYanked(String),
     #[error("actor is not authorized to un-yank this published release")]
@@ -413,6 +415,7 @@ impl ModuleGovernanceError {
             | Self::OwnerAlreadyBound
             | Self::OwnerTransferIdempotencyConflict
             | Self::ReleaseYankIdempotencyConflict
+            | Self::RegistryGovernanceRevisionConflict { .. }
             | Self::ReleaseCannotBeYanked(_)
             | Self::ReleaseUnyankIdempotencyConflict
             | Self::ReleaseCannotBeUnyanked(_)

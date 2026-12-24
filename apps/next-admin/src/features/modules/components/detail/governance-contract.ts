@@ -26,6 +26,7 @@ export const REVISION_FENCED_REQUEST_ACTIONS = new Set([
 export interface GovernanceCommand {
   expectedRequestRevision?: number;
   expectedPublisherId?: string;
+  expectedGovernanceRevision?: number;
   retryRejected?: boolean;
   action: string;
   slug: string;
@@ -66,7 +67,10 @@ export function governanceCommandIdentity(command: GovernanceCommand): string {
     ...(action === 'validate'
       ? [command.retryRejected === true]
       : [reason, reasonCode]),
-    ...(action === 'approve' ? [command.expectedPublisherId] : [])
+    ...(action === 'approve' ? [command.expectedPublisherId] : []),
+    ...(!REQUEST_GOVERNANCE_ACTIONS.has(action)
+      ? [command.expectedGovernanceRevision]
+      : [])
   ]);
 }
 
@@ -95,20 +99,24 @@ export function governanceDetailEvidence(
   const lifecycle = module.registryLifecycle;
   if (action === 'owner_transfer') {
     const binding = lifecycle?.ownerBinding;
-    if (binding === null) return JSON.stringify(['unbound']);
+    if (binding === null) return null;
     if (
       !binding ||
+      !Number.isSafeInteger(binding.revision) ||
+      binding.revision <= 0 ||
       typeof binding.owner !== 'string' ||
       !binding.owner ||
       typeof binding.updatedAt !== 'string' ||
       !binding.updatedAt
     )
       return null;
-    return JSON.stringify([binding.owner, binding.updatedAt]);
+    return JSON.stringify([binding.revision, binding.owner]);
   }
   const release = lifecycle?.latestRelease;
   if (
     !release ||
+    !Number.isSafeInteger(release.revision) ||
+    release.revision <= 0 ||
     typeof release.version !== 'string' ||
     !release.version ||
     typeof release.status !== 'string' ||
@@ -119,6 +127,7 @@ export function governanceDetailEvidence(
   )
     return null;
   return JSON.stringify([
+    release.revision,
     release.version,
     release.status,
     release.publishedAt,
@@ -193,6 +202,15 @@ export function requireGovernanceReceipt(
   command: GovernanceCommand
 ): RegistryMutationResult {
   const requestAction = REQUEST_GOVERNANCE_ACTIONS.has(command.action);
+  const lifecycleStatus = command.dryRun
+    ? 'dry_run'
+    : command.action === 'owner_transfer'
+      ? 'owner_transferred'
+      : command.action === 'yank'
+        ? 'yanked'
+        : command.action === 'unyank'
+          ? 'active'
+          : undefined;
   if (
     !result ||
     result.action !== command.action ||
@@ -201,6 +219,7 @@ export function requireGovernanceReceipt(
     result.version !== command.version ||
     (requestAction && result.request_id !== command.requestId) ||
     (command.action === 'owner_transfer' && result.request_id != null) ||
+    (!requestAction && result.accepted && result.status !== lifecycleStatus) ||
     typeof result.accepted !== 'boolean' ||
     !stringList(result.warnings) ||
     !stringList(result.errors) ||

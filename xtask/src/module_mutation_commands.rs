@@ -71,12 +71,15 @@ pub(crate) fn module_yank_command(args: &[String]) -> Result<()> {
             live_reason.with_context(|| "Live module yank requires resolved reason")?;
         let live_reason_code =
             live_reason_code.with_context(|| "Live module yank requires resolved reason code")?;
+        let (expected_revision, idempotency_key) = reviewed_registry_operation(&args[2..])?;
         let remote_payload = yank_via_registry_live(
             live_registry_url,
             &payload,
             live_auth_token,
             live_reason,
             live_reason_code,
+            expected_revision,
+            &idempotency_key,
         )?;
         println!("{remote_payload}");
     }
@@ -171,13 +174,30 @@ pub(crate) fn module_owner_transfer_command(args: &[String]) -> Result<()> {
         live_reason.with_context(|| "Live module owner-transfer requires resolved reason")?;
     let live_reason_code = live_reason_code
         .with_context(|| "Live module owner-transfer requires resolved reason code")?;
+    let (expected_revision, idempotency_key) = reviewed_registry_operation(&args[2..])?;
     let remote_payload = owner_transfer_via_registry_live(
         live_registry_url,
         &payload,
         live_auth_token,
         live_reason,
         live_reason_code,
+        expected_revision,
+        &idempotency_key,
     )?;
     println!("{remote_payload}");
     Ok(())
+}
+
+fn reviewed_registry_operation(args: &[String]) -> Result<(i64, String)> {
+    let revision = cli_option_value(args, "--expected-revision")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| (1..i64::MAX).contains(value))
+        .with_context(
+            || "Live registry mutation requires --expected-revision <reviewed-revision>",
+        )?;
+    let key = cli_option_value(args, "--idempotency-key")
+        .and_then(|value| uuid::Uuid::parse_str(&value).ok())
+        .filter(|key| !key.is_nil())
+        .with_context(|| "Live registry mutation requires --idempotency-key <non-nil UUID>")?;
+    Ok((revision, key.to_string()))
 }

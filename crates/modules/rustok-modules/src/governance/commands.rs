@@ -11,7 +11,8 @@ use crate::marketplace_content::ModuleMarketplaceContentProjection;
 
 impl ModuleReleaseYankCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.slug.trim().is_empty()
+        if !(1..i64::MAX).contains(&self.expected_revision)
+            || self.slug.trim().is_empty()
             || self.version.trim().is_empty()
             || self.reason.trim().is_empty()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
@@ -29,7 +30,8 @@ impl ModuleReleaseYankCommand {
 
 impl ModuleReleaseUnyankCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.slug.trim().is_empty()
+        if !(1..i64::MAX).contains(&self.expected_revision)
+            || self.slug.trim().is_empty()
             || self.version.trim().is_empty()
             || self.reason.trim().is_empty()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
@@ -47,7 +49,8 @@ impl ModuleReleaseUnyankCommand {
 
 impl ModuleOwnerTransferCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.slug.trim().is_empty()
+        if !(1..i64::MAX).contains(&self.expected_revision)
+            || self.slug.trim().is_empty()
             || self.reason.trim().is_empty()
             || self.new_owner_principal.is_null()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)

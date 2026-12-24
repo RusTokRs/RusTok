@@ -91,12 +91,17 @@ export interface MarketplaceModule {
   registryLifecycle?: {
     latestRequest?: { id: string; revision: number; status: string } | null;
     latestRelease?: {
+      revision: number;
       version: string;
       status: string;
       publishedAt?: string;
       yankedAt?: string | null;
     } | null;
-    ownerBinding?: { owner: string; updatedAt: string } | null;
+    ownerBinding?: {
+      revision: number;
+      owner: string;
+      updatedAt: string;
+    } | null;
     governanceActions: RegistryGovernanceAction[];
   } | null;
 }
@@ -453,7 +458,7 @@ query Marketplace(
     updateAvailable
     registryLifecycle {
       latestRequest { id revision status }
-      latestRelease { version status }
+      latestRelease { revision version status }
       governanceActions { key reasonRequired reasonCodeRequired reasonCodes destructive }
     }
   }
@@ -495,8 +500,8 @@ query MarketplaceModule($slug: String!) {
     updateAvailable
     registryLifecycle {
       latestRequest { id revision status }
-      latestRelease { version status publishedAt yankedAt }
-      ownerBinding { owner updatedAt }
+      latestRelease { revision version status publishedAt yankedAt }
+      ownerBinding { revision owner updatedAt }
       governanceActions { key reasonRequired reasonCodeRequired reasonCodes destructive }
     }
   }
@@ -1824,6 +1829,7 @@ export async function resumeRegistryPublishRequest(
 
 export async function transferRegistryOwner(
   slug: string,
+  expectedRevision: number,
   newOwnerUserId: string,
   reason: string,
   reasonCode: string,
@@ -1837,6 +1843,7 @@ export async function transferRegistryOwner(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRevision,
       slug,
       new_owner_user_id: newOwnerUserId,
       reason,
@@ -1849,6 +1856,7 @@ export async function transferRegistryOwner(
 
 export async function yankRegistryRelease(
   slug: string,
+  expectedRevision: number,
   version: string,
   reason: string,
   reasonCode: string,
@@ -1862,6 +1870,7 @@ export async function yankRegistryRelease(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRevision,
       slug,
       version,
       reason,
@@ -1874,6 +1883,7 @@ export async function yankRegistryRelease(
 
 export async function unyankRegistryRelease(
   slug: string,
+  expectedRevision: number,
   version: string,
   reason: string,
   reasonCode: string,
@@ -1887,6 +1897,7 @@ export async function unyankRegistryRelease(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRevision,
       slug,
       version,
       reason,

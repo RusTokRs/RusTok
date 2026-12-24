@@ -64,10 +64,10 @@ pub(crate) fn print_module_usage() {
         "  cargo xtask module stage <request-id> <stage> <status> [--dry-run] [--detail <text>] [--reason-code <code>] [--registry-url <url>] [--auth-token <token>] [--requeue]"
     );
     println!(
-        "  cargo xtask module owner-transfer <slug> <new-owner-user-id> [--dry-run] [--reason <text>] [--reason-code <code>] [--registry-url <url>] [--auth-token <token>]"
+        "  cargo xtask module owner-transfer <slug> <new-owner-user-id> [--dry-run] [--reason <text>] [--reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>] [--registry-url <url>] [--auth-token <token>]"
     );
     println!(
-        "  cargo xtask module yank <slug> <version> [--dry-run] [--reason <text>] [--reason-code <code>] [--registry-url <url>] [--auth-token <token>]"
+        "  cargo xtask module yank <slug> <version> [--dry-run] [--reason <text>] [--reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>] [--registry-url <url>] [--auth-token <token>]"
     );
 }
 

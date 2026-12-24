@@ -978,6 +978,8 @@ pub struct RegistryRunnerMutationResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryOwnerTransferRequest {
+    #[serde(default, rename = "expectedRevision")]
+    pub expected_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -1048,6 +1050,8 @@ pub struct RegistryPublishUiPackageRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryYankRequest {
+    #[serde(default, rename = "expectedRevision")]
+    pub expected_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
@@ -1060,6 +1064,8 @@ pub struct RegistryYankRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryUnyankRequest {
+    #[serde(default, rename = "expectedRevision")]
+    pub expected_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]

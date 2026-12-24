@@ -181,6 +181,12 @@ export function GovernanceForm({
   };
   const commandFor = (action: string): GovernanceCommand => ({
     action,
+    expectedGovernanceRevision:
+      action === 'owner_transfer'
+        ? module.registryLifecycle?.ownerBinding?.revision
+        : !REQUEST_GOVERNANCE_ACTIONS.has(action)
+          ? module.registryLifecycle?.latestRelease?.revision
+          : undefined,
     expectedRequestRevision: REVISION_FENCED_REQUEST_ACTIONS.has(action)
       ? status?.revision
       : undefined,
@@ -415,6 +421,7 @@ export function GovernanceForm({
         case 'owner_transfer':
           res = await transferRegistryOwner(
             module.slug,
+            command.expectedGovernanceRevision!,
             command.newOwnerUserId,
             cleanReason,
             cleanCode,
@@ -426,6 +433,7 @@ export function GovernanceForm({
         case 'yank':
           res = await yankRegistryRelease(
             module.slug,
+            command.expectedGovernanceRevision!,
             activeRelease!,
             cleanReason,
             cleanCode,
@@ -437,6 +445,7 @@ export function GovernanceForm({
         case 'unyank':
           res = await unyankRegistryRelease(
             module.slug,
+            command.expectedGovernanceRevision!,
             activeRelease!,
             cleanReason,
             cleanCode,
@@ -556,12 +565,15 @@ export function GovernanceForm({
         <p className='text-muted-foreground text-xs break-all'>
           Registry owner:{' '}
           {module.registryLifecycle.ownerBinding?.owner ?? 'Unbound'}
+          {module.registryLifecycle.ownerBinding &&
+            ` · revision ${module.registryLifecycle.ownerBinding.revision}`}
         </p>
       )}
       {module.registryLifecycle?.latestRelease && (
         <p className='text-muted-foreground text-xs'>
           Release v{activeRelease}:{' '}
           {module.registryLifecycle.latestRelease.status}
+          {` · revision ${module.registryLifecycle.latestRelease.revision}`}
         </p>
       )}
       <div className='grid gap-3 sm:grid-cols-2'>

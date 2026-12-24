@@ -128,6 +128,16 @@ and commits the approval, exact artifact evidence reference, release, receipt
 and final revision together. A failed release write cannot leave a new approval.
 Exact replay does not use mutable current validation stages or publisher data.
 
+Registry release yank/unyank now consume the exact reviewed permanent
+authority-witness revision, verify current release authority before replay,
+and require the triggered witness to advance exactly one step. Owner transfer
+uses a monotonic owner-binding revision (including A→B→A), and exact receipt
+replay never reacquires or changes ownership. Migration 000344 fences owner
+binding revision changes and stores reviewed revisions in all three receipt
+ledgers, preserving old audit rows with unknown reviewed revision instead of
+fabricating a replay identity. The release witness remains the single source
+of release authority revision; no second counter is introduced.
+
 Registry publication now persists the exact reviewed `expected_revision` with
 its operation receipt and verifies it, the actor, semantic evidence, and the
 same request–release–artifact identity on replay. Migration 000338 preserves

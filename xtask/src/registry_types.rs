@@ -42,6 +42,8 @@ pub(crate) struct RegistryPublishUiPackageHttpRequest {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct RegistryYankHttpRequest {
+    #[serde(rename = "expectedRevision", skip_serializing_if = "Option::is_none")]
+    pub(crate) expected_revision: Option<i64>,
     pub(crate) schema_version: u32,
     pub(crate) dry_run: bool,
     pub(crate) slug: String,
@@ -52,6 +54,8 @@ pub(crate) struct RegistryYankHttpRequest {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct RegistryOwnerTransferHttpRequest {
+    #[serde(rename = "expectedRevision", skip_serializing_if = "Option::is_none")]
+    pub(crate) expected_revision: Option<i64>,
     pub(crate) schema_version: u32,
     pub(crate) dry_run: bool,
     pub(crate) slug: String,

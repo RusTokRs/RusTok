@@ -55,15 +55,22 @@ pub(crate) fn build_yank_registry_request(
     reason: Option<String>,
     reason_code: Option<String>,
 ) -> RegistryYankHttpRequest {
-    build_yank_registry_request_with_dry_run(preview, reason, reason_code, true)
+    build_yank_registry_request_with_dry_run(preview, reason, reason_code, true, None)
 }
 
 pub(crate) fn build_live_yank_registry_request(
     preview: &ModuleYankDryRunPreview,
     reason: Option<String>,
     reason_code: Option<String>,
+    expected_revision: i64,
 ) -> RegistryYankHttpRequest {
-    build_yank_registry_request_with_dry_run(preview, reason, reason_code, false)
+    build_yank_registry_request_with_dry_run(
+        preview,
+        reason,
+        reason_code,
+        false,
+        Some(expected_revision),
+    )
 }
 
 fn build_yank_registry_request_with_dry_run(
@@ -71,8 +78,10 @@ fn build_yank_registry_request_with_dry_run(
     reason: Option<String>,
     reason_code: Option<String>,
     dry_run: bool,
+    expected_revision: Option<i64>,
 ) -> RegistryYankHttpRequest {
     RegistryYankHttpRequest {
+        expected_revision,
         schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
         dry_run,
         slug: preview.slug.clone(),
@@ -87,15 +96,22 @@ pub(crate) fn build_owner_transfer_registry_request(
     reason: Option<String>,
     reason_code: Option<String>,
 ) -> RegistryOwnerTransferHttpRequest {
-    build_owner_transfer_registry_request_with_dry_run(preview, reason, reason_code, true)
+    build_owner_transfer_registry_request_with_dry_run(preview, reason, reason_code, true, None)
 }
 
 pub(crate) fn build_live_owner_transfer_registry_request(
     preview: &ModuleOwnerTransferDryRunPreview,
     reason: Option<String>,
     reason_code: Option<String>,
+    expected_revision: i64,
 ) -> RegistryOwnerTransferHttpRequest {
-    build_owner_transfer_registry_request_with_dry_run(preview, reason, reason_code, false)
+    build_owner_transfer_registry_request_with_dry_run(
+        preview,
+        reason,
+        reason_code,
+        false,
+        Some(expected_revision),
+    )
 }
 
 fn build_owner_transfer_registry_request_with_dry_run(
@@ -103,8 +119,10 @@ fn build_owner_transfer_registry_request_with_dry_run(
     reason: Option<String>,
     reason_code: Option<String>,
     dry_run: bool,
+    expected_revision: Option<i64>,
 ) -> RegistryOwnerTransferHttpRequest {
     RegistryOwnerTransferHttpRequest {
+        expected_revision,
         schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
         dry_run,
         slug: preview.slug.clone(),

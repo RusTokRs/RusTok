@@ -68,6 +68,32 @@ pub const REGISTRY_APPROVE_OVERRIDE_REASON_CODES: &[&str] = &[
     "other",
 ];
 
+pub fn is_registry_lifecycle_receipt(
+    result: &RegistryMutationResult,
+    action: &str,
+    slug: &str,
+    version: &str,
+    dry_run: bool,
+) -> bool {
+    let expected_status = if dry_run {
+        "dry_run"
+    } else {
+        match action {
+            "owner_transfer" => "owner_transferred",
+            "yank" => "yanked",
+            "unyank" => "active",
+            _ => return false,
+        }
+    };
+    result.action == action
+        && result.slug == slug
+        && result.version == version
+        && result.dry_run == dry_run
+        && (action != "owner_transfer" || result.request_id.is_none())
+        && result.status.as_deref() == Some(expected_status)
+        && result.accepted
+}
+
 pub fn registry_governance_hint(module: &MarketplaceModule, locale: Locale) -> String {
     match (
         module.ownership.as_str(),
@@ -1623,36 +1649,31 @@ pub fn registry_live_api_action_lines(
             xtask_hint: None,
             write_path: true,
         });
-    } else if status_eq(&request.status, "published") {
-        lines.push(RegistryLiveApiActionHint {
-            endpoint: "POST /v2/catalog/yank".to_string(),
-            authority: registry_yank_authority_label(owner_binding, release, Some(request), locale),
-            note: Some(
-                tr(
-                    locale,
-                    "Yank acts on the published release trail, not on the request.",
-                    "Yank работает по опубликованному release trail, а не по самому request.",
-                )
-                .to_string(),
-            ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"slug\": \"<module-slug>\", \"version\": \"<version>\", \"reason\": \"<yank-reason>\", \"reason_code\": \"rollback\", \"dry_run\": false }",
-                    "{ \"schema_version\": 1, \"slug\": \"<module-slug>\", \"version\": \"<version>\", \"reason\": \"<yank-reason>\", \"reason_code\": \"rollback\", \"dry_run\": false }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
-            xtask_hint: Some(format!(
-                "cargo xtask module yank {} {} --reason <yank-reason> --reason-code <security|legal|malware|critical_regression|rollback|other> --registry-url <registry-url> --auth-token <token>",
-                module.slug,
-                release
-                    .map(|value| value.version.as_str())
-                    .unwrap_or(module.latest_version.as_str())
-            )),
-            write_path: true,
-        });
+    } else if status_eq(&request.status, "published")
+        && let Some(release) = release
+    {
+        let (action, reason_code) = if status_eq(&release.status, "yanked") {
+            ("unyank", "incident_resolved")
+        } else {
+            ("yank", "rollback")
+        };
+        if matches!(release.status.as_str(), "active" | "yanked") {
+            lines.push(RegistryLiveApiActionHint {
+                endpoint: format!("POST /v2/catalog/{action}"),
+                authority: registry_yank_authority_label(owner_binding, Some(release), Some(request), locale),
+                note: Some(tr(locale, "Review the exact release authority revision before changing availability.", "Проверьте точную ревизию релиза до изменения его доступности.").into()),
+                body_hint: Some(serde_json::json!({
+                    "schema_version": 1, "slug": module.slug, "version": release.version,
+                    "expectedRevision": release.revision, "reason": "<reason>", "reason_code": reason_code, "dry_run": false
+                }).to_string()),
+                header_hint: Some(review_header_hint()),
+                xtask_hint: (action == "yank").then(|| format!(
+                    "cargo xtask module yank {} {} --expected-revision {} --idempotency-key <uuid> --reason <reason> --reason-code <code> --registry-url <registry-url> --auth-token <token>",
+                    module.slug, release.version, release.revision
+                )),
+                write_path: true,
+            });
+        }
     } else if status_eq(&request.status, "rejected") {
         lines.push(RegistryLiveApiActionHint {
             endpoint: "POST /v2/catalog/publish".to_string(),
@@ -1682,36 +1703,19 @@ pub fn registry_live_api_action_lines(
         });
     }
 
-    if owner_binding.is_some()
-        && request
-            .publisher
-            .as_ref()
-            .zip(owner_binding.map(|owner| owner.owner.as_str()))
-            .is_some_and(|(publisher, owner)| publisher != owner)
-    {
+    if let Some(owner) = owner_binding {
         lines.push(RegistryLiveApiActionHint {
             endpoint: "POST /v2/catalog/owner-transfer".to_string(),
-            authority: registry_owner_transfer_authority_label(owner_binding, locale),
-            note: Some(
-                tr(
-                    locale,
-                    "Use this before treating a new requested publisher as the canonical owner; live owner transfer also requires a structured reason_code.",
-                    "Используйте это до того, как считать нового requested publisher каноническим владельцем.",
-                )
-                .to_string(),
-            ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"slug\": \"<module-slug>\", \"new_owner_user_id\": \"<uuid>\", \"reason\": \"<transfer-reason>\", \"reason_code\": \"maintenance_handoff\", \"dry_run\": false }",
-                    "{ \"schema_version\": 1, \"slug\": \"<module-slug>\", \"new_owner_user_id\": \"<uuid>\", \"reason\": \"<transfer-reason>\", \"reason_code\": \"maintenance_handoff\", \"dry_run\": false }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            authority: registry_owner_transfer_authority_label(Some(owner), locale),
+            note: Some(tr(locale, "Review the current owner binding revision before transferring ownership.", "Проверьте ревизию текущего владельца перед передачей.").into()),
+            body_hint: Some(serde_json::json!({
+                "schema_version": 1, "slug": module.slug, "new_owner_user_id": "<uuid>",
+                "expectedRevision": owner.revision, "reason": "<transfer-reason>", "reason_code": "maintenance_handoff", "dry_run": false
+            }).to_string()),
+            header_hint: Some(review_header_hint()),
             xtask_hint: Some(format!(
-                "cargo xtask module owner-transfer {} <new-owner-user-id> --reason <transfer-reason> --reason-code <maintenance_handoff|team_restructure|publisher_rotation|security_emergency|governance_override|other> --registry-url <registry-url> --auth-token <token>",
-                module.slug
+                "cargo xtask module owner-transfer {} <new-owner-user-id> --expected-revision {} --idempotency-key <uuid> --reason <reason> --reason-code <code> --registry-url <registry-url> --auth-token <token>",
+                module.slug, owner.revision
             )),
             write_path: true,
         });
@@ -2604,6 +2608,7 @@ mod tests {
 
     fn sample_owner(owner: &str) -> RegistryOwnerLifecycle {
         RegistryOwnerLifecycle {
+            revision: 1,
             owner: owner.to_string(),
             bound_by: "user:00000000-0000-0000-0000-000000000001".to_string(),
             bound_at: "2026-04-05T10:00:00Z".to_string(),

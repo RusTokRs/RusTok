@@ -240,6 +240,7 @@ fn lifecycle_actions_fail_closed_for_unpassed_approval_gates() {
 #[test]
 fn lifecycle_actions_advertise_yank_and_unyank_according_to_release_status() {
     let active_release = ModuleGovernanceReleaseSnapshot {
+        revision: 1,
         version: "1.0.0".to_string(),
         status: "active".to_string(),
         publisher_principal: serde_json::json!({"kind": "user"}),
@@ -254,6 +255,7 @@ fn lifecycle_actions_advertise_yank_and_unyank_according_to_release_status() {
     assert!(!actions.iter().any(|action| action.key == "unyank"));
 
     let yanked_release = ModuleGovernanceReleaseSnapshot {
+        revision: 2,
         version: "1.0.0".to_string(),
         status: "yanked".to_string(),
         publisher_principal: serde_json::json!({"kind": "user"}),
@@ -395,6 +397,7 @@ fn release_yank_contract_rejects_unrecognized_reason_codes() {
     let actor_id = Uuid::new_v4();
     let idempotency_key = Uuid::new_v4();
     let command = ModuleReleaseYankCommand {
+        expected_revision: 1,
         slug: "sample_module".to_string(),
         version: "1.0.0".to_string(),
         reason: "security remediation".to_string(),

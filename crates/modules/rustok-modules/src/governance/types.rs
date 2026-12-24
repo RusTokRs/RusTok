@@ -8,6 +8,7 @@ use super::*;
 /// derives authorization from the durable release publisher and owner binding.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleReleaseYankCommand {
+    pub expected_revision: i64,
     pub slug: String,
     pub version: String,
     pub reason: String,
@@ -34,6 +35,7 @@ pub struct ModuleReleaseYankResult {
 /// Publication is insert-only and can never perform this transition.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleReleaseUnyankCommand {
+    pub expected_revision: i64,
     pub slug: String,
     pub version: String,
     pub reason: String,
@@ -54,6 +56,7 @@ pub struct ModuleReleaseUnyankResult {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleOwnerTransferCommand {
+    pub expected_revision: i64,
     pub slug: String,
     pub new_owner_principal: serde_json::Value,
     pub context: ModuleCommandContext,

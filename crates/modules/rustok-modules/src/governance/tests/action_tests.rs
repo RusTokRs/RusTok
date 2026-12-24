@@ -43,8 +43,9 @@ async fn release_yank_persists_release_and_audit_fact_together() {
                 event_type TEXT NOT NULL, actor_principal TEXT NOT NULL, publisher_principal TEXT NULL,\
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
+        "CREATE TABLE registry_release_unyank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL)",
         "CREATE TABLE registry_release_yank_operations (\
-                operation_id TEXT PRIMARY KEY NOT NULL, release_id TEXT NOT NULL,\
+                operation_id TEXT PRIMARY KEY NOT NULL, expected_revision INTEGER NULL, release_id TEXT NOT NULL,\
                 idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\
                 correlation_id TEXT NOT NULL, actor_principal TEXT NOT NULL,\
                 actor_can_manage_modules INTEGER NOT NULL, reason TEXT NOT NULL,\
@@ -70,6 +71,7 @@ async fn release_yank_persists_release_and_audit_fact_together() {
     let actor_id = Uuid::new_v4();
     let idempotency_key = Uuid::new_v4();
     let command = ModuleReleaseYankCommand {
+        expected_revision: 1,
         slug: "sample_module".to_string(),
         version: "1.0.0".to_string(),
         reason: "critical regression".to_string(),
@@ -109,6 +111,33 @@ async fn release_yank_persists_release_and_audit_fact_together() {
         .yank_release(command.clone())
         .await
         .expect("exact yank replay");
+    let mut stale = command.clone();
+    stale.context.idempotency_key = Uuid::new_v4();
+    assert_eq!(
+        service.yank_release(stale).await,
+        Err(ModuleGovernanceError::RegistryGovernanceRevisionConflict {
+            expected: 1,
+            current: 2
+        })
+    );
+    let mut changed_revision = command.clone();
+    changed_revision.expected_revision = 2;
+    assert_eq!(
+        service.yank_release(changed_revision).await,
+        Err(ModuleGovernanceError::ReleaseYankIdempotencyConflict)
+    );
+    // The same UUID cannot change its action from un-yank to yank.
+    let opposite_key = Uuid::new_v4();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_release_unyank_operations (release_id, idempotency_key) VALUES ('release-1', ?)",
+        vec![opposite_key.to_string().into()])).await.unwrap();
+    let mut conflicting = command.clone();
+    conflicting.context.idempotency_key = opposite_key;
+    conflicting.expected_revision = 2;
+    assert_eq!(
+        service.yank_release(conflicting).await,
+        Err(ModuleGovernanceError::ReleaseYankIdempotencyConflict)
+    );
     let mut changed_replay = command;
     changed_replay.context.trace_id = "test:yank:changed-trace".to_string();
     changed_replay.context.correlation_id = Uuid::new_v4();
@@ -196,8 +225,9 @@ async fn release_unyank_is_a_separate_idempotent_transition() {
                 event_type TEXT NOT NULL, actor_principal TEXT NOT NULL, publisher_principal TEXT NULL,\
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
+        "CREATE TABLE registry_release_yank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL)",
         "CREATE TABLE registry_release_unyank_operations (\
-                operation_id TEXT PRIMARY KEY NOT NULL, release_id TEXT NOT NULL,\
+                operation_id TEXT PRIMARY KEY NOT NULL, expected_revision INTEGER NULL, release_id TEXT NOT NULL,\
                 idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\
                 correlation_id TEXT NOT NULL, actor_principal TEXT NOT NULL,\
                 actor_can_manage_modules INTEGER NOT NULL, reason TEXT NOT NULL,\
@@ -226,6 +256,7 @@ async fn release_unyank_is_a_separate_idempotent_transition() {
     let actor_id = Uuid::new_v4();
     let idempotency_key = Uuid::new_v4();
     let command = ModuleReleaseUnyankCommand {
+        expected_revision: 1,
         slug: "sample_module".to_string(),
         version: "1.0.0".to_string(),
         reason: "regression report was withdrawn".to_string(),
@@ -323,7 +354,7 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
         .expect("database");
     for statement in [
         "CREATE TABLE registry_module_owners (\
-                slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL, \
+                slug TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, owner_principal TEXT NOT NULL, \
                 bound_by_principal TEXT NOT NULL, bound_at TEXT NOT NULL, updated_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_governance_events (\
@@ -332,7 +363,7 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_owner_transfer_operations (\
-                operation_id TEXT PRIMARY KEY, slug TEXT NOT NULL, idempotency_key TEXT NOT NULL,\
+                operation_id TEXT PRIMARY KEY, expected_revision INTEGER NULL, slug TEXT NOT NULL, idempotency_key TEXT NOT NULL,\
                 actor_id TEXT NOT NULL, trace_id TEXT NOT NULL, correlation_id TEXT NOT NULL,\
                 previous_owner_principal TEXT NOT NULL, new_owner_principal TEXT NOT NULL,\
                 actor_principal TEXT NOT NULL, actor_can_manage_modules INTEGER NOT NULL,\
@@ -360,7 +391,7 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
     assert_eq!(
             service
                 .transfer_owner(ModuleOwnerTransferCommand {
-                    slug: "sample_module".to_string(),
+                    expected_revision: 1,                    slug: "sample_module".to_string(),
                     new_owner_principal: serde_json::json!({ "kind": "user", "id": "next" }),
                     context: ModuleCommandContext {
                         actor_id: unrelated_actor_id,
@@ -378,6 +409,7 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
             Err(ModuleGovernanceError::OwnerTransferUnauthorized)
         );
     let command = ModuleOwnerTransferCommand {
+        expected_revision: 1,
         slug: "sample_module".to_string(),
         new_owner_principal: serde_json::json!({ "kind": "user", "id": "next" }),
         context: ModuleCommandContext {
@@ -400,6 +432,21 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
         .transfer_owner(command.clone())
         .await
         .expect("exact owner-transfer replay");
+    let mut stale = command.clone();
+    stale.context.idempotency_key = Uuid::new_v4();
+    assert_eq!(
+        service.transfer_owner(stale).await,
+        Err(ModuleGovernanceError::RegistryGovernanceRevisionConflict {
+            expected: 1,
+            current: 2
+        })
+    );
+    let mut changed_revision = command.clone();
+    changed_revision.expected_revision = 2;
+    assert_eq!(
+        service.transfer_owner(changed_revision).await,
+        Err(ModuleGovernanceError::OwnerTransferIdempotencyConflict)
+    );
     let mut changed_replay = command;
     changed_replay.context.trace_id = "test:owner-transfer:changed-trace".to_string();
     changed_replay.context.correlation_id = Uuid::new_v4();

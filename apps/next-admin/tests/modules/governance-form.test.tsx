@@ -100,6 +100,7 @@ function ownerModule(release = '1.0.0'): MarketplaceModule {
     registryLifecycle: {
       latestRequest: { id: requestId, revision: 7, status: 'validated' },
       latestRelease: {
+        revision: 7,
         version: release,
         status: 'published',
         publishedAt: '2026-12-01T00:00:00Z',
@@ -572,6 +573,36 @@ test('changed selected release prevents governance dispatch', async () => {
   }
 });
 
+test('release review refuses a changed authority revision even if status and timestamps match', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  const module = ownerModule();
+  const changed = structuredClone(module);
+  changed.registryLifecycle!.latestRelease!.revision = 8;
+  let writes = 0;
+  fetchHandler = async (input, init) => {
+    if (init?.method === 'GET') return json(status());
+    if (String(input).includes('/graphql'))
+      return json({ data: { marketplaceModule: changed } });
+    writes++;
+    return json(receipt('yank', true));
+  };
+  try {
+    await act(async () => root.render(content(shared, module)));
+    await act(async () => button(mount, 'Yank v1.0.0').click());
+    assert.equal(writes, 0);
+    assert.match(
+      mount.textContent!,
+      /Registry release or governance policy changed/
+    );
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
 test('late governance reply cannot notify a new session or render its receipt there', async () => {
   const mount = document.createElement('div');
   document.body.append(mount);
@@ -619,12 +650,14 @@ test('changed owner binding requires fresh review before owner transfer', async 
     destructive: true
   };
   module.registryLifecycle!.ownerBinding = {
+    revision: 7,
     owner: 'previous',
     updatedAt: '2026-12-01T00:00:00Z'
   };
   module.registryLifecycle!.governanceActions = [ownerPolicy];
   const changed = structuredClone(module);
   changed.registryLifecycle!.ownerBinding = {
+    revision: 8,
     owner: 'replacement',
     updatedAt: '2026-12-02T00:00:00Z'
   };

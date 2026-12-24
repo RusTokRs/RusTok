@@ -63,6 +63,13 @@ The CLI forwards the revision and effective publisher ID observed by that review
 inputs only for the owner-advertised incomplete-stage policy. On an ambiguous HTTP result, the CLI reports the
 operation key and available request identity for manual reconciliation.
 
+For live `module yank` and `module owner-transfer`, obtain the current
+reviewed `revision` from the exact registry lifecycle, then supply
+`--expected-revision <reviewed-revision>` and `--idempotency-key <non-nil-uuid>`.
+Retain both on an uncertain retry; a new review requires a new key. The
+operator detail exposes the latest release witness and owner-binding revision.
+The CLI does not silently fetch a replacement revision.
+
 The live remote runner consumes the canonical camelCase claim contract and
 reconstructs the local publish bundle before every executable stage. It refuses
 the claim unless the bundle SHA-256 and crate identity match the owner-issued

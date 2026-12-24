@@ -16,6 +16,7 @@ pub struct ModuleGovernanceModerationPolicy {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleGovernanceOwnerSnapshot {
+    pub revision: i64,
     pub owner_principal: serde_json::Value,
     pub bound_by_principal: serde_json::Value,
     pub bound_at: String,
@@ -55,6 +56,7 @@ pub struct ModuleGovernanceRequestSnapshot {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleGovernanceReleaseSnapshot {
+    pub revision: i64,
     pub version: String,
     pub status: String,
     pub publisher_principal: serde_json::Value,

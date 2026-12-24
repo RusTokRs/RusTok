@@ -518,6 +518,16 @@ written only in the final release transaction, with its operation receipt and
 single revision increment. Replay uses the original normalized override inputs
 without reconstructing mutable stage evidence or rebinding ownership.
 
+Release yank/unyank use the permanent release authority witness as their
+reviewed CAS revision, lock current permission before replay, and verify the
+successful status transition advanced the witness exactly once. The action
+and reviewed revision are immutable receipt identity; a release UUID cannot
+be reused for the opposite action. Owner transfer uses a monotonic binding
+revision, protected against deletion, reset and non-incrementing changes;
+an exact original-actor receipt replay after relinquishing ownership is
+read-only and does not transfer again. Migration 000344 preserves historical
+receipts without inventing unavailable reviewed revisions; those keys conflict.
+
 Computing capability facts from an authenticated principal is always the
 host's responsibility; the owner only enforces the facts it is given.
 

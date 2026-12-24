@@ -20,6 +20,7 @@ pub(crate) fn map_governance_owner_snapshot(
     row: &QueryResult,
 ) -> Result<ModuleGovernanceOwnerSnapshot, ModuleGovernanceError> {
     Ok(ModuleGovernanceOwnerSnapshot {
+        revision: positive_governance_revision(row)?,
         owner_principal: required_json_text(row, "owner_principal")?,
         bound_by_principal: required_json_text(row, "bound_by_principal")?,
         bound_at: required_timestamp(row, "bound_at")?,
@@ -70,6 +71,7 @@ pub(crate) fn map_governance_release_snapshot(
     row: &QueryResult,
 ) -> Result<ModuleGovernanceReleaseSnapshot, ModuleGovernanceError> {
     Ok(ModuleGovernanceReleaseSnapshot {
+        revision: positive_governance_revision(row)?,
         version: required_column(row, "version")?,
         status: required_column(row, "status")?,
         publisher_principal: required_json_text(row, "publisher_principal")?,
@@ -991,4 +993,14 @@ mod principal_identity_tests {
             &actor_user
         ));
     }
+}
+
+fn positive_governance_revision(row: &QueryResult) -> Result<i64, ModuleGovernanceError> {
+    let revision: i64 = required_column(row, "revision")?;
+    if revision <= 0 {
+        return Err(ModuleGovernanceError::Store(
+            "Invalid registry governance revision".into(),
+        ));
+    }
+    Ok(revision)
 }

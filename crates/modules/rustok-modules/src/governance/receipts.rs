@@ -14,6 +14,7 @@ use crate::ModuleCommandContext;
 pub(crate) struct ReleaseYankReceipt<'a> {
     pub(crate) release_id: &'a str,
     pub(crate) context: &'a ModuleCommandContext,
+    pub(crate) expected_revision: i64,
     pub(crate) actor_principal: &'a serde_json::Value,
     pub(crate) actor_can_manage_modules: bool,
     pub(crate) reason: &'a str,
@@ -30,7 +31,7 @@ pub(crate) async fn release_yank_replay(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT CAST(actor_id AS TEXT) AS actor_id, trace_id, \
+                "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, \
                  CAST(correlation_id AS TEXT) AS correlation_id, \
                  CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, \
                  reason, reason_code FROM registry_release_yank_operations \
@@ -55,12 +56,16 @@ pub(crate) async fn release_yank_replay(
     )
     .map_err(store_error)?;
     if existing
-        .try_get::<String>("", "actor_id")
+        .try_get::<Option<i64>>("", "expected_revision")
         .map_err(store_error)?
-        != receipt.context.actor_id.to_string()
-        || stored_actor != *receipt.actor_principal
+        != Some(receipt.expected_revision)
         || existing
-            .try_get::<bool>("", "actor_can_manage_modules")
+            .try_get::<String>("", "actor_id")
+            .map_err(store_error)?
+            != receipt.context.actor_id.to_string()
+        || stored_actor != *receipt.actor_principal
+        || backend
+            .bool_from_row(&existing, "actor_can_manage_modules")
             .map_err(store_error)?
             != receipt.actor_can_manage_modules
         || existing
@@ -85,10 +90,10 @@ pub(crate) async fn record_release_yank_receipt(
         backend.db_backend(),
         format!(
             "INSERT INTO registry_release_yank_operations \
-             (operation_id, release_id, idempotency_key, actor_id, trace_id, correlation_id, \
+             (operation_id, expected_revision, release_id, idempotency_key, actor_id, trace_id, correlation_id, \
               actor_principal, actor_can_manage_modules, reason, reason_code, resulting_status, \
               committed_at) \
-             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'yanked', {now})",
+             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'yanked', {now})",
             mark(1),
             mark(2),
             mark(3),
@@ -99,16 +104,18 @@ pub(crate) async fn record_release_yank_receipt(
             mark(8),
             mark(9),
             mark(10),
+            mark(11),
         ),
         vec![
             backend.uuid_value(infrastructure.new_id()),
+            receipt.expected_revision.into(),
             receipt.release_id.to_string().into(),
             backend.uuid_value(receipt.context.idempotency_key),
             backend.uuid_value(receipt.context.actor_id),
             receipt.context.trace_id.clone().into(),
             backend.uuid_value(receipt.context.correlation_id),
             Value::Json(Some(Box::new(receipt.actor_principal.clone()))),
-            receipt.actor_can_manage_modules.into(),
+            backend.bool_value(receipt.actor_can_manage_modules),
             receipt.reason.to_string().into(),
             receipt.reason_code.to_string().into(),
         ],
@@ -121,6 +128,7 @@ pub(crate) async fn record_release_yank_receipt(
 pub(crate) struct ReleaseUnyankReceipt<'a> {
     pub(crate) release_id: &'a str,
     pub(crate) context: &'a ModuleCommandContext,
+    pub(crate) expected_revision: i64,
     pub(crate) actor_principal: &'a serde_json::Value,
     pub(crate) actor_can_manage_modules: bool,
     pub(crate) reason: &'a str,
@@ -137,7 +145,7 @@ pub(crate) async fn release_unyank_replay(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT CAST(actor_id AS TEXT) AS actor_id, \
+                "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, \
                  CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, \
                  reason, reason_code FROM registry_release_unyank_operations \
                  WHERE release_id = {} AND idempotency_key = {}",
@@ -161,9 +169,13 @@ pub(crate) async fn release_unyank_replay(
     )
     .map_err(store_error)?;
     if existing
-        .try_get::<String>("", "actor_id")
+        .try_get::<Option<i64>>("", "expected_revision")
         .map_err(store_error)?
-        != receipt.context.actor_id.to_string()
+        != Some(receipt.expected_revision)
+        || existing
+            .try_get::<String>("", "actor_id")
+            .map_err(store_error)?
+            != receipt.context.actor_id.to_string()
         || stored_actor != *receipt.actor_principal
         || backend
             .bool_from_row(&existing, "actor_can_manage_modules")
@@ -191,10 +203,10 @@ pub(crate) async fn record_release_unyank_receipt(
         backend.db_backend(),
         format!(
             "INSERT INTO registry_release_unyank_operations \
-             (operation_id, release_id, idempotency_key, actor_id, trace_id, correlation_id, \
+             (operation_id, expected_revision, release_id, idempotency_key, actor_id, trace_id, correlation_id, \
               actor_principal, actor_can_manage_modules, reason, reason_code, resulting_status, \
               committed_at) \
-             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'active', {now})",
+             VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'active', {now})",
             mark(1),
             mark(2),
             mark(3),
@@ -205,9 +217,11 @@ pub(crate) async fn record_release_unyank_receipt(
             mark(8),
             mark(9),
             mark(10),
+            mark(11),
         ),
         vec![
             backend.uuid_value(infrastructure.new_id()),
+            receipt.expected_revision.into(),
             receipt.release_id.to_string().into(),
             backend.uuid_value(receipt.context.idempotency_key),
             backend.uuid_value(receipt.context.actor_id),
@@ -227,6 +241,7 @@ pub(crate) async fn record_release_unyank_receipt(
 pub(crate) struct OwnerTransferReceipt<'a> {
     pub(crate) slug: &'a str,
     pub(crate) context: &'a ModuleCommandContext,
+    pub(crate) expected_revision: i64,
     pub(crate) previous_owner_principal: &'a serde_json::Value,
     pub(crate) new_owner_principal: &'a serde_json::Value,
     pub(crate) actor_principal: &'a serde_json::Value,
@@ -243,7 +258,7 @@ pub(crate) async fn owner_transfer_replay(
     let mark = |n| backend.placeholder(n);
     let existing = tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT CAST(actor_id AS TEXT) AS actor_id, trace_id, CAST(correlation_id AS TEXT) AS correlation_id, CAST(previous_owner_principal AS TEXT) AS previous_owner_principal, CAST(new_owner_principal AS TEXT) AS new_owner_principal, CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, reason, reason_code FROM registry_owner_transfer_operations WHERE slug = {} AND idempotency_key = {}", mark(1), mark(2)),
+        format!("SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, CAST(correlation_id AS TEXT) AS correlation_id, CAST(previous_owner_principal AS TEXT) AS previous_owner_principal, CAST(new_owner_principal AS TEXT) AS new_owner_principal, CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, reason, reason_code FROM registry_owner_transfer_operations WHERE slug = {} AND idempotency_key = {}", mark(1), mark(2)),
         vec![receipt.slug.to_string().into(), backend.uuid_value(receipt.context.idempotency_key)],
     )).await.map_err(store_error)?;
     let Some(existing) = existing else {
@@ -254,13 +269,17 @@ pub(crate) async fn owner_transfer_replay(
             .map_err(store_error)
     };
     if existing
-        .try_get::<String>("", "actor_id")
+        .try_get::<Option<i64>>("", "expected_revision")
         .map_err(store_error)?
-        != receipt.context.actor_id.to_string()
+        != Some(receipt.expected_revision)
+        || existing
+            .try_get::<String>("", "actor_id")
+            .map_err(store_error)?
+            != receipt.context.actor_id.to_string()
         || json("new_owner_principal")? != *receipt.new_owner_principal
         || json("actor_principal")? != *receipt.actor_principal
-        || existing
-            .try_get::<bool>("", "actor_can_manage_modules")
+        || backend
+            .bool_from_row(&existing, "actor_can_manage_modules")
             .map_err(store_error)?
             != receipt.actor_can_manage_modules
         || existing
@@ -281,7 +300,7 @@ pub(crate) async fn record_owner_transfer_receipt(
     receipt: &OwnerTransferReceipt<'_>,
 ) -> Result<(), ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
-    tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!("INSERT INTO registry_owner_transfer_operations (operation_id, slug, idempotency_key, actor_id, trace_id, correlation_id, previous_owner_principal, new_owner_principal, actor_principal, actor_can_manage_modules, reason, reason_code, committed_at) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10), mark(11), mark(12)), vec![backend.uuid_value(infrastructure.new_id()), receipt.slug.to_string().into(), backend.uuid_value(receipt.context.idempotency_key), backend.uuid_value(receipt.context.actor_id), receipt.context.trace_id.clone().into(), backend.uuid_value(receipt.context.correlation_id), Value::Json(Some(Box::new(receipt.previous_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.new_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.actor_principal.clone()))), receipt.actor_can_manage_modules.into(), receipt.reason.to_string().into(), receipt.reason_code.to_string().into()])).await.map_err(store_error)?;
+    tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!("INSERT INTO registry_owner_transfer_operations (operation_id, expected_revision, slug, idempotency_key, actor_id, trace_id, correlation_id, previous_owner_principal, new_owner_principal, actor_principal, actor_can_manage_modules, reason, reason_code, committed_at) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10), mark(11), mark(12), mark(13)), vec![backend.uuid_value(infrastructure.new_id()), receipt.expected_revision.into(), receipt.slug.to_string().into(), backend.uuid_value(receipt.context.idempotency_key), backend.uuid_value(receipt.context.actor_id), receipt.context.trace_id.clone().into(), backend.uuid_value(receipt.context.correlation_id), Value::Json(Some(Box::new(receipt.previous_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.new_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.actor_principal.clone()))), backend.bool_value(receipt.actor_can_manage_modules), receipt.reason.to_string().into(), receipt.reason_code.to_string().into()])).await.map_err(store_error)?;
     Ok(())
 }
 

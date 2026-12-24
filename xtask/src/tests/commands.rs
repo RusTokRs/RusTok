@@ -1114,8 +1114,10 @@ fn build_live_yank_registry_request_turns_off_dry_run_and_keeps_reason_code() {
         &preview,
         Some("Security takedown".to_string()),
         Some("security".to_string()),
+        7,
     ))
     .expect("live yank request should serialize");
+    assert_eq!(request_body["expectedRevision"], 7);
 
     assert_eq!(request_body["dry_run"], false);
     assert_eq!(request_body["reason_code"], "security");
@@ -1174,8 +1176,10 @@ fn build_live_owner_transfer_registry_request_turns_off_dry_run() {
         &preview,
         preview.reason.clone(),
         preview.reason_code.clone(),
+        7,
     ))
     .expect("live owner transfer request should serialize");
+    assert_eq!(request_body["expectedRevision"], 7);
 
     assert_eq!(request_body["dry_run"], false);
     assert_eq!(

@@ -1,6 +1,6 @@
 //! Governance transitions for release yanking and ownership transfer.
 
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
 
 use super::helpers::*;
 use super::mapping::*;
@@ -64,18 +64,12 @@ impl SeaOrmModuleGovernanceService {
         let receipt = ReleaseYankReceipt {
             release_id: &release_id,
             context: &command.context,
+            expected_revision: command.expected_revision,
             actor_principal: &command.actor_principal,
             actor_can_manage_modules: command.actor_can_manage_modules,
             reason: &command.reason,
             reason_code: &command.reason_code,
         };
-        if release_yank_replay(&tx, backend, &receipt).await? {
-            tx.commit().await.map_err(store_error)?;
-            return Ok(ModuleReleaseYankResult {
-                request_id,
-                status: "yanked".to_string(),
-            });
-        }
         let owner_principal = if command.actor_can_manage_modules {
             None
         } else {
@@ -89,6 +83,23 @@ impl SeaOrmModuleGovernanceService {
         ) {
             return Err(ModuleGovernanceError::ReleaseYankUnauthorized);
         }
+        let current_revision =
+            release_authority_revision(&tx, backend, &command.slug, &command.version).await?;
+        if tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT 1 AS found FROM registry_release_unyank_operations WHERE release_id = {} AND idempotency_key = {}", mark(1), mark(2)),
+            vec![release_id.clone().into(), backend.uuid_value(command.context.idempotency_key)],
+        )).await.map_err(store_error)?.is_some() {
+            return Err(ModuleGovernanceError::ReleaseYankIdempotencyConflict);
+        }
+        if release_yank_replay(&tx, backend, &receipt).await? {
+            tx.commit().await.map_err(store_error)?;
+            return Ok(ModuleReleaseYankResult {
+                request_id,
+                status: "yanked".to_string(),
+            });
+        }
+        require_reviewed_revision(command.expected_revision, current_revision)?;
         if status == "yanked" {
             return Err(ModuleGovernanceError::ReleaseCannotBeYanked(status));
         }
@@ -116,6 +127,10 @@ impl SeaOrmModuleGovernanceService {
         if update.rows_affected() != 1 {
             return Err(ModuleGovernanceError::ReleaseNotFound);
         }
+        require_reviewed_revision(
+            command.expected_revision + 1,
+            release_authority_revision(&tx, backend, &command.slug, &command.version).await?,
+        )?;
         tx.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -218,18 +233,12 @@ impl SeaOrmModuleGovernanceService {
         let receipt = ReleaseUnyankReceipt {
             release_id: &release_id,
             context: &command.context,
+            expected_revision: command.expected_revision,
             actor_principal: &command.actor_principal,
             actor_can_manage_modules: command.actor_can_manage_modules,
             reason: &command.reason,
             reason_code: &command.reason_code,
         };
-        if release_unyank_replay(&tx, backend, &receipt).await? {
-            tx.commit().await.map_err(store_error)?;
-            return Ok(ModuleReleaseUnyankResult {
-                request_id,
-                status: "active".to_string(),
-            });
-        }
         let owner_principal = if command.actor_can_manage_modules {
             None
         } else {
@@ -243,6 +252,23 @@ impl SeaOrmModuleGovernanceService {
         ) {
             return Err(ModuleGovernanceError::ReleaseUnyankUnauthorized);
         }
+        let current_revision =
+            release_authority_revision(&tx, backend, &command.slug, &command.version).await?;
+        if tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT 1 AS found FROM registry_release_yank_operations WHERE release_id = {} AND idempotency_key = {}", mark(1), mark(2)),
+            vec![release_id.clone().into(), backend.uuid_value(command.context.idempotency_key)],
+        )).await.map_err(store_error)?.is_some() {
+            return Err(ModuleGovernanceError::ReleaseUnyankIdempotencyConflict);
+        }
+        if release_unyank_replay(&tx, backend, &receipt).await? {
+            tx.commit().await.map_err(store_error)?;
+            return Ok(ModuleReleaseUnyankResult {
+                request_id,
+                status: "active".to_string(),
+            });
+        }
+        require_reviewed_revision(command.expected_revision, current_revision)?;
         if status != "yanked" {
             return Err(ModuleGovernanceError::ReleaseCannotBeUnyanked(status));
         }
@@ -262,6 +288,10 @@ impl SeaOrmModuleGovernanceService {
         if update.rows_affected() != 1 {
             return Err(ModuleGovernanceError::ReleaseCannotBeUnyanked(status));
         }
+        require_reviewed_revision(
+            command.expected_revision + 1,
+            release_authority_revision(&tx, backend, &command.slug, &command.version).await?,
+        )?;
         tx.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -314,23 +344,31 @@ impl SeaOrmModuleGovernanceService {
         command: ModuleOwnerTransferCommand,
     ) -> Result<(), ModuleGovernanceError> {
         command.validate()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
-            .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
-        let previous_owner = governance_owner_principal_for_slug(&tx, backend, &command.slug, true)
-            .await?
-            .ok_or(ModuleGovernanceError::OwnerBindingNotFound)?;
+        let lock = if backend == SupportedBackend::Postgres {
+            " FOR UPDATE"
+        } else {
+            ""
+        };
+        let binding = tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT revision, CAST(owner_principal AS TEXT) AS owner_principal FROM registry_module_owners WHERE slug = {}{lock}", mark(1)),
+            vec![command.slug.clone().into()],
+        )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::OwnerBindingNotFound)?;
+        let current_revision: i64 = required_column(&binding, "revision")?;
+        let previous_owner = required_json_text(&binding, "owner_principal")?;
         let receipt = OwnerTransferReceipt {
             slug: &command.slug,
             context: &command.context,
+            expected_revision: command.expected_revision,
             previous_owner_principal: &previous_owner,
             new_owner_principal: &command.new_owner_principal,
             actor_principal: &command.actor_principal,
@@ -349,7 +387,8 @@ impl SeaOrmModuleGovernanceService {
         ) {
             return Err(ModuleGovernanceError::OwnerTransferUnauthorized);
         }
-        if previous_owner == command.new_owner_principal {
+        require_reviewed_revision(command.expected_revision, current_revision)?;
+        if principal_matches_governance_actor(Some(&previous_owner), &command.new_owner_principal) {
             return Err(ModuleGovernanceError::OwnerUnchanged);
         }
 
@@ -359,16 +398,18 @@ impl SeaOrmModuleGovernanceService {
                 format!(
                     "UPDATE registry_module_owners \
                      SET owner_principal = {}, bound_by_principal = {}, \
-                         bound_at = {now}, updated_at = {now} \
-                     WHERE slug = {}",
+                         bound_at = {now}, updated_at = {now}, revision = revision + 1 \
+                     WHERE slug = {} AND revision = {}",
                     mark(1),
                     mark(2),
                     mark(3),
+                    mark(4),
                 ),
                 vec![
                     Value::Json(Some(Box::new(command.new_owner_principal.clone()))),
                     Value::Json(Some(Box::new(command.actor_principal.clone()))),
                     command.slug.clone().into(),
+                    command.expected_revision.into(),
                 ],
             ))
             .await
@@ -413,4 +454,36 @@ impl SeaOrmModuleGovernanceService {
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         Ok(())
     }
+}
+
+fn require_reviewed_revision(expected: i64, current: i64) -> Result<(), ModuleGovernanceError> {
+    if current != expected {
+        return Err(ModuleGovernanceError::RegistryGovernanceRevisionConflict {
+            expected,
+            current,
+        });
+    }
+    Ok(())
+}
+
+/// The permanent release authority witness is already locked by the existing
+/// platform/release fence; use its monotonic revision, not a wall clock.
+async fn release_authority_revision(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    slug: &str,
+    version: &str,
+) -> Result<i64, ModuleGovernanceError> {
+    let row = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT revision FROM registry_release_authority_revisions WHERE slug = {} AND version = {}", backend.placeholder(1), backend.placeholder(2)),
+        vec![slug.to_string().into(), version.to_string().into()],
+    )).await.map_err(store_error)?.ok_or_else(|| ModuleGovernanceError::Store("Missing registry release authority witness".into()))?;
+    let revision: i64 = required_column(&row, "revision")?;
+    if revision <= 0 {
+        return Err(ModuleGovernanceError::Store(
+            "Invalid registry release authority witness".into(),
+        ));
+    }
+    Ok(revision)
 }
