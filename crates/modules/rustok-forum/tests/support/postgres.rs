@@ -1,8 +1,16 @@
+use std::{fmt::Debug, future::Future, pin::Pin, time::Duration};
+
 use rustok_core::MigrationSource;
 use rustok_forum::ForumModule;
 use rustok_outbox::OutboxModule;
 use rustok_taxonomy::TaxonomyModule;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use rustok_test_utils::{
+    postgres_fixture::{PostgresDatabase, with_postgres_databases_from_template0},
+    unique_postgres_database_name,
+};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, Statement,
+};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -42,37 +50,7 @@ impl PostgresForumTestDb {
         let db = connect(&database_url).await?;
         set_search_path(&db, &schema_name).await?;
 
-        let manager = SchemaManager::new(&db);
-        let migration_result = async {
-            // Forum trust-state migrations reference the platform-owned users table.
-            // Keep the shared module regression bootstrap self-contained while
-            // preserving only the exact platform identity columns Forum consumes.
-            db.execute_unprepared(
-                r#"
-                CREATE TABLE tenants (id UUID NOT NULL PRIMARY KEY);
-                CREATE TABLE users (
-                    id UUID NOT NULL PRIMARY KEY,
-                    tenant_id UUID NOT NULL
-                )
-                "#,
-            )
-            .await?;
-            for migration in OutboxModule.migrations() {
-                migration.up(&manager).await?;
-            }
-            for migration in TaxonomyModule.migrations() {
-                migration.up(&manager).await?;
-            }
-            // Forum owns the topic-field trigger, while the shared generation
-            // table/function is a platform prerequisite normally installed by Auth.
-            flex::cache_generation::create_field_definition_cache_generation_table(&manager)
-                .await?;
-            for migration in ForumModule.migrations() {
-                migration.up(&manager).await?;
-            }
-            Ok::<(), sea_orm::DbErr>(())
-        }
-        .await;
+        let migration_result = install_forum_schema(&db).await;
 
         if let Err(error) = migration_result {
             drop(
@@ -108,6 +86,149 @@ impl PostgresForumTestDb {
             .await?;
         Ok(())
     }
+}
+
+// Only the remaining legacy integration entrypoints use the old schema
+// lifecycle above. New/migrated cases use the exclusive database supervisor.
+// Both paths consume exactly the same Forum-owned migration bootstrap.
+async fn install_forum_schema(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
+    let manager = SchemaManager::new(db);
+    db.execute_unprepared(
+        r#"
+        CREATE TABLE tenants (id UUID NOT NULL PRIMARY KEY);
+        CREATE TABLE users (
+            id UUID NOT NULL PRIMARY KEY,
+            tenant_id UUID NOT NULL
+        )
+        "#,
+    )
+    .await?;
+    for migration in OutboxModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    for migration in TaxonomyModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    // Shared generation prerequisite normally installed by Auth.
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
+    for migration in ForumModule.migrations() {
+        migration.up(&manager).await?;
+    }
+    Ok(())
+}
+
+pub struct OwnedPostgresForumTestDb {
+    owner: PostgresDatabase,
+    pub db: DatabaseConnection,
+}
+
+impl OwnedPostgresForumTestDb {
+    pub async fn peer(&self) -> TestResult<DatabaseConnection> {
+        let db = self.owner.connect_single_session().await?;
+        db.execute_unprepared("SET search_path TO public").await?;
+        Ok(db)
+    }
+}
+
+pub async fn with_owned_postgres_forum_db<F, Fut>(prefix: &str, work: F) -> TestResult<()>
+where
+    F: FnOnce(OwnedPostgresForumTestDb) -> Fut + Send + 'static,
+    Fut: Future<Output = TestResult<()>> + Send + 'static,
+{
+    let admin_url = std::env::var(FORUM_TEST_DATABASE_ENV)
+        .ok()
+        .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
+        .ok_or_else(|| test_error(format!(
+            "{FORUM_TEST_DATABASE_ENV} must name an explicitly disposable PostgreSQL admin database"
+        )))?;
+    let name =
+        unique_postgres_database_name(&format!("rustok_forum_{}", sanitize_identifier(prefix)));
+    with_postgres_databases_from_template0(&admin_url, [&name], move |[owner]| async move {
+        let db = owner.connect_single_session().await?;
+        db.execute_unprepared("SET search_path TO public").await?;
+        install_forum_schema(&db).await?;
+        work(OwnedPostgresForumTestDb { owner, db }).await
+    })
+    .await?;
+    Ok(())
+}
+
+/// Session identity is queried on the registered one-session pool/transaction,
+/// not a global application label that another test could reuse.
+pub async fn postgres_backend_pid(db: &impl ConnectionTrait) -> TestResult<i32> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid".to_owned(),
+        ))
+        .await?
+        .ok_or_else(|| test_error("missing PostgreSQL backend identity"))?;
+    Ok(row.try_get("", "pid")?)
+}
+
+/// Observe PostgreSQL's actual blocker graph, rather than treating a sleep or
+/// an unfinished future alone as proof of a row/advisory lock wait.
+pub async fn wait_for_postgres_blocker(
+    observer: &DatabaseConnection,
+    blocked_pid: i32,
+    blocker_pid: i32,
+) -> TestResult<()> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let row = observer
+                .query_one_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT $1 = ANY(pg_blocking_pids($2)) AS blocked",
+                    [blocker_pid.into(), blocked_pid.into()],
+                ))
+                .await?
+                .ok_or_else(|| test_error("missing PostgreSQL blocker witness"))?;
+            if row.try_get::<bool>("", "blocked")? {
+                return Ok::<(), Box<dyn std::error::Error + Send + Sync>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| test_error("expected PostgreSQL session blocker was not observed"))?
+}
+
+/// Drive an operation and its receipt observer within the supervised worker.
+/// The database must prove the exact blocker while the operation is pending.
+pub async fn assert_application_waits_while_edit_owns_revision<T: Debug>(
+    mut application: Pin<&mut impl Future<Output = T>>,
+    receipt: impl Future<Output = TestResult<()>>,
+    observer: &DatabaseConnection,
+    application_pid: i32,
+    edit_pid: i32,
+    label: &str,
+) -> TestResult<()> {
+    tokio::select! {
+        completed = application.as_mut() => return Err(test_error(format!(
+            "{label} moderation completed before receipt observation: {completed:?}"
+        ))),
+        observed = receipt => observed?,
+    }
+    tokio::select! {
+        completed = application.as_mut() => Err(test_error(format!(
+            "{label} moderation completed before the expected blocker was witnessed: {completed:?}"
+        ))),
+        observed = wait_for_postgres_blocker(observer, application_pid, edit_pid) => observed,
+    }
+}
+
+pub async fn at_postgres_stage<T, E>(
+    label: &'static str,
+    work: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    let result = work.await;
+    if result.is_err() {
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("Forum PostgreSQL contract failed during {label}");
+        }
+    }
+    result
 }
 
 pub fn postgres_database_url() -> Option<String> {

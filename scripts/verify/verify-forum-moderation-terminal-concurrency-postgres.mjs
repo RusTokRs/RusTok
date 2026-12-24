@@ -4,6 +4,10 @@ const test = fs.readFileSync(
   "crates/modules/rustok-forum/tests/moderation_terminal_concurrency_postgres.rs",
   "utf8",
 );
+const fixture = fs.readFileSync(
+  "crates/modules/rustok-forum/tests/support/postgres.rs",
+  "utf8",
+);
 const docs = fs.readFileSync(
   "crates/modules/rustok-forum/docs/forum-moderation-terminal-concurrency-contract.md",
   "utf8",
@@ -25,12 +29,16 @@ for (const marker of [
   "postgres_concurrent_reply_edits_fence_reject_and_remove",
   "reply_body_edit_fences_reject_publication",
   "reply_body_edit_fences_remove_with_accepted_solution",
+  "with_owned_postgres_forum_db",
   "ForumModerationSubjectAdapterFactory::reply()",
   "UPDATE forum_reply_bodies SET body",
   "wait_for_processing_receipt",
   "owner_operation_receipts",
   'status == "processing"',
   "assert_application_waits_while_edit_owns_revision",
+  "postgres_backend_pid",
+  "Box::pin(application_call",
+  '#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]',
   "ModerationDecisionKind::RejectPublication",
   "ModerationDecisionEffectAction::RejectPublication",
   "ModerationDecisionKind::Remove",
@@ -42,6 +50,20 @@ for (const marker of [
   "status_events",
 ]) {
   requireText(test, marker, `Forum terminal concurrency contract is missing ${marker}`);
+}
+
+for (const marker of [
+  "with_postgres_databases_from_template0",
+  "owner.connect_single_session()",
+  "SELECT pg_backend_pid() AS pid",
+  "SELECT $1 = ANY(pg_blocking_pids($2)) AS blocked",
+  "wait_for_postgres_blocker(observer, application_pid, edit_pid)",
+  "tokio::select!",
+]) {
+  requireText(fixture, marker, `Forum supervised concurrency fixture is missing ${marker}`);
+}
+for (const forbidden of ["tokio::spawn", "PostgresForumTestDb::setup", ".cleanup().await"]) {
+  if (test.includes(forbidden)) throw new Error(`Forum concurrency target bypasses supervised lifetime: ${forbidden}`);
 }
 
 for (const marker of [
@@ -72,7 +94,7 @@ for (const marker of [
   "Remove + accepted solution race",
   "no-partial-effect guarantee",
   "forum.moderation_subject_revision_conflict",
-  "cargo test -p rustok-forum --test moderation_terminal_concurrency_postgres",
+  "cargo test --locked -p rustok-forum --test moderation_terminal_concurrency_postgres",
 ]) {
   requireText(docs, marker, `Forum terminal concurrency handoff is missing ${marker}`);
 }

@@ -68,8 +68,8 @@ python scripts/verify/verify-forum-topic-repair.py
 python scripts/verify/verify-forum-topic-repair.py --postgres
 cargo test -p rustok-forum --test logic_review_remediation_sqlite trusted_moderation_effects
 cargo test -p rustok-forum --test moderation_effect_contract_postgres
-cargo test -p rustok-forum --test moderation_revision_concurrency_postgres
-cargo test -p rustok-forum --test moderation_terminal_concurrency_postgres
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test --locked -p rustok-forum --test moderation_revision_concurrency_postgres -- --ignored
+RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test --locked -p rustok-forum --test moderation_terminal_concurrency_postgres -- --ignored
 ```
 
 Cargo/rustc are absent in the remediation environment. WASM rustfmt parsing is not

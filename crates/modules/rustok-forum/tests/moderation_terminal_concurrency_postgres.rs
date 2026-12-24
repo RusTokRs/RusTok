@@ -14,10 +14,13 @@ use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
     TransactionTrait,
 };
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 use uuid::Uuid;
 
-use support::postgres::{PostgresForumTestDb, execute};
+use support::postgres::{
+    OwnedPostgresForumTestDb, assert_application_waits_while_edit_owns_revision, at_postgres_stage,
+    execute, postgres_backend_pid, with_owned_postgres_forum_db,
+};
 use support::{TestResult, test_error};
 
 const REVISION_CONFLICT: &str = "forum.moderation_subject_revision_conflict";
@@ -36,25 +39,26 @@ struct ReplyRaceSeed {
 }
 
 #[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]
 async fn postgres_concurrent_reply_edits_fence_reject_and_remove() -> TestResult<()> {
-    let Some(database) = PostgresForumTestDb::setup("moderation_terminal_concurrency").await?
-    else {
-        return Ok(());
-    };
-
-    let outcome = async {
-        reply_body_edit_fences_reject_publication(&database).await?;
-        reply_body_edit_fences_remove_with_accepted_solution(&database).await?;
+    with_owned_postgres_forum_db("moderation_terminal_concurrency", |database| async move {
+        at_postgres_stage(
+            "reply edit vs reject",
+            reply_body_edit_fences_reject_publication(&database),
+        )
+        .await?;
+        at_postgres_stage(
+            "reply edit vs remove",
+            reply_body_edit_fences_remove_with_accepted_solution(&database),
+        )
+        .await?;
         Ok(())
-    }
-    .await;
-
-    database.cleanup().await?;
-    outcome
+    })
+    .await
 }
 
 async fn reply_body_edit_fences_reject_publication(
-    database: &PostgresForumTestDb,
+    database: &OwnedPostgresForumTestDb,
 ) -> TestResult<()> {
     let seed = seed_approved_reply(&database.db, "reject-race", false).await?;
     exercise_stale_reply_effect_race(
@@ -68,7 +72,7 @@ async fn reply_body_edit_fences_reject_publication(
 }
 
 async fn reply_body_edit_fences_remove_with_accepted_solution(
-    database: &PostgresForumTestDb,
+    database: &OwnedPostgresForumTestDb,
 ) -> TestResult<()> {
     let seed = seed_approved_reply(&database.db, "remove-race", true).await?;
     exercise_stale_reply_effect_race(
@@ -82,7 +86,7 @@ async fn reply_body_edit_fences_remove_with_accepted_solution(
 }
 
 async fn exercise_stale_reply_effect_race(
-    database: &PostgresForumTestDb,
+    database: &OwnedPostgresForumTestDb,
     seed: ReplyRaceSeed,
     edited_body: &str,
     build_command: fn(ReplyRaceSeed, i64, Uuid) -> TestResult<ApplyModerationDecisionCommand>,
@@ -104,17 +108,27 @@ async fn exercise_stale_reply_effect_race(
     .await?;
     assert_eq!(reply_revision_in(&edit, seed).await?, reviewed_revision + 1);
 
-    let adapter = reply_adapter(database.peer().await?)?;
+    let application_db = database.peer().await?;
+    let application_pid = postgres_backend_pid(&application_db).await?;
+    let adapter = reply_adapter(application_db)?;
     let command = build_command(seed, reviewed_revision, Uuid::new_v4())?;
     let decision_id = command.decision_id;
-    let mut application = spawn_application(adapter.clone(), seed.tenant_id, command);
+    let edit_pid = postgres_backend_pid(&edit).await?;
+    let mut application = Box::pin(application_call(adapter.clone(), seed.tenant_id, command));
 
-    wait_for_processing_receipt(&database.db, seed.tenant_id, decision_id).await?;
-    assert_application_waits_while_edit_owns_revision(&mut application).await?;
+    assert_application_waits_while_edit_owns_revision(
+        application.as_mut(),
+        wait_for_processing_receipt(&database.db, seed.tenant_id, decision_id),
+        &database.db,
+        application_pid,
+        edit_pid,
+        "terminal",
+    )
+    .await?;
     edit.commit().await?;
 
     let first_error = application
-        .await?
+        .await
         .expect_err("overlapping reply edit must prevent stale terminal moderation effect");
     assert_overlap_error_is_fail_closed(&first_error)?;
     assert_unchanged_public_reply(
@@ -146,19 +160,17 @@ async fn exercise_stale_reply_effect_race(
     Ok(())
 }
 
-fn spawn_application(
+async fn application_call(
     adapter: Arc<dyn ModerationSubjectCommandPort>,
     tenant_id: Uuid,
     command: ApplyModerationDecisionCommand,
-) -> tokio::task::JoinHandle<Result<ModerationDecisionApplication, PortError>> {
-    tokio::spawn(async move {
-        adapter
-            .apply_moderation_decision(
-                application_context(tenant_id, command.decision_id, "terminal-overlap"),
-                command,
-            )
-            .await
-    })
+) -> Result<ModerationDecisionApplication, PortError> {
+    adapter
+        .apply_moderation_decision(
+            application_context(tenant_id, command.decision_id, "terminal-overlap"),
+            command,
+        )
+        .await
 }
 
 async fn wait_for_processing_receipt(
@@ -192,18 +204,6 @@ async fn wait_for_processing_receipt(
     Err(test_error(
         "Forum terminal moderation call did not cross owner receipt admission while edit stayed open",
     ))
-}
-
-async fn assert_application_waits_while_edit_owns_revision(
-    application: &mut tokio::task::JoinHandle<Result<ModerationDecisionApplication, PortError>>,
-) -> TestResult<()> {
-    if let Ok(result) = timeout(Duration::from_millis(50), application).await {
-        let completed = result?;
-        return Err(test_error(format!(
-            "terminal moderation application completed while concurrent edit still held revision lock: {completed:?}"
-        )));
-    }
-    Ok(())
 }
 
 fn assert_overlap_error_is_fail_closed(error: &PortError) -> TestResult<()> {
@@ -324,10 +324,13 @@ async fn seed_approved_reply(
         author_id: Uuid::new_v4(),
     };
     let solution_count = if accepted_solution { 1 } else { 0 };
+    let marker_id = Uuid::new_v4();
     execute(
         db,
         format!(
             r#"
+INSERT INTO tenants (id) VALUES ('{}');
+INSERT INTO users (id, tenant_id) VALUES ('{}', '{}'), ('{}', '{}');
 INSERT INTO forum_categories
     (id, tenant_id, moderated, topic_count, reply_count)
 VALUES
@@ -353,6 +356,11 @@ INSERT INTO forum_user_stats
 VALUES
     ('{}', '{}', 0, 1, {});
 "#,
+            seed.tenant_id,
+            seed.author_id,
+            seed.tenant_id,
+            marker_id,
+            seed.tenant_id,
             seed.category_id,
             seed.tenant_id,
             seed.topic_id,
@@ -394,10 +402,7 @@ INSERT INTO forum_solutions
 VALUES
     ('{}', '{}', '{}', '{}')
 "#,
-                seed.tenant_id,
-                seed.topic_id,
-                seed.reply_id,
-                Uuid::new_v4(),
+                seed.tenant_id, seed.topic_id, seed.reply_id, marker_id,
             ),
         )
         .await?;
@@ -442,7 +447,7 @@ SELECT
         AND revision.reply_id = reply.id) AS moderation_revision,
     (SELECT COUNT(*)::bigint FROM sys_events event
       WHERE event.event_type = 'forum.reply.status_changed'
-        AND event.payload->>'tenant_id' = '{}') AS status_events
+        AND event.tenant_id = '{}') AS status_events
 FROM forum_replies reply
 JOIN forum_reply_bodies body
   ON body.tenant_id = reply.tenant_id

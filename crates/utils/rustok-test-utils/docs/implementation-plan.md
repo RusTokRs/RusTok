@@ -1062,7 +1062,26 @@ Forum/Moderation build. It covers insertion shift, reorder, move,
 independent reader locale fallback, actual owner hierarchy row and
 cross-tenant denial. Correct the adjacent stale mention reader source
 marker to the explicit Profiles port and retain its existing negatives.
-No additional production change. New runtime case pending CI.
+No additional production change. Exact `b256996`
+[51687959606](https://github.com/RusTokRs/RusTok/actions/runs/51687959606)
+passed 16/16 actual cases including the new native placement contract.
+[Taxonomy binding source 51687959713](https://github.com/RusTokRs/RusTok/actions/runs/51687959713)
+also passed.
+
+### Forum concurrency ownership
+
+Move the two adjacent moderation concurrency targets to exclusive shared
+template0 ownership and registered independent single-session pools. The
+owner bootstrap is extracted once and reused by the still-unmigrated Forum
+schema fixtures; their legacy lifecycle remains explicitly open. Both new
+entrypoints fail on missing explicit disposable admin configuration when
+selected. The moderation operation is a pinned future driven by the same
+supervised worker, rather than a detached child task. Observe the admitted
+receipt and actual exact editing PID in the PostgreSQL blocker graph before
+releasing the edit. Keep the stale revision conflict, untouched visibility,
+counter, solution and tenant event assertions, plus exact translation lock
+checks. The two additional real PostgreSQL targets are run in the existing
+single scoped Cargo invocation. Runtime evidence pending.
 
 ## Verification
 
