@@ -6,4 +6,4 @@ pub use checkout_identity::{
     OrderCheckoutIdentityError, OrderCheckoutIdentityJournal, OrderCheckoutIdentityResult,
     RecordOrderCheckoutIdentity,
 };
-pub use order::{CreateCheckoutOrderIdentityInput, OrderService};
+pub use order::{CreateCheckoutOrderIdentityInput, OrderService, OrderServiceRuntime};

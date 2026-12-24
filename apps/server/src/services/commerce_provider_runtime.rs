@@ -453,9 +453,10 @@ pub fn attach_commerce_provider_registries(
                     .ok_or_else(|| {
                         composition_unavailable("TransactionalEventBus", "CommerceOrderReadRuntime")
                     })?;
-                rustok_commerce::graphql_runtime::CommerceOrderReadRuntime::in_process(
+                rustok_commerce::graphql_runtime::CommerceOrderReadRuntime::in_process_with_runtime(
                     server.db_clone(),
                     event_bus,
+                    host.shared_get(),
                 )
             }
         };
@@ -474,9 +475,10 @@ pub fn attach_commerce_provider_registries(
                 server
                     .shared_get::<rustok_core::events::TransactionalEventBus>()
                     .map(|event_bus| {
-                        rustok_order::OrderAdminCommandRuntime::in_process(
+                        rustok_order::OrderAdminCommandRuntime::in_process_with_runtime(
                             server.db_clone(),
                             event_bus,
+                            host.shared_get(),
                         )
                     })
             });
@@ -500,9 +502,10 @@ pub fn attach_commerce_provider_registries(
                 server
                     .shared_get::<rustok_core::events::TransactionalEventBus>()
                     .map(|event_bus| {
-                        rustok_order::OrderPostOrderCommandRuntime::in_process(
+                        rustok_order::OrderPostOrderCommandRuntime::in_process_with_runtime(
                             server.db_clone(),
                             event_bus,
+                            host.shared_get(),
                         )
                     })
             });
@@ -555,6 +558,7 @@ pub fn attach_commerce_provider_registries(
             .unwrap_or_else(|| ensure_marketplace_financial_runtime(server));
         // Expose the same pair that is bound to checkout. A command-only external
         // override remains command-only; never fabricate a native read side for it.
+        let runtime = runtime.with_order_native_runtime(host.shared_get());
         let host = match runtime.ledger_runtime() {
             Some(ledger) => host.with_shared_value(ledger),
             None => host,
@@ -959,8 +963,8 @@ pub fn attach_commerce_provider_registries(
                     .unwrap_or_default();
                 host.shared_get::<rustok_core::events::TransactionalEventBus>()
                     .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
-                    .map(|events| rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory(
-                        server.db_clone(), events, inventory_reference,
+                    .map(|events| rustok_commerce::services::checkout_inventory_order_cancellation::in_process_order_compensation_with_inventory_and_runtime(
+                        server.db_clone(), events, inventory_reference, host.shared_get(),
                     ))
             });
         let host = host.with_shared_value(port.clone());

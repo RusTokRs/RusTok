@@ -555,15 +555,15 @@ Never regenerate over an existing owner to bring its code up to date.
 **Inventory on 2026-12-24, including Commerce, Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts, selected native UI Product readers and Product Taxonomy / Category Image, selected Product command/schema/Media and checkout public contracts.**
 The full inventory counts 70 native owners (including separately maintained
 Automation and Workflow), 39 nested ports packages, 85 import pairs targeting
-ports and 35 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 38 ports packages, 84 public and 34 owner-root import pairs.
+ports and 34 targeting owner roots. The reviewed slice excludes those two
+owners: 68 owners, 38 ports packages, 84 public and 33 owner-root import pairs.
 The three historical Auth/Product/Commerce → Flex pairs are migration-only
 under the [MP-05 consolidation correction](../modules/module-presets-plan.md#mp-05-flex-owner-consolidation-correction-2026-12-08).
-Thus 31 other owner-root pairs remain for serving/composition/schema classification;
-no declaration was removed, and no new port or independently installable schema
+Thus 30 other owner-root pairs remain for serving/composition/schema classification;
+the Order → Flex runtime declaration was removed; no independently installable schema
 package is claimed. The strict layout lint recognizes only these named historical
 DDL references, with default features disabled and no serving feature escalation.
-Forum and Order have actual attached-value calls and remain runtime edges.
+Forum still has ordinary localized attached-value calls and remains a runtime edge. Order now uses the published storage contract.
 CodeGraph callers were cross-checked against current source and locked feature
 graphs. The seven xtask layout tests and three Flex cache-generation source
 guards pass; all 38 reviewed package lints were rerun (31 pass, seven first
@@ -598,16 +598,16 @@ a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.
 
-Order and Forum now import the same portable Flex attached-value storage port
-for their host-admin native transactions. Exact locale and bounded batch reads
+At the preceding donor-administration checkpoint, Order and Forum imported
+the same portable Flex attached-value storage port for their host-admin native transactions. Exact locale and bounded batch reads
 and replacement/cleanup return scope proofs independently checked by the
 consumer. Existing pure payload logic remains in Core, donor admission and
 locking in Order/Forum, and localized SQL in Flex. The serving host selects and
 passes the native participant through GraphQL; no local serving fallback.
-This adds two public import pairs, while ordinary Order and Forum serving
-runtime imports remain and their strict classification is unchanged. Do not
-claim those owners converted until their ordinary CRUD and composition paths
-use the selected read/transaction bindings too.
+That added two public import pairs; ordinary Order and Forum serving
+runtime imports remained at that point. The subsequent Order cutover removes
+its normal/build Flex runtime dependency. Forum ordinary CRUD and composition
+remain pending; do not claim that owner converted yet.
 Scoped runtime evidence: 509 successful Rust tests (103 Flex, one portable
 contract, 351 Forum, two Forum tombstone fixtures, 21 Order unit, 29 Order
 service and two real PostgreSQL cases). The PostgreSQL Order case rolls both
@@ -623,8 +623,25 @@ table/architecture guards pass. All 38 reviewed strict layouts were rerun. Locke
 explicit `mod-order,mod-forum,mod-flex` profile (no default opt-ins) passed
 (9m38s). No full workspace or unrelated Automation/Workflow suite was run.
 
-The profile-aware strict layout inventory passes for 32 of 38 packages in
-the reviewed slice; six have a first blocker. Auth is the 32nd passing owner.
+Order ordinary localized reads and writes now use the same selected native
+Flex participant: creation prepares and writes data in the donor transaction,
+reads are transaction-snapshot scoped, and responses to mutations are built
+before commit. Commerce's mounted Order read/admin/post-order, staged checkout
+creation, confirmation, recovery, settlement and compensation, and Marketplace
+paid-event processing receive the host-selected native binding. The checked
+Order normal/build graph contains Flex ports but not Flex runtime. The explicit
+server profile `commerce-marketplace-financial,mod-flex` and Commerce Admin
+native SSR compiled together (no default opt-ins). Verification: 504 successful regular Rust tests and one real
+PostgreSQL 16.13 donor test, including missing provider, forged proof rollback,
+localized creation/read/list, checkout recovery, and cancellation. All 43
+Commerce checkout/cancellation integration tests passed. The known Commerce
+module metadata test still expects Customer in the manifest dependency list;
+the unchanged assertion remains outside this migration. The scoped source
+guards, architecture/table checks and all 38 reviewed layouts were rerun.
+This is not a claim of remote or independent deployment support.
+
+The profile-aware strict layout inventory passes for 33 of 38 packages in
+the reviewed slice; five have a first blocker. Order is the 33rd passing owner. Auth was the 32nd passing owner.
 Auth now publishes storage-neutral OAuth identity/directory and generic native
 transaction contracts; the Auth owner supplies the selected implementations and
 Channel verifies exact scope and parent proofs before writing. Host REST, native
@@ -658,10 +675,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 8 | 0 | 2 | 6 |
-| Stock Optional | 47 | 24 | 44 | 69 | 28 |
+| Stock Optional | 47 | 24 | 44 | 69 | 27 |
 | Additional profile owners | 9 | 7 | 17 | 13 | 0 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **39** | **63** | **85** | **35** |
+| **Total** | **70** | **39** | **63** | **85** | **34** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -777,7 +794,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`navigation`](../../crates/modules/rustok-navigation/docs/implementation-plan.md) | [Localized menu lookup](../../crates/modules/rustok-navigation/docs/README.md) | channel | **P** channel | No package | Review | Test slot resolution across tenants, channels and missing locales. |
 | [`newsletter`](../../crates/modules/rustok-newsletter/docs/implementation-plan.md) [ports](../../crates/modules/rustok-newsletter/ports/Cargo.toml) | [`NewsletterCampaignPort`](../../crates/modules/rustok-newsletter/ports/src/lib.rs) | email | — | Blocked | Review | Check subscription withdrawal and prevent duplicate campaign delivery. |
 | [`notifications`](../../crates/modules/rustok-notifications/docs/implementation-plan.md) | [`NotificationInboxStorefrontPort`](../../crates/modules/rustok-notifications/src/inbox_storefront_port.rs) | — | — | No package | Review | Verify recipient filtering before inbox counts and pagination. |
-| [`order`](../../crates/modules/rustok-order/docs/implementation-plan.md) [ports](../../crates/modules/rustok-order/ports/Cargo.toml) | [`TenantOrderStatusReadPort`](../../crates/modules/rustok-order/ports/src/tenant_status.rs) | — | **P** flex / **R** flex | Blocked | Partial | Selected native Flex storage port now covers admitted admin read, update and clear; ordinary Order projections/create still use native Flex helpers. Disable AI enrichment and recheck tenant-wide Order read authority. Order Storefront completion now selects the public Product read port through Commerce orchestration; the UI package direct Product runtime edge is removed. |
+| [`order`](../../crates/modules/rustok-order/docs/implementation-plan.md) [ports](../../crates/modules/rustok-order/ports/Cargo.toml) | [`TenantOrderStatusReadPort`](../../crates/modules/rustok-order/ports/src/tenant_status.rs) | — | **P** flex | Pass | Partial | Selected native Flex storage port covers admitted admin read, update and clear, ordinary Order creation and locale-aware projections. Order removes the normal/build Flex owner dependency. Commerce host composition binds the selected native Order authority through read/admin/post-order, checkout creation/recovery and compensation; residual concrete Commerce → Order compatibility calls remain under review. Hidden Order → Tenant default-locale SQL remains for the second CodeGraph/SQL pass. Disable AI enrichment and recheck tenant-wide Order read authority. Order Storefront completion now selects the public Product read port through Commerce orchestration; the UI package direct Product runtime edge is removed. |
 | [`page_builder`](../../crates/modules/rustok-page-builder/docs/implementation-plan.md) | [`PageBuilderPreviewRenderingPort`](../../crates/modules/rustok-page-builder/src/preview_port.rs) | — | — | No package | Review | Keep preview authorization separate from public rendering. |
 | [`pages`](../../crates/modules/rustok-pages/docs/implementation-plan.md) | [`PageCacheInvalidationPort`](../../crates/modules/rustok-pages/src/cache_invalidation.rs) | content, events, page_builder | **P** channel, search / **R** channel, content, page_builder, tenant | No package | Review | Verify published revisions after invalidation and reject expired previews. |
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |
@@ -823,16 +840,16 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-After Auth OAuth reference publication, the profile-aware FBA layout lint
-passes for 32 of 38 reviewed owners with ports packages. Six reviewed
+After Order localized storage cutover, the profile-aware FBA layout lint
+passes for 33 of 38 reviewed owners with ports packages. Five reviewed
 failures report only their first blocker; Automation/Workflow remain
 separately maintained, not rerun in this slice. No deployment profile was
 selected or changed by the lint. Recheck after each repair.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (32) | accounting, auth, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
-| Foreign runtime (4) | Channel → Events; Order → Flex; Product → Events (standalone service); Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
+| Pass (33) | accounting, auth, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, marketplace, marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller, media, order, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
+| Foreign runtime (3) | Channel → Events; Product → Events (standalone service); Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
 | Storage in ports manifest (1) | Search | Separate embedded storage adapters from portable contract packages. |
 | Runtime API feature in ports (1) | Newsletter | Separate embedded registration and factory dependencies from portable contracts. Workflow remains outside the reviewed slice. |
 | No package (30 reviewed) | See module rows | Check actual consumers before publishing; no empty contract packages. |

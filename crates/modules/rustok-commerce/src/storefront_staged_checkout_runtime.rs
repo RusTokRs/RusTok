@@ -214,6 +214,7 @@ pub async fn complete_storefront_checkout_input(
         return super::staged_checkout::read_completed_checkout(
             runtime.db_clone(),
             event_bus,
+            runtime.selected_order_native_runtime(),
             cart_binding.atomic.handle,
             cart_binding.atomic.port,
             tenant_id,
@@ -240,6 +241,11 @@ pub async fn complete_storefront_checkout_input(
         event_bus.clone(),
         reservation_port.clone(),
         cart_binding.atomic.port,
+    )
+    .with_order_native_runtime(
+        runtime.db_clone(),
+        event_bus.clone(),
+        runtime.selected_order_native_runtime(),
     )
     .with_stored_channel_admission(runtime.stored_channel_admission());
     #[cfg(feature = "marketplace-financial")]

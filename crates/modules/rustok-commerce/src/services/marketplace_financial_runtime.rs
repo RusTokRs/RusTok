@@ -20,6 +20,7 @@ use super::{
 /// event listeners, provider-event adapters, and background recovery workers.
 #[derive(Clone)]
 pub struct MarketplaceFinancialRuntime {
+    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
     ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
     ledger_runtime: Option<MarketplaceLedgerRuntime>,
     financial_provider: MarketplaceFinancialProviderRuntime,
@@ -33,6 +34,7 @@ impl MarketplaceFinancialRuntime {
         financial_provider: MarketplaceFinancialProviderRuntime,
     ) -> Self {
         Self {
+            order_native_runtime: None,
             ledger_port,
             ledger_runtime: None,
             financial_provider,
@@ -57,6 +59,7 @@ impl MarketplaceFinancialRuntime {
         financial_provider: MarketplaceFinancialProviderRuntime,
     ) -> Self {
         Self {
+            order_native_runtime: None,
             ledger_port: ledger,
             ledger_runtime: None,
             financial_provider,
@@ -120,6 +123,14 @@ impl MarketplaceFinancialRuntime {
         Self::from_selected_ports(allocation.command_port(), commission, ledger, financial)
     }
 
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_native_runtime = runtime;
+        self
+    }
+
     pub fn ledger_port(&self) -> Arc<dyn MarketplaceLedgerCommandPort> {
         self.ledger_port.clone()
     }
@@ -138,6 +149,7 @@ impl MarketplaceFinancialRuntime {
         event_bus: TransactionalEventBus,
     ) -> MarketplacePaidEventInboxService {
         MarketplacePaidEventInboxService::new(db, event_bus, self.ledger_port())
+            .with_order_native_runtime(self.order_native_runtime.clone())
     }
 
     pub fn reversal_event_inbox(
@@ -175,6 +187,7 @@ impl MarketplaceFinancialRuntime {
         event_bus: TransactionalEventBus,
     ) -> MarketplaceFinancialOperatorService {
         MarketplaceFinancialOperatorService::new(db, event_bus, self.ledger_port())
+            .with_order_native_runtime(self.order_native_runtime.clone())
     }
 
     pub fn reversal_operator_service(

@@ -74,7 +74,8 @@ for (const [value, label] of [
 for (const [value, label] of [
   ["include!(", "retired include mount"],
   ["CheckoutCompletionPort", "retired completion write path"],
-  ["OrderService", "direct owner service"],
+  ["order_service:", "direct owner service field"],
+  ["OrderService::", "direct owner service construction"],
   ["{err}", "raw owner error interpolation"],
   ["{error}", "raw error interpolation"],
   ["error = ?error", "raw owner error logging"],

@@ -112,13 +112,15 @@ for (const [value, label] of [
   ['std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>', 'HTTP trait object'],
   ['self.order_post_order_command_runtime.command_port()', 'HTTP selected command port'],
   ['shared_get::<rustok_order::OrderPostOrderCommandRuntime>()', 'HTTP host runtime requirement'],
-  ['"Commerce HTTP routes require OrderPostOrderCommandRuntime in HostRuntimeContext"', 'HTTP fail-closed host requirement'],
 ]) requireText(httpRuntime, value, label);
+if (!/shared_get::<rustok_order::OrderPostOrderCommandRuntime>\(\)\s*\.ok_or\(CommerceControllerError::MissingHostDependency\(\s*"OrderPostOrderCommandRuntime",?\s*\)\)\?/.test(httpRuntime)) {
+  failures.push('HTTP fail-closed host requirement: the specific Order post-order binding must be required');
+}
 
 for (const [value, label] of [
   ['shared_get::<rustok_order::OrderPostOrderCommandRuntime>()', 'server preserves host runtime'],
   ['server.shared_get::<rustok_order::OrderPostOrderCommandRuntime>()', 'server preserves server runtime'],
-  ['rustok_order::OrderPostOrderCommandRuntime::in_process(', 'server deterministic baseline'],
+  ['rustok_order::OrderPostOrderCommandRuntime::in_process_with_runtime(', 'server selected native baseline'],
   ['host.with_shared_value(runtime)', 'server attaches runtime to host'],
 ]) requireText(server, value, label);
 

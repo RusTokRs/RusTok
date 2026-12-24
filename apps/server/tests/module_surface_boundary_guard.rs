@@ -1587,3 +1587,43 @@ fn historical_flex_donor_administration_uses_selected_transaction_storage_proofs
     assert!(adapter.contains("donor_values: None"));
     assert!(adapter.contains("self.donor_values.as_deref()"));
 }
+
+#[test]
+fn ordinary_order_flex_storage_uses_only_selected_native_participant() {
+    let repo = repo_root();
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).expect("boundary source");
+    let manifest = read("crates/modules/rustok-order/Cargo.toml");
+    let normal = manifest.split("[dev-dependencies]").next().unwrap();
+    assert!(!normal.contains(r#""dep:flex""#) && !normal.contains("\nflex ="));
+    let order = read("crates/modules/rustok-order/src/services/order.rs");
+    assert!(!order.contains("flex::"));
+    assert!(order.contains("attached_values: None"));
+    assert!(order.contains("SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>"));
+    assert!(order.contains("replace_verified_exact_locale(self.attached_values()?"));
+    assert!(order.contains("read_verified_localized_batch(self.attached_values()?"));
+    assert!(order.contains("IsolationLevel::RepeatableRead"));
+    let http = read("crates/modules/rustok-commerce/src/controllers/mod.rs");
+    let cancellation = http
+        .find("crate::OrderCancellationOrchestrator::new(\n                runtime.db_clone()")
+        .unwrap();
+    let next = http[cancellation..]
+        .find("shipment_projector.clone()")
+        .unwrap()
+        + cancellation;
+    assert!(http[cancellation..next].contains(".with_order_native_runtime(runtime.shared_get())"));
+    for path in [
+        "apps/server/src/services/host_runtime.rs",
+        "apps/server/src/services/commerce_provider_runtime.rs",
+        "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
+        "crates/modules/rustok-commerce/src/controllers/store/checkout.rs",
+        "crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs",
+    ] {
+        let source = read(path);
+        assert!(
+            source.contains("OrderServiceRuntime")
+                || source.contains("with_order_native_runtime")
+                || source.contains("with_runtime"),
+            "{path}: missing selected Order composition",
+        );
+    }
+}

@@ -508,6 +508,14 @@ impl MarketplacePaidEventInboxService {
         }
     }
 
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_service = self.order_service.with_native_runtime(runtime);
+        self
+    }
+
     pub async fn ingest_and_process(
         &self,
         input: IngestMarketplacePaidEvent,

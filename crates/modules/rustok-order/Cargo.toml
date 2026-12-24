@@ -21,7 +21,6 @@ server = [
     "dep:rustok-order-ports",
     "migrations",
     "dep:chrono",
-    "dep:flex",
     "dep:futures-util",
     "dep:hex",
     "dep:rust_decimal",
@@ -43,7 +42,6 @@ flex-ports = { workspace = true, optional = true }
 rustok-order-ports = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
-flex = { workspace = true, optional = true, features = ["attached"] }
 futures-util = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 rust_decimal = { workspace = true, optional = true }
@@ -62,6 +60,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+flex = { workspace = true, features = ["attached"] }
 rustok-outbox.workspace = true
 tokio.workspace = true
 rustok-test-utils.workspace = true

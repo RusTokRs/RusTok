@@ -431,8 +431,31 @@ fn enrich_runtime_extensions_after_event_start(
 
     #[cfg(feature = "commerce-marketplace-financial")]
     {
+        // Share the same explicitly selected native Flex participant with event
+        // handlers, checkout, and the server's later HTTP/GraphQL composition.
+        let order_runtime = enriched
+            .get::<rustok_order::OrderServiceRuntime>()
+            .cloned()
+            .or_else(|| ctx.shared_get::<rustok_order::OrderServiceRuntime>())
+            .unwrap_or_else(|| {
+                let participant = enriched
+                    .get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                        sea_orm::DatabaseTransaction,
+                    >>()
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        ctx.shared_get_or_insert_with(
+                            flex::in_process_attached_values_transaction_port,
+                        )
+                    });
+                rustok_order::OrderServiceRuntime::new(participant)
+            });
+        ctx.shared_insert(order_runtime.clone());
+        enriched.insert(order_runtime.clone());
         let financial_runtime =
-            crate::services::commerce_provider_runtime::ensure_marketplace_financial_runtime(ctx);
+            crate::services::commerce_provider_runtime::ensure_marketplace_financial_runtime(ctx)
+                .with_order_native_runtime(Some(order_runtime));
+        ctx.shared_insert(financial_runtime.clone());
         enriched.insert(financial_runtime.clone());
 
         #[cfg(feature = "mod-payment")]

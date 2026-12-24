@@ -22,6 +22,11 @@ pub struct InProcessOrderPostOrderCommandPort {
 }
 
 impl InProcessOrderPostOrderCommandPort {
+    pub fn with_native_runtime(mut self, runtime: Option<crate::OrderServiceRuntime>) -> Self {
+        self.inner = self.inner.with_native_runtime(runtime);
+        self
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             inner: OrderService::new(db, event_bus),
@@ -42,6 +47,18 @@ pub struct OrderPostOrderCommandRuntime {
 }
 
 impl OrderPostOrderCommandRuntime {
+    pub fn in_process_with_runtime(
+        db: DatabaseConnection,
+        events: TransactionalEventBus,
+        runtime: Option<crate::OrderServiceRuntime>,
+    ) -> Self {
+        Self {
+            command_port: Arc::new(
+                InProcessOrderPostOrderCommandPort::new(db, events).with_native_runtime(runtime),
+            ),
+        }
+    }
+
     pub fn new(command_port: Arc<dyn OrderPostOrderCommandPort>) -> Self {
         Self { command_port }
     }

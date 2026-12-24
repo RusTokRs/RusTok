@@ -73,6 +73,14 @@ impl CheckoutOrderConfirmationExecutor {
         }
     }
 
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_service = self.order_service.with_native_runtime(runtime);
+        self
+    }
+
     pub fn with_lease_seconds(mut self, lease_seconds: i64) -> Self {
         self.lease_seconds = lease_seconds;
         self

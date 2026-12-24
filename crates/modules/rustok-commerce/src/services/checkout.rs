@@ -103,6 +103,14 @@ impl CheckoutService {
         }
     }
 
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_service = self.order_service.with_native_runtime(runtime);
+        self
+    }
+
     pub fn with_stored_channel_admission(
         mut self,
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,

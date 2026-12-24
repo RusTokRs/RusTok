@@ -156,3 +156,8 @@ pub use status::{OrderChangeStatusKind, OrderReturnStatusKind, OrderStatusKind};
 pub use rustok_order_ports::{SharedTenantOrderStatusReader, TenantOrderStatusReadPort};
 #[cfg(feature = "server")]
 pub use tenant_status::tenant_order_status_reader_from_host;
+
+#[cfg(feature = "server")]
+pub use order_read::in_process_order_read_port_with_runtime;
+#[cfg(feature = "server")]
+pub use services::OrderServiceRuntime;

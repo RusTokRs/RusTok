@@ -214,6 +214,7 @@ fn refund_creation_key(collection_id: Uuid) -> String {
 /// Orchestrates the cancellation of an order across the fulfillment and payment owners.
 #[derive(Clone)]
 pub struct OrderCancellationOrchestrator {
+    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
@@ -238,6 +239,7 @@ impl OrderCancellationOrchestrator {
         inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
     ) -> Self {
         Self {
+            order_native_runtime: None,
             db,
             event_bus,
             inventory_reference,
@@ -247,6 +249,14 @@ impl OrderCancellationOrchestrator {
             fulfillment_reads,
             fulfillment_commands,
         }
+    }
+
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_native_runtime = runtime;
+        self
     }
 
     /// Cancels the order and unwinds its fulfillments and payments. Safe to repeat.
@@ -273,7 +283,8 @@ impl OrderCancellationOrchestrator {
             "order cancellation entered"
         );
 
-        let order_service = OrderService::new(self.db.clone(), self.event_bus.clone());
+        let order_service = OrderService::new(self.db.clone(), self.event_bus.clone())
+            .with_native_runtime(self.order_native_runtime.clone());
         let order = order_service
             .get_order(tenant_id, order_id)
             .await

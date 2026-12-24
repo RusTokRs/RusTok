@@ -136,6 +136,20 @@ impl CheckoutOrderStageExecutor {
         }
     }
 
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_creation = self
+            .order_creation
+            .with_order_native_runtime(runtime.clone());
+        self.order_confirmation = self
+            .order_confirmation
+            .with_order_native_runtime(runtime.clone());
+        self.order_recovery = self.order_recovery.with_native_runtime(runtime);
+        self
+    }
+
     pub fn with_stored_channel_admission(
         mut self,
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,

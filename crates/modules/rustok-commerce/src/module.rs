@@ -77,6 +77,9 @@ impl RusToKModule for CommerceModule {
                 ctx.db.clone(),
                 event_bus,
                 financial_runtime.ledger_port(),
+                ctx.extensions
+                    .get::<rustok_order::OrderServiceRuntime>()
+                    .cloned(),
             ));
         }
     }
