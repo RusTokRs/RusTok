@@ -466,7 +466,7 @@ export function ForumSection({
         <div className="min-w-0 max-w-3xl space-y-3">
           {!slots.listingHeader && breadcrumbPlacement}
           {category ? (
-            <h1 className="text-3xl font-semibold text-card-foreground" lang={category.effectiveLocale} dir="auto">
+            <h1 data-rustok-forum-live-heading="category-v1" className="text-3xl font-semibold text-card-foreground" lang={category.effectiveLocale} dir="auto">
               <span className="flex items-center gap-3">
                 <ForumCategoryImage url={category.imageUrl} fallback={category.icon || category.name.slice(0, 2).toUpperCase()} className="h-12 w-12 rounded-xl bg-primary/10 text-primary" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">{category.name}</span>

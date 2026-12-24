@@ -163,21 +163,23 @@ macro_rules! assert_err {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// With Tokio's `test-util` feature, deadlines can be tested with paused time.
+///
+/// ```rust
 /// use rustok_test_utils::helpers::wait_for;
+/// use std::time::Duration;
+/// use tokio::time::Instant;
 ///
-/// #[tokio::test]
-/// async fn test_async_condition() {
-///     let flag = Arc::new(AtomicBool::new(false));
-///     let flag_clone = flag.clone();
-///
-///     tokio::spawn(async move {
-///         tokio::time::sleep(Duration::from_millis(50)).await;
-///         flag_clone.store(true, Ordering::SeqCst);
-///     });
-///
-///     wait_for(|| flag.load(Ordering::SeqCst), Duration::from_secs(1)).await;
-/// }
+/// # fn main() {
+/// let runtime = tokio::runtime::Builder::new_current_thread()
+///     .enable_time().start_paused(true).build().unwrap();
+/// runtime.block_on(async {
+///     let started = Instant::now();
+///     let deadline = Duration::from_millis(25);
+///     wait_for(|| started.elapsed() >= deadline, deadline).await;
+///     assert_eq!(started.elapsed(), deadline);
+/// });
+/// # }
 /// ```
 pub async fn wait_for<F>(condition: F, timeout: std::time::Duration)
 where

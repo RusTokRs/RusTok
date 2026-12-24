@@ -88,7 +88,20 @@ impl SeaOrmModuleGovernanceService {
         )?;
 
         let staging_id = self.infrastructure.prefixed_id("rpes");
-        let inserted = tx
+        let existing_receipt = super::receipts::stage_receipt_already_exists(
+            &tx,
+            backend,
+            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+            &command.request_id,
+            command.context.idempotency_key,
+            command.expected_revision,
+            request_revision,
+        )
+        .await?;
+        let inserted = if existing_receipt {
+            false
+        } else {
+            tx
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -147,8 +160,9 @@ impl SeaOrmModuleGovernanceService {
                 ],
             ))
             .await
-            .map_err(store_error)?;
-        if inserted.rows_affected() == 0 {
+            .map_err(store_error)?.rows_affected() == 1
+        };
+        if !inserted {
             let existing = tx
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
@@ -384,12 +398,22 @@ pub(crate) async fn external_prebuilt_supply_chain_evidence(
                     WHERE admission.request_id = request.id \
                       AND admission.authority = 'platform_admission' \
                       AND admission.subject_digest_sha256 = request.artifact_checksum_sha256 \
-                      AND admission.created_at >= request.submitted_at) AS platform_admission_current \
+                      AND ({current_admission})) AS platform_admission_current \
                  FROM registry_publish_requests AS request WHERE request.id = {} \
                    AND request.submitted_at IS NOT NULL \
                    AND request.artifact_checksum_sha256 IS NOT NULL",
-                mark(1), current_stage = current_publication_stage_sql(ModulePublicationArtifactOrigin::ExternalPrebuilt, "stage", "request"),
+                mark(1),
+                current_stage = current_publication_stage_sql(
+                    ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                    "stage",
+                    "request"
+                ),
                 current_author = super::receipts::current_author_signature_sql("author", "request"),
+                current_admission = super::receipts::current_platform_admission_sql(
+                    ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                    "admission",
+                    "request"
+                ),
             ),
             vec![request_id.to_string().into()],
         ))

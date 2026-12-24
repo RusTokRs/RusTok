@@ -302,9 +302,10 @@ pub struct ModuleAuthorSignatureEvidenceCommand {
 pub struct ModulePublicationEvidenceResult {
     pub evidence_id: String,
     pub recorded: bool,
-    /// Exact attachment occurrence for author-signature evidence. Other
-    /// evidence authorities do not yet have a generation witness.
+    /// Exact attachment occurrence for author signatures and staged evidence.
     pub attachment_revision: Option<i64>,
+    /// Exact consumed stage for build attestations and platform admissions.
+    pub stage_revision: Option<i64>,
     /// Settled aggregate revision for the recorded fact or original operation
     /// receipt, not a later status snapshot.
     pub request_revision: i64,
@@ -343,7 +344,11 @@ pub struct ModulePublishedRhaiWorkspace {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleBuildServiceAttestationCommand {
     pub request_id: String,
+    /// Present for work dispatched by a validation job; independent owner evidence has no claim.
+    pub validation_claim: Option<ModuleValidationJobClaimIdentity>,
     pub expected_revision: i64,
+    /// Exact committed stage consumed by this worker, including on replay.
+    pub stage_revision: i64,
     pub receipt: ModuleBuildPublicationReceipt,
     pub issuer_identity: String,
     pub policy_revision: String,
@@ -356,7 +361,10 @@ pub struct ModuleBuildServiceAttestationCommand {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModulePlatformAdmissionCommand {
     pub request_id: String,
+    /// Present for work dispatched by a validation job; independent owner evidence has no claim.
+    pub validation_claim: Option<ModuleValidationJobClaimIdentity>,
     pub expected_revision: i64,
+    pub stage_revision: i64,
     pub registry_id: String,
     pub reference: OciArtifactReference,
     pub descriptor: crate::ModuleArtifactDescriptor,
@@ -401,6 +409,8 @@ pub struct ModulePublishPlatformBuildStageResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModulePlatformPublicationSource {
     pub request_id: String,
+    /// Exact committed stage of the current attachment.
+    pub stage_revision: i64,
     /// Revision captured with the source facts. The evidence producer must
     /// present it when it records the build-service attestation.
     pub request_revision: i64,
@@ -419,6 +429,7 @@ pub struct ModulePlatformPublicationSource {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleAlloyPublicationSource {
     pub request_id: String,
+    pub stage_revision: i64,
     /// Revision captured with the exact source receipt. The platform admission
     /// must present this value so a stale publication cannot overwrite a later
     /// owner transition.

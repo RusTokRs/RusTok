@@ -119,7 +119,15 @@ createServer(async (req, res) => {
   if (op === 'StorefrontSectionHome') {
     const home = payload.variables?.section === 'BLOG'
       ? { locale: 'en', html: blogHome, css: '', artifactHash: 'fake-blog-hash' }
-      : null;
+      : payload.variables?.section === 'FORUM'
+        ? {
+          locale: 'en', artifactHash: 'fake-forum-hash', css: '',
+          html: '<h1 data-rustok-forum-heading-fallback="home-v1">Smoke Forum layout</h1>' +
+            '<div data-rustok-forum-workspace="listing-header-v1"></div>' +
+            '<div data-rustok-forum-workspace="topics-v1"></div>' +
+            '<div data-rustok-forum-workspace="v1"></div>',
+        }
+        : null;
     return send(res, 200, { data: { storefrontSectionHome: home } });
   }
   if (op === 'BlogCategories') return send(res, 200, { data: { blogCategories: { items: [], total: 0 } } });

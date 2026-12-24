@@ -1671,9 +1671,7 @@ fn secret_option(
     )))
 }
 
-fn parse_install_seed_intent(
-    options: &serde_json::Value,
-) -> CliCoreResult<(SeedProfile, bool)> {
+fn parse_install_seed_intent(options: &serde_json::Value) -> CliCoreResult<(SeedProfile, bool)> {
     let profile = option(options, "seed_profile")
         .as_deref()
         .map(SeedProfile::parse_cli_value)

@@ -110,7 +110,20 @@ impl SeaOrmModuleGovernanceService {
         let staging_id = self.infrastructure.prefixed_id("rpas");
         let descriptor_digest = crate::canonical_artifact_descriptor_digest(&command.descriptor);
         let descriptor = serde_json::to_value(&command.descriptor).map_err(store_error)?;
-        let inserted = tx
+        let existing_receipt = super::receipts::stage_receipt_already_exists(
+            &tx,
+            backend,
+            ModulePublicationArtifactOrigin::AlloyAuthored,
+            &command.request_id,
+            command.context.idempotency_key,
+            command.expected_revision,
+            request_revision,
+        )
+        .await?;
+        let inserted = if existing_receipt {
+            false
+        } else {
+            tx
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -198,8 +211,9 @@ impl SeaOrmModuleGovernanceService {
                 ],
             ))
             .await
-            .map_err(store_error)?;
-        if inserted.rows_affected() == 0 {
+            .map_err(store_error)?.rows_affected() == 1
+        };
+        if !inserted {
             let existing = tx
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
@@ -488,7 +502,7 @@ pub(crate) async fn alloy_authored_supply_chain_evidence(
                     WHERE admission.request_id = request.id \
                       AND admission.authority = 'platform_admission' \
                       AND admission.subject_digest_sha256 = request.artifact_checksum_sha256 \
-                      AND admission.created_at >= request.submitted_at) AS platform_admission_current \
+                      AND ({current_admission})) AS platform_admission_current \
                  FROM registry_publish_requests AS request WHERE request.id = {} \
                    AND request.submitted_at IS NOT NULL \
                    AND request.artifact_checksum_sha256 IS NOT NULL",
@@ -496,8 +510,17 @@ pub(crate) async fn alloy_authored_supply_chain_evidence(
                 mark(2),
                 mark(3),
                 mark(4),
-                current_stage = current_publication_stage_sql(ModulePublicationArtifactOrigin::AlloyAuthored, "stage", "request"),
+                current_stage = current_publication_stage_sql(
+                    ModulePublicationArtifactOrigin::AlloyAuthored,
+                    "stage",
+                    "request"
+                ),
                 current_author = super::receipts::current_author_signature_sql("author", "request"),
+                current_admission = super::receipts::current_platform_admission_sql(
+                    ModulePublicationArtifactOrigin::AlloyAuthored,
+                    "admission",
+                    "request"
+                ),
             ),
             vec![
                 ALLOY_PUBLICATION_SMOKE_TEST_PATH.into(),
@@ -578,7 +601,7 @@ pub(crate) async fn active_published_rhai_parent_exists(
              INNER JOIN registry_module_release_artifacts AS artifact \
                ON artifact.release_id = release.id \
              INNER JOIN registry_publish_platform_admissions AS admission \
-               ON admission.request_id = release.request_id \
+               ON admission.request_id = release.request_id AND artifact.request_id = release.request_id AND ({published_admission}) \
              WHERE release.slug = {} AND release.version = {} \
                AND release.checksum_sha256 = {} \
                AND release.status = 'active' \
@@ -588,6 +611,7 @@ pub(crate) async fn active_published_rhai_parent_exists(
             mark(1),
             mark(2),
             mark(3),
+            published_admission = super::receipts::published_admission_matches_sql(backend, "artifact", "admission"),
         ),
         vec![
             parent.slug.clone().into(),

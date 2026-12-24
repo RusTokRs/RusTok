@@ -1292,7 +1292,7 @@ fn ForumCategoryContext(
             {header.map(|category| view! {
                 <div lang=category.effective_locale dir="auto">
                     <ForumCategoryCover url=category.cover_url.clone() />
-                    <h1 class="flex items-center gap-3 text-3xl font-semibold text-foreground">
+                    <h1 data-rustok-forum-live-heading="category-v1" class="flex items-center gap-3 text-3xl font-semibold text-foreground">
                         <ForumCategoryImage url=category.image_url.clone()
                             fallback=category.icon.clone().unwrap_or_else(|| category.name.chars().take(2).collect::<String>().to_uppercase())
                             class="h-12 w-12 rounded-xl bg-primary/10 text-primary".to_string() />
@@ -1816,7 +1816,7 @@ fn ForumThreadPanel(
                 <div>
                     {if full_topic {
                         view! {
-                            <h1 data-forum-target-localized="" lang=content_lang.clone() dir="auto"
+                            <h1 data-rustok-forum-live-heading="topic-v1" data-forum-target-localized="" lang=content_lang.clone() dir="auto"
                                 class="text-2xl font-semibold text-card-foreground [overflow-wrap:anywhere]">{topic.title}</h1>
                         }.into_any()
                     } else {

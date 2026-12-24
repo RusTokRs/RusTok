@@ -46,9 +46,10 @@ impl SeaOrmModuleGovernanceService {
                  admission.media_type AS payload_media_type, release.published_at \
                  FROM registry_module_releases AS release \
                  LEFT JOIN registry_module_release_artifacts AS artifact ON release.id = artifact.release_id \
-                 LEFT JOIN registry_publish_platform_admissions AS admission ON admission.request_id = artifact.request_id \
+                 LEFT JOIN registry_publish_platform_admissions AS admission ON admission.request_id = artifact.request_id AND ({published_admission}) \
                  WHERE release.status = 'active'{predicate} \
-                 ORDER BY release.slug, release.version, release.id"
+                 ORDER BY release.slug, release.version, release.id",
+                published_admission = super::receipts::published_admission_matches_sql(backend, "artifact", "admission"),
             ), values,
         )).await.map_err(store_error)?;
         rows.into_iter()

@@ -2,10 +2,10 @@
 
 ## API test reference
 
-- [ ] Replace the [transport fixture](../tests/support/transport.rs)
+- [x] Replace the [transport fixture](../tests/support/transport.rs)
   `raw_body` fallback for declared JSON with [strict shared assertions](../../../utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests).
   A malformed success or error response must fail without exposing its body.
-- [ ] Keep the [edit tests](../tests/post_edit_transport.rs) as the first
+- [x] Keep the [edit tests](../tests/post_edit_transport.rs) as the first
   consumer. Creation returns a JSON UUID under HTTP 201 and a scalar
   `data.createPost` in GraphQL. Verify draft state through an authorized
   read. Replay the same edit, then change its payload without changing its
@@ -13,14 +13,16 @@
   and tenant isolation. Verify only one edit and no extra Outbox events.
   Record schema execution separately from the HTTP GraphQL endpoint.
 
-Implementation authored (runtime verification pending): the shared mounted
+Implementation verified on `b2bda88` ([scoped CI](https://github.com/RusTokRs/RusTok/actions/runs/51527714532)): the shared mounted
 Axum collector replaces the permissive raw-body fallback throughout the
 three HTTP fixture consumers. Creation requires a typed JSON UUID, edit replay
 requires an empty HTTP 200 body, and errors use their explicit JSON or
 extractor text contracts. The edit schema test checks data separately from
 GraphQL errors and durable rejection extensions. The synthetic malformed JSON
-control is in the shared crate. No acceptance box is closed until CI evidence
-on the development branch is recorded.
+control in the shared crate also passed. Nine Blog tests passed (creation
+3, edit 2, widgets 4); two separately configured PostgreSQL cases were
+explicitly ignored. This is native schema and mounted owner REST coverage,
+not installed host GraphQL/authentication middleware evidence.
 
 ## Reference readiness review (2026-11-05)
 

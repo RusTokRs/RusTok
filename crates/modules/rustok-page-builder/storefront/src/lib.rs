@@ -167,9 +167,13 @@ const LANDING_CONTAINMENT_CSS: &str = "section[data-rustok-page-builder-storefro
 
 const LANDING_CAPABILITY_CSS: &str = "[data-fly-page-body] [data-fly-host-product-disabled],[data-fly-page-body] [data-fly-host-cart-disabled]{display:none!important}";
 
+// The route owns the live H1; static pages and loading/empty routes retain the
+// authored fallback. Never hide unrelated headings or the Forum index title.
+const FORUM_HEADING_CSS: &str = "[data-rustok-published-forum]:has(h1[data-rustok-forum-live-heading=category-v1])>[data-fly-page-body] h1[data-rustok-forum-heading-fallback=category-v1],[data-rustok-published-forum]:has(h1[data-rustok-forum-live-heading=topic-v1])>[data-fly-page-body] h1[data-rustok-forum-heading-fallback=topic-v1]{display:none!important}";
+
 fn storefront_scoped_css(css: &str) -> String {
     format!(
-        "{LANDING_CONTAINMENT_CSS}{}\n{LANDING_CAPABILITY_CSS}",
+        "{LANDING_CONTAINMENT_CSS}{}\n{LANDING_CAPABILITY_CSS}\n{FORUM_HEADING_CSS}",
         scope_landing_css(css, LANDING_SCOPE_SELECTOR)
     )
 }

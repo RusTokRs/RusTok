@@ -60,6 +60,7 @@ pub(super) fn scan_observed(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
     query_rules: bool,
+    observe_occurrences: bool,
 ) -> (
     Vec<AstFinding>,
     Vec<(usize, &'static str, Option<EvidenceSpans>)>,
@@ -67,6 +68,7 @@ pub(super) fn scan_observed(
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
         query_rules,
+        observations: observe_occurrences.then(Vec::new),
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
@@ -217,7 +219,7 @@ pub(super) fn scan_observed(
             "Review an expected-size or independent maximum before consumption and enforce it while streaming chunks. Preserve the exact object version, integrity, allocation and storage error semantics; keep whole reads when an enforceable independent bound exists.",
         );
     }
-    (visitor.findings, visitor.observations)
+    (visitor.findings, visitor.observations.unwrap_or_default())
 }
 
 // Build scripts deliberately do not receive the complete production rule
@@ -226,16 +228,18 @@ pub(super) fn scan_observed(
 pub(super) fn scan_build_io(
     file: &syn::File,
     lines: &[crate::source::SourceLine<'_>],
+    observe_occurrences: bool,
 ) -> (
     Vec<AstFinding>,
     Vec<(usize, &'static str, Option<EvidenceSpans>)>,
 ) {
     let mut visitor = RustPatternVisitor {
         source_lines: lines,
+        observations: observe_occurrences.then(Vec::new),
         ..RustPatternVisitor::default()
     };
     report_defaulted_file_reads(&mut visitor, file, lines, true);
-    (visitor.findings, visitor.observations)
+    (visitor.findings, visitor.observations.unwrap_or_default())
 }
 
 fn report_defaulted_file_reads(
@@ -271,7 +275,9 @@ fn report_defaulted_file_reads(
 #[derive(Default)]
 struct RustPatternVisitor<'a> {
     findings: Vec<AstFinding>,
-    observations: Vec<(usize, &'static str, Option<EvidenceSpans>)>,
+    // Only explicit parity observation consumes these pre-deduplication
+    // records; the normal finding path retains no occurrence buffer.
+    observations: Option<Vec<(usize, &'static str, Option<EvidenceSpans>)>>,
     reported: BTreeSet<(usize, &'static str)>,
     replacement_runs: BTreeSet<(usize, usize)>,
     source_lines: &'a [crate::source::SourceLine<'a>],
@@ -341,7 +347,11 @@ impl RustPatternVisitor<'_> {
             contract.message,
             contract.fix,
         );
-        if let Some(observation) = self.observations.last_mut() {
+        if let Some(observation) = self
+            .observations
+            .as_mut()
+            .and_then(|items| items.last_mut())
+        {
             observation.2 = Some(spans);
         }
     }
@@ -358,7 +368,9 @@ impl RustPatternVisitor<'_> {
         if line == 0 {
             return;
         }
-        self.observations.push((line, pattern_id.id(), None));
+        if let Some(observations) = &mut self.observations {
+            observations.push((line, pattern_id.id(), None));
+        }
         if !self.reported.insert((line, pattern_id.id())) {
             return;
         }
@@ -1512,14 +1524,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_generics(&mut self, item: &'ast syn::Generics) {
         let mut bounds = BTreeSet::new();
         let mut duplicates = Vec::new();
+        // Where predicates may name non-parameter types. Index the exact
+        // declared type names once rather than rescan every parameter for
+        // every predicate. Bound collection/report order stays unchanged.
+        let mut type_parameters = BTreeSet::new();
         for parameter in &item.params {
             if let GenericParam::Type(parameter) = parameter {
-                collect_duplicate_bounds(
-                    &parameter.ident.to_string(),
-                    &parameter.bounds,
-                    &mut bounds,
-                    &mut duplicates,
-                );
+                let name = parameter.ident.to_string();
+                collect_duplicate_bounds(&name, &parameter.bounds, &mut bounds, &mut duplicates);
+                if item.where_clause.is_some() {
+                    type_parameters.insert(name);
+                }
             }
         }
         if let Some(clause) = &item.where_clause {
@@ -1541,10 +1556,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     continue;
                 }
                 let name = path.path.segments[0].ident.to_string();
-                if item.params.iter().any(|parameter| {
-                    matches!(parameter,
-                    GenericParam::Type(parameter) if parameter.ident == name.as_str())
-                }) {
+                if type_parameters.contains(name.as_str()) {
                     collect_duplicate_bounds(
                         &name,
                         &predicate.bounds,

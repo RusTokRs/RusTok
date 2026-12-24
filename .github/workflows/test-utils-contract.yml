@@ -1,0 +1,181 @@
+name: Test utilities contract
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/test-utils-contract.yml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/utils/rustok-test-utils/**"
+      - "crates/modules/rustok-blog/tests/**"
+      - "crates/modules/rustok-blog/Cargo.toml"
+      - "crates/modules/rustok-digital-key/src/controllers/tests.rs"
+      - "crates/modules/rustok-digital-key/src/controllers/tests/**"
+      - "crates/modules/rustok-digital-key/Cargo.toml"
+      - "crates/modules/rustok-outbox/tests/transactional_events_integration_test.rs"
+      - "crates/modules/rustok-outbox/Cargo.toml"
+      - "crates/libs/rustok-core/src/events/**"
+      - "scripts/verify/verify-code-quality.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep this verification independent of main push CI. Do not interrupt a
+# running scoped verification just because a newer PR commit is published.
+concurrency:
+  group: test-utils-contract-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  contracts:
+    name: Scoped contracts (${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [shared, blog, digital-key, outbox]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-contract-${{ matrix.profile }}
+      - name: Record tested revision
+        run: git rev-parse HEAD
+      - name: Check shared formatting and dependency boundary
+        if: matrix.profile == 'shared'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt -p rustok-test-utils -- --check
+          cargo metadata --locked --no-deps --format-version 1 > metadata.json
+          python3 - <<'PY'
+          import json
+          with open("metadata.json") as stream:
+              metadata = json.load(stream)
+          members = set(metadata["workspace_members"])
+          consumers = [
+              (package["name"], dependency["kind"])
+              for package in metadata["packages"]
+              if package["id"] in members
+              for dependency in package["dependencies"]
+              if dependency["name"] == "rustok-test-utils"
+          ]
+          assert consumers and all(kind == "dev" for _, kind in consumers), consumers
+          print(f"{len(consumers)} test-utils declarations; all dev-only")
+          PY
+          for package in rustok-blog rustok-digital-key; do
+            cargo tree --locked -p "$package" -e normal,build --prefix none > "$package-runtime-tree.txt"
+            if grep -F 'rustok-test-utils v' "$package-runtime-tree.txt"; then
+              echo "::error::$package activated test-utils at runtime"
+              exit 1
+            fi
+            cargo tree --locked -p "$package" -e normal,build,dev --prefix none > "$package-test-tree.txt"
+            grep -m1 -F 'rustok-test-utils v' "$package-test-tree.txt"
+          done
+          cargo tree --locked -p rustok-test-utils --no-default-features -e normal,build --depth 1 --prefix none > default-direct.txt
+          cargo tree --locked -p rustok-test-utils --no-default-features --features axum,jwt -e normal,build --depth 1 --prefix none > opt-in-direct.txt
+          for dependency in axum aws-lc-rs pem; do
+            if grep -E "^$dependency v" default-direct.txt; then
+              echo "::error::$dependency must be opt-in at the test-utils boundary"
+              exit 1
+            fi
+            grep -E "^$dependency v" opt-in-direct.txt
+          done
+      - name: Default public and unit contracts
+        if: matrix.profile == 'shared'
+        run: cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test response --test fixtures --test events --test calls
+      - name: Repeat fixture isolation serially
+        if: matrix.profile == 'shared'
+        run: cargo test --locked -p rustok-test-utils --no-default-features --test fixtures --test events --test calls -- --test-threads=1
+      - name: Documentation tests
+        if: matrix.profile == 'shared'
+        run: cargo test --locked -p rustok-test-utils --doc
+      - name: JWT feature isolation
+        if: matrix.profile == 'shared'
+        run: cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib
+      - name: Bounded Axum adapter
+        if: matrix.profile == 'shared'
+        run: cargo test --locked -p rustok-test-utils --no-default-features --features axum --test response
+      - name: Blog mounted REST and native schema consumers
+        if: matrix.profile == 'blog'
+        run: cargo test --locked -p rustok-blog --test post_edit_transport --test post_creation --test widgets
+      - name: Digital Keys mounted bridge and replay
+        if: matrix.profile == 'digital-key'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-digital-key --lib controllers::tests::bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client -- --exact | tee digital-key-test.log
+          grep -Eq '^running 1 test$' digital-key-test.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' digital-key-test.log
+      - name: Outbox real transaction behavior without test fallback
+        if: matrix.profile == 'outbox'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p rustok-outbox --no-default-features -e features > outbox-feature-tree.txt
+          if grep -F 'feature "test-transport-fallback"' outbox-feature-tree.txt; then
+            echo "::error::Outbox evidence would be invalid with test transport fallback enabled"
+            exit 1
+          fi
+          cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test
+          cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact | tee outbox-rejection.log
+          grep -Eq '^running 1 test$' outbox-rejection.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' outbox-rejection.log
+
+  disposable-postgres:
+    name: Disposable PostgreSQL fixture ownership
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_TEST_UTILS_POSTGRES_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-disposable-postgres
+      - name: Verify ownership, collision and cleanup on job-local PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          cargo test --locked -p rustok-test-utils --no-default-features --test postgres_fixture -- --ignored | tee postgres-fixture.log
+          grep -Eq '^running 6 tests$' postgres-fixture.log
+          grep -Eq 'test result: ok\. 6 passed; 0 failed; 0 ignored' postgres-fixture.log

@@ -184,9 +184,14 @@ impl RegistryGovernanceService {
     pub async fn publish_artifact_download_snapshot(
         &self,
         request_id: &str,
+        authority: &RegistryAuthority,
     ) -> anyhow::Result<Option<ModuleGovernancePublishArtifactDownloadSnapshot>> {
+        let actor = ModuleGovernanceActorContext {
+            principal: authority.principal().to_json_value(),
+            can_manage_modules: authority.can_manage_modules(),
+        };
         self.release_service()
-            .publish_artifact_download_snapshot(request_id)
+            .publish_artifact_download_snapshot(request_id, &actor)
             .await
             .map_err(anyhow::Error::new)
     }

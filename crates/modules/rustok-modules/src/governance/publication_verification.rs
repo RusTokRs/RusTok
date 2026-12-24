@@ -3,7 +3,10 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 
 use super::helpers::*;
-use super::receipts::{current_author_signature_exists_sql, current_publication_stage_exists_sql};
+use super::receipts::{
+    current_author_signature_exists_sql, current_build_attestation_exists_sql,
+    current_platform_admission_exists_sql, current_publication_stage_exists_sql,
+};
 use super::validation_evidence::{
     effective_validation_stage_status, owner_evidence_pass_exists_sql,
 };
@@ -287,23 +290,19 @@ pub(crate) async fn verify_publish_request_prerequisites(
                              WHERE build.request_id = {} \
                                AND build.authority = 'build_service_attestation' \
                                AND build.subject_digest_sha256 = {} \
-                               AND build.created_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = build.request_id \
-                               ) \
+                               AND ({current_build}) \
                                AND EXISTS ( \
                                    SELECT 1 FROM registry_publication_evidence AS platform \
                                    WHERE platform.request_id = build.request_id \
                                      AND platform.authority = 'platform_admission' \
                                      AND platform.subject_digest_sha256 = build.subject_digest_sha256 \
-                                     AND platform.created_at >= ( \
-                                         SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                         WHERE request.id = platform.request_id \
-                                     ) \
+                                     AND ({current_platform}) \
                                ) \
                              LIMIT 1",
                             mark(1),
                             mark(2),
+                            current_build = current_build_attestation_exists_sql("build"),
+                            current_platform = current_platform_admission_exists_sql(artifact_origin, "platform"),
                         ),
                         vec![
                             command.request_id.clone().into(),
@@ -320,26 +319,28 @@ pub(crate) async fn verify_publish_request_prerequisites(
         ModulePublicationArtifactOrigin::ExternalPrebuilt
         | ModulePublicationArtifactOrigin::AlloyAuthored => {
             let platform_admission_recorded = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT 1 FROM registry_publication_evidence AS platform \
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM registry_publication_evidence AS platform \
                              WHERE platform.request_id = {} \
                                AND platform.authority = 'platform_admission' \
                                AND platform.subject_digest_sha256 = {} \
-                               AND platform.created_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = platform.request_id \
-                               ) \
+                               AND ({current_platform}) \
                              LIMIT 1",
-                            mark(1),
-                            mark(2),
-                        ),
-                        vec![command.request_id.clone().into(), checksum_sha256.clone().into()],
-                    ))
-                    .await
-                    .map_err(store_error)?
-                    .is_some();
+                        mark(1),
+                        mark(2),
+                        current_platform =
+                            current_platform_admission_exists_sql(artifact_origin, "platform"),
+                    ),
+                    vec![
+                        command.request_id.clone().into(),
+                        checksum_sha256.clone().into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some();
             if !platform_admission_recorded {
                 return Err(match artifact_origin {
                     ModulePublicationArtifactOrigin::ExternalPrebuilt => {

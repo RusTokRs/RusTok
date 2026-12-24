@@ -297,6 +297,7 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
         principal: serde_json::from_str(&owner).expect("owner principal"),
         can_manage_modules: false,
     };
+    ensure_publication_stage_witness_fixture_schema(&database).await;
     let status = service
         .publish_request_status_snapshot("request-1", Some(&owner_actor))
         .await
@@ -590,68 +591,122 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
 }
 
 #[tokio::test]
-async fn artifact_download_snapshot_exposes_only_attached_delivery_facts() {
-    let database = Database::connect("sqlite::memory:")
-        .await
-        .expect("database");
-    database
-            .execute_raw(Statement::from_string(
-                DbBackend::Sqlite,
-                "CREATE TABLE registry_publish_requests (\
-                    id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, artifact_storage_key TEXT NULL, artifact_content_type TEXT NULL, artifact_checksum_sha256 TEXT NULL, artifact_size INTEGER NULL\
-                 )"
-                .to_string(),
-            ))
-            .await
-            .expect("schema");
+async fn artifact_download_snapshot_requires_current_user_and_exact_attachment_receipt() {
+    let database = Database::connect("sqlite::memory:").await.unwrap();
+    database.execute_unprepared("CREATE TABLE registry_publish_requests (
+        id TEXT PRIMARY KEY, slug TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 2,
+        requested_by_principal TEXT NOT NULL, publisher_principal TEXT,
+        artifact_storage_key TEXT, artifact_content_type TEXT, artifact_checksum_sha256 TEXT, artifact_size INTEGER);
+        CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL);
+        CREATE TABLE registry_publish_artifact_operations (operation_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL, artifact_storage_key TEXT NOT NULL, checksum_sha256 TEXT NOT NULL, artifact_size INTEGER NOT NULL, content_type TEXT NOT NULL);").await.unwrap();
+    let requester = Uuid::new_v4();
+    let owner = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let user = |id: Uuid, manager| ModuleGovernanceActorContext {
+        principal: serde_json::json!({"kind":"user","user_id":id,"subject":format!("user:{id}")}),
+        can_manage_modules: manager,
+    };
+    let requester = user(requester, false);
+    let owner = user(owner, false);
+    let manager = user(other, true);
+    let other = user(other, false);
+    let runner = ModuleGovernanceActorContext {
+        principal: serde_json::json!({"kind":"runner","subject":"remote-runner:worker"}),
+        can_manage_modules: true,
+    };
     let checksum = "a".repeat(64);
     let key = format!("registry-publish-artifact/objects/platform/sha256/aa/aa/{checksum}");
-    for statement in [
-        format!("INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size) VALUES ('attached', '{key}', 'application/wasm', '{checksum}', 7)"),
-        format!("INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size) VALUES ('foreign', 'media/objects/platform/other', 'application/wasm', '{checksum}', 7)"),
-        format!("INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size) VALUES ('oversized', '{key}', 'application/wasm', '{checksum}', 999999999)"),
-        "INSERT INTO registry_publish_requests (id, artifact_storage_key, artifact_content_type) VALUES ('draft', NULL, NULL)".to_string(),
+    for (id, storage_key, size, receipt) in [
+        ("attached", key.as_str(), 7, true),
+        ("foreign", "media/objects/platform/other", 7, true),
+        ("oversized", key.as_str(), 999999999, true),
+        ("empty", key.as_str(), 0, true),
+        ("unproven", key.as_str(), 7, false),
     ] {
-        database
-            .execute_raw(Statement::from_string(
-                DbBackend::Sqlite,
-                statement.to_string(),
-            ))
-            .await
-            .expect("fixture");
+        database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            "INSERT INTO registry_publish_requests (id,slug,requested_by_principal,artifact_storage_key,artifact_content_type,artifact_checksum_sha256,artifact_size) VALUES (?,'sample',?,?,'application/wasm',?,?)",
+            vec![id.into(), requester.principal.to_string().into(), storage_key.into(), checksum.clone().into(), size.into()]
+        )).await.unwrap();
+        if receipt {
+            database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+                "INSERT INTO registry_publish_artifact_operations SELECT ?,id,1,artifact_storage_key,artifact_checksum_sha256,artifact_size,artifact_content_type FROM registry_publish_requests WHERE id=?",
+                vec![id.into(),id.into()])).await.unwrap();
+        }
     }
-
-    let service = SeaOrmModuleGovernanceService::new(database);
+    let service = SeaOrmModuleGovernanceService::new(database.clone());
     let attached = service
-        .publish_artifact_download_snapshot("attached")
+        .publish_artifact_download_snapshot("attached", &requester)
         .await
-        .expect("download projection")
-        .expect("attached artifact");
+        .unwrap()
+        .unwrap();
     assert_eq!(attached.storage_key, key);
     assert_eq!(attached.content_type, "application/wasm");
     assert_eq!(attached.checksum_sha256, checksum);
     assert_eq!(attached.size_bytes, 7);
-    for id in ["foreign", "oversized"] {
-        assert!(
+    assert_eq!(attached.attachment_revision, 2);
+    for unauthorized in [&other, &runner] {
+        assert_eq!(
             service
-                .publish_artifact_download_snapshot(id)
-                .await
-                .unwrap()
-                .is_none()
+                .publish_artifact_download_snapshot("attached", unauthorized)
+                .await,
+            Err(ModuleGovernanceError::PublishRequestArtifactDownloadUnauthorized)
         );
     }
-    assert!(
+    for id in ["foreign", "oversized", "empty", "unproven", "missing"] {
+        assert!(
+            service
+                .publish_artifact_download_snapshot(id, &requester)
+                .await
+                .unwrap()
+                .is_none(),
+            "{id}"
+        );
+    }
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO registry_module_owners VALUES ('sample',?)",
+            vec![owner.principal.to_string().into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
         service
-            .publish_artifact_download_snapshot("draft")
-            .await
-            .expect("draft projection")
-            .is_none()
+            .publish_artifact_download_snapshot("attached", &requester)
+            .await,
+        Err(ModuleGovernanceError::PublishRequestArtifactDownloadUnauthorized)
     );
+    assert_eq!(
+        service
+            .publish_artifact_download_snapshot("attached", &owner)
+            .await
+            .unwrap(),
+        Some(attached.clone())
+    );
+    assert_eq!(
+        service
+            .publish_artifact_download_snapshot("attached", &manager)
+            .await
+            .unwrap(),
+        Some(attached.clone())
+    );
+    // A same-content upload is a distinct delivery witness. A caller that
+    // buffered the earlier generation must refuse to discharge those bytes.
+    database.execute_unprepared("UPDATE registry_publish_requests SET revision=3 WHERE id='attached';
+        INSERT INTO registry_publish_artifact_operations SELECT 'second',id,2,artifact_storage_key,artifact_checksum_sha256,artifact_size,artifact_content_type FROM registry_publish_requests WHERE id='attached'").await.unwrap();
+    let current = service
+        .publish_artifact_download_snapshot("attached", &owner)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.attachment_revision, 3);
+    assert_ne!(current, attached);
+    database.execute_unprepared("INSERT INTO registry_publish_artifact_operations SELECT 'ambiguous',request_id,expected_revision,artifact_storage_key,checksum_sha256,artifact_size,content_type FROM registry_publish_artifact_operations WHERE operation_id='second'").await.unwrap();
     assert!(
         service
-            .publish_artifact_download_snapshot("missing")
+            .publish_artifact_download_snapshot("attached", &owner)
             .await
-            .expect("missing projection")
+            .unwrap()
             .is_none()
     );
 }

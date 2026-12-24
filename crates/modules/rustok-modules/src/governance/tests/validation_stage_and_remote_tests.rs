@@ -42,9 +42,10 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
                 request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                validation_job_id TEXT,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
-                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
+                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
              )",
         "CREATE TABLE registry_validation_stages (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
@@ -69,15 +70,15 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
                      'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                      '2026-07-20 10:01:00')",
         "INSERT INTO registry_publication_evidence \
-                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision) VALUES \
+                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision, stage_revision, evidence_digest_sha256, evidence_reference, recorded_request_revision) VALUES \
                 ('request-1', 'author_signature', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                 '2026-07-20 10:02:00', 2), \
+                 '2026-07-20 10:02:00', 2, NULL, 'author', 'author', NULL), \
                 ('request-1', 'platform_admission', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
                  NULL, \
-                 '2026-07-20 10:03:00', NULL)",
+                 '2026-07-20 10:03:00', 2, 3, 'admission', 'admission', 4)",
         "INSERT INTO registry_validation_stages \
                 (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, \
                  attempt_number, detail, runner_kind, created_at, updated_at) \
@@ -95,7 +96,8 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
             .expect("schema or fixture");
     }
 
-    seed_attachment_generation_fixture(&database, "request-1", 2, 3).await;
+    seed_attachment_generation_fixture(&database, "request-1", 2, 4).await;
+    database.execute_unprepared("CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT); INSERT INTO registry_publish_platform_admissions VALUES ('request-1',2,3,'admission','admission','sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')").await.unwrap();
     let transaction = database.begin().await.expect("transaction");
     let actor = serde_json::json!({ "kind": "service", "id": "verification-worker" });
     let infrastructure = ControlPlaneInfrastructure::default();
@@ -146,6 +148,62 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
         .await
         .expect("events query");
     assert_eq!(events.len(), 2);
+
+    // Same attachment and digest, different committed staging occurrence.
+    // The previous exact owner pass becomes blocked until fresh evidence.
+    let restage = database.begin().await.unwrap();
+    restage.execute_unprepared("INSERT INTO registry_publish_external_staging (request_id,expected_revision,artifact_digest,staged_at) SELECT request_id,4,artifact_digest,staged_at FROM registry_publish_external_staging WHERE request_id='request-1'; UPDATE registry_publish_requests SET revision=5 WHERE id='request-1'").await.unwrap();
+    let proof = owner_evidence_pass_exists_sql(SupportedBackend::Sqlite);
+    let read = || {
+        Statement::from_string(
+            DbBackend::Sqlite,
+            format!(
+                "SELECT s.attempt_number, {proof} AS proven FROM registry_validation_stages s WHERE s.request_id='request-1' ORDER BY s.attempt_number DESC LIMIT 1"
+            ),
+        )
+    };
+    assert!(
+        !restage
+            .query_one_raw(read())
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<bool>("", "proven")
+            .unwrap()
+    );
+    reconcile_external_prebuilt_security_stage(
+        &infrastructure,
+        &restage,
+        SupportedBackend::Sqlite,
+        "request-1",
+        &actor,
+    )
+    .await
+    .unwrap();
+    assert!(
+        !restage
+            .query_one_raw(read())
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get::<bool>("", "proven")
+            .unwrap()
+    );
+    restage.execute_unprepared("INSERT INTO registry_publication_evidence (request_id,authority,subject_digest_sha256,created_at,attachment_revision,stage_revision,evidence_digest_sha256,evidence_reference,recorded_request_revision) VALUES ('request-1','platform_admission','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',datetime('now'),2,5,'new-admission','new-admission',6); INSERT INTO registry_publish_platform_admissions VALUES ('request-1',2,5,'new-admission','new-admission','sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'); UPDATE registry_publish_requests SET revision=6 WHERE id='request-1'").await.unwrap();
+    reconcile_external_prebuilt_security_stage(
+        &infrastructure,
+        &restage,
+        SupportedBackend::Sqlite,
+        "request-1",
+        &actor,
+    )
+    .await
+    .unwrap();
+    let renewed = restage.query_one_raw(read()).await.unwrap().unwrap();
+    assert!(renewed.try_get::<bool>("", "proven").unwrap());
+    assert_eq!(renewed.try_get::<i32>("", "attempt_number").unwrap(), 2);
+    restage.rollback().await.unwrap();
+
     database.execute_unprepared("INSERT INTO registry_validation_stages (id,request_id,slug,version,stage_key,status,triggered_by,queue_reason,attempt_number,detail,runner_kind,created_at,updated_at) VALUES ('legacy-pass','request-1','sample-module','1.0.0','security_policy_review','passed','old-runner','legacy',2,'Unproven pass',NULL,datetime('now'),datetime('now'))").await.unwrap();
     let tx = database.begin().await.unwrap();
     reconcile_external_prebuilt_security_stage(
@@ -199,9 +257,10 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
                 staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                validation_job_id TEXT,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
-                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL\
+                subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
              )",
         "CREATE TABLE registry_validation_stages (\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
@@ -235,15 +294,15 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
                      'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', \
                      0, '2026-07-20 10:01:00')",
         "INSERT INTO registry_publication_evidence \
-                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision) VALUES \
+                (request_id, authority, subject_digest_sha256, signature_digest_sha256, created_at, attachment_revision, stage_revision, evidence_digest_sha256, evidence_reference, recorded_request_revision) VALUES \
                 ('request-alloy', 'author_signature', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
                  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', \
-                 '2026-07-20 10:02:00', 2), \
+                 '2026-07-20 10:02:00', 2, NULL, 'author', 'author', NULL), \
                 ('request-alloy', 'platform_admission', \
                  'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
                  NULL, \
-                 '2026-07-20 10:03:00', NULL)",
+                 '2026-07-20 10:03:00', 2, 3, 'admission', 'admission', 4)",
         "INSERT INTO registry_validation_stages \
                 (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, \
                  attempt_number, detail, runner_kind, created_at, updated_at) \
@@ -271,7 +330,8 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
         .await
         .expect("canonical scenario evidence fixture");
 
-    seed_attachment_generation_fixture(&database, "request-alloy", 2, 3).await;
+    seed_attachment_generation_fixture(&database, "request-alloy", 2, 4).await;
+    database.execute_unprepared("CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT); INSERT INTO registry_publish_platform_admissions VALUES ('request-alloy',2,3,'admission','admission','sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')").await.unwrap();
     let transaction = database.begin().await.expect("transaction");
     let actor = serde_json::json!({ "kind": "service", "id": "alloy-release" });
     let infrastructure = ControlPlaneInfrastructure::default();

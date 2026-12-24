@@ -7,18 +7,51 @@ support only and must not contain production runtime or domain behavior.
 Use it from test/dev dependencies for database, event/outbox, tenancy/RBAC, and
 common fixture setup. The active migration and contract work is recorded in the
 [implementation plan](./implementation-plan.md). The [HTTP and GraphQL test interface](./implementation-plan.md#mounted-consumer-tests)
-is being implemented. The mounted fixture syntax is still planned.
+is implemented through the bounded public response helpers and explicit
+owner-provided mounted fixtures. The source-only planned fluent wrapper
+is not a prerequisite for adoption.
 
 For existing consumers, the transport-neutral `response::ResponseCheck`
 validates supplied status, content type and bounded collected bytes before
-decoding; it does not execute routes or authenticate requests. `response::GraphqlCheck` checks a supplied serialized
-GraphQL envelope, separating errors from data and null from absence.
+decoding; it does not execute routes or authenticate requests. Status mismatch
+diagnostics include the expected and actual numeric status, not payloads.
+`response::GraphqlCheck` checks a supplied serialized GraphQL envelope,
+separating errors from data and null from absence.
+
+### Mounted consumer recipe
+
+Enable the shared crate's `axum` feature only as a dev dependency when the
+owner test uses an already-mounted router. The owner fixture supplies the
+actor, tenant, providers and request; assert the exact status and body contract:
+
+```rust,ignore
+let response = router.oneshot(request).await.unwrap();
+let collected = rustok_test_utils::response::axum::collect(
+    "create record", axum::http::StatusCode::CREATED, response, 1024,
+).await.unwrap();
+let id = collected.check().json::<uuid::Uuid>().unwrap();
+```
+
+For updates with no body, require `collected.check().empty()`; do not treat
+invalid JSON as text. For native schema results, serialize the owner response
+and separately use `GraphqlCheck::assert_no_errors()` and `data_at()`.
+A mounted router with an injected auth context proves the owner transport,
+not host authentication middleware. See the Blog
+[edit tests](../../../modules/rustok-blog/tests/post_edit_transport.rs)
+and Digital Keys [bridge tests](../../../modules/rustok-digital-key/src/controllers/tests.rs)
+for actual fixture composition.
 
 `db` also owns bounded PostgreSQL connections plus validated isolated-database
 name, URL, create, force-drop, and information-schema assertion helpers for
 module migration tests. Prefer `postgres_fixture::with_postgres_database` for
-an explicit disposable server: it closes registered replica pools and drops
-only an exclusively created database, including on failure or cancellation.
+an explicit disposable server: it reaps registered direct children, closes
+registered replica pools and drops only an exclusively created database,
+including on failure or cancellation. Spawn subprocesses with
+`PostgresDatabase::spawn_child`; a failed reap retains the database and
+reports a typed cleanup error. Detached descendants are not supported. For a test using multiple databases or
+processes across independent database owners, use `with_postgres_databases` with
+a fixed array of distinct names, rather than nesting independent supervisors.
+One worker and shared child registry prevent early deletion of a sibling database.
 Do not use this helper against a production server. A whole-process or runtime
 shutdown may leave database recovery to the maintainer.
 
@@ -33,7 +66,10 @@ isolated security store; retain the fixture only when testing restart,
 replication, or rotation within the same store. The helper does not provision
 the MAC root, call OpenSSL as an external process, or write private keys.
 It uses the same locked AWS-LC backend and PEM codec already present in the
-workspace. Source regressions are authored; execution remains pending.
+workspace. The opt-in JWT library checks passed in the
+[scoped CI run](https://github.com/RusTokRs/RusTok/actions/runs/51527714532)
+on `b2bda88` along with the shared default, Axum and both mounted consumer
+profiles.
 
 
 ## Recipe for fixture-local port expectations
@@ -45,4 +81,7 @@ calls and call `finish()` after all test tasks complete. This only intercepts
 calls to that explicit adapter and does not prove an external commit. See the
 Digital Keys Accounting capture example in
 [controller tests](../../../modules/rustok-digital-key/src/controllers/tests.rs).
-This recipe is authored but must be verified before scaffold adoption.
+The Digital Keys bridge and the shared port expectation checks passed on
+`b2bda88`. The [scaffold plan](../../../../xtask/docs/implementation-plan.md#generated-api-tests)
+can now adopt this tested recipe while retaining its independent generated
+test acceptance gates.

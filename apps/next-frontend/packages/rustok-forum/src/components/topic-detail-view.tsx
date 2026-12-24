@@ -596,7 +596,7 @@ function TopicDetailContent({
           )}
         </div>
 
-        <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
+        <h1 data-rustok-forum-live-heading="topic-v1" className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
           {topic.title}
         </h1>
 

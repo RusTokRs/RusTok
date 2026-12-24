@@ -157,7 +157,8 @@ impl SeaOrmModuleGovernanceService {
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
-                        "SELECT release.id, CAST(release.publisher_principal AS TEXT) AS publisher_principal FROM registry_module_releases AS release \
+                        "SELECT release.id, release.checksum_sha256, CAST(release.publisher_principal AS TEXT) AS publisher_principal, CAST(artifact.artifact AS TEXT) AS artifact \
+                         FROM registry_module_releases AS release \
                          INNER JOIN registry_module_release_artifacts AS artifact \
                            ON artifact.release_id = release.id \
                          WHERE release.id = {} AND release.request_id = {} \
@@ -168,14 +169,15 @@ impl SeaOrmModuleGovernanceService {
                 ))
                 .await
                 .map_err(store_error)?;
-            if release_exists
-                .as_ref()
-                .map(|row| required_json_text(row, "publisher_principal"))
-                .transpose()?
-                != Some(stored_publisher)
-            {
+            let release =
+                release_exists.ok_or(ModuleGovernanceError::PublishedRequestMissingRelease)?;
+            if required_json_text(&release, "publisher_principal")? != stored_publisher {
                 return Err(ModuleGovernanceError::PublishedRequestMissingRelease);
             }
+            // Read-only redelivery is not a substitute for current authority,
+            // nor proof that the original exact approval still exists.
+            resolve_publication_publisher(&tx, backend, &command, &fenced_slug).await?;
+            require_marketplace_approval_replay(&tx, backend, &command, &release).await?;
             tx.rollback().await.map_err(store_error)?;
             return Ok(());
         }
@@ -214,6 +216,9 @@ impl SeaOrmModuleGovernanceService {
             .map(serde_json::to_value)
             .transpose()
             .map_err(store_error)?;
+        let witness =
+            super::receipts::require_publication_stage_witness(&tx, backend, &command.request_id)
+                .await?;
         let approval_evidence_digest = record_atomic_marketplace_approval(
             &self.infrastructure,
             &tx,
@@ -221,6 +226,7 @@ impl SeaOrmModuleGovernanceService {
             &command,
             &slug,
             &checksum_sha256,
+            witness,
         )
         .await?;
 
@@ -250,6 +256,8 @@ impl SeaOrmModuleGovernanceService {
                         "reason": override_evidence.reason,
                         "reason_code": override_evidence.reason_code,
                         "validation_stages": override_evidence.validation_stages,
+                        "attachment_revision": witness.attachment_revision,
+                        "stage_revision": witness.stage_revision,
                     })))),
                 ],
             ))
@@ -540,6 +548,9 @@ impl SeaOrmModuleGovernanceService {
                     "artifact_origin": artifact_origin.as_str(),
                     "checksum_sha256": checksum_sha256,
                     "release_status": "active",
+                    "attachment_revision": witness.attachment_revision,
+                    "stage_revision": witness.stage_revision,
+                    "approval_evidence_digest": approval_evidence_digest,
                 })))),
             ],
         ))
@@ -588,17 +599,11 @@ async fn resolve_publication_publisher(
     Ok(effective)
 }
 
-/// The approval row, its audit fact and the final publication CAS commit or
-/// roll back together. The reviewed revision advances only once.
-async fn record_atomic_marketplace_approval(
-    infrastructure: &crate::ControlPlaneInfrastructure,
-    tx: &DatabaseTransaction,
-    backend: SupportedBackend,
+fn marketplace_approval_evidence_command(
     command: &ModulePublishRequestPublicationCommand,
-    slug: &str,
     checksum: &str,
-) -> Result<String, ModuleGovernanceError> {
-    let evidence = ModulePublicationEvidenceCommand {
+) -> ModulePublicationEvidenceCommand {
+    ModulePublicationEvidenceCommand {
         request_id: command.request_id.clone(),
         expected_revision: command.expected_revision,
         authority: ModulePublicationEvidenceAuthority::MarketplaceApproval,
@@ -611,15 +616,84 @@ async fn record_atomic_marketplace_approval(
         policy_revision: MARKETPLACE_APPROVAL_POLICY_REVISION.to_string(),
         signature_digest_sha256: None,
         actor_principal: command.actor_principal.clone(),
-    };
-    let digest = publication_evidence_digest_sha256(&evidence);
+    }
+}
+
+async fn require_marketplace_approval_replay(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    command: &ModulePublishRequestPublicationCommand,
+    release: &sea_orm::QueryResult,
+) -> Result<(), ModuleGovernanceError> {
+    let checksum: String = required_column(release, "checksum_sha256")?;
+    let artifact: crate::ModuleMarketplaceArtifactRelease =
+        serde_json::from_str(&required_column::<String>(release, "artifact")?)
+            .map_err(store_error)?;
+    artifact
+        .validate()
+        .map_err(|_| ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)?;
+    let witness =
+        super::receipts::require_publication_stage_witness(tx, backend, &command.request_id)
+            .await?;
+    let settled = command.expected_revision + 1;
+    if witness.request_revision < settled || witness.stage_revision > command.expected_revision {
+        return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
+    }
+    let evidence = marketplace_approval_evidence_command(command, &checksum);
+    let digest = staged_publication_evidence_digest_sha256(
+        &evidence,
+        witness.attachment_revision,
+        witness.stage_revision,
+    );
+    if !artifact.evidence.iter().any(|e| {
+        e.kind == crate::ModuleMarketplaceEvidenceKind::MarketplaceApproval
+            && e.reference == evidence.evidence_reference
+            && e.digest == format!("sha256:{digest}")
+    }) {
+        return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
+    }
+    let mark = |n| backend.placeholder(n);
+    let row = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT CAST(recorded_by_principal AS TEXT) AS recorded_by_principal FROM registry_publication_evidence WHERE request_id={} AND authority='marketplace_approval' AND evidence_digest_sha256={} AND subject_digest_sha256={} AND evidence_reference={} AND issuer_identity={} AND policy_revision={} AND attachment_revision={} AND stage_revision={} AND recorded_request_revision={}", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9)),
+        vec![command.request_id.clone().into(), digest.into(), checksum.into(), evidence.evidence_reference.into(), evidence.issuer_identity.into(), evidence.policy_revision.into(), witness.attachment_revision.into(), witness.stage_revision.into(), settled.into()],
+    )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval)?;
+    if required_json_text(&row, "recorded_by_principal")? != command.actor_principal {
+        return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
+    }
+    Ok(())
+}
+
+/// The approval row, its audit fact and the final publication CAS commit or
+/// roll back together. The reviewed revision advances only once.
+async fn record_atomic_marketplace_approval(
+    infrastructure: &crate::ControlPlaneInfrastructure,
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    command: &ModulePublishRequestPublicationCommand,
+    slug: &str,
+    checksum: &str,
+    witness: super::receipts::PublicationStageWitness,
+) -> Result<String, ModuleGovernanceError> {
+    let evidence = marketplace_approval_evidence_command(command, checksum);
+    if witness.request_revision != command.expected_revision {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: command.expected_revision,
+            current: witness.request_revision,
+        });
+    }
+    let digest = staged_publication_evidence_digest_sha256(
+        &evidence,
+        witness.attachment_revision,
+        witness.stage_revision,
+    );
     let evidence_id = infrastructure.prefixed_id("rpe");
     let mark = |n| backend.placeholder(n);
     let now = backend.now_sql();
     let inserted = tx.execute_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("INSERT INTO registry_publication_evidence (id, request_id, authority, subject_digest_sha256, evidence_reference, issuer_identity, policy_revision, signature_digest_sha256, evidence_digest_sha256, recorded_by_principal, created_at) VALUES ({}, {}, 'marketplace_approval', {}, {}, {}, {}, NULL, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8)),
-        vec![evidence_id.clone().into(), command.request_id.clone().into(), checksum.to_string().into(), evidence.evidence_reference.into(), evidence.issuer_identity.into(), evidence.policy_revision.into(), digest.clone().into(), Value::Json(Some(Box::new(command.actor_principal.clone())))],
+        format!("INSERT INTO registry_publication_evidence (id, request_id, authority, subject_digest_sha256, evidence_reference, issuer_identity, policy_revision, signature_digest_sha256, evidence_digest_sha256, recorded_by_principal, attachment_revision, stage_revision, recorded_request_revision, created_at) VALUES ({}, {}, 'marketplace_approval', {}, {}, {}, {}, NULL, {}, {}, {}, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10), mark(11)),
+        vec![evidence_id.clone().into(), command.request_id.clone().into(), checksum.to_string().into(), evidence.evidence_reference.into(), evidence.issuer_identity.into(), evidence.policy_revision.into(), digest.clone().into(), Value::Json(Some(Box::new(command.actor_principal.clone()))), witness.attachment_revision.into(), witness.stage_revision.into(), (command.expected_revision + 1).into()],
     )).await.map_err(store_error)?;
     if inserted.rows_affected() != 1 {
         return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
@@ -627,7 +701,7 @@ async fn record_atomic_marketplace_approval(
     tx.execute_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("INSERT INTO registry_governance_events (id, slug, request_id, release_id, event_type, actor_principal, publisher_principal, details, created_at) VALUES ({}, {}, {}, NULL, 'marketplace_approval_recorded', {}, NULL, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5)),
-        vec![infrastructure.prefixed_id("rge").into(), slug.to_string().into(), command.request_id.clone().into(), Value::Json(Some(Box::new(command.actor_principal.clone()))), Value::Json(Some(Box::new(serde_json::json!({"evidence_id": evidence_id, "authority": "marketplace_approval", "subject_digest_sha256": checksum, "policy_revision": MARKETPLACE_APPROVAL_POLICY_REVISION, "reviewed_revision": command.expected_revision}))))],
+        vec![infrastructure.prefixed_id("rge").into(), slug.to_string().into(), command.request_id.clone().into(), Value::Json(Some(Box::new(command.actor_principal.clone()))), Value::Json(Some(Box::new(serde_json::json!({"evidence_id": evidence_id, "authority": "marketplace_approval", "subject_digest_sha256": checksum, "policy_revision": MARKETPLACE_APPROVAL_POLICY_REVISION, "reviewed_revision": command.expected_revision, "attachment_revision": witness.attachment_revision, "stage_revision": witness.stage_revision, "recorded_request_revision": command.expected_revision + 1}))))],
     )).await.map_err(store_error)?;
     Ok(digest)
 }

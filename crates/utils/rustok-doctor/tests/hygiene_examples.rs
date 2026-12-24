@@ -3974,6 +3974,41 @@ fn calls() {
 }
 
 #[test]
+fn generic_bound_index_preserves_declared_type_parameter_identity() {
+    let mut source = String::from("fn many<r#type: Send, const N: usize, ");
+    for index in 0..1_024 {
+        source.push_str(&format!("T{index}, "));
+    }
+    source.push_str(">() where\n");
+    for index in 0..1_024 {
+        source.push_str(&format!("T{index}: Sync,\n"));
+    }
+    source.push_str(
+        r#"
+        T1023: Sync, // expected
+        r#type: Send, // expected
+        N: Send + Send,
+        Foreign: Send + Send,
+        T0::Assoc: Send + Send,
+        for<'a> T0: Send + Send,
+    {}
+"#,
+    );
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// expected"))
+        .map(|(index, _)| index + 1)
+        .collect();
+    let actual: Vec<_> = rustok_doctor::scan_source(Path::new("src/constraints.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-OVERGENERALIZED-GENERICS")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn ast_rust_engineering_reviews_duplicate_bounds_and_identity_wrappers() {
     let source = r#"
 fn duplicates<T: Send + Send, U: Clone>(value: T, other: U)

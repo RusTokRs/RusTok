@@ -19,6 +19,7 @@ on:
       - "scripts/build/prepare-installer-build.py"
       - "scripts/verify/verify-digital-keys-pilot.py"
       - "scripts/tests/test_digital_keys_pilot.py"
+      - "scripts/tests/test_prepare_installer_build.py"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/storefront/Cargo.toml"
       - "crates/modules/rustok-navigation/Cargo.toml"
@@ -45,6 +46,7 @@ on:
       - "scripts/build/prepare-installer-build.py"
       - "scripts/verify/verify-digital-keys-pilot.py"
       - "scripts/tests/test_digital_keys_pilot.py"
+      - "scripts/tests/test_prepare_installer_build.py"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/storefront/Cargo.toml"
       - "crates/modules/rustok-navigation/Cargo.toml"
@@ -113,6 +115,9 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation named_install_profiles_follow_checked_in_build_inputs
           cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation initial_preset_preview_resolves_combined_roots_and_dependencies
+      - name: Verify moved Forum Taxonomy provider error contract
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-distribution --no-default-features --features mod-forum --lib provider_failures_keep_classification_and_redaction
 
   installer-browser-contract:
     name: Leptos installer client type check
@@ -150,8 +155,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: installer-build-input
-      - name: Verify stock Content demo comparison runner contract
-        run: python3 -m unittest discover -s scripts/tests -p test_digital_keys_pilot.py
+      - name: Verify stock Content demo comparison and build staging contracts
+        run: |
+          python3 -m unittest discover -s scripts/tests -p test_digital_keys_pilot.py
+          python3 -m unittest discover -s scripts/tests -p test_prepare_installer_build.py
       - name: Resolve exact Core, Content, Digital Case and combined build input
         run: cargo test --locked -p rustok-manifest --bin rustok-release-composition installer_build_plan_requires_exact_named_cli_profiles
       - name: Stage and validate exact manifest bytes without linking
@@ -166,6 +173,8 @@ jobs:
           test ! -e "$RUNNER_TEMP/rejected"
       - name: Compile independent installer CLI identity probe
         run: cargo check --locked -p rustok-cli --bin rustok-cli --no-default-features --features content,digital-case
+      - name: Check Forum native storefront feature boundary
+        run: cargo check --locked -p rustok-forum-storefront --lib --no-default-features --features ssr
       - name: Compile signed PostgreSQL native install fixture without executing it
         if: github.event_name == 'workflow_dispatch'
         run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features

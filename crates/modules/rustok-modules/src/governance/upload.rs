@@ -454,7 +454,13 @@ pub async fn read_verified_publish_artifact(
     checksum_sha256: &str,
 ) -> Result<Vec<u8>, ModuleGovernanceError> {
     let integrity = || ModuleGovernanceError::PublishRequestArtifactReplayConflict;
-    if expected_size > crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64 {
+    if expected_size == 0
+        || expected_size > crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64
+        || registry_publish_artifact_storage_key(checksum_sha256)
+            .ok()
+            .as_deref()
+            != Some(storage_key)
+    {
         return Err(integrity());
     }
     let result = storage
@@ -566,6 +572,25 @@ mod storage_tests {
             .await,
             Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
         ));
+        let foreign = "other-owner/objects/private";
+        storage
+            .objects
+            .put(
+                &Path::from(foreign),
+                bytes::Bytes::from_static(b"good").into(),
+            )
+            .await
+            .unwrap();
+        for (locator, size, digest) in [
+            (foreign, 4, checksum.as_str()),
+            (key.as_str(), 0, checksum.as_str()),
+            (key.as_str(), 4, "not-a-digest"),
+        ] {
+            assert_eq!(
+                read_verified_publish_artifact(&storage, locator, size, digest).await,
+                Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
+            );
+        }
         assert_eq!(
             read_verified_publish_artifact(&storage, &key, 4, &checksum)
                 .await

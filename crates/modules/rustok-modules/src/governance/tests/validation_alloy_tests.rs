@@ -44,6 +44,7 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
                 approved_by_principal JSON NULL, approved_at TEXT NULL, published_at TEXT NULL, updated_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_validation_jobs (\
+                claim_token TEXT, claim_actor TEXT, claim_request_revision INTEGER, result_receipt TEXT, retry_attempt INTEGER NOT NULL DEFAULT 0, retry_after_seconds INTEGER,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, status TEXT NOT NULL, attempt_number INTEGER NOT NULL, \
                 queue_reason TEXT NOT NULL, started_at TEXT NULL, finished_at TEXT NULL, last_error TEXT NULL, \
                 updated_at TEXT NOT NULL\
@@ -82,10 +83,11 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
                  ) VALUES (\
                     'request-alloy-validation', 'sample_module', '1.0.0', 3, 'sample_module', 'first_party', \
                     'sandboxed', 'MIT', NULL, 'alloy_authored', '{}', '{\"admin\":null,\"storefront\":null}', '[]', \
-                    'validating', 'registry-publish-artifact/sha256/a', ?, 128, ?, 'en-US', datetime('now'), '[]', datetime('now')\
+                    'validating', ?, ?, 128, ?, 'en-US', datetime('now'), '[]', datetime('now')\
                  )"
                     .to_string(),
                 vec![
+                    super::super::helpers::registry_publish_artifact_storage_key(&"a".repeat(64)).unwrap().into(),
                     "a".repeat(64).into(),
                     rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE.into(),
                 ],
@@ -212,7 +214,8 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 descriptor JSON NULL, lineage JSON NULL, created_at TEXT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
-                attachment_revision INTEGER NULL,\
+                validation_job_id TEXT,\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL, subject_digest_sha256 TEXT NOT NULL,\
                 evidence_reference TEXT NOT NULL, signature_digest_sha256 TEXT NULL, evidence_digest_sha256 TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
@@ -222,6 +225,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 details JSON NOT NULL, created_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_platform_admissions (\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL,\
                 request_id TEXT PRIMARY KEY, registry_id TEXT NOT NULL, repository TEXT NOT NULL,\
                 manifest_digest TEXT NOT NULL, payload_digest TEXT NOT NULL, descriptor_digest TEXT NOT NULL,\
                 descriptor JSON NOT NULL, runtime_kind TEXT NOT NULL, signature_reference TEXT NOT NULL,\
@@ -240,7 +244,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
              (id, request_id, slug, version, checksum_sha256, status, artifact_origin) VALUES \
              ('parent-release', 'parent-request', 'tax_rule', '1.0.0', \
               'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'active', 'alloy_authored')",
-        "INSERT INTO registry_module_release_artifacts (release_id) VALUES ('parent-release')",
+        "INSERT INTO registry_module_release_artifacts (release_id,request_id,artifact) VALUES ('parent-release','parent-request','{\"evidence\":[{\"kind\":\"platform_admission\",\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}')",
         "INSERT INTO registry_publish_platform_admissions \
              (request_id, registry_id, repository, manifest_digest, payload_digest, descriptor_digest, \
               descriptor, runtime_kind, signature_reference, signature_digest, provenance_reference, \
@@ -336,10 +340,10 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 "INSERT INTO registry_publish_platform_admissions \
                  (request_id, registry_id, repository, manifest_digest, payload_digest, descriptor_digest, \
                   descriptor, runtime_kind, signature_reference, signature_digest, provenance_reference, \
-                  provenance_digest, sbom_reference, sbom_digest, admission_reference, admission_digest) \
+                  provenance_digest, sbom_reference, sbom_digest, admission_reference, admission_digest, attachment_revision, stage_revision) \
                  VALUES ('request-fork', 'local', 'modules/tax_rule', ?, ?, ?, ?, 'rhai', \
                          'evidence://signature', ?, 'evidence://provenance', ?, 'evidence://sbom', ?, \
-                         'evidence://admission', ?)"
+                         'evidence://admission', ?, 2, 3)"
                     .to_string(),
                 vec![
                     format!("sha256:{}", "f".repeat(64)).into(),
@@ -356,15 +360,22 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
             ))
             .await
             .expect("admission fixture");
+    database.execute_unprepared(&format!("INSERT INTO registry_publication_evidence (id,request_id,authority,subject_digest_sha256,evidence_reference,evidence_digest_sha256,created_at,attachment_revision,stage_revision,recorded_request_revision) VALUES ('admission','request-fork','platform_admission','{}','evidence://admission','{}',datetime('now'),2,3,4)", "b".repeat(64), "4".repeat(64))).await.unwrap();
+    database
+        .execute_unprepared(
+            "UPDATE registry_publish_requests SET revision=4 WHERE id='request-fork'",
+        )
+        .await
+        .unwrap();
     for (authority, marker) in [("author_signature", '5'), ("marketplace_approval", '6')] {
         database
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Sqlite,
                     "INSERT INTO registry_publication_evidence \
                      (id, request_id, authority, subject_digest_sha256, evidence_reference, \
-                      signature_digest_sha256, evidence_digest_sha256, created_at, attachment_revision) \
+                      signature_digest_sha256, evidence_digest_sha256, created_at, attachment_revision, stage_revision, recorded_request_revision) \
                      VALUES (?, 'request-fork', ?, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'), CASE WHEN ? = 'author_signature' THEN 2 ELSE NULL END)"
+                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'), 2, CASE WHEN ? = 'marketplace_approval' THEN 3 ELSE NULL END, CASE WHEN ? = 'marketplace_approval' THEN 5 ELSE NULL END)"
                         .to_string(),
                     vec![
                         format!("evidence-{authority}").into(),
@@ -372,6 +383,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                         authority.into(),
                         "f".repeat(64).into(),
                         marker.to_string().repeat(64).into(),
+                        authority.into(),
                         authority.into(),
                     ],
                 ))

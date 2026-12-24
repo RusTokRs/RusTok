@@ -22,12 +22,32 @@
 - `postgres_fixture::with_postgres_database(admin_url, name, work)`: supervised
   fixture lifecycle for explicitly disposable PostgreSQL servers. Only successful
   exclusive creation grants ownership. The callback receives `PostgresDatabase`,
-  whose primary pool and registered replica pools close before dropping the
-  owned database. Work errors, panics, and cleanup errors are retained separately.
+  whose registered direct child processes are terminated and reaped before
+  primary and replica pools close and the owned database is dropped.
+  Use `PostgresDatabase::spawn_child(&mut tokio::process::Command)` rather than
+  spawning detached children. The returned `PostgresChild` supports cancellable
+  `wait`, explicit bounded `terminate` (including intentional service restart),
+  and consuming `wait_with_output` with concurrent piped output collection.
+  Only direct children are supported; independent descendants are forbidden.
+  If a child cannot be confirmed reaped, `CleanupFailure::ReapChild` retains
+  the owned database for operator recovery rather than racing the process. Work errors, panics, and cleanup errors are retained separately.
+  Default Display/Debug identify the fixture, stage and cleanup count without
+  dumping driver or work payloads; typed primary and cleanup fields remain
+  available for deliberate inspection.
   Cancellation aborts the worker and leaves the supervisor responsible for
   cleanup while the Tokio runtime remains alive. Whole-process/runtime failure
   can leave resources for operator recovery; the error identifies the fixture
   by name. Never drop a database to make room for creation.
+- `postgres_fixture::with_postgres_databases(admin_url, [name_a, name_b, ...], work)`: one
+  supervisor and one worker for a nonempty distinct-name group on the same explicitly
+  disposable PostgreSQL server. The worker receives a fixed-size array of
+  `PostgresDatabase` handles in requested order. Exclusive successful CREATEs are recorded
+  separately; partial acquisition rolls back only confirmed names. All handles share a
+  direct-child registry. Reap every child, close all pools, then drop confirmed databases
+  in reverse acquisition order. Unconfirmed child reaping retains every confirmed database.
+  `PostgresFixtureGroupError` reports requested/confirmed names, failing acquisition name,
+  typed primary and named cleanup errors with redacted default diagnostics. Do not nest
+  independent supervisors for workloads spanning databases.
 - `calls::ExpectedCalls`: owner-local port expectations, exact typed input
   and per-call result, shared cloneable recorder and fixture-local teardown.
   Unmatched calls fail before yielding a result; unused required expectations
@@ -98,6 +118,19 @@
   - Clippy verification: 0 warnings with `-D warnings`.
 
 ---
+
+### 2026-12-24 scoped contract verification
+
+[Run 51527714532](https://github.com/RusTokRs/RusTok/actions/runs/51527714532)
+at `b2bda88352ebe517b8cbf88b6b73d61db67dadaa` passed all five scoped
+jobs: 42 default shared tests, 19 serial reruns, all 26 doctests, 17 JWT
+library tests, seven Axum tests, nine Blog and one exact Digital Keys
+mounted test, seven Outbox tests plus the separate fallback-disabled
+rejection rerun, and three disposable PostgreSQL tests. The two Blog
+PostgreSQL owner cases were explicitly ignored in that run. The
+[implementation plan](docs/implementation-plan.md#third-scoped-ci-run-the-shared-and-mounted-recipes-passed)
+records exact scope and remaining owner evidence. Not a full-workspace
+verification claim.
 
 ## Minimum Contract Set
 

@@ -33,7 +33,9 @@ pub fn discover_shop_catalog_sources(html: &str) -> Vec<ShopCatalogRequest> {
     let mut categories = false;
     let mut overview = false;
     let mut arrivals = None;
-    let mut pending = vec![dom.document];
+    // RcDom destroys descendant child lists when a parent is dropped.
+    // Keep the document root alive until traversal of all slots is complete.
+    let mut pending = vec![dom.document.clone()];
     while let Some(node) = pending.pop() {
         if let NodeData::Element { name, attrs, .. } = &node.data {
             let attrs = attrs.borrow();

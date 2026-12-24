@@ -485,8 +485,18 @@ impl Fixture {
         let modules = data["data"]["storefrontEnabledModules"]
             .as_array()
             .ok_or("missing effective modules")?;
-        for module in ["pages", "page_builder", "blog", "forum", "taxonomy", "navigation"] {
-            assert!(modules.iter().any(|item| item.as_str() == Some(module)), "{module} not enabled");
+        for module in [
+            "pages",
+            "page_builder",
+            "blog",
+            "forum",
+            "taxonomy",
+            "navigation",
+        ] {
+            assert!(
+                modules.iter().any(|item| item.as_str() == Some(module)),
+                "{module} not enabled"
+            );
         }
 
         for (locale, headline) in [
@@ -503,31 +513,68 @@ impl Fixture {
                 }),
             )
             .await?;
-            assert!(response["errors"].is_null(), "public demo projection failed for {locale}");
+            assert!(
+                response["errors"].is_null(),
+                "public demo projection failed for {locale}"
+            );
             let data = &response["data"];
             let home = &data["storefrontHomePage"];
             let blog = &data["publicBlogPosts"];
             let forum = &data["forumStorefrontAudienceTopics"];
-            let posts = blog["items"].as_array().ok_or("missing public Blog items")?;
-            let topics = forum["items"].as_array().ok_or("missing public Forum items")?;
+            let posts = blog["items"]
+                .as_array()
+                .ok_or("missing public Blog items")?;
+            let topics = forum["items"]
+                .as_array()
+                .ok_or("missing public Forum items")?;
             assert!(blog["nextCursor"].is_null());
             assert!(forum["nextCursor"].is_null());
             if import_demo {
                 let landing = &home["landing"];
                 assert_eq!(landing["locale"], locale);
-                let html = landing["html"].as_str().ok_or("missing published homepage markup")?;
+                let html = landing["html"]
+                    .as_str()
+                    .ok_or("missing published homepage markup")?;
                 assert!(html.contains(headline));
                 assert!(html.contains("/modules/blog") && html.contains("/modules/forum"));
-                assert!(landing["css"].as_str().is_some_and(|css| css.contains("background-color:#102434")));
-                assert!(landing["artifactHash"].as_str().is_some_and(|hash| !hash.is_empty()));
+                assert!(html.contains("data-fly-style-id=\"hero-section\""));
+                let hero_css = landing["css"]
+                    .as_str()
+                    .and_then(|css| css.split_once("[data-fly-style-id=\"hero-section\"]{"))
+                    .and_then(|(_, suffix)| suffix.split_once('}'))
+                    .map(|(declarations, _)| declarations)
+                    .ok_or("missing published hero style rule")?;
+                assert!(
+                    hero_css
+                        .split(';')
+                        .any(|declaration| declaration == "background-color:#102434")
+                );
+                assert!(
+                    landing["artifactHash"]
+                        .as_str()
+                        .is_some_and(|hash| !hash.is_empty())
+                );
                 assert_eq!(posts.len(), 5);
-                assert!(posts.iter().any(|post| post["slug"] == "welcome-to-rustok" && post["effectiveLocale"] == locale));
+                assert!(
+                    posts.iter().any(|post| post["slug"] == "welcome-to-rustok"
+                        && post["effectiveLocale"] == locale)
+                );
                 assert_eq!(topics.len(), 4);
-                assert!(topics.iter().any(|topic| topic["slug"] == "welcome-to-forum"));
+                assert!(
+                    topics
+                        .iter()
+                        .any(|topic| topic["slug"] == "welcome-to-forum")
+                );
             } else {
                 assert!(home.is_null(), "demo-off installation assigned a homepage");
-                assert!(posts.is_empty(), "demo-off installation published Blog posts");
-                assert!(topics.is_empty(), "demo-off installation published Forum topics");
+                assert!(
+                    posts.is_empty(),
+                    "demo-off installation published Blog posts"
+                );
+                assert!(
+                    topics.is_empty(),
+                    "demo-off installation published Forum topics"
+                );
             }
         }
         Ok(())

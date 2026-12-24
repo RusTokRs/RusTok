@@ -3965,6 +3965,7 @@ fn weighted_admission_preserves_heavy_index_and_baseline_reports() {
         };
         let serial = run("1");
         assert_eq!(serial, run("4"));
+        assert_eq!(serial, run("32"));
         let report: Value = serde_json::from_slice(&serial).unwrap();
         assert_eq!(report["scanned_files"], 28);
         assert_eq!(report["ast_parse_failures"], serde_json::json!([]));
@@ -5709,6 +5710,138 @@ fn recursive_expression_token_failure_preserves_lexical_findings_and_parallel_re
 }
 
 #[test]
+fn flat_recursive_types_and_patterns_fail_closed_in_every_snapshot() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let cases = [
+        (
+            "arrow.rs",
+            format!("type Deep = {}u8;", "fn() -> ".repeat(1024)),
+            "punctuation exceeds",
+        ),
+        (
+            "binding.rs",
+            format!(
+                "fn inspect(x: u8) {{ match x {{ {}_ => (), }} }}",
+                "binding @ ".repeat(4096)
+            ),
+            "punctuation exceeds",
+        ),
+        (
+            "box.rs",
+            format!(
+                "fn inspect(x: u8) {{ match x {{ {}_ => (), }} }}",
+                "box ".repeat(4096)
+            ),
+            "expression tokens exceed",
+        ),
+        (
+            "become.rs",
+            format!("fn f() {{ {}0; }}", "become ".repeat(1024)),
+            "expression tokens exceed",
+        ),
+    ];
+    for (name, source, _) in &cases {
+        fs::write(
+            root.join(name),
+            format!("include!(\"local.rs\");\n{source}\n"),
+        )
+        .unwrap();
+    }
+    for index in 0..24 {
+        fs::write(root.join(format!("clean_{index:02}.rs")), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "--all"]);
+    let verify = |output: &Output, baseline| {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let failures = report["ast_parse_failures"].as_array().unwrap();
+        assert_eq!(failures.len(), cases.len());
+        for (name, _, kind) in &cases {
+            let failure = failures
+                .iter()
+                .find(|value| value["file"] == *name)
+                .unwrap();
+            assert_eq!(failure["baseline"], baseline);
+            assert!(failure["lexical_skipped"].is_null());
+            assert_eq!(
+                failure["message"],
+                format!("line 2: AST recursive {kind} safety limit 128")
+            );
+        }
+        assert_eq!(
+            report["total_findings"],
+            if baseline { 0 } else { cases.len() }
+        );
+        assert_eq!(report["scanned_files"], 28);
+        if !baseline {
+            assert!(
+                report["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|finding| finding["pattern_id"] == "P-ZERO-INCLUDE")
+            );
+        }
+    };
+    let staged = doctor(root, &["--staged", "--strict", "--json", "--threads", "1"]);
+    let parallel = doctor(root, &["--staged", "--strict", "--json", "--threads", "4"]);
+    verify(&staged, false);
+    verify(&parallel, false);
+    assert_eq!(staged.stdout, parallel.stdout);
+    let working = doctor(
+        root,
+        &["--path", ".", "--strict", "--json", "--threads", "4"],
+    );
+    verify(&working, false);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for (name, _, _) in &cases {
+        fs::write(root.join(name), "fn clean() {}\n").unwrap();
+    }
+    // Include enough changed clean files to exercise the parallel baseline
+    // path as well as the serial one.
+    for index in 0..24 {
+        fs::write(
+            root.join(format!("clean_{index:02}.rs")),
+            "fn clean() {}\n\n",
+        )
+        .unwrap();
+    }
+    let mut previous = None;
+    for workers in ["1", "4"] {
+        let delta = doctor(
+            root,
+            &[
+                "--diff",
+                "HEAD",
+                "--only-new",
+                "--strict",
+                "--json",
+                "--threads",
+                workers,
+            ],
+        );
+        verify(&delta, true);
+        if let Some(expected) = previous {
+            assert_eq!(delta.stdout, expected);
+        }
+        previous = Some(delta.stdout);
+    }
+}
+
+#[test]
 fn pagination_review_rejects_flat_recursive_source_and_dto() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -6029,6 +6162,104 @@ fn oversized_inputs_preserve_other_findings_and_mark_lexical_skip() {
     assert_eq!(report["total_findings"], 1);
     assert_eq!(report["findings"][0]["file"], "c-small.rs");
     assert_eq!(fs::read_to_string(root.join("a-large.rs")).unwrap(), huge);
+}
+
+#[test]
+fn packed_git_delta_reads_preserve_snapshot_and_hotspots_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "core.deltaBaseCacheLimit", "96m"]);
+    let mut seed = 1u64;
+    let body: String = (0..1024)
+        .map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            format!("// {seed:016x}\n")
+        })
+        .collect();
+    let source = |index| format!("// variant {index}\n{body}include!(\"existing.rs\");\n");
+    let commit = |message| {
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    for index in 0..24 {
+        fs::write(root.join(format!("source_{index:02}.rs")), source(index)).unwrap();
+    }
+    git(root, &["add", "--all"]);
+    commit("baseline");
+    for index in 0..24 {
+        fs::write(
+            root.join(format!("source_{index:02}.rs")),
+            format!("{}include!(\"added.rs\");\n", source(index)),
+        )
+        .unwrap();
+    }
+    git(root, &["add", "--all"]);
+    let cases: &[&[&str]] = &[
+        &["--staged", "--json", "--threads", "1"],
+        &["--staged", "--json", "--threads", "4"],
+        &["--diff", "HEAD", "--only-new", "--json", "--threads", "1"],
+        &["--diff", "HEAD", "--only-new", "--json", "--threads", "4"],
+        &["hotspots", "--staged", "--json"],
+    ];
+    let loose: Vec<_> = cases
+        .iter()
+        .map(|args| {
+            let output = doctor(root, args);
+            assert!(output.status.success(), "{output:?}");
+            output.stdout
+        })
+        .collect();
+    assert_eq!(loose[0], loose[1]);
+    assert_eq!(loose[2], loose[3]);
+    let delta: Value = serde_json::from_slice(&loose[2]).unwrap();
+    assert_eq!(delta["scanned_files"], 24);
+    assert_eq!(delta["baseline"]["existing_findings"], 24);
+    assert_eq!(delta["total_findings"], 24);
+
+    // Both versions must be reachable while packing. A soft reset then
+    // restores the exact staged/working comparison to the first commit.
+    commit("current");
+    git(root, &["repack", "-adf", "--window=24", "--depth=20"]);
+    let has_delta = fs::read_dir(root.join(".git/objects/pack"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "idx"))
+        .any(|path| {
+            let verified = command(root, "git", &["verify-pack", "-v", path.to_str().unwrap()]);
+            assert!(verified.status.success(), "{verified:?}");
+            String::from_utf8(verified.stdout)
+                .unwrap()
+                .lines()
+                .any(|line| {
+                    let fields: Vec<_> = line.split_ascii_whitespace().collect();
+                    fields.len() == 7 && fields[1] == "blob"
+                })
+        });
+    assert!(has_delta, "fixture must exercise packed delta objects");
+    git(root, &["reset", "--soft", "HEAD^"]);
+    for (args, expected) in cases.iter().zip(loose) {
+        let output = doctor(root, args);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected, "{args:?}");
+    }
+    let config = command(
+        root,
+        "git",
+        &["config", "--get", "core.deltaBaseCacheLimit"],
+    );
+    assert!(config.status.success(), "{config:?}");
+    assert_eq!(String::from_utf8(config.stdout).unwrap().trim(), "96m");
 }
 
 #[test]

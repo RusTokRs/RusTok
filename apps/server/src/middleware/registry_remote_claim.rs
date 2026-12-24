@@ -187,7 +187,6 @@ async fn handle_claim(ctx: &ServerRuntimeContext, lease_ttl_ms: u64, bytes: &[u8
             suggested_pass_reason_code: claim.suggested_pass_reason_code,
             suggested_failure_reason_code: claim.suggested_failure_reason_code,
             suggested_blocked_reason_code: claim.suggested_blocked_reason_code,
-            artifact_download_url: claim.artifact_download_url,
             artifact_checksum_sha256: claim.artifact_checksum_sha256,
             crate_name: claim.crate_name,
         }),

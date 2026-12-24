@@ -1013,8 +1013,6 @@ pub struct RegistryRunnerClaimPayload {
     pub suggested_failure_reason_code: Option<String>,
     #[serde(default, rename = "suggestedBlockedReasonCode")]
     pub suggested_blocked_reason_code: Option<String>,
-    #[serde(rename = "artifactDownloadUrl")]
-    pub artifact_download_url: String,
     #[serde(rename = "artifactChecksumSha256")]
     pub artifact_checksum_sha256: String,
     #[serde(rename = "crateName")]
