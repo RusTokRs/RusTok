@@ -405,6 +405,7 @@ async fn publish_status(
             .map(map_registry_validation_stage)
             .collect(),
         approval_override_required: snapshot.approval_override_required,
+        approval_publisher_id: snapshot.approval_publisher_id,
         approval_override_reason_codes: snapshot.approval_override_reason_codes,
         governance_actions: snapshot
             .governance_actions
@@ -1362,7 +1363,7 @@ async fn approve_publish_request(
             ))
         } else {
             Some(
-                "Use the same endpoint with dry_run=false after artifact validation succeeds."
+                "Use the same endpoint with dry_run=false and expectedRequestRevision from the reviewed status after artifact validation succeeds."
                     .to_string(),
             )
         };
@@ -1383,6 +1384,17 @@ async fn approve_publish_request(
         ));
     }
 
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
+    let expected_publisher_id = request
+        .expected_publisher_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| {
+            Error::BadRequest(
+                "Live approval requires expectedPublisherId from the reviewed status".into(),
+            )
+        })?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1394,8 +1406,9 @@ async fn approve_publish_request(
             &request_id,
             &authority,
             command_context,
-            request.reason.as_deref(),
-            request.reason_code.as_deref(),
+            expected_revision,
+            expected_publisher_id,
+            (request.reason.as_deref(), request.reason_code.as_deref()),
         )
         .await
         .map_err(map_registry_governance_error)?;
@@ -3061,12 +3074,6 @@ fn validate_publish_resume_request(
 }
 
 fn validate_publish_approve_request(request: &RegistryPublishDecisionRequest) -> Result<(), Error> {
-    if request.expected_request_revision.is_some() {
-        return Err(Error::BadRequest(
-            "Final approval does not support expectedRequestRevision yet; do not rely on a revision fence for this endpoint".to_string(),
-        ));
-    }
-
     if let Some(reason_code) = request.reason_code.as_deref().map(str::trim)
         && !reason_code.is_empty()
         && !REGISTRY_APPROVE_OVERRIDE_REASON_CODES

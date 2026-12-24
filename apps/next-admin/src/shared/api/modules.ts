@@ -250,6 +250,7 @@ export interface RegistryPublishStatusContract {
   followUpGates: RegistryFollowUpGate[];
   validationStages: RegistryValidationStage[];
   approvalOverrideRequired: boolean;
+  approvalPublisherId: string | null;
   approvalOverrideReasonCodes: string[];
   governanceActions: RegistryGovernanceAction[];
   next_step?: string | null;
@@ -1701,6 +1702,8 @@ export async function validateRegistryPublishRequest(
 
 export async function approveRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
+  expectedPublisherId: string,
   reason?: string,
   reasonCode?: string,
   dryRun = false,
@@ -1713,6 +1716,8 @@ export async function approveRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
+      expectedPublisherId,
       reason: reason || undefined,
       reason_code: reasonCode || undefined
     },

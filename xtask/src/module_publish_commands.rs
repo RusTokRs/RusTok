@@ -11,6 +11,14 @@ pub(crate) fn module_publish_command(args: &[String]) -> Result<()> {
     let registry_url = registry_url_argument(&args[1..]);
     let auth_token = auth_token_argument(&args[1..]);
     let auto_approve = auto_approve_argument(&args[1..]);
+    let approval_auth_token = if !dry_run && auto_approve {
+        Some(cli_option_value(&args[1..], "--approve-auth-token")
+            .or_else(|| std::env::var("RUSTOK_MODULE_APPROVE_AUTH_TOKEN").ok())
+            .filter(|token| !token.trim().is_empty())
+            .with_context(|| "Live --auto-approve requires an independent reviewer --approve-auth-token or RUSTOK_MODULE_APPROVE_AUTH_TOKEN")?)
+    } else {
+        None
+    };
     let approve_reason = approve_reason_argument(&args[1..]);
     let approve_reason_code = approve_reason_code_argument(&args[1..])?;
     let confirm_manual_review = manual_review_confirmation_argument(&args[1..]);
@@ -48,11 +56,16 @@ pub(crate) fn module_publish_command(args: &[String]) -> Result<()> {
         let live_auth_token = live_auth_token
             .as_deref()
             .with_context(|| "Live module publish requires resolved auth token")?;
+        if approval_auth_token.as_deref() == Some(live_auth_token) {
+            anyhow::bail!(
+                "Publisher and approval credentials must be different; the owner also checks principal identity"
+            );
+        }
         let payload = publish_via_registry_live(
             live_registry_url,
             &preview,
             live_auth_token,
-            auto_approve,
+            approval_auth_token.as_deref(),
             approve_reason,
             approve_reason_code,
             confirm_manual_review,

@@ -14,7 +14,7 @@ pub(crate) fn publish_via_registry_live(
     registry_url: &str,
     preview: &ModulePublishDryRunPreview,
     auth_token: &str,
-    auto_approve: bool,
+    approval_auth_token: Option<&str>,
     approve_reason: Option<String>,
     approve_reason_code: Option<String>,
     confirm_manual_review: bool,
@@ -126,25 +126,29 @@ pub(crate) fn publish_via_registry_live(
             readiness.status
         );
     }
-    if !publish_status_action_available(&readiness, "approve") {
-        anyhow::bail!(
-            "Registry publish request '{}' reached status '{}', but the status contract does not advertise approve in governanceActions. Next step: {}",
-            readiness.request_id,
-            readiness.status,
-            readiness
-                .next_step
-                .clone()
-                .unwrap_or_else(|| "no next_step returned".to_string())
-        );
-    }
-    if !auto_approve {
+    let Some(approval_auth_token) = approval_auth_token else {
         return pretty_json(&readiness);
+    };
+    let readiness = fetch_registry_publish_status_with_actor(
+        registry_url,
+        request_id,
+        Some(approval_auth_token),
+    )?;
+    if readiness.request_id != request_id
+        || readiness.slug != preview.slug
+        || readiness.version != preview.version
+        || !(1..i64::MAX).contains(&readiness.revision)
+        || !publish_status_action_available(&readiness, "approve")
+    {
+        anyhow::bail!(
+            "Independent reviewer is not authorized to approve the exact reviewed publish request"
+        );
     }
     let readiness = run_publish_follow_up_stages_if_needed(
         registry_url,
         preview,
         readiness,
-        auth_token,
+        approval_auth_token,
         confirm_manual_review,
     )?;
     if readiness.approval_override_required
@@ -178,21 +182,44 @@ pub(crate) fn publish_via_registry_live(
         );
     }
 
+    if readiness.request_id != request_id
+        || readiness.slug != preview.slug
+        || readiness.version != preview.version
+        || readiness.status != "approved"
+        || !(1..i64::MAX).contains(&readiness.revision)
+        || !publish_status_action_available(&readiness, "approve")
+    {
+        anyhow::bail!("Review status changed before approval; inspect the current request");
+    }
     let approve_endpoint = format!(
         "{}/v2/catalog/publish/{request_id}/approve",
         registry_url.trim_end_matches('/')
     );
+    let expected_publisher_id = readiness
+        .approval_publisher_id
+        .clone()
+        .filter(|id| !id.trim().is_empty())
+        .with_context(|| "Missing reviewed approvalPublisherId")?;
     let approve_request = RegistryPublishDecisionHttpRequest {
-        expected_request_revision: None,
+        expected_publisher_id: Some(expected_publisher_id),
+        expected_request_revision: Some(readiness.revision),
         schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
         dry_run: false,
-        reason: approve_reason,
-        reason_code: approve_reason_code,
+        reason: if readiness.approval_override_required {
+            approve_reason
+        } else {
+            None
+        },
+        reason_code: if readiness.approval_override_required {
+            approve_reason_code
+        } else {
+            None
+        },
     };
     let approve_key = uuid::Uuid::new_v4().to_string();
     let approve_response: RegistryMutationHttpResponse =
-        post_registry_json_with_idempotency_parsed(&approve_endpoint, &approve_request, Some(auth_token), Some(&approve_key))
-            .with_context(|| format!("Approval outcome not confirmed; request {request_id}, Idempotency-Key {approve_key}"))?;
+        post_registry_json_with_idempotency_parsed(&approve_endpoint, &approve_request, Some(approval_auth_token), Some(&approve_key))
+            .with_context(|| format!("Approval outcome not confirmed; request {request_id}, reviewed revision {}, Idempotency-Key {approve_key}", readiness.revision))?;
     ensure_publish_step_accepted(
         "approval",
         approve_response.accepted,

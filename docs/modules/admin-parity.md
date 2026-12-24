@@ -116,8 +116,10 @@ independently of embedded or standalone Leptos results.
   evaluates live owner-binding authority, replay and CAS under lock.
   Validation enqueue likewise carries the reviewed revision and explicit retry
   intent; worker-failed requests are actionable only when the owner proves
-  durable failure evidence without manual rejection. Final approval and
-  release/owner reviewed-evidence fencing remain outstanding.
+  durable failure evidence without manual rejection. Final approval forwards
+  the exact reviewed revision, effective publisher ID and UUID and admits only independent platform
+  reviewers; the owner records evidence and release atomically. Release/owner
+  reviewed-evidence fencing remains outstanding.
   Digital Keys also uses existing
   owner HTTP operations. Its Leptos journal still needs native parity
   before [dual-path acceptance](../UI/module-package-architecture.md).

@@ -56,6 +56,7 @@ pub(crate) fn publish_request_governance_via_registry(
         command_name
     );
     let request = RegistryPublishDecisionHttpRequest {
+        expected_publisher_id: None,
         expected_request_revision,
         schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
         dry_run,

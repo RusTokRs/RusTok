@@ -274,6 +274,7 @@ const governanceStatus = {
   warnings: [],
   errors: [],
   approvalOverrideRequired: false,
+  approvalPublisherId: null,
   approvalOverrideReasonCodes: [],
   governanceActions: [governancePolicy]
 };

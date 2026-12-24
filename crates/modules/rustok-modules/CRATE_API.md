@@ -509,6 +509,15 @@ the owner checks this under the request lock before replay. Retry of rejected
 requests requires explicit retry intent and durable automated validation
 failure evidence without manual rejection. A reason string is not authority.
 
+Final publication requires an independent authenticated platform module manager
+and the caller-reviewed aggregate revision and effective publisher identity. A changed publisher conflicts even if the request revision did not advance. The owner derives the effective
+publisher and override evidence under the request and owner-binding locks;
+stable principal identity prevents self-approval even when display metadata
+changes. The marketplace approval fact and exact evidence reference are
+written only in the final release transaction, with its operation receipt and
+single revision increment. Replay uses the original normalized override inputs
+without reconstructing mutable stage evidence or rebinding ownership.
+
 Computing capability facts from an authenticated principal is always the
 host's responsibility; the owner only enforces the facts it is given.
 

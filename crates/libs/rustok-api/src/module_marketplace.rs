@@ -296,6 +296,8 @@ pub struct RegistryPublishStatus {
     pub validation_stages: Vec<RegistryValidationStageLifecycle>,
     #[serde(rename = "approvalOverrideRequired")]
     pub approval_override_required: bool,
+    #[serde(rename = "approvalPublisherId")]
+    pub approval_publisher_id: Option<String>,
     #[serde(rename = "approvalOverrideReasonCodes")]
     pub approval_override_reason_codes: Vec<String>,
     #[serde(rename = "governanceActions")]
@@ -378,6 +380,7 @@ mod tests {
                     "suggestedBlockedReasonCode": null
                 }],
                 "approvalOverrideRequired": false,
+                "approvalPublisherId": null,
                 "approvalOverrideReasonCodes": [],
                 "governanceActions": [{
                     "key": "hold",

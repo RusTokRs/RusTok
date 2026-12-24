@@ -745,7 +745,9 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                         };
                         let on_approve_request = {
                             let request_id = request_id.clone();
+                            let module_slug_for_actions = module_slug_for_actions.clone();
                             Callback::new(move |_| {
+                                if governance_submitting.get_untracked() || governance_status_contract_loading.get_untracked() { return; }
                                 set_governance_intent_action.set(Some("approve".to_string()));
                                 set_governance_confirmation_action.set(None);
                                 let Some(request_id) = request_id.clone() else {
@@ -755,14 +757,21 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     ));
                                     return;
                                 };
-                                set_governance_submitting.set(true);
                                 set_governance_feedback.set(None);
                                 set_governance_error.set(None);
+                                let Some(status) = governance_status_contract.get_untracked().filter(|status|
+                                    is_reviewed_request_status(status, &request_id, &module_slug_for_actions, request_revision_floor, "approve")
+                                ) else {
+                                    set_governance_error.set(Some(tr(locale, "Refresh the registry status before approving.", "Обновите статус registry перед публикацией.").into()));
+                                    return;
+                                };
+                                let Some(expected_publisher_id) = status.approval_publisher_id.clone().filter(|id| !id.trim().is_empty()) else {
+                                    set_governance_error.set(Some(tr(locale, "Missing reviewed publisher.", "Не указан проверенный издатель.").into()));
+                                    return;
+                                };
                                 let dry_run = governance_dry_run.get_untracked();
-                                let reason =
-                                    governance_reason.get_untracked().trim().to_string();
-                                let reason_code =
-                                    governance_reason_code.get_untracked().trim().to_string();
+                                let reason = if status.approval_override_required { governance_reason.get_untracked().trim().to_string() } else { String::new() };
+                                let reason_code = if status.approval_override_required { governance_reason_code.get_untracked().trim().to_string() } else { String::new() };
                                 let governance_actions =
                                     governance_actions_for_form.get_untracked();
                                 if !dry_run
@@ -800,36 +809,45 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     set_governance_error.set(Some(message));
                                     return;
                                 }
+                                let identity = serde_json::json!([
+                                    "approve", tenant_slug.get_untracked(), request_id, status.slug, status.version,
+                                    status.revision, expected_publisher_id, reason, reason_code, dry_run
+                                ]).to_string();
+                                let idempotency_key = review_keys.with_untracked(|keys| keys.get(&identity).cloned()).unwrap_or_else(|| {
+                                    let key = uuid::Uuid::new_v4().to_string();
+                                    review_keys.update(|keys| { keys.insert(identity.clone(), key.clone()); });
+                                    key
+                                });
+                                let review = transport::RegistryPublishReviewInput {
+                                    request_id, expected_revision: status.revision, expected_publisher_id: Some(expected_publisher_id), reason, reason_code, dry_run, idempotency_key,
+                                };
+                                set_governance_submitting.set(true);
                                 let token = access_token.get_untracked();
                                 let tenant = tenant_slug.get_untracked();
                                 spawn_local(async move {
-                                    match transport::approve_registry_publish_request(
-                                        request_id,
-                                        (!reason.is_empty()).then_some(reason),
-                                        (!reason_code.is_empty()).then_some(reason_code),
-                                        dry_run,
-                                        token,
-                                        tenant,
-                                    )
-                                    .await
-                                    {
-                                        Ok(result) => {
-                                            set_governance_feedback.set(Some(
-                                                registry_mutation_result_summary(&result, locale),
-                                            ));
-                                            set_governance_result.set(Some(result));
-                                            set_governance_contract_refresh_nonce.update(|value| *value += 1);
-                                            on_refresh_detail.run(());
-                                        }
-                                        Err(error) => {
-                                            set_governance_error
-                                                .set(Some(error.to_string()));
-                                        }
+                                    let requested_token = token.clone();
+                                    let requested_tenant = tenant.clone();
+                                    let outcome = transport::approve_registry_publish_request(review, token, tenant).await;
+                                    if access_token.get_untracked() != requested_token || tenant_slug.get_untracked() != requested_tenant {
+                                        set_governance_submitting.set(false);
+                                        return;
                                     }
+                                    match outcome {
+                                        Ok(result) if is_registry_review_receipt(&result, "approve", &status, dry_run) => {
+                                            review_keys.update(|keys| { keys.remove(&identity); });
+                                            set_governance_feedback.set(Some(registry_mutation_result_summary(&result, locale)));
+                                            set_governance_result.set(Some(result));
+                                        }
+                                        Ok(_) => set_governance_error.set(Some(tr(locale, "Registry approval outcome not confirmed: mismatched receipt.", "Результат публикации не подтверждён: ответ не соответствует запросу.").into())),
+                                        Err(error) => set_governance_error.set(Some(format!("{}: {error}", tr(locale, "Registry approval outcome not confirmed", "Результат публикации не подтверждён")))),
+                                    }
+                                    set_governance_contract_refresh_nonce.update(|value| *value += 1);
+                                    on_refresh_detail.run(());
                                     set_governance_submitting.set(false);
                                 });
                             })
                         };
+
                         let on_request_changes_request = {
                             let request_id = request_id.clone();
                             let module_slug_for_actions = module_slug_for_actions.clone();
@@ -908,7 +926,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     key
                                 });
                                 let review = transport::RegistryPublishReviewInput {
-                                    request_id, expected_revision, reason, reason_code, dry_run, idempotency_key,
+                                    request_id, expected_revision, expected_publisher_id: None, reason, reason_code, dry_run, idempotency_key,
                                 };
                                 spawn_local(async move {
                                     let requested_token = token.clone();
@@ -1020,7 +1038,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     key
                                 });
                                 let review = transport::RegistryPublishReviewInput {
-                                    request_id, expected_revision, reason, reason_code, dry_run, idempotency_key,
+                                    request_id, expected_revision, expected_publisher_id: None, reason, reason_code, dry_run, idempotency_key,
                                 };
                                 spawn_local(async move {
                                     let requested_token = token.clone();
@@ -1132,7 +1150,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     key
                                 });
                                 let review = transport::RegistryPublishReviewInput {
-                                    request_id, expected_revision, reason, reason_code, dry_run, idempotency_key,
+                                    request_id, expected_revision, expected_publisher_id: None, reason, reason_code, dry_run, idempotency_key,
                                 };
                                 spawn_local(async move {
                                     let requested_token = token.clone();
@@ -1265,7 +1283,7 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     key
                                 });
                                 let review = transport::RegistryPublishReviewInput {
-                                    request_id, expected_revision, reason, reason_code, dry_run, idempotency_key,
+                                    request_id, expected_revision, expected_publisher_id: None, reason, reason_code, dry_run, idempotency_key,
                                 };
                                 spawn_local(async move {
                                     let requested_token = token.clone();

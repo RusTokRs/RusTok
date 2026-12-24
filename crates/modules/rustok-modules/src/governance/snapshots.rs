@@ -188,6 +188,7 @@ pub struct ModuleGovernancePublishRequestStatusSnapshot {
     pub request: ModuleGovernanceRequestSnapshot,
     pub authorization: ModuleGovernanceRequestAuthorizationSnapshot,
     pub effective_publisher_principal: Option<serde_json::Value>,
+    pub approval_publisher_id: Option<String>,
     pub rejected_retry_allowed: bool,
     pub follow_up_gates: Vec<ModuleGovernanceGateSnapshot>,
     pub validation_stages: Vec<ModuleGovernanceValidationStageSnapshot>,

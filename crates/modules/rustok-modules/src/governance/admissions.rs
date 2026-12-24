@@ -15,7 +15,7 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
     slug: &str,
     version: &str,
     artifact_origin: ModulePublicationArtifactOrigin,
-    checksum_sha256: &str,
+    subject: (&str, &str),
 ) -> Result<
     (
         crate::ModuleMarketplaceArtifactRelease,
@@ -24,6 +24,7 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
     ),
     ModuleGovernanceError,
 > {
+    let (checksum_sha256, approval_evidence_digest) = subject;
     let mark = |position| backend.placeholder(position);
     let admitted = transaction
         .query_one_raw(Statement::from_sql_and_values(
@@ -230,14 +231,16 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
         checksum_sha256,
     )
     .await?;
-    let (approval_reference, approval_digest) = load_publication_evidence_contract(
-        transaction,
-        backend,
-        request_id,
-        ModulePublicationEvidenceAuthority::MarketplaceApproval,
-        checksum_sha256,
-    )
-    .await?;
+    let approval = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT evidence_reference FROM registry_publication_evidence WHERE request_id = {} AND authority = 'marketplace_approval' AND subject_digest_sha256 = {} AND evidence_digest_sha256 = {}", mark(1), mark(2), mark(3)),
+        vec![request_id.to_string().into(), checksum_sha256.to_string().into(), approval_evidence_digest.to_string().into()],
+    )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval)?;
+    if !is_sha256_hex(approval_evidence_digest) {
+        return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
+    }
+    let approval_reference: String = required_column(&approval, "evidence_reference")?;
+    let approval_digest = format!("sha256:{approval_evidence_digest}");
     let mut evidence = vec![
         crate::ModuleMarketplaceEvidenceReference {
             kind: crate::ModuleMarketplaceEvidenceKind::AuthorSignature,

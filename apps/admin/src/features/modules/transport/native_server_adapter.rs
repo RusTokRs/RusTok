@@ -118,6 +118,11 @@ pub struct RegistryValidationRequestPayload {
 #[derive(Clone, Debug, Serialize)]
 pub struct RegistryDecisionRequestPayload {
     #[serde(
+        rename = "expectedPublisherId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_publisher_id: Option<String>,
+    #[serde(
         rename = "expectedRequestRevision",
         skip_serializing_if = "Option::is_none"
     )]
@@ -1107,31 +1112,30 @@ pub async fn validate_registry_publish_request_native(
 pub async fn approve_registry_publish_request_native(
     token: String,
     tenant: String,
-    request_id: String,
-    reason: Option<String>,
-    reason_code: Option<String>,
-    dry_run: bool,
+    review: RegistryPublishReviewInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
-            format!("/v2/catalog/publish/{request_id}/approve"),
+            format!("/v2/catalog/publish/{}/approve", review.request_id),
             token,
             tenant,
-            &RegistryDecisionRequestPayload {
-                expected_request_revision: None,
+            Some(&RegistryDecisionRequestPayload {
+                expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-                reason,
-                reason_code,
-            },
+                dry_run: review.dry_run,
+                reason: Some(review.reason),
+                reason_code: Some(review.reason_code),
+            }),
+            Some(&review.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, request_id, reason, reason_code, dry_run);
+        let _ = (token, tenant, review);
         Err(ServerFnError::new(
             "admin/registry-approve-publish-request requires the `ssr` feature",
         ))
@@ -1153,6 +1157,7 @@ pub async fn reject_registry_publish_request_native(
             tenant,
             Some(&RegistryDecisionRequestPayload {
                 expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
                 dry_run: review.dry_run,
                 reason: Some(review.reason),
@@ -1189,6 +1194,7 @@ pub async fn request_changes_registry_publish_request_native(
             tenant,
             Some(&RegistryDecisionRequestPayload {
                 expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
                 dry_run: review.dry_run,
                 reason: Some(review.reason),
@@ -1222,6 +1228,7 @@ pub async fn hold_registry_publish_request_native(
             tenant,
             Some(&RegistryDecisionRequestPayload {
                 expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
                 dry_run: review.dry_run,
                 reason: Some(review.reason),
@@ -1255,6 +1262,7 @@ pub async fn resume_registry_publish_request_native(
             tenant,
             Some(&RegistryDecisionRequestPayload {
                 expected_request_revision: Some(review.expected_revision),
+                expected_publisher_id: review.expected_publisher_id,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
                 dry_run: review.dry_run,
                 reason: Some(review.reason),

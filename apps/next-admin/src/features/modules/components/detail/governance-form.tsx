@@ -185,6 +185,10 @@ export function GovernanceForm({
       ? status?.revision
       : undefined,
     retryRejected: action === 'validate' && status?.status === 'rejected',
+    expectedPublisherId:
+      action === 'approve'
+        ? (status?.approvalPublisherId ?? undefined)
+        : undefined,
     slug: module.slug,
     requestId: REQUEST_GOVERNANCE_ACTIONS.has(action) ? requestId : null,
     version: REQUEST_GOVERNANCE_ACTIONS.has(action)
@@ -193,8 +197,14 @@ export function GovernanceForm({
         ? ''
         : (activeRelease ?? ''),
     dryRun,
-    reason: reason.trim(),
-    reasonCode: reasonCode.trim(),
+    reason:
+      action === 'approve' && !status?.approvalOverrideRequired
+        ? ''
+        : reason.trim(),
+    reasonCode:
+      action === 'approve' && !status?.approvalOverrideRequired
+        ? ''
+        : reasonCode.trim(),
     newOwnerUserId: newOwnerUserId.trim().toLowerCase()
   });
   const signatureFor = (action: string) => {
@@ -295,6 +305,8 @@ export function GovernanceForm({
         if (
           !freshPolicy ||
           fresh.version !== command.version ||
+          (action === 'approve' &&
+            fresh.approvalPublisherId !== command.expectedPublisherId) ||
           governanceConfirmationIdentity(
             command,
             fresh.revision,
@@ -347,8 +359,10 @@ export function GovernanceForm({
         case 'approve':
           res = await approveRegistryPublishRequest(
             requestId!,
-            cleanReason || undefined,
-            cleanCode || undefined,
+            command.expectedRequestRevision!,
+            command.expectedPublisherId!,
+            command.reason || undefined,
+            command.reasonCode || undefined,
             dryRun,
             apiOpts,
             key
@@ -501,6 +515,8 @@ export function GovernanceForm({
             ? t('governance.loading')
             : (status?.status ?? t('governance.unavailable'))}
           {status && ` · revision ${status.revision}`}
+          {status?.approvalPublisherId &&
+            ` · ${t('governance.reviewed.publisher')} ${status.approvalPublisherId}`}
         </p>
       )}
       {writeBlocked && !isSubmitting && (

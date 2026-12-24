@@ -1442,7 +1442,7 @@ pub fn registry_live_api_action_lines(
         let review_authority = registry_review_authority_label(owner_binding, locale);
         lines.push(RegistryLiveApiActionHint {
             endpoint: format!("POST /v2/catalog/publish/{}/approve", request.id),
-            authority: review_authority.clone(),
+            authority: tr(locale, "Independent platform module manager", "Независимый оператор управления модулями").to_string(),
             note: Some(
                 tr(
                     locale,
@@ -1451,19 +1451,13 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<override-reason-when-follow-up-stages-are-not-passed>\", \"reason_code\": \"manual_review_complete\" }",
-                    "{ \"schema_version\": 1, \"dry_run\": false, \"reason\": \"<override-reason-when-follow-up-stages-are-not-passed>\", \"reason_code\": \"manual_review_complete\" }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
-            xtask_hint: Some(format!(
-                "cargo xtask module publish {} --registry-url <registry-url> --auth-token <token>",
-                module.slug
-            )),
+            body_hint: Some(if validation_stages.iter().any(|stage| !status_eq(&stage.status, "passed")) {
+                format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"expectedPublisherId\": \"<approvalPublisherId from status>\", \"reason\": \"<override-reason>\", \"reason_code\": \"manual_review_complete\" }}", request.revision)
+            } else {
+                format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"expectedPublisherId\": \"<approvalPublisherId from status>\" }}", request.revision)
+            }),
+            header_hint: Some(review_header_hint()),
+            xtask_hint: None,
             write_path: true,
         });
         lines.push(RegistryLiveApiActionHint {
@@ -2540,6 +2534,7 @@ mod tests {
             follow_up_gates: Vec::new(),
             validation_stages: Vec::new(),
             approval_override_required: false,
+            approval_publisher_id: None,
             approval_override_reason_codes: Vec::new(),
             governance_actions: vec![RegistryGovernanceActionLifecycle {
                 key: "hold".into(),
@@ -2853,7 +2848,7 @@ mod tests {
 
         assert_eq!(
             approve_hint.header_hint.as_deref(),
-            Some("Authorization: Bearer <session-user-jwt>")
+            Some("Authorization: Bearer <session-user-jwt>\nIdempotency-Key: <non-nil-uuid>")
         );
     }
 

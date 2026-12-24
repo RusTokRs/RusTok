@@ -55,7 +55,12 @@ Use `--dry-run` first for commands that would contact the registry or mutate pub
 The live publish orchestration supplies distinct idempotency UUIDs to creation,
 artifact upload, validation and approval. Validation reads and verifies the exact
 submitted request and forwards that reviewed revision; it does not retry a
-rejected request implicitly. On an ambiguous HTTP result, the CLI reports the
+rejected request implicitly. By default live publish stops at review-ready,
+even when the publisher cannot approve. Live `--auto-approve` requires a
+separate independent reviewer credential via `--approve-auth-token` or
+`RUSTOK_MODULE_APPROVE_AUTH_TOKEN`; the owner verifies principal independence.
+The CLI forwards the revision and effective publisher ID observed by that reviewer and includes override
+inputs only for the owner-advertised incomplete-stage policy. On an ambiguous HTTP result, the CLI reports the
 operation key and available request identity for manual reconciliation.
 
 The live remote runner consumes the canonical camelCase claim contract and

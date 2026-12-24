@@ -119,6 +119,15 @@ a manual rejection event, not the newest timestamp or the rejection reason.
 A manually rejected or unproven historical request is terminal; the host
 must create a new request rather than retrying it.
 
+The live final approval command is now the only writer of marketplace
+approval evidence. It requires independent platform authority, a caller-reviewed
+revision, effective publisher ID and (only when incomplete required stages remain) explicit override
+reason/code. Under the request and owner-binding locks the owner derives the
+actual publisher and stage evidence, rejects stable-identity self-approval,
+and commits the approval, exact artifact evidence reference, release, receipt
+and final revision together. A failed release write cannot leave a new approval.
+Exact replay does not use mutable current validation stages or publisher data.
+
 Registry publication now persists the exact reviewed `expected_revision` with
 its operation receipt and verifies it, the actor, semantic evidence, and the
 same request–release–artifact identity on replay. Migration 000338 preserves

@@ -273,46 +273,7 @@ pub(crate) async fn verify_publish_request_prerequisites(
     if !author_signature_recorded {
         return Err(ModuleGovernanceError::PublishRequestMissingAuthorSignature);
     }
-    // Marketplace approval was checked for independence from the requester
-    // and the then-stored publisher when it was recorded, but publication
-    // binds the release to the host-supplied `command.publisher_principal`.
-    // Re-check independence against that final publisher here: an approval
-    // recorded by the principal that will own the release is not a valid
-    // independent approval, even if the stored publisher differed earlier.
-    let marketplace_approval_recorders = tx
-        .query_all_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT CAST(approval.recorded_by_principal AS TEXT) AS recorded_by_principal \
-                     FROM registry_publication_evidence AS approval \
-                     WHERE approval.request_id = {} AND approval.authority = 'marketplace_approval' \
-                     AND approval.subject_digest_sha256 = {} \
-                     AND approval.policy_revision = {} \
-                     AND approval.created_at >= ( \
-                         SELECT request.submitted_at FROM registry_publish_requests AS request \
-                         WHERE request.id = approval.request_id \
-                     )",
-                mark(1),
-                mark(2),
-                mark(3),
-            ),
-            vec![
-                command.request_id.clone().into(),
-                checksum_sha256.clone().into(),
-                MARKETPLACE_APPROVAL_POLICY_REVISION.into(),
-            ],
-        ))
-        .await
-        .map_err(store_error)?
-        .iter()
-        .map(|row| required_json_text(row, "recorded_by_principal"))
-        .collect::<Result<Vec<_>, _>>()?;
-    if !marketplace_approval_recorders
-        .iter()
-        .any(|recorded_by| recorded_by != &command.publisher_principal)
-    {
-        return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
-    }
+
     match artifact_origin {
         ModulePublicationArtifactOrigin::PlatformBuilt => {
             let platform_build_manifest = platform_build_manifest
@@ -395,8 +356,6 @@ pub(crate) async fn verify_publish_request_prerequisites(
         }
     }
 
-    verify_approval_override_gate(tx, backend, command, artifact_origin).await?;
-
     let translations = tx
         .query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -451,12 +410,12 @@ pub(crate) async fn verify_publish_request_prerequisites(
     })
 }
 
-async fn verify_approval_override_gate(
+pub(crate) async fn resolve_approval_override(
     tx: &DatabaseTransaction,
     backend: SupportedBackend,
     command: &ModulePublishRequestPublicationCommand,
     artifact_origin: ModulePublicationArtifactOrigin,
-) -> Result<(), ModuleGovernanceError> {
+) -> Result<Option<ModulePublishApprovalOverride>, ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
     let rows = tx
         .query_all_raw(Statement::from_sql_and_values(
@@ -493,45 +452,28 @@ async fn verify_approval_override_gate(
     }
 
     if incomplete.is_empty() {
-        if command.approval_override.is_some() {
+        if command.reason.is_some() || command.reason_code.is_some() {
             return Err(ModuleGovernanceError::InvalidPublishApprovalOverride);
         }
-        return Ok(());
+        return Ok(None);
     }
-    let Some(approval_override) = &command.approval_override else {
+    let (Some(reason), Some(reason_code)) = (&command.reason, &command.reason_code) else {
         return Err(ModuleGovernanceError::PublishRequestApprovalOverrideRequired);
     };
-    let Some(override_stages) = approval_override.validation_stages.as_array() else {
-        return Err(ModuleGovernanceError::InvalidPublishApprovalOverride);
-    };
-    let mut recorded = Vec::with_capacity(override_stages.len());
-    for stage in override_stages {
-        let Some(stage_key) = stage
-            .get("stage_key")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_ascii_lowercase)
-        else {
-            return Err(ModuleGovernanceError::PublishApprovalOverrideStageMismatch);
-        };
-        let Some(status) = stage
-            .get("status")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_ascii_lowercase)
-        else {
-            return Err(ModuleGovernanceError::PublishApprovalOverrideStageMismatch);
-        };
-        let Some(attempt_number) = stage
-            .get("attempt_number")
-            .and_then(serde_json::Value::as_i64)
-        else {
-            return Err(ModuleGovernanceError::PublishApprovalOverrideStageMismatch);
-        };
-        recorded.push((stage_key, status, attempt_number));
-    }
-    incomplete.sort();
-    recorded.sort();
-    if recorded != incomplete {
-        return Err(ModuleGovernanceError::PublishApprovalOverrideStageMismatch);
-    }
-    Ok(())
+    Ok(Some(ModulePublishApprovalOverride {
+        reason: reason.clone(),
+        reason_code: reason_code.clone(),
+        validation_stages: serde_json::Value::Array(
+            incomplete
+                .into_iter()
+                .map(|(key, status, attempt)| {
+                    serde_json::json!({
+                        "stage_key": key,
+                        "status": status,
+                        "attempt_number": attempt,
+                    })
+                })
+                .collect(),
+        ),
+    }))
 }

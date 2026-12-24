@@ -49,7 +49,7 @@ pub(crate) fn print_module_usage() {
         "  cargo xtask module runner <runner-id> [--dry-run] [--once] [--registry-url <url>] [--runner-token <token>] [--poll-interval-ms <ms>] [--heartbeat-interval-ms <ms>] [--confirm-manual-review]"
     );
     println!(
-        "  cargo xtask module publish <slug> [--dry-run] [--registry-url <url>] [--auth-token <token>] [--auto-approve] [--approve-reason <text>] [--approve-reason-code <code>] [--confirm-manual-review]"
+        "  cargo xtask module publish <slug> [--dry-run] [--registry-url <url>] [--auth-token <token>] [--auto-approve --approve-auth-token <independent-reviewer-token>] [--approve-reason <text>] [--approve-reason-code <code>] [--confirm-manual-review]"
     );
     println!(
         "  cargo xtask module request-changes <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>"

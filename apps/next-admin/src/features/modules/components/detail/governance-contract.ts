@@ -16,6 +16,7 @@ export const REQUEST_GOVERNANCE_ACTIONS = new Set([
 
 export const REVISION_FENCED_REQUEST_ACTIONS = new Set([
   'validate',
+  'approve',
   'reject',
   'request_changes',
   'hold',
@@ -24,6 +25,7 @@ export const REVISION_FENCED_REQUEST_ACTIONS = new Set([
 
 export interface GovernanceCommand {
   expectedRequestRevision?: number;
+  expectedPublisherId?: string;
   retryRejected?: boolean;
   action: string;
   slug: string;
@@ -63,7 +65,8 @@ export function governanceCommandIdentity(command: GovernanceCommand): string {
       : []),
     ...(action === 'validate'
       ? [command.retryRejected === true]
-      : [reason, reasonCode])
+      : [reason, reasonCode]),
+    ...(action === 'approve' ? [command.expectedPublisherId] : [])
   ]);
 }
 
@@ -165,9 +168,14 @@ export function requireGovernanceStatus(
     !stringList(status.warnings) ||
     !stringList(status.errors) ||
     typeof status.approvalOverrideRequired !== 'boolean' ||
+    (status.approvalPublisherId !== null &&
+      (typeof status.approvalPublisherId !== 'string' ||
+        !status.approvalPublisherId.trim())) ||
     !stringList(status.approvalOverrideReasonCodes) ||
     !Array.isArray(status.governanceActions) ||
     !status.governanceActions.every(isGovernanceAction) ||
+    (status.governanceActions.some((item) => item.key === 'approve') &&
+      !status.approvalPublisherId) ||
     new Set(status.governanceActions.map((action) => action.key)).size !==
       status.governanceActions.length
   ) {

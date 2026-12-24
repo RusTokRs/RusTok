@@ -99,6 +99,8 @@ pub(crate) struct RegistryPublishStatusHttpResponse {
     pub(crate) validation_stages: Vec<RegistryPublishStatusValidationStage>,
     #[serde(default, rename = "approvalOverrideRequired")]
     pub(crate) approval_override_required: bool,
+    #[serde(default, rename = "approvalPublisherId")]
+    pub(crate) approval_publisher_id: Option<String>,
     #[serde(default, rename = "approvalOverrideReasonCodes")]
     pub(crate) approval_override_reason_codes: Vec<String>,
     #[serde(default, rename = "governanceActions")]
@@ -142,6 +144,11 @@ pub(crate) struct RegistryPublishValidationHttpRequest {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct RegistryPublishDecisionHttpRequest {
+    #[serde(
+        rename = "expectedPublisherId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) expected_publisher_id: Option<String>,
     #[serde(
         rename = "expectedRequestRevision",
         skip_serializing_if = "Option::is_none"

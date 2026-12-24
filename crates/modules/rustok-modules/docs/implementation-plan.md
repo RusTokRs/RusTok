@@ -1144,10 +1144,10 @@ Still outside the owner boundary:
   request-changes, hold, resume, final-publication, artifact-attach, and
   validation-enqueue commands carry an expected revision; their SQL updates
   compare it before mutating state and return a typed current-versus-expected
-  conflict on staleness. For reject, request-changes, hold, resume and validation enqueue, the
+  conflict on staleness. For reject, request-changes, hold, resume, validation enqueue and final publication, the
   REST caller supplies its reviewed revision and the host forwards it unchanged.
   The owner rechecks the current owner binding or authenticated platform
-  capability under the request lock before replay and CAS. Validation enqueue also binds explicit retry intent to its receipt and checks durable failure/no manual rejection facts. Other host adapters
+  capability under the request lock before replay and CAS. Validation enqueue also binds explicit retry intent to its receipt and checks durable failure/no manual rejection facts. Final approval requires an independent platform manager, and derives the effective publisher and stage override evidence under the request and owner-binding locks; marketplace approval and the release commit together. Other host adapters
   still derive their revisions from an authorized host snapshot. A validation-worker
   lease carries that same revision, so its result cannot overwrite a later
   request transition, while an exact terminal redelivery remains idempotent.

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// request, revision, action and semantic payload.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RegistryPublishReviewInput {
+    pub expected_publisher_id: Option<String>,
     pub request_id: String,
     pub expected_revision: i64,
     pub reason: String,

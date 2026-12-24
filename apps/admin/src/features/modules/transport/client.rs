@@ -632,24 +632,14 @@ pub async fn fetch_registry_publish_request_status(
 }
 
 pub async fn approve_registry_publish_request(
-    request_id: String,
-    reason: Option<String>,
-    reason_code: Option<String>,
-    dry_run: bool,
+    review: RegistryPublishReviewInput,
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<RegistryMutationResult, ApiError> {
     let token = token.ok_or(ApiError::Unauthorized)?;
-    approve_registry_publish_request_native(
-        token,
-        tenant_slug.unwrap_or_default(),
-        request_id,
-        reason,
-        reason_code,
-        dry_run,
-    )
-    .await
-    .map_err(|error| ApiError::Graphql(error.to_string()))
+    approve_registry_publish_request_native(token, tenant_slug.unwrap_or_default(), review)
+        .await
+        .map_err(|error| ApiError::Graphql(error.to_string()))
 }
 
 pub async fn reject_registry_publish_request(

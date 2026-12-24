@@ -619,6 +619,8 @@ pub struct RegistryPublishStatusResponse {
     pub validation_stages: Vec<RegistryPublishStatusValidationStage>,
     #[serde(rename = "approvalOverrideRequired")]
     pub approval_override_required: bool,
+    #[serde(rename = "approvalPublisherId")]
+    pub approval_publisher_id: Option<String>,
     #[serde(rename = "approvalOverrideReasonCodes")]
     pub approval_override_reason_codes: Vec<String>,
     #[serde(rename = "governanceActions")]
@@ -694,6 +696,7 @@ impl From<RegistryPublishStatus> for RegistryPublishStatusResponse {
                 .map(Into::into)
                 .collect(),
             approval_override_required: status.approval_override_required,
+            approval_publisher_id: status.approval_publisher_id,
             approval_override_reason_codes: status.approval_override_reason_codes,
             governance_actions: status
                 .governance_actions
@@ -882,7 +885,10 @@ pub struct RegistryValidationStageReportRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPublishDecisionRequest {
-    /// Required for live reject, request-changes, hold and resume. The
+    /// Stable publisher identity from the reviewed approval status; required on live approval.
+    #[serde(default, rename = "expectedPublisherId")]
+    pub expected_publisher_id: Option<String>,
+    /// Required for all live publish-request decisions, including approval. The
     /// caller must supply the revision it reviewed, not a fresh server read.
     #[serde(default, rename = "expectedRequestRevision")]
     pub expected_request_revision: Option<i64>,
@@ -1620,6 +1626,7 @@ mod tests {
                 suggested_blocked_reason_code: None,
             }],
             approval_override_required: false,
+            approval_publisher_id: None,
             approval_override_reason_codes: Vec::new(),
             governance_actions: vec![RegistryGovernanceActionLifecycle {
                 key: "hold".to_string(),

@@ -97,10 +97,6 @@ pub enum ModuleGovernanceError {
         "author-signature evidence requires a platform command context and bounded signature facts"
     )]
     InvalidAuthorSignatureEvidenceCommand,
-    #[error(
-        "marketplace-approval evidence requires a platform command context and actor principal"
-    )]
-    InvalidMarketplaceApprovalEvidenceCommand,
     #[error("build-service attestation requires one valid build-worker publication receipt")]
     InvalidBuildServiceAttestationCommand,
     #[error("platform admission requires one admitted immutable verification decision")]
@@ -287,6 +283,8 @@ pub enum ModuleGovernanceError {
         "registry publish request is missing pre-recorded marketplace approval evidence for its staged artifact"
     )]
     PublishRequestMissingMarketplaceApproval,
+    #[error("the effective publisher changed after marketplace approval was reviewed")]
+    PublishRequestPublisherConflict,
     #[error(
         "registry publish request has non-passed required validation stages and requires an approval override"
     )]
@@ -373,7 +371,6 @@ impl ModuleGovernanceError {
             | Self::InvalidPublishArtifactAttachCommand
             | Self::InvalidPublicationEvidenceCommand
             | Self::InvalidAuthorSignatureEvidenceCommand
-            | Self::InvalidMarketplaceApprovalEvidenceCommand
             | Self::InvalidPlatformPublicationEvidenceRequest
             | Self::InvalidAlloyPublicationEvidenceRequest
             | Self::InvalidBuildServiceAttestationCommand
@@ -450,6 +447,7 @@ impl ModuleGovernanceError {
             | Self::PublishRequestArtifactOriginUnclassified
             | Self::PublishRequestMissingAuthorSignature
             | Self::PublishRequestMissingMarketplaceApproval
+            | Self::PublishRequestPublisherConflict
             | Self::PublishRequestApprovalOverrideRequired
             | Self::PublishApprovalOverrideStageMismatch
             | Self::PublishRequestMissingCanonicalArtifactContract

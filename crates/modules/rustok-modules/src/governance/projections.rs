@@ -519,7 +519,7 @@ impl SeaOrmModuleGovernanceService {
             .as_ref()
             .map(|owner| owner.owner_principal.clone())
             .or_else(|| request.snapshot.publisher_principal.clone())
-            .or_else(|| actor.map(|actor| actor.principal.clone()));
+            .or_else(|| Some(request.snapshot.requested_by_principal.clone()));
         let rejected_retry_allowed = request.snapshot.status == "rejected"
             && rejected_request_retry_allowed(&self.db, backend, &request.snapshot.id).await?;
         let next_action = publish_request_next_action(
@@ -527,11 +527,29 @@ impl SeaOrmModuleGovernanceService {
             approval_override_required,
             rejected_retry_allowed,
         )?;
+        let can_approve = actor.is_some_and(|actor| {
+            governance_actor_can_approve_publication(
+                &request.snapshot.requested_by_principal,
+                request.snapshot.publisher_principal.as_ref(),
+                effective_publisher_principal.as_ref(),
+                &actor.principal,
+                actor.can_manage_modules,
+            )
+        });
+        let approval_publisher_id = if can_approve && request.snapshot.status == "approved" {
+            effective_publisher_principal
+                .as_ref()
+                .and_then(governance_principal_user_id)
+                .map(str::to_ascii_lowercase)
+        } else {
+            None
+        };
         let governance_actions = derive_governance_request_actions(
             &request.snapshot,
             &authorization,
             approval_override_required,
             rejected_retry_allowed,
+            can_approve,
         );
         let accepted = request.snapshot.status != "rejected";
 
@@ -539,6 +557,7 @@ impl SeaOrmModuleGovernanceService {
             request: request.snapshot,
             authorization,
             effective_publisher_principal,
+            approval_publisher_id,
             rejected_retry_allowed,
             follow_up_gates,
             validation_stages: validation_stages.clone(),

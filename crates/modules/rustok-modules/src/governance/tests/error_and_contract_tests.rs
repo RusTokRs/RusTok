@@ -316,12 +316,12 @@ fn publish_status_next_action_is_owner_derived_and_finishes_after_required_stage
         can_review: true,
     };
     assert!(
-        !derive_governance_request_actions(&rejected, &manager, false, false)
+        !derive_governance_request_actions(&rejected, &manager, false, false, false)
             .iter()
             .any(|action| action.key == "validate")
     );
     assert!(
-        derive_governance_request_actions(&rejected, &manager, false, true)
+        derive_governance_request_actions(&rejected, &manager, false, true, false)
             .iter()
             .any(|action| action.key == "validate")
     );
@@ -420,6 +420,43 @@ fn release_yank_contract_rejects_unrecognized_reason_codes() {
 }
 
 #[test]
+fn publication_review_authority_is_independent_and_platform_scoped() {
+    let requester = serde_json::json!({"kind":"user","user_id":Uuid::new_v4()});
+    let owner = serde_json::json!({"kind":"user","user_id":Uuid::new_v4()});
+    let reviewer = serde_json::json!({"kind":"user","user_id":Uuid::new_v4()});
+    let renamed_requester =
+        serde_json::json!({"kind":"user","id":requester["user_id"],"label":"changed display"});
+    assert!(governance_actor_can_approve_publication(
+        &requester,
+        Some(&requester),
+        Some(&owner),
+        &reviewer,
+        true
+    ));
+    assert!(!governance_actor_can_approve_publication(
+        &requester,
+        Some(&requester),
+        Some(&owner),
+        &reviewer,
+        false
+    ));
+    assert!(!governance_actor_can_approve_publication(
+        &requester,
+        Some(&requester),
+        Some(&owner),
+        &renamed_requester,
+        true
+    ));
+    assert!(!governance_actor_can_approve_publication(
+        &requester,
+        Some(&requester),
+        Some(&owner),
+        &owner,
+        true
+    ));
+}
+
+#[test]
 fn publication_contract_requires_structured_principals_and_reviewed_override() {
     let actor_id = Uuid::new_v4();
     let idempotency_key = Uuid::new_v4();
@@ -438,17 +475,14 @@ fn publication_contract_requires_structured_principals_and_reviewed_override() {
             "user_id": actor_id,
             "subject": format!("user:{actor_id}"),
         }),
-        publisher_principal: serde_json::json!("publisher"),
-        allow_owner_rebind: false,
-        approval_override: Some(ModulePublishApprovalOverride {
-            reason: "manual review".to_string(),
-            reason_code: "manual_review_complete".to_string(),
-            validation_stages: serde_json::json!([]),
-        }),
+        actor_can_manage_modules: true,
+        expected_publisher_id: "publisher".into(),
+        reason: Some("manual review".into()),
+        reason_code: None,
     };
     assert!(matches!(
         command.validate(),
-        Err(ModuleGovernanceError::InvalidPublishRequestPublicationCommand)
+        Err(ModuleGovernanceError::InvalidPublishApprovalOverride)
     ));
 }
 

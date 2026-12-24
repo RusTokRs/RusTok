@@ -220,6 +220,25 @@ fn module_publish_command_live_requires_auth_token() {
 }
 
 #[test]
+fn live_auto_approval_requires_an_independent_reviewer_token() {
+    let args = [
+        "sample",
+        "--registry-url",
+        "http://localhost:5150",
+        "--auth-token",
+        "publisher",
+        "--auto-approve",
+        "--approve-auth-token",
+        "",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
+    let err = module_publish_command(&args).expect_err("empty reviewer credential");
+    assert!(err.to_string().contains("independent reviewer"));
+}
+
+#[test]
 fn module_publish_command_rejects_unknown_slug() {
     let _cwd_guard = WorkspaceRootGuard::enter();
     let args = vec!["missing-module".to_string(), "--dry-run".to_string()];
@@ -648,6 +667,7 @@ fn publish_status_action_available_matches_governance_actions_case_insensitively
         follow_up_gates: Vec::new(),
         validation_stages: Vec::new(),
         approval_override_required: false,
+        approval_publisher_id: None,
         approval_override_reason_codes: Vec::new(),
         governance_actions: vec![RegistryGovernanceActionHttpResponse {
             key: "request_changes".to_string(),

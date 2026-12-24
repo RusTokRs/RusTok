@@ -391,7 +391,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
             "tax_rule",
             "1.1.0",
             ModulePublicationArtifactOrigin::AlloyAuthored,
-            &"b".repeat(64),
+            (&"b".repeat(64), &"6".repeat(64)),
         )
         .await,
         Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)
@@ -417,7 +417,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
         "tax_rule",
         "1.1.0",
         ModulePublicationArtifactOrigin::AlloyAuthored,
-        &"b".repeat(64),
+        (&"b".repeat(64), &"6".repeat(64)),
     )
     .await
     .expect("canonical fork contract");

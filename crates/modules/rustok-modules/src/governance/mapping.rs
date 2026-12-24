@@ -319,6 +319,7 @@ pub(crate) fn derive_governance_request_actions(
     authorization: &ModuleGovernanceRequestAuthorizationSnapshot,
     approval_override_required: bool,
     rejected_retry_allowed: bool,
+    can_approve: bool,
 ) -> Vec<ModuleGovernanceAction> {
     let can_manage = authorization.can_manage;
     let can_review = authorization.can_review;
@@ -339,7 +340,7 @@ pub(crate) fn derive_governance_request_actions(
     {
         actions.push(governance_action("validate", false, false, &[], false));
     }
-    if can_review && request.status == "approved" {
+    if can_approve && request.status == "approved" {
         actions.push(governance_action(
             "approve",
             approval_override_required,
@@ -351,6 +352,8 @@ pub(crate) fn derive_governance_request_actions(
             },
             false,
         ));
+    }
+    if can_review && request.status == "approved" {
         actions.push(governance_action(
             "request_changes",
             true,
@@ -464,6 +467,26 @@ pub(crate) fn governance_actor_can_transfer_owner(
 ) -> bool {
     actor_can_manage_modules
         || principal_matches_governance_actor(Some(owner_principal), actor_principal)
+}
+
+pub(crate) fn governance_actor_can_approve_publication(
+    requested_by: &serde_json::Value,
+    publisher: Option<&serde_json::Value>,
+    effective_publisher: Option<&serde_json::Value>,
+    actor: &serde_json::Value,
+    actor_can_manage_modules: bool,
+) -> bool {
+    actor_can_manage_modules
+        && governance_principal_user_id(requested_by).is_some_and(|id| !id.trim().is_empty())
+        && publisher.is_none_or(|principal| {
+            governance_principal_user_id(principal).is_some_and(|id| !id.trim().is_empty())
+        })
+        && effective_publisher
+            .and_then(governance_principal_user_id)
+            .is_some_and(|id| !id.trim().is_empty())
+        && !principal_matches_governance_actor(Some(requested_by), actor)
+        && !principal_matches_governance_actor(publisher, actor)
+        && !principal_matches_governance_actor(effective_publisher, actor)
 }
 
 pub(crate) fn governance_actor_can_review_request(

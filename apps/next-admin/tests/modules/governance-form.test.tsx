@@ -125,6 +125,7 @@ function status(revision = 7) {
     followUpGates: [],
     validationStages: [],
     approvalOverrideRequired: false,
+    approvalPublisherId: null,
     approvalOverrideReasonCodes: [],
     governanceActions: [validatePolicy, rejectPolicy]
   };
@@ -308,6 +309,144 @@ test('worker-failure retry sends the reviewed rejected revision and explicit ret
       mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
     );
     await act(async () => button(mount, 'Validate').click());
+    assert.equal(writes, 1);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('final approval forwards exact reviewed revision and key, without unrelated form data', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  const writes: Array<{ body: Record<string, unknown>; key: string }> = [];
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET')
+      return json({
+        ...status(9),
+        status: 'approved',
+        approvalPublisherId: '33333333-3333-4333-8333-333333333333',
+        governanceActions: [{ ...validatePolicy, key: 'approve' }]
+      });
+    writes.push({
+      body: JSON.parse(String(init?.body)),
+      key: new Headers(init?.headers).get('Idempotency-Key')!
+    });
+    return writes.length === 1
+      ? new Response('response lost', { status: 502 })
+      : json(receipt('approve', false));
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    await act(async () =>
+      setInput(mount.querySelector('textarea')!, 'unrelated old form reason')
+    );
+    await act(async () => button(mount, 'Approve').click());
+    await act(async () => button(mount, 'Approve').click());
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[0].body, {
+      schema_version: 1,
+      dry_run: false,
+      expectedRequestRevision: 9,
+      expectedPublisherId: '33333333-3333-4333-8333-333333333333'
+    });
+    assert.deepEqual(writes[1], writes[0]);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('approval refuses a changed publisher even with the same request revision', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  let publisherId = '33333333-3333-4333-8333-333333333333';
+  let writes = 0;
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET')
+      return json({
+        ...status(9),
+        status: 'approved',
+        approvalPublisherId: publisherId,
+        governanceActions: [{ ...validatePolicy, key: 'approve' }]
+      });
+    writes++;
+    return json(receipt('approve', false));
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    assert.match(mount.textContent!, /33333333-3333-4333-8333-333333333333/);
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    publisherId = '44444444-4444-4444-8444-444444444444';
+    await act(async () => button(mount, 'Approve').click());
+    assert.equal(writes, 0);
+    assert.match(mount.textContent!, /Registry request changed/);
+    assert.match(mount.textContent!, /44444444-4444-4444-8444-444444444444/);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('approval override submits the reviewed reason and reason code with the revision', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  let writes = 0;
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET')
+      return json({
+        ...status(10),
+        status: 'approved',
+        approvalOverrideRequired: true,
+        approvalPublisherId: '33333333-3333-4333-8333-333333333333',
+        approvalOverrideReasonCodes: ['manual_review_complete'],
+        governanceActions: [
+          {
+            key: 'approve',
+            destructive: false,
+            reasonRequired: true,
+            reasonCodeRequired: true,
+            reasonCodes: ['manual_review_complete']
+          }
+        ]
+      });
+    writes++;
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      schema_version: 1,
+      dry_run: false,
+      expectedRequestRevision: 10,
+      expectedPublisherId: '33333333-3333-4333-8333-333333333333',
+      reason: 'manual review',
+      reason_code: 'manual_review_complete'
+    });
+    return json(receipt('approve', false));
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    await act(async () =>
+      setInput(
+        mount.querySelector<HTMLInputElement>('input[placeholder^="e.g."]')!,
+        'manual_review_complete'
+      )
+    );
+    await act(async () =>
+      setInput(mount.querySelector('textarea')!, 'manual review')
+    );
+    await act(async () => button(mount, 'Approve').click());
     assert.equal(writes, 1);
   } finally {
     await act(async () => root.unmount());

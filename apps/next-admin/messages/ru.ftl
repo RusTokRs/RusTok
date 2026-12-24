@@ -988,6 +988,7 @@ modules-governance-reason-code-options = Допустимые коды прич�
 modules-governance-owner-required = Укажите ID нового владельца
 modules-governance-release-unavailable = Активный релиз недоступен
 modules-governance-request = Заявка
+modules-governance-reviewed-publisher = Проверенный издатель
 modules-governance-loading = загрузка…
 modules-governance-unavailable = недоступна
 modules-governance-no-request = Для этого модуля нет заявки на публикацию.

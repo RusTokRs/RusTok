@@ -132,9 +132,10 @@ pub struct ModulePublishRequestPublicationCommand {
     /// publication and durable audit correlation.
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
-    pub publisher_principal: serde_json::Value,
-    pub allow_owner_rebind: bool,
-    pub approval_override: Option<ModulePublishApprovalOverride>,
+    pub actor_can_manage_modules: bool,
+    pub expected_publisher_id: String,
+    pub reason: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 /// Authenticated host input for a manual validation-stage transition or a new
