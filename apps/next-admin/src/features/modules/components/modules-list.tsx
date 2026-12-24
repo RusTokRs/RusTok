@@ -339,6 +339,13 @@ export function ModulesList({
   const [selectedModuleDetail, setSelectedModuleDetail] =
     useState<MarketplaceModule | null>(null);
   const [moduleDetailLoading, setModuleDetailLoading] = useState(false);
+  const [moduleDetailConfirmed, setModuleDetailConfirmed] = useState(false);
+  const detailRequest = useRef(0);
+  const detailSelection = useRef<string | null>(null);
+  const detailObservation = useRef<{
+    scope: GqlOpts;
+    module: MarketplaceModule;
+  } | null>(null);
   const [activeTransitions, setActiveTransitions] = useState<
     ModuleTransitionCheckpoint[]
   >([]);
@@ -577,52 +584,61 @@ export function ModulesList({
     }
   }, [searchParams, selectedModuleSlug]);
 
-  useEffect(() => {
-    if (!selectedModuleSlug) {
-      return;
-    }
+  useLayoutEffect(() => {
+    detailSelection.current = selectedModuleSlug;
+    detailObservation.current = null;
+    detailRequest.current += 1;
+    setModuleDetailConfirmed(false);
+    if (!selectedModuleSlug) setModuleDetailLoading(false);
+    return () => {
+      detailSelection.current = null;
+      detailObservation.current = null;
+      detailRequest.current += 1;
+    };
+  }, [apiOpts, selectedModuleSlug]);
 
-    const catalogModule =
-      marketplaceCatalog.find((module) => module.slug === selectedModuleSlug) ??
-      null;
-    if (catalogModule) {
-      setSelectedModuleDetail(catalogModule);
-    }
-  }, [marketplaceCatalog, selectedModuleSlug]);
-
-  useEffect(() => {
-    if (!selectedModuleSlug) {
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadModuleDetail = async () => {
+  const refreshModuleDetail = useCallback(
+    async (slug: string) => {
+      if (activeScope.current !== apiOpts || detailSelection.current !== slug)
+        return;
+      const request = ++detailRequest.current;
+      detailObservation.current = null;
+      setModuleDetailConfirmed(false);
       setModuleDetailLoading(true);
+      const current = () =>
+        isModuleRefreshCurrent(
+          apiOpts,
+          activeScope.current,
+          request,
+          detailRequest.current
+        ) && detailSelection.current === slug;
       try {
-        const detail = await getMarketplaceModule(selectedModuleSlug, apiOpts);
-        if (!cancelled) {
-          setSelectedModuleDetail(detail);
+        const detail = await getMarketplaceModule(slug, apiOpts);
+        if (!current()) return;
+        if (!detail || detail.slug !== slug) {
+          setSelectedModuleDetail(null);
+          return;
         }
+        detailObservation.current = { scope: apiOpts, module: detail };
+        setSelectedModuleDetail(detail);
+        setModuleDetailConfirmed(true);
       } catch (err) {
-        if (!cancelled) {
+        if (current()) {
+          setSelectedModuleDetail(null);
           toast.error(
             err instanceof Error ? err.message : 'Failed to load module detail'
           );
         }
       } finally {
-        if (!cancelled) {
-          setModuleDetailLoading(false);
-        }
+        if (current()) setModuleDetailLoading(false);
       }
-    };
+    },
+    [apiOpts]
+  );
 
-    void loadModuleDetail();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [apiOpts, selectedModuleSlug]);
+  useEffect(() => {
+    if (selectedModuleSlug) void refreshModuleDetail(selectedModuleSlug);
+  }, [refreshModuleDetail, selectedModuleSlug]);
 
   const opIdFromUrl =
     searchParams.get('op_id') ?? searchParams.get('operation_id');
@@ -897,6 +913,9 @@ export function ModulesList({
         await refreshOrchestrationState();
         if (!commandGate.current.owns(lease, activeScope.current)) return;
         await refreshTransitions(true);
+        if (!commandGate.current.owns(lease, activeScope.current)) return;
+        const selectedSlug = detailSelection.current;
+        if (selectedSlug) await refreshModuleDetail(selectedSlug);
         if (commandGate.current.owns(lease, activeScope.current))
           router.refresh();
       } catch (error) {
@@ -915,40 +934,59 @@ export function ModulesList({
       publishTenantObservation,
       refreshOrchestrationState,
       refreshTransitions,
+      refreshModuleDetail,
       router,
       invalidateBuildObservation,
       releaseCommand
     ]
   );
 
-  const beginChildWrite = useCallback((): WorkspaceWriteLease | null => {
-    if (!admitsModuleCommand(platformObservation.current, 'tenant'))
-      return null;
-    const lease = beginCommand(apiOpts);
-    if (!lease) return null;
-    const owns = () => commandGate.current.owns(lease, activeScope.current);
-    return {
-      keyFor(identity) {
-        const key = lifecycleKeys.current.get(identity) ?? crypto.randomUUID();
-        if (owns()) lifecycleKeys.current.set(identity, key);
-        return key;
-      },
-      confirmKey(identity) {
-        if (owns()) lifecycleKeys.current.delete(identity);
-      },
-      acknowledge(moduleSlug, revision) {
-        if (!owns()) return;
-        acknowledgedLifecycleRevisions.current.set(
-          moduleSlug,
-          Math.max(
-            acknowledgedLifecycleRevisions.current.get(moduleSlug) ?? 0,
-            revision
-          )
-        );
-      },
-      finish: () => reconcileCommand(lease)
-    };
-  }, [apiOpts, beginCommand, reconcileCommand]);
+  const beginChildWrite = useCallback(
+    (governanceModule?: MarketplaceModule): WorkspaceWriteLease | null => {
+      if (governanceModule) {
+        const observed = detailObservation.current;
+        if (
+          observed?.scope !== apiOpts ||
+          observed.module !== governanceModule ||
+          detailSelection.current !== governanceModule.slug
+        )
+          return null;
+      } else if (!admitsModuleCommand(platformObservation.current, 'tenant')) {
+        return null;
+      }
+      const lease = beginCommand(apiOpts);
+      if (!lease) return null;
+      if (governanceModule) {
+        detailObservation.current = null;
+        detailRequest.current += 1;
+        setModuleDetailConfirmed(false);
+      }
+      const owns = () => commandGate.current.owns(lease, activeScope.current);
+      return {
+        keyFor(identity) {
+          const key =
+            lifecycleKeys.current.get(identity) ?? crypto.randomUUID();
+          if (owns()) lifecycleKeys.current.set(identity, key);
+          return key;
+        },
+        confirmKey(identity) {
+          if (owns()) lifecycleKeys.current.delete(identity);
+        },
+        acknowledge(moduleSlug, revision) {
+          if (!owns()) return;
+          acknowledgedLifecycleRevisions.current.set(
+            moduleSlug,
+            Math.max(
+              acknowledgedLifecycleRevisions.current.get(moduleSlug) ?? 0,
+              revision
+            )
+          );
+        },
+        finish: () => reconcileCommand(lease)
+      };
+    },
+    [apiOpts, beginCommand, reconcileCommand]
+  );
 
   const buildActive = isBuildActive(activeBuild);
   useEffect(() => {
@@ -1260,13 +1298,20 @@ export function ModulesList({
   };
 
   const handleInspect = async (slug: string) => {
+    detailObservation.current = null;
+    detailRequest.current += 1;
+    setModuleDetailConfirmed(false);
     setSelectedModuleDetail(catalogMap.get(slug) ?? null);
+    if (detailSelection.current === slug) void refreshModuleDetail(slug);
     const nextParams = new URLSearchParams(searchParams.toString());
     nextParams.set('module', slug);
     router.replace(`${pathname}?${nextParams.toString()}`, { scroll: false });
   };
 
   const handleCloseDetail = () => {
+    detailObservation.current = null;
+    detailRequest.current += 1;
+    setModuleDetailConfirmed(false);
     const nextParams = new URLSearchParams(searchParams.toString());
     nextParams.delete('module');
     const query = nextParams.toString();
@@ -1905,8 +1950,12 @@ export function ModulesList({
           loading={moduleDetailLoading}
           onClose={handleCloseDetail}
           apiOpts={apiOpts}
+          governanceReady={moduleDetailConfirmed}
+          writeBlocked={workspaceBusy}
+          beginGovernanceWrite={beginChildWrite}
           onRefresh={() => {
-            if (!commandGate.current.isBusy()) void refreshOrchestrationState();
+            if (selectedModuleSlug && !commandGate.current.isBusy())
+              void refreshModuleDetail(selectedModuleSlug);
           }}
         />
       )}

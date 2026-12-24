@@ -109,7 +109,10 @@ independently of embedded or standalone Leptos results.
   transition controls until owner reconciliation settles. Exact settings and
   recovery replay keys survive child remount within the admitted workspace;
   parent scope replacement invalidates them. Registry governance remains a
-  separate owner-contract surface.
+  separate owner-contract surface, now sharing the Next workspace dispatch
+  lease. Its exact detail/status reads fence UI confirmation and receipt
+  publication; transaction-time reviewed-revision CAS remains outstanding
+  for REST publish-decision endpoints.
   Digital Keys also uses existing
   owner HTTP operations. Its Leptos journal still needs native parity
   before [dual-path acceptance](../UI/module-package-architecture.md).
