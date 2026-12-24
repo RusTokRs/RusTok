@@ -23,7 +23,8 @@ It materializes source from read-only CAS tarballs, verifies dependency graphs a
 - `OciJobBuildWorker`: Main build execution daemon binding gRPC transport, OCI launcher, signer, and readiness gates.
 - `OciJobRuntime`: Hardened execution runtime enum (`Gvisor`, `Kata`).
 - `SourceMaterializer`: Read-only CAS archive materializer; the worker reserves a create-only private request/attempt workspace before extraction. Existing attempts cannot be removed/recreated by another delivery.
-- `MaterializedSource`: RAII guard managing ephemeral job workspace directory lifecycle.
+- `OutputDirectory`: Retained output directory handle opened before external tools, with bounded descriptor-relative leaf access.
+- `FinalizedDescriptor`: Sealed in-memory descriptor returned from the source manifest finalizer and consumed by publication.
 - `CargoMetadataInspector`: Offline `cargo metadata` inspector enforcing locked dependency graphs.
 - `SourcePolicyPreflight`: Static preflight analyzer inspecting `Cargo.lock` digests and manifests.
 - `OciScopedDependencyMaterializer`: Isolated external dependency materializer enforcing network policies.
@@ -42,10 +43,11 @@ The worker initializes exclusively via `OciJobBuildWorker::from_env(request_time
 - `RUSTOK_MODULE_BUILD_JOB_IMAGE_DIGEST`: Pinned SHA-256 digest of the hardened build container image.
 - `RUSTOK_MODULE_BUILD_WORKDIR`: Absolute path to ephemeral workspace root directory.
 - `RUSTOK_MODULE_BUILD_SOURCE_ROOT`: Absolute path to read-only CAS storage mount.
-- `RUSTOK_MODULE_BUILD_CARGO`: Absolute path to image-owned Cargo binary.
+- `RUSTOK_MODULE_BUILD_CARGO` & `RUSTOK_MODULE_BUILD_CARGO_DIGEST`: Absolute executable and expected SHA-256.
 - `RUSTOK_MODULE_BUILD_CARGO_HOME`: Offline Cargo cache root directory.
-- `RUSTOK_MODULE_BUILD_WASM_TOOLS`: Absolute path to `wasm-tools` binary.
-- `RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION`: Path to strict, signed JSON attestation file.
+- `RUSTOK_MODULE_BUILD_WASM_TOOLS` & `RUSTOK_MODULE_BUILD_WASM_TOOLS_DIGEST`: Absolute executable and expected SHA-256.
+- Optional matched pair `RUSTOK_MODULE_BUILD_DEPENDENCY_MATERIALIZER` & `RUSTOK_MODULE_BUILD_DEPENDENCY_MATERIALIZER_DIGEST`: Scoped dependency adapter.
+- `RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION`: Path to strict deployment-owned JSON attestation configuration (not cryptographic remote execution evidence).
 - `RUSTOK_MODULE_BUILD_PUBLICATION_REGISTRY` & `RUSTOK_MODULE_BUILD_PUBLICATION_REPOSITORY`: OCI registry targets.
 - `RUSTOK_MODULE_BUILD_REGISTRY_CREDENTIAL_BROKER` & `..._DIGEST`: Credential broker executable and pinned hash.
 - `RUSTOK_MODULE_BUILD_COSIGN_PROGRAM`, `..._DIGEST`, `..._KEY_REFERENCE`: Cosign binary, pinned hash, and KMS key URI.
@@ -61,9 +63,9 @@ The worker initializes exclusively via `OciJobBuildWorker::from_env(request_time
 
 - **Local execution and retry:** Linux exact process-group ownership, one original deadline, joined stdin and combined bounded stdout/stderr, and no detached readers. The worker replays only a complete local terminal result bound to the exact request digest after owner validation; missing receipts are unavailable. Local replay is not a distributed ledger or remote job termination proof.
 1. **Zero Attestation-Free Initialization**: Worker constructor and readiness gate reload and verify the isolation attestation before every build request.
-2. **Immutable Digest Pinning**: All executables (launcher, cosign, credential broker) and container images must match their SHA-256 digests.
+2. **Immutable Digest Pinning**: Configured launcher, Cargo, wasm-tools, optional materializer, cosign, credential broker and container images must match their SHA-256 digests. OCI receipt v5 binds the Cargo digest; materializer receipt v2 binds the exact request/attempt digest.
 3. **No Direct Cargo Network Egress**: Cargo operates exclusively with `--offline` and `CARGO_NET_OFFLINE=true`.
-4. **Strict Job Workspace Isolation**: Workspaces are created under UUID subdirectories with parent-boundary enforcement and auto-deleted via RAII `Drop`.
+4. **Strict Job Workspace Isolation**: Create-only request/attempt workspaces retain unresolved external work; there is no destructive RAII Drop. Output files are accessed through the original directory descriptor, reject links/special files, and are byte bounded. WIT receives verified bytes by stdin; publication receives the sealed finalized descriptor.
 5. **No Secret or Database Leakage**: Worker attestation strictly validates `!tenant_database_access` and `!general_platform_secret_access`.
 6. **Strict Output Budgeting**: Process output streams (stdout, stderr) are bounded by atomic token budgets to prevent memory exhaustion attacks.
 

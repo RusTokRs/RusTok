@@ -2475,11 +2475,23 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   than returning an unconditional success. Every launched job must also emit a
   bounded immutable-request-matching OCI receipt, including its opaque job ID,
   fixed image digest, build attempt, source scenario digest, dependency-lock
-  digest, toolchain digest, WIT digest, exact component target, and a
+  digest, toolchain digest, WIT digest, exact component target and Cargo
+  executable SHA-256 (receipt v5), and a
   domain-separated digest of the exact request JSON delivered to the launcher,
   before the worker accepts its terminal result. The receipt schema rejects
   unknown fields, so a launcher cannot smuggle unreviewed controls into
   evidence consumed by later code.
+  The worker opens its output directory before external tools and anchors
+  receipt, component, SBOM, provenance and descriptor I/O to that original
+  descriptor. Reads reject symlinks, hard links and special files, cap actual
+  bytes and reject observed changes; payload/evidence hashes bind inspection
+  and publication. The pinned wasm-tools CLI accepts digest-verified stdin,
+  not a mutable pathname. Publication consumes the sealed worker-finalized
+  descriptor value, never the mutable diagnostic file. Local result scope
+  includes the pinned Cargo, wasm-tools and optional materializer identities.
+  Deployment must update the launcher v5 and materializer v2 together,
+  protect image tools/ancestors, and provide Linux procfs; descriptor-relative
+  output access does not prove whole-tree or provider quiescence.
   Startup and
   readiness also require the deployment-owned
   `RUSTOK_MODULE_BUILD_ISOLATION_ATTESTATION` file: a bounded, regular JSON
@@ -2545,15 +2557,19 @@ credentials.
    native links before starting the runner. The worker now implements this
    fail-closed preflight, including bounded resolved-lock graph inspection,
    registry checksums, and pinned Git revisions. The worker now also runs the
-   fixed image-owned Cargo executable as `cargo metadata --locked --offline`
+   fixed SHA-256-pinned image-owned Cargo executable as `cargo metadata --locked --offline`
    against a trusted deployment-materialized cache, then verifies the returned
    package/source graph, custom-build/native-link facts, workspace paths, and
    resolve-node closure under request deadline/output limits. Scoped egress now
    invokes only a fixed materializer adapter for a separately isolated OCI
-   network sandbox. Its receipt must bind the source, raw lock digest, and the
-   exact ordered endpoint list; its fresh Cargo home is checked for symlinks and
-   Cargo config or credentials before worker Cargo remains forced offline. The
-   fixed OCI job receives only that verified cache, a fixed Cargo executable,
+   network sandbox. The pinned adapter's v2 receipt binds the exact canonical
+   request digest, request ID, attempt, source, raw lock digest and ordered
+   endpoint list; stale/malformed receipts are infrastructure errors. Its fresh
+   Cargo home is checked for symbolic/hard links, special files and Cargo
+   config or credentials before worker Cargo remains forced offline. Cache
+   validation does not freeze the tree; remote source/cache isolation and
+   actual termination remain deployment proofs. The fixed OCI job receives
+   only that verified cache, a fixed Cargo executable and digest,
    request-scoped home/target/output paths, and `CARGO_NET_OFFLINE=true`; it
    cannot inherit worker credentials or use a deployment Cargo configuration.
 4. Inspect the graph using `cargo metadata`/`cargo_metadata`.

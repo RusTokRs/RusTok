@@ -1,12 +1,14 @@
 use std::{
     collections::BTreeSet,
-    fs::{self, OpenOptions},
-    io::Write,
     path::{Path, PathBuf},
     process::Command,
 };
 
-use crate::process::{ProcessError, run_process};
+use crate::{
+    output::{OutputDirectory, OutputError},
+    process::{ProcessError, run_process},
+    tool::PinnedTool,
+};
 use rustok_modules::{
     ArtifactAdmissionLimits, MAX_MODULE_ARTIFACT_SOURCE_MANIFEST_BYTES,
     MODULE_ARTIFACT_SOURCE_MANIFEST_FILE, ModuleArtifactDescriptor, ModuleArtifactSourceManifest,
@@ -123,7 +125,7 @@ pub struct BuildEvidenceInspector;
 /// path participates in this check.
 #[derive(Debug)]
 pub struct WitContractInspector {
-    wasm_tools_path: PathBuf,
+    wasm_tools: PinnedTool,
 }
 
 /// Collects the fixed descriptor, payload, SBOM, and provenance files only
@@ -137,6 +139,11 @@ pub struct PublicationBundleCollector;
 pub struct ArtifactDescriptorFinalizer {
     source: ModuleArtifactSourceManifest,
 }
+
+/// The descriptor derived from the admitted source declaration and verified
+/// component digest. Only the finalizer can construct this publication input.
+#[derive(Debug)]
+pub struct FinalizedDescriptor(ModuleArtifactDescriptor);
 
 impl ArtifactDescriptorFinalizer {
     pub async fn load(
@@ -157,10 +164,10 @@ impl ArtifactDescriptorFinalizer {
 
     pub async fn finalize(
         self,
-        output_dir: &Path,
+        output_dir: &OutputDirectory,
         result: &ModuleBuildResult,
-    ) -> Result<(), ArtifactDescriptorError> {
-        let output_dir = output_dir.to_path_buf();
+    ) -> Result<FinalizedDescriptor, ArtifactDescriptorError> {
+        let output_dir = output_dir.clone();
         let component_digest = result
             .component_digest
             .clone()
@@ -185,11 +192,11 @@ impl ArtifactDescriptorFinalizer {
 
 impl ComponentArtifactInspector {
     pub async fn inspect(
-        output_dir: &Path,
+        output_dir: &OutputDirectory,
         request: &ModuleBuildRequest,
         result: &ModuleBuildResult,
     ) -> Result<(), ComponentArtifactError> {
-        let output_dir = output_dir.to_path_buf();
+        let output_dir = output_dir.clone();
         let component_digest = result
             .component_digest
             .clone()
@@ -220,11 +227,11 @@ impl ComponentArtifactInspector {
 
 impl BuildEvidenceInspector {
     pub async fn inspect(
-        output_dir: &Path,
+        output_dir: &OutputDirectory,
         request: &ModuleBuildRequest,
         result: &ModuleBuildResult,
     ) -> Result<(), BuildEvidenceError> {
-        let output_dir = output_dir.to_path_buf();
+        let output_dir = output_dir.clone();
         let expectation = BuildEvidenceExpectation {
             component_digest: result
                 .component_digest
@@ -279,30 +286,31 @@ impl BuildEvidenceInspector {
 }
 
 impl WitContractInspector {
-    pub fn new(wasm_tools_path: PathBuf) -> Result<Self, String> {
-        if !wasm_tools_path.is_absolute() {
-            return Err("module build wasm-tools path must be absolute".to_string());
-        }
-        let metadata = fs::symlink_metadata(&wasm_tools_path).map_err(|error| {
-            format!(
-                "module build wasm-tools {} cannot be inspected: {error}",
-                wasm_tools_path.display()
-            )
-        })?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err("module build wasm-tools must be a regular non-symlink file".to_string());
-        }
-        Ok(Self { wasm_tools_path })
+    pub fn new(wasm_tools_path: PathBuf, wasm_tools_digest: String) -> Result<Self, String> {
+        Ok(Self {
+            wasm_tools: PinnedTool::new(
+                wasm_tools_path,
+                wasm_tools_digest,
+                "module build wasm-tools",
+            )?,
+        })
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.wasm_tools.check().is_ok()
+    }
+    pub(crate) fn digest(&self) -> &str {
+        self.wasm_tools.digest()
     }
 
     pub async fn inspect(
         &self,
-        output_dir: &Path,
+        output_dir: &OutputDirectory,
         request: &ModuleBuildRequest,
         result: &ModuleBuildResult,
         deadline: Instant,
     ) -> Result<(), WitContractError> {
-        let output_dir = output_dir.to_path_buf();
+        let output_dir = output_dir.clone();
         let component_interface = result
             .component_interface
             .clone()
@@ -314,11 +322,31 @@ impl WitContractInspector {
             .min(MAX_COMPONENT_BYTES);
         let expected_world = request.wit.world.clone();
         let expected_version = request.wit.version.clone();
-        let component_path = output_dir.join(COMPONENT_OUTPUT_FILE);
-        validate_component_input(&component_path, maximum_bytes)?;
+        let component_digest = result
+            .component_digest
+            .clone()
+            .ok_or(WitContractError::Mismatch)?;
+        let component = tokio::task::spawn_blocking(move || {
+            let bytes = output_dir
+                .read(COMPONENT_OUTPUT_FILE, maximum_bytes)
+                .map_err(|error| {
+                    map_output_error(
+                        error,
+                        WitContractError::Mismatch,
+                        WitContractError::ResourceLimit,
+                        WitContractError::Internal,
+                    )
+                })?;
+            if format!("sha256:{}", hex::encode(Sha256::digest(&bytes))) != component_digest {
+                return Err(WitContractError::Mismatch);
+            }
+            Ok(bytes)
+        })
+        .await
+        .map_err(|_| WitContractError::Internal("WIT component input read failed".into()))??;
         let wit = run_wasm_tools_wit(
-            &self.wasm_tools_path,
-            &component_path,
+            &self.wasm_tools,
+            &component,
             request.limits.output_bytes,
             deadline,
         )
@@ -340,15 +368,16 @@ impl WitContractInspector {
 
 impl PublicationBundleCollector {
     pub async fn collect(
-        output_dir: &Path,
+        output_dir: &OutputDirectory,
         request: &ModuleBuildRequest,
         result: &ModuleBuildResult,
+        descriptor: FinalizedDescriptor,
     ) -> Result<OciArtifactPublicationBundle, PublicationBundleError> {
-        let output_dir = output_dir.to_path_buf();
+        let output_dir = output_dir.clone();
         let request = request.clone();
         let result = result.clone();
         tokio::task::spawn_blocking(move || {
-            collect_publication_bundle(&output_dir, &request, &result)
+            collect_publication_bundle(&output_dir, &request, &result, descriptor)
         })
         .await
         .map_err(|error| {
@@ -363,29 +392,23 @@ fn load_source_manifest(
     source_dir: &Path,
     request: &ModuleBuildRequest,
 ) -> Result<ModuleArtifactSourceManifest, ArtifactDescriptorError> {
-    let path = source_dir.join(MODULE_ARTIFACT_SOURCE_MANIFEST_FILE);
-    let metadata = fs::symlink_metadata(&path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            ArtifactDescriptorError::Invalid
-        } else {
-            ArtifactDescriptorError::Internal(format!(
-                "artifact source manifest {} cannot be inspected: {error}",
-                path.display()
-            ))
-        }
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() == 0 {
-        return Err(ArtifactDescriptorError::Invalid);
-    }
-    if metadata.len() > MAX_MODULE_ARTIFACT_SOURCE_MANIFEST_BYTES as u64 {
-        return Err(ArtifactDescriptorError::ResourceLimit);
-    }
-    let bytes = fs::read(&path).map_err(|error| {
-        ArtifactDescriptorError::Internal(format!(
-            "artifact source manifest {} cannot be read: {error}",
-            path.display()
-        ))
-    })?;
+    // Source is read before any external tool; use the same bounded,
+    // no-follow reader even for that immutable extracted declaration.
+    let bytes = OutputDirectory::open(source_dir)
+        .and_then(|directory| {
+            directory.read(
+                MODULE_ARTIFACT_SOURCE_MANIFEST_FILE,
+                MAX_MODULE_ARTIFACT_SOURCE_MANIFEST_BYTES as u64,
+            )
+        })
+        .map_err(|error| {
+            map_output_error(
+                error,
+                ArtifactDescriptorError::Invalid,
+                ArtifactDescriptorError::ResourceLimit,
+                ArtifactDescriptorError::Internal,
+            )
+        })?;
     let source = ModuleArtifactSourceManifest::parse(&bytes)
         .map_err(|_| ArtifactDescriptorError::Invalid)?;
     source
@@ -396,62 +419,38 @@ fn load_source_manifest(
 
 fn finalize_descriptor(
     source: ModuleArtifactSourceManifest,
-    output_dir: &Path,
+    output_dir: &OutputDirectory,
     component_digest: String,
-) -> Result<(), ArtifactDescriptorError> {
-    let output_metadata = fs::symlink_metadata(output_dir).map_err(|error| {
-        ArtifactDescriptorError::Internal(format!(
-            "artifact output directory {} cannot be inspected: {error}",
-            output_dir.display()
-        ))
-    })?;
-    if output_metadata.file_type().is_symlink() || !output_metadata.is_dir() {
-        return Err(ArtifactDescriptorError::Invalid);
-    }
+) -> Result<FinalizedDescriptor, ArtifactDescriptorError> {
     let descriptor = source
         .finalize(component_digest)
         .map_err(|_| ArtifactDescriptorError::Invalid)?;
-    let bytes = serde_json::to_vec(&descriptor).map_err(|error| {
-        ArtifactDescriptorError::Internal(format!(
-            "artifact descriptor cannot be serialized: {error}"
-        ))
+    let bytes = serde_json::to_vec(&descriptor).map_err(|_| {
+        ArtifactDescriptorError::Internal("artifact descriptor cannot be serialized".into())
     })?;
     if bytes.len() > ArtifactAdmissionLimits::default().max_descriptor_bytes as usize {
         return Err(ArtifactDescriptorError::ResourceLimit);
     }
-    let path = output_dir.join(DESCRIPTOR_OUTPUT_FILE);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
+    output_dir
+        .write_new(DESCRIPTOR_OUTPUT_FILE, &bytes)
         .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
-                ArtifactDescriptorError::Invalid
-            } else {
-                ArtifactDescriptorError::Internal(format!(
-                    "artifact descriptor {} cannot be created: {error}",
-                    path.display()
-                ))
-            }
+            map_output_error(
+                error,
+                ArtifactDescriptorError::Invalid,
+                ArtifactDescriptorError::ResourceLimit,
+                ArtifactDescriptorError::Internal,
+            )
         })?;
-    file.write_all(&bytes).map_err(|error| {
-        ArtifactDescriptorError::Internal(format!(
-            "artifact descriptor {} cannot be written: {error}",
-            path.display()
-        ))
-    })?;
-    file.sync_all().map_err(|error| {
-        ArtifactDescriptorError::Internal(format!(
-            "artifact descriptor {} cannot be synchronized: {error}",
-            path.display()
-        ))
-    })
+    // The diagnostic file is not an authority. The publisher receives
+    // this exact worker-derived descriptor, not later runner-controlled bytes.
+    Ok(FinalizedDescriptor(descriptor))
 }
 
 fn collect_publication_bundle(
-    output_dir: &Path,
+    output_dir: &OutputDirectory,
     request: &ModuleBuildRequest,
     result: &ModuleBuildResult,
+    descriptor: FinalizedDescriptor,
 ) -> Result<OciArtifactPublicationBundle, PublicationBundleError> {
     let maximum_payload_bytes = request
         .limits
@@ -460,21 +459,18 @@ fn collect_publication_bundle(
         .min(MAX_COMPONENT_BYTES);
     let payload =
         read_regular_publication_output(output_dir, COMPONENT_OUTPUT_FILE, maximum_payload_bytes)?;
+    let maximum_evidence_bytes = maximum_payload_bytes.min(MAX_EVIDENCE_BYTES);
     let sbom =
-        read_regular_publication_output(output_dir, SBOM_OUTPUT_FILE, maximum_payload_bytes)?;
-    let provenance =
-        read_regular_publication_output(output_dir, PROVENANCE_OUTPUT_FILE, maximum_payload_bytes)?;
-    let descriptor_bytes = read_regular_publication_output(
+        read_regular_publication_output(output_dir, SBOM_OUTPUT_FILE, maximum_evidence_bytes)?;
+    let provenance = read_regular_publication_output(
         output_dir,
-        DESCRIPTOR_OUTPUT_FILE,
-        ArtifactAdmissionLimits::default().max_descriptor_bytes,
+        PROVENANCE_OUTPUT_FILE,
+        maximum_evidence_bytes,
     )?;
-    let descriptor: ModuleArtifactDescriptor =
-        serde_json::from_slice(&descriptor_bytes).map_err(|_| PublicationBundleError::Invalid)?;
     OciArtifactPublicationBundle::from_verified_component(
         request,
         result,
-        descriptor,
+        descriptor.0,
         payload,
         OciArtifactEvidence {
             digest: result
@@ -499,67 +495,30 @@ fn collect_publication_bundle(
 }
 
 fn read_regular_publication_output(
-    output_dir: &Path,
+    output_dir: &OutputDirectory,
     file_name: &str,
     maximum_bytes: u64,
 ) -> Result<Vec<u8>, PublicationBundleError> {
-    let path = output_dir.join(file_name);
-    let metadata = fs::symlink_metadata(&path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            PublicationBundleError::Invalid
-        } else {
-            PublicationBundleError::Internal(format!(
-                "publication output {} cannot be inspected: {error}",
-                path.display()
-            ))
-        }
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() == 0 {
-        return Err(PublicationBundleError::Invalid);
-    }
-    if metadata.len() > maximum_bytes {
-        return Err(PublicationBundleError::ResourceLimit);
-    }
-    fs::read(&path).map_err(|error| {
-        PublicationBundleError::Internal(format!(
-            "publication output {} cannot be read: {error}",
-            path.display()
-        ))
+    output_dir.read(file_name, maximum_bytes).map_err(|error| {
+        map_output_error(
+            error,
+            PublicationBundleError::Invalid,
+            PublicationBundleError::ResourceLimit,
+            PublicationBundleError::Internal,
+        )
     })
 }
 
-fn validate_component_input(path: &Path, maximum_bytes: u64) -> Result<(), WitContractError> {
-    let metadata = fs::symlink_metadata(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            WitContractError::Mismatch
-        } else {
-            WitContractError::Internal(format!(
-                "component WIT input {} cannot be inspected: {error}",
-                path.display()
-            ))
-        }
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() == 0 {
-        return Err(WitContractError::Mismatch);
-    }
-    if metadata.len() > maximum_bytes {
-        return Err(WitContractError::ResourceLimit);
-    }
-    Ok(())
-}
-
 async fn run_wasm_tools_wit(
-    wasm_tools_path: &Path,
-    component_path: &Path,
+    wasm_tools: &PinnedTool,
+    component: &[u8],
     output_limit: u64,
     deadline: Instant,
 ) -> Result<String, WitContractError> {
-    let mut command = Command::new(wasm_tools_path);
-    command
-        .env_clear()
-        .args(["component", "wit"])
-        .arg(component_path);
-    let output = run_process(&mut command, None, deadline, output_limit)
+    wasm_tools.check().map_err(WitContractError::Internal)?;
+    let mut command = Command::new(wasm_tools.path());
+    command.env_clear().args(["component", "wit", "-"]);
+    let output = run_process(&mut command, Some(component), deadline, output_limit)
         .await
         .map_err(|error| match error {
             ProcessError::ResourceLimit => WitContractError::ResourceLimit,
@@ -581,34 +540,21 @@ async fn run_wasm_tools_wit(
 }
 
 fn inspect_component(
-    output_dir: &Path,
+    output_dir: &OutputDirectory,
     expected_digest: &str,
     expected_interface: &ModuleBuildComponentInterface,
     maximum_bytes: u64,
 ) -> Result<(), ComponentArtifactError> {
-    let component_path = output_dir.join(COMPONENT_OUTPUT_FILE);
-    let metadata = fs::symlink_metadata(&component_path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            ComponentArtifactError::InspectionFailed
-        } else {
-            ComponentArtifactError::Internal(format!(
-                "component output {} cannot be inspected: {error}",
-                component_path.display()
-            ))
-        }
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() == 0 {
-        return Err(ComponentArtifactError::InspectionFailed);
-    }
-    if metadata.len() > maximum_bytes {
-        return Err(ComponentArtifactError::ResourceLimit);
-    }
-    let bytes = fs::read(&component_path).map_err(|error| {
-        ComponentArtifactError::Internal(format!(
-            "component output {} cannot be read: {error}",
-            component_path.display()
-        ))
-    })?;
+    let bytes = output_dir
+        .read(COMPONENT_OUTPUT_FILE, maximum_bytes)
+        .map_err(|error| {
+            map_output_error(
+                error,
+                ComponentArtifactError::InspectionFailed,
+                ComponentArtifactError::ResourceLimit,
+                ComponentArtifactError::Internal,
+            )
+        })?;
     let actual_digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
     if actual_digest != expected_digest {
         return Err(ComponentArtifactError::InspectionFailed);
@@ -703,7 +649,7 @@ fn world_surface_names<'a>(
 }
 
 fn inspect_build_evidence(
-    output_dir: &Path,
+    output_dir: &OutputDirectory,
     expectation: &BuildEvidenceExpectation,
     maximum_bytes: u64,
 ) -> Result<(), BuildEvidenceError> {
@@ -726,39 +672,35 @@ fn inspect_build_evidence(
 }
 
 fn read_verified_json_output(
-    output_dir: &Path,
+    output_dir: &OutputDirectory,
     name: &str,
     expected_digest: &str,
     maximum_bytes: u64,
     invalid: BuildEvidenceError,
 ) -> Result<serde_json::Value, BuildEvidenceError> {
-    let path = output_dir.join(name);
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(invalid),
-        Err(error) => {
-            return Err(BuildEvidenceError::Internal(format!(
-                "build evidence {} cannot be inspected: {error}",
-                path.display()
-            )));
-        }
+    let bytes = match output_dir.read(name, maximum_bytes) {
+        Ok(bytes) => bytes,
+        Err(OutputError::Invalid) => return Err(invalid),
+        Err(OutputError::ResourceLimit) => return Err(BuildEvidenceError::ResourceLimit),
+        Err(error) => return Err(BuildEvidenceError::Internal(error.to_string())),
     };
-    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() == 0 {
-        return Err(invalid);
-    }
-    if metadata.len() > maximum_bytes {
-        return Err(BuildEvidenceError::ResourceLimit);
-    }
-    let bytes = fs::read(&path).map_err(|error| {
-        BuildEvidenceError::Internal(format!(
-            "build evidence {} cannot be read: {error}",
-            path.display()
-        ))
-    })?;
     if format!("sha256:{}", hex::encode(Sha256::digest(&bytes))) != expected_digest {
         return Err(invalid);
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid)
+}
+
+fn map_output_error<E>(
+    error: OutputError,
+    invalid: E,
+    resource_limit: E,
+    unavailable: impl FnOnce(String) -> E,
+) -> E {
+    match error {
+        OutputError::Invalid => invalid,
+        OutputError::ResourceLimit => resource_limit,
+        other => unavailable(other.to_string()),
+    }
 }
 
 fn inspect_cyclonedx_sbom(document: &serde_json::Value) -> Result<(), BuildEvidenceError> {
@@ -966,9 +908,11 @@ fn valid_wit_identifier(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    #[cfg(target_os = "linux")]
+    use std::{fs, path::PathBuf};
 
     use serde_json::json;
+    #[cfg(target_os = "linux")]
     use uuid::Uuid;
 
     use super::*;
@@ -1050,8 +994,10 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     struct TestDirectory(PathBuf);
 
+    #[cfg(target_os = "linux")]
     impl TestDirectory {
         fn create() -> Self {
             let path = std::env::temp_dir().join(format!(
@@ -1063,6 +1009,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     impl Drop for TestDirectory {
         fn drop(&mut self) {
             if let Err(error) = fs::remove_dir_all(&self.0)
@@ -1105,6 +1052,7 @@ mod tests {
         ));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn worker_finalizes_the_descriptor_once_with_the_verified_component_digest() {
         let source_bytes = serde_json::to_vec(&json!({
@@ -1122,18 +1070,21 @@ mod tests {
             ModuleArtifactSourceManifest::parse(&source_bytes).expect("parse source manifest");
         let output = TestDirectory::create();
 
-        finalize_descriptor(source, &output.0, digest('c')).expect("finalize descriptor");
+        let output_dir = OutputDirectory::open(&output.0).unwrap();
+        let produced =
+            finalize_descriptor(source, &output_dir, digest('c')).expect("finalize descriptor");
         let descriptor_bytes =
             fs::read(output.0.join(DESCRIPTOR_OUTPUT_FILE)).expect("read descriptor");
         let descriptor: ModuleArtifactDescriptor =
             serde_json::from_slice(&descriptor_bytes).expect("parse finalized descriptor");
+        assert_eq!(descriptor, produced.0);
         assert_eq!(descriptor.artifact_digest, digest('c'));
         assert!(descriptor.validate().is_ok());
 
         let duplicate = ModuleArtifactSourceManifest::parse(&source_bytes)
             .expect("parse duplicate source manifest");
         assert!(matches!(
-            finalize_descriptor(duplicate, &output.0, digest('d')),
+            finalize_descriptor(duplicate, &output_dir, digest('d')),
             Err(ArtifactDescriptorError::Invalid)
         ));
     }
@@ -1146,13 +1097,152 @@ mod tests {
         let executable = root.0.join("wasm-tools");
         fs::write(&executable, b"#!/bin/sh\nexit 7\n").unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let pin = PinnedTool::new(
+            executable,
+            format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(b"#!/bin/sh\nexit 7\n"))
+            ),
+            "test wasm-tools",
+        )
+        .unwrap();
         let result = super::run_wasm_tools_wit(
-            &executable,
-            &root.0.join("module.wasm"),
+            &pin,
+            b"component bytes",
             1024,
             tokio::time::Instant::now() + std::time::Duration::from_secs(5),
         )
         .await;
         assert!(matches!(result, Err(super::WitContractError::Internal(_))));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn wasm_tools_receives_exact_component_bytes_over_stdin() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = TestDirectory::create();
+        let executable = root.0.join("wasm-tools");
+        let script = br#"#!/bin/sh
+[ "$1" = component ] && [ "$2" = wit ] && [ "$3" = - ] || exit 7
+/bin/cat
+"#;
+        fs::write(&executable, script).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let pin = PinnedTool::new(
+            executable.clone(),
+            format!("sha256:{}", hex::encode(Sha256::digest(script))),
+            "test wasm-tools",
+        )
+        .unwrap();
+        assert_eq!(
+            run_wasm_tools_wit(
+                &pin,
+                b"exact component",
+                1024,
+                Instant::now() + std::time::Duration::from_secs(5)
+            )
+            .await
+            .unwrap(),
+            "exact component"
+        );
+        fs::write(executable, b"mutated").unwrap();
+        assert!(matches!(
+            run_wasm_tools_wit(
+                &pin,
+                b"exact component",
+                1024,
+                Instant::now() + std::time::Duration::from_secs(5)
+            )
+            .await,
+            Err(WitContractError::Internal(_))
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn publication_uses_finalized_descriptor_not_mutable_diagnostic_file() {
+        use rustok_modules::{
+            ModuleBuildEvidence, ModuleBuildMetrics, ModuleBuildNextAction, ModuleBuildOutcome,
+            ModuleBuildValidationOutcome, ModuleBuildValidationResult,
+        };
+        use rustok_sandbox::{LocalSandboxScenarioComparison, LocalSandboxScenarioResult};
+        let request = crate::runner::tests::fixture_request();
+        let root = TestDirectory::create();
+        let directory = OutputDirectory::open(&root.0).unwrap();
+        let component = b"component fixture for publication binding";
+        let payload_digest = format!("sha256:{}", hex::encode(Sha256::digest(component)));
+        let sbom = serde_json::to_vec(&json!({"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{}},"components":[]})).unwrap();
+        let provenance = serde_json::to_vec(&json!({"_type":"https://in-toto.io/Statement/v1","predicateType":"https://slsa.dev/provenance/v1","predicate":{},"subject":[{"digest":{"sha256":&payload_digest[7..]}}]})).unwrap();
+        directory
+            .write_new(COMPONENT_OUTPUT_FILE, component)
+            .unwrap();
+        directory.write_new(SBOM_OUTPUT_FILE, &sbom).unwrap();
+        directory
+            .write_new(PROVENANCE_OUTPUT_FILE, &provenance)
+            .unwrap();
+        let result = ModuleBuildResult {
+            protocol_version: request.protocol_version,
+            request_id: request.request_id,
+            tenant_id: request.context.tenant_id.unwrap(),
+            attempt: request.attempt,
+            outcome: ModuleBuildOutcome::Succeeded,
+            source_digest: request.source.digest.clone(),
+            dependency_lock_digest: request.dependency_policy.lock_digest.clone(),
+            toolchain_digest: request.toolchain.protocol_digest(),
+            wit_digest: request.wit.protocol_digest(),
+            component_digest: Some(payload_digest.clone()),
+            sbom_digest: Some(format!("sha256:{}", hex::encode(Sha256::digest(&sbom)))),
+            provenance_digest: Some(format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(&provenance))
+            )),
+            component_interface: Some(ModuleBuildComponentInterface {
+                exports: vec!["run".into()],
+                imports: vec![],
+            }),
+            evidence: ModuleBuildEvidence {
+                log_reference: "cas://logs/1".into(),
+                policy_report_reference: "cas://reports/1".into(),
+                validation_results: request
+                    .validation_profiles
+                    .iter()
+                    .map(|profile| ModuleBuildValidationResult {
+                        profile: *profile,
+                        outcome: ModuleBuildValidationOutcome::Passed,
+                    })
+                    .collect(),
+                scenario_comparison: Some(LocalSandboxScenarioComparison {
+                    scenario_digest: request.scenario.digest.clone(),
+                    result: LocalSandboxScenarioResult::Success,
+                }),
+                diagnostics: vec![],
+            },
+            publication: None,
+            metrics: ModuleBuildMetrics {
+                duration_ms: 1,
+                peak_memory_bytes: 1,
+                output_bytes: 1,
+            },
+            retryable: false,
+            next_action: ModuleBuildNextAction::AdmitArtifact,
+        };
+        result.validate_against(&request).unwrap();
+        let source = ModuleArtifactSourceManifest::parse(&serde_json::to_vec(&json!({
+            "schema_version":rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+            "slug":request.expected_module_slug,"version":request.expected_version,
+            "payload_kind":"wasm_component","module_kind":"optional",
+            "runtime_abi":request.runtime_abi,"platform_compatibility":"^0.1","entrypoint":"run",
+        })).unwrap()).unwrap();
+        let descriptor = finalize_descriptor(source, &directory, payload_digest).unwrap();
+        let mut substituted = descriptor.0.clone();
+        substituted.platform_compatibility = "^9.0".into();
+        fs::write(
+            root.0.join(DESCRIPTOR_OUTPUT_FILE),
+            serde_json::to_vec(&substituted).unwrap(),
+        )
+        .unwrap();
+        let bundle = collect_publication_bundle(&directory, &request, &result, descriptor).unwrap();
+        assert_eq!(bundle.descriptor.platform_compatibility, "^0.1");
+        assert_eq!(bundle.payload, component);
     }
 }

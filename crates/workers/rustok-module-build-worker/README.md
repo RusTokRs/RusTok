@@ -5,8 +5,9 @@ builds. It exposes the owner-owned module build protocol only over mTLS gRPC,
 then delegates each build to a fixed deployment-owned OCI job launcher using a
 required gVisor or Kata runtime. Startup and readiness also require a bounded,
 deployment-owned isolation attestation matching that runtime and the pinned
-image. The launcher itself is pinned by SHA-256 and rehashed at construction,
-readiness, and immediately before invocation, while deployment evidence must
+image. The launcher, Cargo, wasm-tools and configured dependency materializer
+are pinned by SHA-256 and rehashed at construction, readiness, and immediately
+before invocation. The OCI terminal receipt binds the Cargo digest; deployment evidence must
 still demonstrate that it enforces the attested job controls. The server and
 module runtime never invoke Cargo through this package.
 
@@ -31,7 +32,12 @@ workspace, and returns a typed terminal
 result; `rustok-modules` validates and persists that result against the queued
 request. The private attempt root stores a bounded, create-only terminal
 result receipt; exact completed retries replay it rather than relaunching.
-An unresolved existing attempt cannot be silently deleted or reused.
+An unresolved existing attempt cannot be silently deleted or reused. The
+worker opens the output directory before external tools, reads only bounded
+regular single-link files by retained Linux descriptor, and passes digest-
+verified component bytes to wasm-tools through stdin. Publication consumes
+the exact worker-finalized descriptor object rather than reopening a
+mutable diagnostic file.
 
 Registry credential acquisition and KMS-backed Cosign execution use the shared
 current-only `rustok-build-publication` boundary. The worker pins and re-hashes
@@ -47,9 +53,14 @@ externally started workspaces even after a terminal result; deployment must
 reconcile and reclaim bounded ephemeral storage without discarding an
 unsettled attempt or permitting duplicate work. Linux is required; stop old
 workers and reconcile their bare request-ID directories before adopting the
-new attempt layout. Real gVisor/Kata and provider execution, tool digest
-pinning for metadata/materializer/WIT inspection, and descriptor-relative
-output-file containment still require follow-up.
+new attempt layout. Configure the new Cargo/wasm-tools/materializer digests,
+update the launcher to OCI receipt v5 and optional materializer to receipt v2
+coordinately; old local result scopes must be reconciled, not replayed with
+new tool pins. The deployment must protect tool paths and ancestors; digest
+checks are not an atomic exec-by-descriptor guarantee. Linux procfs is
+required for exact file-handle reopening. Read-only source/cache mounting
+and actual remote cache freeze, process containment, gVisor/Kata/provider
+execution and physical settlement remain separate deployment evidence.
 
 See [local documentation](./docs/README.md) and the
 [control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).

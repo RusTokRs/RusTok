@@ -16127,6 +16127,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "hex",
+ "libc",
  "oci-distribution",
  "rustok-build-publication",
  "rustok-build-source",

@@ -4,19 +4,20 @@ use std::{
     process::Command,
 };
 
-use crate::process::run_process;
+use crate::{process::run_process, tool::PinnedTool};
 use rustok_modules::{ModuleBuildNetworkPolicy, ModuleBuildRequest};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
-const MATERIALIZER_PROTOCOL_VERSION: u32 = 1;
+const MATERIALIZER_PROTOCOL_VERSION: u32 = 2;
 const MAX_CACHE_ENTRIES: usize = 65_536;
 
 /// Deployment-owned client for a separately isolated OCI dependency
 /// materializer. This adapter never lets Cargo in the build worker use egress.
 #[derive(Debug)]
 pub struct OciScopedDependencyMaterializer {
-    executable_path: PathBuf,
+    executable: PinnedTool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -30,22 +31,21 @@ pub enum DependencyMaterializationError {
 }
 
 impl OciScopedDependencyMaterializer {
-    pub fn new(executable_path: PathBuf) -> Result<Self, String> {
-        if !executable_path.is_absolute() {
-            return Err("module dependency materializer path must be absolute".to_string());
-        }
-        let metadata = fs::symlink_metadata(&executable_path).map_err(|error| {
-            format!(
-                "module dependency materializer {} cannot be inspected: {error}",
-                executable_path.display()
-            )
-        })?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(
-                "module dependency materializer must be a regular non-symlink file".to_string(),
-            );
-        }
-        Ok(Self { executable_path })
+    pub fn new(executable_path: PathBuf, executable_digest: String) -> Result<Self, String> {
+        Ok(Self {
+            executable: PinnedTool::new(
+                executable_path,
+                executable_digest,
+                "module dependency materializer",
+            )?,
+        })
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.executable.check().is_ok()
+    }
+    pub(crate) fn digest(&self) -> &str {
+        self.executable.digest()
     }
 
     pub async fn materialize(
@@ -67,15 +67,23 @@ impl OciScopedDependencyMaterializer {
         prepare_empty_cache(&cargo_home)?;
         let request_json = serde_json::to_vec(request)
             .map_err(|error| DependencyMaterializationError::Internal(error.to_string()))?;
+        let request_digest = materializer_request_digest(&request_json);
         let endpoints_json = serde_json::to_string(endpoints)
             .map_err(|error| DependencyMaterializationError::Internal(error.to_string()))?;
-        let mut command = Command::new(&self.executable_path);
+        self.executable
+            .check()
+            .map_err(DependencyMaterializationError::Internal)?;
+        let mut command = Command::new(self.executable.path());
         command
             .current_dir(job_dir)
             .env_clear()
             .env(
                 "RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_PROTOCOL_VERSION",
                 MATERIALIZER_PROTOCOL_VERSION.to_string(),
+            )
+            .env(
+                "RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGEST",
+                &request_digest,
             )
             .env(
                 "RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_SOURCE_DIR",
@@ -111,16 +119,31 @@ impl OciScopedDependencyMaterializer {
                 )
             })?;
         if receipt.protocol_version != MATERIALIZER_PROTOCOL_VERSION
+            || receipt.request_digest != request_digest
+            || receipt.request_id != request.request_id.to_string()
+            || receipt.attempt != request.attempt
             || receipt.source_digest != request.source.digest
             || receipt.dependency_lock_digest != request.dependency_policy.lock_digest
             || receipt.endpoints.as_slice() != endpoints.as_slice()
         {
-            return Err(DependencyMaterializationError::EndpointDenied);
+            return Err(DependencyMaterializationError::Internal(
+                "dependency materializer receipt does not match the exact request".into(),
+            ));
         }
         if !matches!(receipt.outcome, MaterializationOutcome::Materialized) {
             return Err(DependencyMaterializationError::EndpointDenied);
         }
-        validate_materialized_cache(&cargo_home, request.limits.disk_bytes)?;
+        let maximum_bytes = request.limits.disk_bytes;
+        let checked_home = cargo_home.clone();
+        tokio::task::spawn_blocking(move || {
+            validate_materialized_cache(&checked_home, maximum_bytes)
+        })
+        .await
+        .map_err(|_| {
+            DependencyMaterializationError::Internal(
+                "materialized cache validation unconfirmed".into(),
+            )
+        })??;
         Ok(cargo_home)
     }
 }
@@ -133,21 +156,27 @@ enum MaterializationOutcome {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MaterializationReceipt {
     protocol_version: u32,
+    request_digest: String,
+    request_id: String,
+    attempt: u32,
     source_digest: String,
     dependency_lock_digest: String,
     endpoints: Vec<String>,
     outcome: MaterializationOutcome,
 }
 
+fn materializer_request_digest(request_json: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rustok.module.build.materializer-request.v1\0");
+    hasher.update((request_json.len() as u64).to_be_bytes());
+    hasher.update(request_json);
+    format!("sha256:{}", hex::encode(hasher.finalize()))
+}
+
 fn prepare_empty_cache(path: &Path) -> Result<(), DependencyMaterializationError> {
-    if path.exists() {
-        return Err(DependencyMaterializationError::Internal(format!(
-            "dependency materializer cache path {} already exists",
-            path.display()
-        )));
-    }
     fs::create_dir(path)
         .map_err(|error| DependencyMaterializationError::Internal(error.to_string()))
 }
@@ -156,16 +185,8 @@ fn validate_materialized_cache(
     path: &Path,
     maximum_bytes: u64,
 ) -> Result<(), DependencyMaterializationError> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|error| DependencyMaterializationError::Internal(error.to_string()))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(DependencyMaterializationError::EndpointDenied);
-    }
-    for restricted_name in ["config", "config.toml", "credentials", "credentials.toml"] {
-        if path.join(restricted_name).exists() {
-            return Err(DependencyMaterializationError::EndpointDenied);
-        }
-    }
+    crate::policy::validate_offline_cargo_home(path)
+        .map_err(DependencyMaterializationError::Internal)?;
     let mut pending = vec![path.to_path_buf()];
     let mut entries = 0_usize;
     let mut bytes = 0_u64;
@@ -185,11 +206,22 @@ fn validate_materialized_cache(
             let entry_metadata = fs::symlink_metadata(&entry_path)
                 .map_err(|error| DependencyMaterializationError::Internal(error.to_string()))?;
             if entry_metadata.file_type().is_symlink() {
-                return Err(DependencyMaterializationError::EndpointDenied);
+                return Err(DependencyMaterializationError::Internal(
+                    "materialized cache contains a symbolic link".into(),
+                ));
             }
             if entry_metadata.is_dir() {
                 pending.push(entry_path);
             } else if entry_metadata.is_file() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if entry_metadata.nlink() != 1 {
+                        return Err(DependencyMaterializationError::Internal(
+                            "materialized cache contains a linked file".into(),
+                        ));
+                    }
+                }
                 bytes = bytes
                     .checked_add(entry_metadata.len())
                     .ok_or(DependencyMaterializationError::ResourceLimit)?;
@@ -197,9 +229,44 @@ fn validate_materialized_cache(
                     return Err(DependencyMaterializationError::ResourceLimit);
                 }
             } else {
-                return Err(DependencyMaterializationError::EndpointDenied);
+                return Err(DependencyMaterializationError::Internal(
+                    "materialized cache contains a special file".into(),
+                ));
             }
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_links_and_config_are_invalid_worker_evidence_not_endpoint_denial() {
+        let root = std::env::temp_dir().join(format!(
+            "rustok-materialized-cache-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("original"), b"fixture").unwrap();
+        assert!(validate_materialized_cache(&root, 1024).is_ok());
+        fs::hard_link(root.join("original"), root.join("hard")).unwrap();
+        assert!(matches!(
+            validate_materialized_cache(&root, 1024),
+            Err(DependencyMaterializationError::Internal(_))
+        ));
+        fs::remove_file(root.join("hard")).unwrap();
+        std::os::unix::fs::symlink(root.join("missing"), root.join("config.toml")).unwrap();
+        assert!(matches!(
+            validate_materialized_cache(&root, 1024),
+            Err(DependencyMaterializationError::Internal(_))
+        ));
+        fs::remove_file(root.join("config.toml")).unwrap();
+        assert!(matches!(
+            validate_materialized_cache(&root, 2),
+            Err(DependencyMaterializationError::ResourceLimit)
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
 }

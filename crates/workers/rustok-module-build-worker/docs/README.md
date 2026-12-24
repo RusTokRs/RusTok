@@ -53,11 +53,16 @@ job controls.
   declaring bounded PID/open-file ceilings).
 - `RUSTOK_MODULE_BUILD_WORKDIR` (an existing absolute image-owned directory).
 - `RUSTOK_MODULE_BUILD_SOURCE_ROOT` (an existing absolute read-only CAS archive mount).
-- `RUSTOK_MODULE_BUILD_CARGO` (an absolute non-symlink Cargo executable owned by the image).
+- `RUSTOK_MODULE_BUILD_CARGO` (an absolute non-symlink, image-owned Cargo
+  executable, not a mutable rustup selector or source-provided wrapper).
+- `RUSTOK_MODULE_BUILD_CARGO_DIGEST` (the exact lowercase SHA-256 digest of
+  that executable, also required of the launched job's Cargo).
 - `RUSTOK_MODULE_BUILD_CARGO_HOME` (an absolute non-symlink deployment-owned
   Cargo cache directory).
 - `RUSTOK_MODULE_BUILD_WASM_TOOLS` (an absolute non-symlink image-owned
   `wasm-tools` executable).
+- `RUSTOK_MODULE_BUILD_WASM_TOOLS_DIGEST` (the exact lowercase SHA-256 digest
+  of that executable).
 - `RUSTOK_MODULE_BUILD_PUBLICATION_REGISTRY` and
   `RUSTOK_MODULE_BUILD_PUBLICATION_REPOSITORY` (the deployment-owned scoped OCI
   publication destination).
@@ -119,18 +124,26 @@ tag is only a registry lookup mechanism, never an identity exposed to the
 control plane. The same in-memory lease is written only to a private temporary
 Docker configuration for the fixed Cosign process and removed best-effort on return or cancellation. A cancelled or failed signer cannot share its old cache with a successor. Local process settlement does not prove registry/KMS quiescence.
 
-`RUSTOK_MODULE_BUILD_DEPENDENCY_MATERIALIZER` is optional for deployments that
-accept only `network_policy: denied`. When configured, it must be an absolute,
-regular, image-owned executable that submits or runs a separate OCI network
+`RUSTOK_MODULE_BUILD_DEPENDENCY_MATERIALIZER` and
+`RUSTOK_MODULE_BUILD_DEPENDENCY_MATERIALIZER_DIGEST` are an optional **pair**
+for deployments that accept only `network_policy: denied`. A missing or
+invalid half fails startup. When configured, the executable is absolute,
+regular, SHA-256-pinned and image-owned that submits or runs a separate OCI network
 sandbox for scoped dependency materialization. The worker never grants that
 sandbox's egress to Cargo, the fixed build runner, or publication.
 
 The materializer receives canonical `ModuleBuildRequest` JSON on standard input
 and the source directory, fresh Cargo-home output directory, and approved
 endpoint array through the `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_*`
-environment. It must write exactly one JSON receipt to standard output:
-`protocol_version: 1`, `source_digest`, `dependency_lock_digest`, the exact
-ordered `endpoints`, and `outcome` (`materialized` or `endpoint_denied`). It
+environment. `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGEST` is the
+SHA-256 of the exact stdin bytes, domain-separated by
+`rustok.module.build.materializer-request.v1`, NUL, and the big-endian u64
+byte length. The materializer must write exactly one strict JSON receipt:
+`protocol_version: 2`, `request_digest`, `request_id`, `attempt`,
+`source_digest`, `dependency_lock_digest`, the exact ordered `endpoints`,
+and `outcome` (`materialized` or `endpoint_denied`). A v1, unknown-field,
+mismatched or incomplete receipt is infrastructure failure, not endpoint
+denial. It
 must not create `config` or `config.toml` in Cargo home, links anywhere in that
 tree, or files above the build disk limit. Its OCI sandbox and allowlist proxy
 are deployment-owned enforcement points, not source-controlled configuration.
@@ -140,15 +153,19 @@ Optional listener limits are `RUSTOK_MODULE_BUILD_REQUEST_TIMEOUT_MS`,
 `RUSTOK_MODULE_BUILD_CONCURRENCY_LIMIT`, and
 `RUSTOK_MODULE_BUILD_MAX_MESSAGE_SIZE` (at most 1 MiB). Startup fails if the
 mounted OCI job launcher, Cargo executable/cache, or `wasm-tools` executable is
-absent or invalid, if the launcher's bytes do not match its configured digest,
+absent or invalid, if any fixed tool's bytes do not match its configured digest,
 if the hardened OCI runtime is not explicitly selected, or if the isolation
 attestation is missing, malformed, or does not match the configured runtime and
 image, or if the mTLS configuration is incomplete. The
 worker remains not ready until deployment-owned isolation evidence is loaded
 and still matches the fixed hardened-job contract. The bounded attestation
 rejects unknown fields, the worker exposes no attestation-free constructor, and
-the readiness gate reloads the deployment-owned file and rehashes the launcher
-before every execution.
+the readiness gate reloads the deployment-owned file, rehashes all configured
+fixed tools, and verifies the offline Cargo home before every execution.
+Before each command the worker checks its executable identity again (Cargo
+also immediately before launching the OCI job). The deployment must protect
+tool paths, interpreters, linked libraries and ancestors from jobs. This is
+not an atomic exec-by-file-descriptor or a proof of the remote toolchain.
 There is no plaintext,
 permissive-runtime, or server-local fallback.
 
@@ -173,9 +190,12 @@ launcher standard output. The launcher is an image-owned entrypoint, not
 request-selected input. The worker rehashes the launcher immediately before
 spawning it, clears its environment, and supplies only
 request-scoped source/output/target/home paths, the fixed
-`RUSTOK_MODULE_BUILD_CARGO` executable, a verified `CARGO_HOME`, and
-`CARGO_NET_OFFLINE=true`. The launched job must invoke that fixed Cargo path and
-must not clear or override offline mode. Cargo homes containing config or
+`RUSTOK_MODULE_BUILD_CARGO` executable and `RUSTOK_MODULE_BUILD_CARGO_DIGEST`,
+a verified `CARGO_HOME`, and
+`CARGO_NET_OFFLINE=true`. The launcher must independently verify the exact Cargo digest in the pinned
+OCI job image before use and invoke that fixed executable. The exposed
+`RUSTOK_MODULE_BUILD_OCI_JOB_RECEIPT_PROTOCOL_VERSION` is 5. The job must
+not clear or override offline mode. Cargo homes containing config or
 credential files are rejected. The worker uses a fixed image-owned workdir,
 caps aggregate stdout/stderr by the request output limit while reading it,
 uses one original absolute monotonic deadline derived from deployment and
@@ -210,7 +230,8 @@ A returned, fully settled **preflight** error before invoking any external
 tool can release its own attempt directory for retry. Cancellation does not
 take this cleanup path. A validated terminal result writes a bounded local
 versioned receipt with the exact canonical request digest, launcher/runtime/
-image and publication-target scope, and result; the worker syncs
+image, Cargo/wasm-tools/optional materializer pins and publication-target
+scope, and result; the worker syncs
 a create-new temporary file, publishes it under a create-only final name,
 and requires the same request and valid result when replaying. Successful
 results also require their publication receipt. An existing attempt without
@@ -229,15 +250,19 @@ sweeper for started attempts.
 
 Before the worker accepts any terminal result, the launched job must write the
 regular non-symlink `oci-job-receipt.json` file in its output directory. Its
-bounded JSON object contains `protocol_version: 4`, `request_id`,
+bounded JSON object contains `protocol_version: 5`, `request_id`,
 `source_digest`, `scenario_digest`, `attempt`, `dependency_lock_digest`,
-`toolchain_digest`, `wit_digest`, `component_target`, `request_digest`,
+`toolchain_digest`, `wit_digest`, `component_target`, `cargo_digest`, `request_digest`,
 `runtime`, `image_digest`, and a bounded opaque `job_id`. The worker requires
 those values to equal the immutable request, its exact canonical request JSON,
 and its fixed
-gVisor/Kata and image-digest configuration; a missing, oversized, symlinked,
+gVisor/Kata, image and Cargo digest configuration; a missing, oversized, symlinked,
 malformed, unknown-field-bearing, or mismatched receipt is a transport failure
-and is never accepted as build evidence.
+and is never accepted as build evidence. The launcher must be updated to v5
+coordinately with this worker and the optional v2 materializer. No legacy
+receipt is accepted. Local terminal replay also binds the configured Cargo,
+wasm-tools and materializer digests; reconcile stored older attempt scopes
+rather than running their external commands again.
 
 Every source archive must contain one bounded regular non-symlink
 `module-artifact.json` source manifest. It declares the optional WASM module,
@@ -259,12 +284,20 @@ that comparison repeats the request-bound digest; inputs, fixtures, expected
 output, and execution metrics never cross the build-result boundary.
 
 For a successful result, the runner must write its only executable payload to
-`RUSTOK_MODULE_BUILD_OUTPUT_DIR/component.wasm`. The worker rejects a
-symlink, empty, oversized, non-component, invalid, or digest-mismatched file.
+`RUSTOK_MODULE_BUILD_OUTPUT_DIR/component.wasm`. Before invoking the first external tool the worker opens the output directory
+and retains its descriptor for the entire attempt. It checks that the visible
+path still denotes that exact directory before launch, after launcher exit and
+before publication. All artifact, evidence and receipt reads use descriptor-
+relative single-leaf opens, do not follow symbolic links and reject hard
+links, directories, special files, empty files, and oversized or changing
+observed content. On Linux, O_PATH inspects the exact inode without opening a
+device/FIFO for I/O; the regular file is reopened through its retained
+procfs handle and all reads are capped at the limit plus one byte. The worker
+rejects an invalid or digest-mismatched component.
 It validates the Component Model bytes with `wasmparser` and requires the
 reported imports/exports to equal the root component's inspected interface.
-The deployment-owned `wasm-tools` executable extracts WIT from that same fixed
-payload. The worker parses the extracted WIT and requires the request's
+The pinned `wasm-tools component wit -` executable receives the exact
+digest-verified bytes via stdin, not a mutable payload path. The worker parses the extracted WIT and requires the request's
 package, world, version, and complete import/export surface to match exactly.
 This rejects undeclared capability imports; the runner cannot supply WIT text
 or choose the inspection executable. The JSON result is therefore evidence
@@ -275,9 +308,12 @@ stage.
 After component and WIT inspection, the worker inserts the independently
 rehash-verified component digest into the validated source declaration and
 creates `RUSTOK_MODULE_BUILD_OUTPUT_DIR/module-artifact-descriptor.json`
-exactly once. The runner cannot provide or replace that final descriptor: an
-existing output path is a terminal `artifact_descriptor_invalid` result. The
-worker then publishes the fixed descriptor/component package through the
+exactly once. An existing output path is a terminal `artifact_descriptor_invalid` result.
+The file is diagnostic output, not an authority: publication accepts only the
+sealed worker-derived descriptor value returned from finalization, never a
+reread runner-controlled descriptor. The worker rehashes payload and bounded
+SBOM/provenance bytes again through the owner publication constructor before
+publishing the fixed descriptor/component package through the
 configured scoped OCI destination. The shared fixed Cosign/KMS boundary signs
 the digest-pinned OCI manifest and emits the verified SBOM and provenance as
 current CycloneDX and SLSA v1 signed attestations. It validates the original
@@ -345,13 +381,17 @@ checks every resolved package, dependency source, custom build target, native
 link declaration, workspace path, and resolve-node identity. For scoped
 dependency policy, the worker first invokes only the fixed materializer adapter
 with the exact endpoint list and a fresh job-local Cargo home. The materializer
-must return a receipt binding the source digest, raw lock digest, and ordered
-endpoint list; the worker rejects symlinks plus Cargo config and credential
-files in that cache before again forcing Cargo offline. Missing materializer
-configuration, a receipt mismatch, or endpoint denial becomes
-`network_policy_denied`. The OCI materializer deployment must enforce egress
-with its own network namespace and allowlist proxy; this worker never broadens
-its own egress.
+must return an exact v2 request/attempt receipt. The worker rejects links,
+special files, Cargo config and credential files in that cache before again
+forcing Cargo offline. Missing materializer configuration or an explicitly
+denied, matching receipt becomes `network_policy_denied`; a stale receipt,
+invalid cache or unavailable adapter is an infrastructure error, not a
+proven denial. The OCI materializer deployment must enforce egress with its
+own network namespace and allowlist proxy; this worker never broadens its
+own egress. Cache tree validation is not an immutable snapshot: enforce
+read-only source mounting, prevent post-settlement cache mutation, and prove
+remote container quiescence independently before treating those paths as
+physically isolated.
 
 Production deployment supplies the OCI job launcher and `wasm-tools` in an
 unprivileged OCI image through the absolute, regular, non-symlink

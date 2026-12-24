@@ -5144,6 +5144,21 @@ Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
   under the original deadline. A local receipt is neither distributed
   idempotency nor a remote-container stop proof.
   [Dynamic worker regressions](../../crates/workers/rustok-module-build-worker/src/runner.rs).
+- **Build output identity and executable pins:** A metadata-before-path-read
+  check permits symlink/FIFO/directory substitution or file growth. An
+  artifact validator that rereads a mutable descriptor or passes a checked
+  pathname to another tool can validate one object and publish another.
+  Retain the original output directory descriptor before launch; use
+  single-leaf no-follow opens, inspect inode type before I/O, reject links,
+  bound actual bytes and recheck digest at every data boundary. Pass the
+  verified component bytes over stdin and the sealed finalized descriptor
+  value directly to publication. Pin deployment tool hashes at construction,
+  readiness and immediately before invocation, binding remote receipt and
+  local replay scope to the expected tool identity. This is not atomic
+  exec-by-descriptor or proof of remote source/cache freeze.
+  [Output regressions](../../crates/workers/rustok-module-build-worker/src/output.rs),
+  [publication regressions](../../crates/workers/rustok-module-build-worker/src/artifact.rs).
+  Detect: `rg -n 'symlink_metadata|fs::read|File::open|Command::new' crates/workers/rustok-module-build-worker/src`.
 - **Signing cache and credential ceiling:** Releasing an async cache lock
   after dropping a child future does not establish that the old updater
   stopped. Take the cache generation out of the reusable slot before

@@ -9,6 +9,8 @@ const workerRoot = path.join(root, 'crates/workers/rustok-module-build-worker');
 const workerManifest = path.join(workerRoot, 'Cargo.toml');
 const jobLauncherPath = path.join(workerRoot, 'src/runner.rs');
 const processOwnerPath = path.join(workerRoot, 'src/process.rs');
+const outputOwnerPath = path.join(workerRoot, 'src/output.rs');
+const toolOwnerPath = path.join(workerRoot, 'src/tool.rs');
 const readinessProbePath = path.join(workerRoot, 'src/bin/rustok-module-build-worker-probe.rs');
 const artifactPath = path.join(workerRoot, 'src/artifact.rs');
 const artifactContractPath = path.join(root, 'crates/modules/rustok-modules/src/artifact.rs');
@@ -245,7 +247,9 @@ try {
     !jobLauncher.includes('OciJobRuntime') ||
     !jobLauncher.includes('verify_oci_job_receipt') ||
     !jobLauncher.includes('oci-job-receipt.json') ||
-    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION') ||
+    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 5;') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_DIGEST') ||
+    !jobLauncher.includes('"cargo_digest"') ||
     !jobLauncher.includes('struct OciJobReceipt') ||
     !jobLauncher.includes('oci_job_receipt_requires_the_complete_current_schema') ||
     !jobLauncher.includes('oci_job_receipt_rejects_a_different_component_target') ||
@@ -287,20 +291,44 @@ try {
   ) {
     fail('module build worker deployment probe must use the authenticated readiness RPC, not a socket check');
   }
+  const outputOwner = fs.readFileSync(outputOwnerPath, 'utf8');
+  const toolOwner = fs.readFileSync(toolOwnerPath, 'utf8');
   if (
     !artifactContract.includes('MODULE_ARTIFACT_SOURCE_MANIFEST_FILE: &str = "module-artifact.json"') ||
     !artifactContract.includes('if !descriptor.artifact_digest.is_empty()') ||
     !artifactContract.includes('ModuleArtifactSourceManifestError::BuildDerivedDigest') ||
     !artifact.includes('ModuleArtifactSourceManifest::parse(&bytes)') ||
     !artifact.includes('.validate_build_request(request)') ||
-    !artifact.includes('.create_new(true)') ||
+    !artifact.includes('.write_new(DESCRIPTOR_OUTPUT_FILE, &bytes)') ||
+    !artifact.includes('FinalizedDescriptor(descriptor)') ||
+    !artifact.includes('descriptor.0') ||
+    !outputOwner.includes('libc::openat(') ||
+    !outputOwner.includes('libc::O_EXCL') ||
+    !outputOwner.includes('libc::O_NOFOLLOW') ||
+    !outputOwner.includes('libc::O_PATH') ||
+    !outputOwner.includes('maximum_bytes.saturating_add(1)') ||
     !artifact.includes('.finalize(component_digest)') ||
     !jobLauncher.includes('ArtifactDescriptorFinalizer::load(source.source_dir(), request)') ||
-    !jobLauncher.includes('artifact_descriptor.finalize(&output_dir, &result)') ||
+    !jobLauncher.includes('artifact_descriptor.finalize(&output_files, &result)') ||
     !jobLauncher.includes('ModuleBuildFailureCode::SourceManifestInvalid') ||
     !jobLauncher.includes('ModuleBuildFailureCode::ArtifactDescriptorInvalid')
   ) {
     fail('worker must own source-manifest validation and one-time final descriptor creation');
+  }
+  if (
+    !toolOwner.includes('validate_fixed_program(&self.path, &self.digest, self.label)') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_WASM_TOOLS_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_DEPENDENCY_MATERIALIZER_DIGEST') ||
+    !jobLauncher.includes('self.cargo_metadata.is_ready()') ||
+    !jobLauncher.includes('self.wit_contract.is_ready()') ||
+    !jobLauncher.includes('.is_none_or(OciScopedDependencyMaterializer::is_ready)') ||
+    !jobLauncher.includes('OutputDirectory::open(&output_dir)') ||
+    !jobLauncher.includes('.ensure_current_path(&output_dir)') ||
+    !artifact.includes('.args(["component", "wit", "-"])') ||
+    !artifact.includes('run_process(&mut command, Some(component), deadline, output_limit)') ||
+    !artifact.includes('Sha256::digest(&bytes)')
+  ) {
+    fail('worker must pin fixed tools and bind artifact/WIT verification to descriptor-relative verified bytes');
   }
   const manifestLoad = jobLauncher.indexOf('ArtifactDescriptorFinalizer::load(');
   const launcherExecution = jobLauncher.indexOf('let mut command = Command::new(&self.job_launcher_path)');

@@ -2,10 +2,12 @@
 
 pub mod artifact;
 pub mod materializer;
+mod output;
 pub mod policy;
 mod process;
 pub mod runner;
 pub mod source;
+mod tool;
 
 #[cfg(test)]
 mod contract_tests;
@@ -13,9 +15,11 @@ mod contract_tests;
 pub use artifact::{
     ArtifactDescriptorError, ArtifactDescriptorFinalizer, BuildEvidenceError,
     BuildEvidenceInspector, ComponentArtifactError, ComponentArtifactInspector,
-    PublicationBundleCollector, PublicationBundleError, WitContractError, WitContractInspector,
+    FinalizedDescriptor, PublicationBundleCollector, PublicationBundleError, WitContractError,
+    WitContractInspector,
 };
 pub use materializer::{DependencyMaterializationError, OciScopedDependencyMaterializer};
+pub use output::{OutputDirectory, OutputError};
 pub use policy::{
     CargoMetadataError, CargoMetadataInspector, SourcePolicyError, SourcePolicyPreflight,
 };

@@ -18,6 +18,7 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 hex.workspace = true
+libc.workspace = true
 oci-distribution.workspace = true
 rustok-build-publication.workspace = true
 rustok-build-source.workspace = true

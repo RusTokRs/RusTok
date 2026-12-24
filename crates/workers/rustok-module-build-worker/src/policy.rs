@@ -4,7 +4,10 @@ use std::{
     process::Command,
 };
 
-use crate::process::{ProcessError, run_process};
+use crate::{
+    process::{ProcessError, run_process},
+    tool::PinnedTool,
+};
 use rustok_modules::{ModuleBuildDependencyPolicy, ModuleBuildRequest};
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
@@ -56,18 +59,31 @@ pub enum CargoMetadataError {
 /// cache, but Cargo remains forced offline in this worker process.
 #[derive(Debug)]
 pub struct CargoMetadataInspector {
-    cargo_path: PathBuf,
+    cargo: PinnedTool,
     cargo_home: PathBuf,
 }
 
 impl CargoMetadataInspector {
-    pub fn new(cargo_path: PathBuf, cargo_home: PathBuf) -> Result<Self, String> {
-        validate_regular_file(&cargo_path, "module build Cargo path")?;
+    pub fn new(
+        cargo_path: PathBuf,
+        cargo_digest: String,
+        cargo_home: PathBuf,
+    ) -> Result<Self, String> {
+        let cargo = PinnedTool::new(cargo_path, cargo_digest, "module build Cargo")?;
         validate_offline_cargo_home(&cargo_home)?;
-        Ok(Self {
-            cargo_path,
-            cargo_home,
-        })
+        Ok(Self { cargo, cargo_home })
+    }
+
+    pub(crate) fn check_tool(&self) -> Result<(), String> {
+        self.cargo.check()
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.check_tool().is_ok() && validate_offline_cargo_home(&self.cargo_home).is_ok()
+    }
+
+    pub(crate) fn cargo_digest(&self) -> &str {
+        self.cargo.digest()
     }
 
     pub async fn inspect(
@@ -78,7 +94,8 @@ impl CargoMetadataInspector {
         deadline: Instant,
     ) -> Result<(), CargoMetadataError> {
         validate_offline_cargo_home(cargo_home).map_err(CargoMetadataError::Internal)?;
-        let mut command = Command::new(&self.cargo_path);
+        self.check_tool().map_err(CargoMetadataError::Internal)?;
+        let mut command = Command::new(self.cargo.path());
         command
             .current_dir(source_dir)
             .env_clear()
@@ -108,20 +125,8 @@ impl CargoMetadataInspector {
     }
 
     pub fn cargo_path(&self) -> &Path {
-        &self.cargo_path
+        self.cargo.path()
     }
-}
-
-fn validate_regular_file(path: &Path, label: &str) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err(format!("{label} must be absolute"));
-    }
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|error| format!("{label} {} cannot be inspected: {error}", path.display()))?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(format!("{label} must be a regular non-symlink file"));
-    }
-    Ok(())
 }
 
 fn validate_directory(path: &Path, label: &str) -> Result<(), String> {
