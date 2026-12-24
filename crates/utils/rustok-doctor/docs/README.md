@@ -29,7 +29,14 @@ Run commands from the repository root. With no target option, Doctor inspects
 Select a single Rust file or directory with `--path`, one
 or more comma-separated crate names with `--crate`, all modules with
 `--all-modules`, or `crates/`, `apps/`, `ops/`, and `xtask/` with `--all`.
-Unknown and ambiguous crate names return exit code 2.
+Unknown and ambiguous crate names return exit code 2. Filesystem discovery
+shared by hygiene and hotspots walks pending directory paths iteratively,
+closing each directory before opening the next. It does not follow
+descendant symlinks or descend into `target`, `node_modules` or `.git`.
+Explicitly selected roots keep their existing semantics. Results are
+deduplicated and sorted by path; directory and entry errors are operational
+failures with path context, not omissions. Directory depth no longer
+multiplies open directory handles or recursive call frames.
 Hygiene workers dynamically claim the next file when idle, using a lazy Git
 batch reader per worker and thread-local cloned regex handles that share
 compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and

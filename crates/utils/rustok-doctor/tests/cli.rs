@@ -4300,6 +4300,79 @@ fn strict_mode_rejects_multiline_include() {
     assert_eq!(report["findings"][0]["line"], 1);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn deep_discovery_does_not_hold_ancestor_directory_descriptors() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let mut deep = root.to_path_buf();
+    for _ in 0..128 {
+        deep.push("d");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(root.join("root.rs"), "fn root() {}\n").unwrap();
+    fs::write(deep.join("deep.rs"), "include!(\"local.rs\");\n").unwrap();
+    let sibling = root.join("sibling");
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("other.rs"), "fn other() {}\n").unwrap();
+    for name in ["target", "node_modules", ".git"] {
+        fs::create_dir(deep.join(name)).unwrap();
+        fs::write(
+            deep.join(name).join("excluded.rs"),
+            "include!(\"excluded.rs\");",
+        )
+        .unwrap();
+    }
+    std::os::unix::fs::symlink(root, deep.join("ancestor-link")).unwrap();
+    std::os::unix::fs::symlink(root.join("root.rs"), deep.join("alias.rs")).unwrap();
+    for subcommand in ["hygiene", "hotspots"] {
+        let args = [subcommand, "--path", ".", "--json"];
+        let normal = doctor(root, &args);
+        let limited = command(
+            root,
+            "sh",
+            &[
+                &[
+                    "-c",
+                    "ulimit -n 32 && exec \"$@\"",
+                    "sh",
+                    env!("CARGO_BIN_EXE_rustok-doctor"),
+                ],
+                &args[..],
+            ]
+            .concat(),
+        );
+        assert_eq!(normal.status.code(), Some(0), "{normal:?}");
+        assert_eq!(limited.status.code(), normal.status.code(), "{limited:?}");
+        assert_eq!(limited.stdout, normal.stdout);
+        assert_eq!(limited.stderr, normal.stderr);
+        let report: Value = serde_json::from_slice(&limited.stdout).unwrap();
+        if subcommand == "hotspots" {
+            assert_eq!(report["selected_files"], 3);
+            assert_eq!(report["ranked_files"], 3);
+        } else {
+            assert_eq!(report["scanned_files"], 3);
+            assert_eq!(report["total_findings"], 1);
+            assert_eq!(
+                report["findings"][0]["file"],
+                deep.join("deep.rs")
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+            );
+        }
+    }
+    // Explicitly selected files still bypass descendant traversal/exclusions.
+    let selected = deep.join("target").join("excluded.rs");
+    let output = doctor(
+        root,
+        &["hotspots", "--path", selected.to_str().unwrap(), "--json"],
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 1);
+}
+
 #[test]
 fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
     let dir = TempDir::new().unwrap();

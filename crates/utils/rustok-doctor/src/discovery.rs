@@ -453,35 +453,34 @@ pub(crate) fn walk(
     targets: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     if path.is_file() {
-        if path.extension().is_some_and(|extension| extension == "rs") {
+        if is_rust_file(path) {
             targets.insert(path.strip_prefix(root).unwrap_or(path).to_path_buf());
         }
         return Ok(());
     }
-    let entries = fs::read_dir(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let file_type = entry.file_type().map_err(|error| error.to_string())?;
-        if file_type.is_dir() {
-            if !matches!(
-                entry.file_name().to_str(),
-                Some("target" | "node_modules" | ".git")
-            ) {
-                walk(root, &entry.path(), targets)?;
+    // Keep only pending paths, not a chain of live ReadDir/DirEntry
+    // handles or recursive call frames. Discovery order is reconciled by
+    // the caller's BTreeSet, independently of directory enumeration order.
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let entries = fs::read_dir(&directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if file_type.is_dir() {
+                if !matches!(
+                    entry.file_name().to_str(),
+                    Some("target" | "node_modules" | ".git")
+                ) {
+                    pending.push(path);
+                }
+            } else if file_type.is_file() && is_rust_file(&path) {
+                targets.insert(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
             }
-        } else if file_type.is_file()
-            && entry
-                .path()
-                .extension()
-                .is_some_and(|extension| extension == "rs")
-        {
-            targets.insert(
-                entry
-                    .path()
-                    .strip_prefix(root)
-                    .unwrap_or(&entry.path())
-                    .to_path_buf(),
-            );
         }
     }
     Ok(())
