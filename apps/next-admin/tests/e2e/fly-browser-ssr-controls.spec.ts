@@ -388,6 +388,66 @@ test('server page activation clears the previous selection before the next mutat
   );
 });
 
+test('selection and focus intents discard a stale selection hint', async ({
+  page
+}) => {
+  await mountSsrControls(page);
+  await page.locator('#layer-hero').click();
+
+  await page.evaluate(async () => {
+    const root = document.querySelector('#fly-root');
+    if (!(root instanceof HTMLElement)) throw new Error('Fly root unavailable');
+    const adapter = (globalThis as FlyGlobal).FlyBrowser?.mount?.(root);
+    if (!adapter?.emitIntent)
+      throw new Error('Fly browser intent transport unavailable');
+    for (const intent of ['select', 'focus_requested']) {
+      await adapter.emitIntent(intent, {
+        component_id: 'hero-title',
+        selected_component_id: 'stale-component'
+      });
+    }
+  });
+
+  const recorded = await requests(page);
+  expect(recorded.map(request => request.body?.intent)).toEqual([
+    'select',
+    'focus_requested'
+  ]);
+  for (const request of recorded) {
+    expect(request.body?.payload).toMatchObject({ component_id: 'hero-title' });
+    expect(request.body?.payload).not.toHaveProperty('selected_component_id');
+  }
+});
+
+test('nested canvas controls select and drag only the nearest component', async ({
+  page
+}) => {
+  await mountSsrControls(page);
+  await page.evaluate(() => {
+    const root = document.querySelector('#fly-root');
+    if (!(root instanceof HTMLElement)) throw new Error('Fly root unavailable');
+    const canvas = document.createElement('div');
+    canvas.dataset.flyCanvas = 'true';
+    canvas.innerHTML = '<div data-fly-component-id="outer"><button id="inner-canvas-control" data-fly-component-id="inner">Nested button</button></div>';
+    root.append(canvas);
+  });
+
+  await page.locator('#inner-canvas-control').click();
+  expect(await adapterState(page)).toMatchObject({ selectedId: 'inner' });
+  expect(await selections(page)).toEqual([
+    { componentId: 'inner', source: 'ssr-control' }
+  ]);
+
+  await page.locator('#inner-canvas-control').dispatchEvent('dragstart');
+  expect(await adapterState(page)).toMatchObject({
+    selectedId: 'inner',
+    activeDrag: { kind: 'component', component_id: 'inner' }
+  });
+  expect(await selections(page)).toHaveLength(1);
+  await page.locator('#inner-canvas-control').dispatchEvent('dragend');
+  expect(await adapterState(page)).toMatchObject({ activeDrag: null });
+});
+
 async function selections(page: Page): Promise<unknown[]> {
   return page.evaluate(() => (globalThis as FlyGlobal).__flySelections ?? []);
 }

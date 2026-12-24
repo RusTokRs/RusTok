@@ -629,7 +629,7 @@ mod tests {
             "components": [
                 {"id": "copy", "type": "heading", "content": "Old", "style": {"color": "red"}},
                 {"id": "sibling", "type": "text", "content": "Other"},
-                {"id": "rich", "type": "text", "content": "Keep", "components": [{"type": "text", "content": "Child"}]}
+                {"id": "rich", "type": "container", "components": [{"id": "rich-child", "type": "text", "content": "Child"}]}
             ],
             "extra": {"unchanged": true}
         });
@@ -644,6 +644,8 @@ mod tests {
             source["components"][0]["style"]
         );
         assert_eq!(symbol["components"][1]["content"], "Other");
+        assert_eq!(symbol["components"][2]["type"], "container");
+        assert_eq!(symbol["components"][2]["components"][0]["content"], "Child");
         assert_eq!(symbol["extra"], source["extra"]);
         assert!(patch_text(&workspace, "rich", "No").is_err());
     }
@@ -764,7 +766,9 @@ mod tests {
 
     #[test]
     fn native_preview_button_overrides_the_form_destination_and_opens_a_new_tab() {
-        let html = view! { <NativeTextPreviewButton label="Preview".to_string() /> }.to_html();
+        let owner = leptos::prelude::Owner::new();
+        let html = owner
+            .with(|| view! { <NativeTextPreviewButton label="Preview".to_string() /> }.to_html());
         let (_, button) = html.split_once(concat!("<", "button")).unwrap();
         let opening = button.split_once('>').unwrap().0;
         assert!(opening.contains("type=\"submit\""));

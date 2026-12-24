@@ -12,6 +12,9 @@ mod report;
 mod source;
 mod syntax;
 
+pub use catalog::{
+    SecurityEvidenceLevel, SecurityFamily, SecurityProfile, security_family, security_profile,
+};
 pub use cli::run;
 pub use hygiene::{
     Confidence, Evidence, Finding, Severity, parse_dev_only_crates, scan_crate_source, scan_source,

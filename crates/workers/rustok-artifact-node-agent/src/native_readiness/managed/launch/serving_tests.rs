@@ -26,6 +26,7 @@ use std::{
     },
 };
 use tokio::{
+    io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
     task::JoinSet,
     time::sleep_until,
@@ -56,12 +57,14 @@ async fn proxy_child_fixture() {
         out.flush().unwrap();
         for prefix in frames.as_bytes() {
             input.read_until(b'\n', &mut frame).unwrap();
-            assert_eq!(frame.first(), Some(prefix));
+            assert_eq!(frame.first(), Some(&prefix.to_ascii_uppercase()));
             if *prefix == b'V' {
                 gate.store(true, Ordering::Release);
             }
-            out.write_all(&frame).unwrap();
-            out.flush().unwrap();
+            if prefix.is_ascii_uppercase() {
+                out.write_all(&frame).unwrap();
+                out.flush().unwrap();
+            }
             frame.clear();
         }
         assert_eq!(input.read_until(b'\n', &mut frame).unwrap(), 0);
@@ -285,19 +288,16 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
     drop(backend);
     let mut command = crate::native_process::command(&snapshot).unwrap();
     command.env(PROXY_FRAMES, frames);
-    let mut child = command
+    command
         .args([
             "--exact",
             "native_readiness::managed::launch::serving_tests::proxy_child_fixture",
         ])
         .env(BACKEND_PORT, port.to_string())
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    fence.child_started = true;
-    let mut output = BufReader::new(child.stdout.take().unwrap());
+        .stdout(Stdio::piped());
+    let mut child = fence.spawn(&mut command).await.unwrap();
+    let mut output = BufReader::new(child.take_stdout().unwrap());
     timeout(Duration::from_secs(10), async {
         loop {
             let mut line = String::new();
@@ -326,7 +326,14 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
         .timeout(Duration::from_secs(1))
         .build()
         .unwrap();
+    let control = ControlPipe::start_owned(
+        child.take_stdin().unwrap(),
+        Instant::now() + Duration::from_secs(30),
+        child.stop_handle(),
+    )
+    .unwrap();
     ManagedSuccessorBoot {
+        control,
         child,
         snapshot,
         fence,
@@ -338,10 +345,106 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
         traffic_attempted: false,
         admitted_traffic_key: None,
         ingress_attempted: false,
+        ingress_cleanup_uncertain: false,
         serving_attempted: false,
         loopback_port: port,
         http,
     }
+}
+
+#[tokio::test]
+async fn unexpected_clean_exit_or_unconfirmed_ingress_cannot_release_launch_fence() {
+    struct TestRoot(PathBuf);
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                tracing::warn!(%error, "could not remove successor drain fixture");
+            }
+        }
+    }
+    for already_reaped in [true, false] {
+        let root =
+            TestRoot(std::env::temp_dir().join(format!("rustok-drain-fence-{}", Uuid::new_v4())));
+        std::fs::create_dir(&root.0).unwrap();
+        let mut boot = spawn_proxy_fixture(&root.0, "").await;
+        let port = boot.loopback_port;
+        if already_reaped {
+            // Exit code zero is not evidence that this supervisor requested
+            // the authorized stop. Simulate unexpected loss of the pipe.
+            boot.control.withdraw_and_join().await.unwrap();
+            assert!(boot.child.wait().await.unwrap().success());
+        } else {
+            // A cancelled borrowed ingress supervisor cannot prove all
+            // forwarded connections joined; terminate without freeing fence.
+            boot.ingress_cleanup_uncertain = true;
+        }
+        assert!(boot.drain().await.is_err());
+        assert!(FirstInstallFence::acquire(&root.0).is_err());
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn update_and_recovery_worker_pipes_expire_without_supervisor_polling() {
+    let root = tempfile_root("successor-control-expiry");
+    for (mode, frames) in [(false, "U"), (true, "R")] {
+        let run = root.join(frames);
+        std::fs::create_dir(&run).unwrap();
+        let mut boot = spawn_proxy_fixture(&run, frames).await;
+        boot.recovery = mode;
+        boot.bound_hold(Instant::now() + Duration::from_secs(1))
+            .unwrap();
+        let command = ModuleStaticNativeWorkerConsumeCommand {
+            boot: boot.receipt.clone(),
+            admission_key: Uuid::new_v4(),
+            worker_evidence_digest: format!("sha256:{}", "d".repeat(64)),
+        };
+        boot.confirm_worker_admission(command).await.unwrap();
+        // Keep the guard alive without polling a supervisor or its RPCs.
+        let observed = timeout(Duration::from_secs(4), boot.child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(observed.success());
+        assert!(boot.drain().await.is_err());
+        assert!(FirstInstallFence::acquire(&run).is_err());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_worker_ack_closes_exact_child_and_preserves_fence() {
+    let root = tempfile_root("successor-unconfirmed-admission");
+    let mut boot = spawn_proxy_fixture(&root, "u").await;
+    let command = ModuleStaticNativeWorkerConsumeCommand {
+        boot: boot.receipt.clone(),
+        admission_key: Uuid::new_v4(),
+        worker_evidence_digest: format!("sha256:{}", "d".repeat(64)),
+    };
+    assert!(
+        timeout(
+            Duration::from_millis(200),
+            boot.confirm_worker_admission(command)
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        timeout(Duration::from_secs(4), boot.child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    assert!(boot.drain().await.is_err());
+    assert!(FirstInstallFence::acquire(&root).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn tempfile_root(prefix: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("rustok-{prefix}-{}", Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    root
 }
 
 #[tokio::test]
@@ -412,10 +515,12 @@ async fn loopback_window_waits_for_independent_decision_then_drains_the_exact_pi
         .unwrap();
     };
     let (outcome, ()) = tokio::join!(lifecycle, probe);
-    assert_eq!(
-        outcome.unwrap_err(),
-        "successor loopback window expired without a serving transition"
+    assert!(
+        outcome
+            .unwrap_err()
+            .starts_with("successor loopback window expired without a serving transition")
     );
+    assert!(FirstInstallFence::acquire(&root.0).is_err());
     assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
 }
 
@@ -556,12 +661,11 @@ async fn stock_successor_renews_the_same_proxy_after_an_independent_handoff() {
 
 async fn verify_stock_ingress(renewable: bool) {
     let fixtures = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR").unwrap());
-    let root = fixtures.join(if renewable {
+    let root = tempfile_root(if renewable {
         "successor-stock-renewal"
     } else {
         "successor-temporary-bridge"
     });
-    std::fs::create_dir(&root).unwrap();
     let boot = spawn_proxy_fixture(&root, if renewable { "UVQ" } else { "UV" }).await;
     let http = boot.http.clone();
     let receipt = boot.receipt.clone();
@@ -701,19 +805,20 @@ async fn verify_stock_ingress(renewable: bool) {
     } else {
         "owner withdrew successor ingress".into()
     };
-    assert_eq!(result.unwrap_err(), expected);
+    assert!(result.unwrap_err().starts_with(&expected));
     assert!(TcpStream::connect(address).await.is_err());
     assert!(TcpStream::connect(("127.0.0.1", backend)).await.is_err());
     assert_eq!(owner.lease.lock().unwrap().is_some(), renewable);
+    assert!(FirstInstallFence::acquire(&root).is_err());
     server.abort();
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires a disposable executor mTLS identity"]
 async fn successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss() {
     let fixtures = PathBuf::from(std::env::var_os("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR").unwrap());
-    let root = fixtures.join("successor-serving-bridge");
-    std::fs::create_dir(&root).unwrap();
+    let root = tempfile_root("successor-serving-bridge");
     let mut boot = spawn_proxy_fixture(&root, "Q").await;
     let http = boot.http.clone();
     let receipt = boot.receipt.clone();
@@ -826,6 +931,8 @@ async fn successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss()
         result.unwrap_err(),
         rpc_error(tonic::Status::permission_denied("test"))
     );
-    boot.drain().await.unwrap();
+    assert!(boot.drain().await.is_err());
+    assert!(FirstInstallFence::acquire(&root).is_err());
     server.abort();
+    std::fs::remove_dir_all(root).unwrap();
 }

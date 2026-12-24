@@ -1,31 +1,29 @@
 {
   "status": "pages_native_storefront_cache_source_unvalidated",
-  "date": "2026-08-05",
-  "scope": "native Pages storefront composite response cache boundary",
+  "date": "2026-12-24",
+  "scope": "Native Pages storefront immutable bound-artifact cache, with live owner page and directory reads",
   "basis": {
     "production_adapter": "crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs",
     "cache_contract": "crates/modules/rustok-pages/src/cache_invalidation.rs",
-    "harness": "crates/modules/rustok-pages/tests/native_storefront_cache_contract.rs"
+    "harness": "crates/modules/rustok-pages/storefront/tests/native_storefront_server_fn_sqlite.rs"
   },
   "source_contract": {
     "production_native_server_function_inspected": true,
     "module_admission_precedes_cache_lookup": true,
-    "tenant_locale_channel_variant_bound": true,
-    "route_page_artifact_generations_bound": true,
-    "same_public_storefront_cache_key_used": true,
-    "same_typed_pages_cache_runtime_used": true,
-    "cache_hit_short_circuits_owner_reads": true,
-    "owner_page_and_artifact_reads_precede_fill": true,
-    "generation_read_failure_fails_open": true,
-    "cache_read_failure_fails_open": true,
-    "cache_fill_failure_fails_open": true,
+    "channel_admission_precedes_cache_lookup": true,
+    "owner_page_resolution_precedes_artifact_cache": true,
+    "selected_artifact_resolves_effective_locale": true,
+    "live_page_directory_read_after_artifact": true,
+    "composite_response_cache_used": false,
+    "generation_snapshot_required_for_reads": false,
+    "immutable_bound_artifact_cache_used": true,
+    "authoring_document_exposed": false,
     "contract_harness_added": true,
-    "initial_generation_miss_refill_source_ready": true,
-    "same_generation_hit_source_ready": true,
-    "generation_rotation_miss_refill_source_ready": true,
-    "old_generation_value_retained": true,
+    "initial_artifact_miss_refill_source_ready": true,
+    "same_artifact_hit_source_ready": true,
+    "republished_artifact_selected_without_event_delivery": true,
+    "old_artifact_value_retained": true,
     "cache_read_failure_source_fallback_ready": true,
-    "generation_failure_source_fallback_ready": true,
     "cache_ttl_contract_retained": true,
     "production_storefront_behavior_changed": false,
     "production_cache_behavior_changed": false,
@@ -39,10 +37,10 @@
     "fba_promoted": false
   },
   "harness": {
-    "path": "crates/modules/rustok-pages/tests/native_storefront_cache_contract.rs",
-    "test": "native_storefront_cache_misses_refills_hits_rotates_and_fails_open",
-    "backend": "recording_pages_cache_port",
-    "source_model": "bounded_storefront_snapshot"
+    "path": "crates/modules/rustok-pages/storefront/tests/native_storefront_server_fn_sqlite.rs",
+    "test": "native_storefront_reuses_bound_artifacts_and_sees_republication_without_events",
+    "backend": "sqlite_and_recording_pages_cache_port",
+    "source_model": "published_artifact_binding_and_live_page_directory"
   },
   "execution": [],
   "validation": {
@@ -56,11 +54,11 @@
     "owner_read_observed": false,
     "cache_refill_observed": false,
     "cache_hit_observed": false,
-    "generation_rotation_observed": false,
     "cache_failure_fallback_observed": false,
     "browser_run": false,
     "workflow_checks_run": false,
     "ci_run": false,
-    "runtime_proven": false
+    "runtime_proven": false,
+    "republished_artifact_without_events_observed": false
   }
 }

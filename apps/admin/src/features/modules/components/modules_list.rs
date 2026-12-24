@@ -2481,6 +2481,14 @@ pub fn ModulesList(
         let token_value = token.get_untracked();
         let tenant_value = tenant.get_untracked();
         let response_auth = auth_for_detail.clone();
+        // Private lifecycle is valid only for a completed current detail
+        // read. Keep catalog metadata, never retain a stale private snapshot
+        // while refreshing or after a denied/failed request.
+        set_selected_module_detail.update(|detail| {
+            if let Some(detail) = detail.as_mut() {
+                detail.registry_lifecycle = None;
+            }
+        });
         set_module_detail_loading.set(true);
         spawn_local(async move {
             let result =

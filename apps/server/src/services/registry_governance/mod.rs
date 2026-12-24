@@ -1,7 +1,5 @@
 use anyhow::{Context, anyhow};
-use rustok_modules::{
-    ModuleControlPlane, ModuleGovernancePublishRequestStatusSnapshot, SeaOrmModuleGovernanceService,
-};
+use rustok_modules::{ModuleControlPlane, SeaOrmModuleGovernanceService};
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use sha2::{Digest, Sha256};
@@ -81,10 +79,6 @@ fn not_found_error(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(RegistryGovernanceError::NotFound(message.into()))
 }
 
-fn conflict_error(message: impl Into<String>) -> anyhow::Error {
-    anyhow::Error::new(RegistryGovernanceError::Conflict(message.into()))
-}
-
 #[derive(Debug, Clone)]
 pub struct RegistryArtifactUpload {
     pub content_type: String,
@@ -139,15 +133,14 @@ pub struct RegistryGovernanceService {
 
 #[derive(Debug, Clone)]
 pub struct RegistryValidationQueueResult {
-    pub status: ModuleGovernancePublishRequestStatusSnapshot,
+    pub request_id: String,
+    pub slug: String,
+    pub version: String,
+    /// Original immutable enqueue/replay result, not current request status.
+    pub request_status: String,
     pub queued: bool,
     pub validation_job_id: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct RegistryValidationStageReportResult {
-    pub status: ModuleGovernancePublishRequestStatusSnapshot,
-    pub stage_status: String,
+    pub resulting_request_revision: Option<i64>,
 }
 
 #[derive(Debug, Clone)]

@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::{ListeningSocket, exact_listener};
 
+mod control_pipe;
 mod first_install;
 mod ingress;
 pub use first_install::{ManagedFirstInstall, ManagedFirstInstallTermination, PlannedDrainOutcome};
@@ -23,6 +24,25 @@ pub use report::{
     NativeRecoveryDrainPlan,
 };
 
+/// A failed handoff cannot keep either independently timed gate open.
+fn publish_local_deadline(
+    ingress: &ingress::LocalIngress,
+    control: &control_pipe::ControlPipe,
+    deadline: tokio::time::Instant,
+) -> Result<(), String> {
+    if let Err(error) = control.replace_live_deadline(deadline) {
+        control.withdraw();
+        ingress.withdraw();
+        return Err(error);
+    }
+    if let Err(error) = ingress.replace_live_deadline(deadline) {
+        control.withdraw();
+        ingress.withdraw();
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Holds the exact serving child and prevents its handle being substituted
 /// between verification, the shutdown request and exit observation.
 pub struct ManagedNativeDrain<'a> {
@@ -31,6 +51,7 @@ pub struct ManagedNativeDrain<'a> {
     listener: ListeningSocket,
     port: u16,
     requested: bool,
+    settlement_failed: bool,
 }
 
 /// Non-durable local process evidence. The rollout owner still decides
@@ -84,12 +105,15 @@ impl<'a> ManagedNativeDrain<'a> {
             return Err("managed drain requires a private control pipe and loopback port".into());
         }
         let listener = exact_listener(child, snapshot, port).await?;
+        crate::native_process::validate_drain_child(child)
+            .map_err(|_| "managed drain requires its own native process group")?;
         Ok(Self {
             snapshot,
             child,
             listener,
             port,
             requested: false,
+            settlement_failed: false,
         })
     }
 
@@ -100,15 +124,33 @@ impl<'a> ManagedNativeDrain<'a> {
         if limit.is_zero() {
             return Err("managed drain requires a positive deadline".into());
         }
-        timeout(limit, self.drain_inner())
+        self.drain_with_authority(limit, || true).await
+    }
+
+    /// Planned dispatch authority is sampled after the last listener IO,
+    /// immediately before EOF. Expiry cannot produce a planned receipt.
+    async fn drain_with_authority(
+        &mut self,
+        limit: Duration,
+        authorize: impl FnOnce() -> bool,
+    ) -> Result<ManagedNativeExit, String> {
+        timeout(limit, self.drain_inner(authorize))
             .await
             .map_err(|_| "managed child did not exit before the drain deadline".to_string())?
     }
 
-    async fn drain_inner(&mut self) -> Result<ManagedNativeExit, String> {
+    async fn drain_inner(
+        &mut self,
+        authorize: impl FnOnce() -> bool,
+    ) -> Result<ManagedNativeExit, String> {
         if !self.requested {
             if exact_listener(self.child, self.snapshot, self.port).await? != self.listener {
                 return Err("managed listener changed before drain".into());
+            }
+            crate::native_process::validate_drain_child(self.child)
+                .map_err(|_| "managed process group changed before EOF")?;
+            if !authorize() {
+                return Err("managed drain dispatch expired before EOF".into());
             }
             let pipe = self
                 .child
@@ -119,12 +161,30 @@ impl<'a> ManagedNativeDrain<'a> {
             self.requested = true;
         }
 
-        let status = self
-            .child
-            .wait()
-            .await
-            .map_err(|_| "could not confirm managed child exit".to_string())?;
+        if self.settlement_failed {
+            return Err(
+                "managed child termination previously failed; no clean drain receipt".into(),
+            );
+        }
+        let status = match crate::native_process::wait_clean_child(self.child).await {
+            Ok(status) => status,
+            Err(error) => {
+                self.settlement_failed = true;
+                let detail = error.to_string();
+                let stopped = crate::native_process::terminate_raw_child(self.child).await;
+                return Err(if stopped.is_ok() {
+                    format!(
+                        "could not confirm clean managed child exit: {detail}; forced cleanup completed"
+                    )
+                } else {
+                    format!(
+                        "could not confirm clean managed child exit: {detail}; forced cleanup unconfirmed"
+                    )
+                });
+            }
+        };
         if !status.success() {
+            self.settlement_failed = true;
             return Err("managed child exited without confirming clean drain".into());
         }
         Ok(ManagedNativeExit {
@@ -133,6 +193,14 @@ impl<'a> ManagedNativeDrain<'a> {
             role: self.snapshot.role().to_owned(),
             artifact_digest: self.snapshot.artifact_digest().to_owned(),
         })
+    }
+}
+
+impl Drop for ManagedNativeDrain<'_> {
+    fn drop(&mut self) {
+        if self.requested && self.child.id().is_some() {
+            crate::native_process::signal_abandoned_child(self.child);
+        }
     }
 }
 

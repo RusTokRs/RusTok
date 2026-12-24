@@ -138,15 +138,32 @@ impl NativeReadinessObserver {
         child: &mut Child,
         port: u16,
     ) -> Result<NativeServingHandoff, String> {
-        let (observation, lease) = self
-            .observe_under_lease(work, snapshot, child, port)
+        let mut lease = NativeAssignmentLease::new(work);
+        self.observe_and_report_healthy_under_lease(work, snapshot, child, port, &mut lease, |_| {
+            Ok(())
+        })
+        .await
+    }
+
+    /// Stock managed supervision retains the already accepted lease rather
+    /// than rebuilding its budget from the stale original assignment.
+    async fn observe_and_report_healthy_under_lease(
+        &mut self,
+        work: &ModuleStaticDistributionAssignmentWorkItem,
+        snapshot: &NativeRoleProbeSnapshot,
+        child: &mut (impl ProbeChild + Send),
+        port: u16,
+        lease: &mut NativeAssignmentLease,
+        publish: impl FnMut(Instant) -> Result<(), String>,
+    ) -> Result<NativeServingHandoff, String> {
+        let observation = self
+            .observe_under_current_lease(work, snapshot, child, port, lease, publish)
             .await?;
         if observation.status != NativeServingStatus::Ok {
             return Ok(NativeServingHandoff::NotReady(observation));
         }
-
         let report = serving_report(work, observation, ModuleReconciliationPhase::Healthy, None)?;
-        let receipt = self.submit_serving_report(work, &lease, report).await?;
+        let receipt = self.submit_serving_report(work, lease, report).await?;
         Ok(NativeServingHandoff::Recorded(receipt))
     }
 
@@ -205,38 +222,62 @@ impl NativeReadinessObserver {
         child: &mut Child,
         port: u16,
     ) -> Result<(NativeServingObservation, NativeAssignmentLease), String> {
-        self.validate_prepared_monolith(work, snapshot, port)?;
         let mut lease = NativeAssignmentLease::new(work);
+        let observation = self
+            .observe_under_current_lease(work, snapshot, child, port, &mut lease, |_| Ok(()))
+            .await?;
+        Ok((observation, lease))
+    }
+
+    async fn observe_under_current_lease(
+        &mut self,
+        work: &ModuleStaticDistributionAssignmentWorkItem,
+        snapshot: &NativeRoleProbeSnapshot,
+        child: &mut (impl ProbeChild + Send),
+        port: u16,
+        lease: &mut NativeAssignmentLease,
+        mut publish: impl FnMut(Instant) -> Result<(), String>,
+    ) -> Result<NativeServingObservation, String> {
+        self.validate_prepared_monolith(work, snapshot, port)?;
         lease.renew(&mut self.controller).await?;
+        publish(lease.live_deadline()?)?;
         let (before, status) = lease
-            .watch(&mut self.controller, async {
-                let before = exact_listener(child, snapshot, port).await?;
-                let status = probe(&self.http, port).await?;
-                if exact_listener(child, snapshot, port).await? != before {
-                    return Err("native listener changed during readiness observation".to_string());
-                }
-                Ok((before, status))
-            })
+            .watch_with_deadline(
+                &mut self.controller,
+                async {
+                    let before = exact_listener(child, snapshot, port).await?;
+                    let status = probe(&self.http, port).await?;
+                    if exact_listener(child, snapshot, port).await? != before {
+                        return Err(
+                            "native listener changed during readiness observation".to_string()
+                        );
+                    }
+                    Ok((before, status))
+                },
+                &mut publish,
+            )
             .await??;
         lease.renew(&mut self.controller).await?;
+        publish(lease.live_deadline()?)?;
         if lease
-            .watch(&mut self.controller, exact_listener(child, snapshot, port))
+            .watch_with_deadline(
+                &mut self.controller,
+                exact_listener(child, snapshot, port),
+                publish,
+            )
             .await??
             != before
         {
             return Err("native listener changed while renewing readiness observation".into());
         }
-        Ok((
-            NativeServingObservation {
-                claim_id: work.claim_id,
-                rollout_id: work.rollout.rollout_id,
-                node_id: self.node_id,
-                expected_observation_revision: work.expected_observation_revision,
-                artifact_digest: snapshot.artifact_digest().to_owned(),
-                status,
-            },
-            lease,
-        ))
+        Ok(NativeServingObservation {
+            claim_id: work.claim_id,
+            rollout_id: work.rollout.rollout_id,
+            node_id: self.node_id,
+            expected_observation_revision: work.expected_observation_revision,
+            artifact_digest: snapshot.artifact_digest().to_owned(),
+            status,
+        })
     }
 
     fn validate_prepared_monolith(
@@ -391,21 +432,36 @@ struct ListeningSocket {
     identity: platform::ListenerIdentity,
 }
 
-fn live_pid(child: &mut Child) -> Result<u32, String> {
-    if !matches!(child.try_wait(), Ok(None)) {
-        return Err("native candidate is no longer running".into());
+trait ProbeChild {
+    fn live_pid(&mut self) -> Result<u32, String>;
+}
+
+impl ProbeChild for Child {
+    fn live_pid(&mut self) -> Result<u32, String> {
+        if !matches!(crate::native_process::child_running(self), Ok(true)) {
+            return Err("native candidate is no longer running".into());
+        }
+        self.id()
+            .ok_or_else(|| "native candidate has no live process ID".into())
     }
-    child
-        .id()
-        .ok_or_else(|| "native candidate has no live process ID".into())
+}
+
+impl ProbeChild for crate::native_process::OwnedNativeChild {
+    fn live_pid(&mut self) -> Result<u32, String> {
+        if !matches!(self.is_running(), Ok(true)) {
+            return Err("native process or its original group is no longer live".into());
+        }
+        self.id()
+            .ok_or_else(|| "native candidate has no live process ID".into())
+    }
 }
 
 async fn exact_listener(
-    child: &mut Child,
+    child: &mut (impl ProbeChild + Send),
     snapshot: &NativeRoleProbeSnapshot,
     port: u16,
 ) -> Result<ListeningSocket, String> {
-    let pid = live_pid(child)?;
+    let pid = child.live_pid()?;
     let executable = snapshot.executable().to_owned();
     let identity = tokio::time::timeout(
         Duration::from_secs(2),
@@ -415,10 +471,21 @@ async fn exact_listener(
     .map_err(|_| "native listener verification timed out".to_string())?
     .map_err(|_| "native listener verification did not finish".to_string())?
     .map_err(|_| "native candidate does not own the unique loopback listener".to_string())?;
-    if live_pid(child)? != pid {
+    if child.live_pid()? != pid {
         return Err("native process changed while verifying its listener".into());
     }
     Ok(ListeningSocket { pid, identity })
+}
+
+/// Stock role processes must remain inside their owned Linux group before
+/// and after every listener observation. The public raw observer remains
+/// read-only and does not establish process-group drain evidence.
+async fn exact_owned_listener(
+    child: &mut crate::native_process::OwnedNativeChild,
+    snapshot: &NativeRoleProbeSnapshot,
+    port: u16,
+) -> Result<ListeningSocket, String> {
+    exact_listener(child, snapshot, port).await
 }
 
 #[cfg(test)]

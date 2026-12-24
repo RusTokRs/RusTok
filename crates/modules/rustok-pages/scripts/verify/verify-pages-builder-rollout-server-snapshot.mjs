@@ -78,7 +78,9 @@ for (const marker of ["fetch_pages_builder_rollout_snapshot(", ".provider_status
 for (const marker of [
   "fetch_pages_builder_rollout_snapshot(",
   "pages_editor_capabilities_for_snapshot(",
-  "dispatch_pages_browser_intent_with_capabilities(snapshot, envelope, editor_capabilities)",
+  "dispatch_pages_browser_intent_with_sections(\n            snapshot,\n            envelope,\n            editor_capabilities,\n            section_blocks,",
+  "fetch_module_navigation_slugs(",
+  "PagesSectionBlockAdmission::from_enabled_modules(modules.iter().map(String::as_str))",
 ]) need(source.adminMain, marker, "standalone browser-intent binding");
 
 forbid(source.cargo, "dep:leptos_axum", "Pages admin rollout dependencies");

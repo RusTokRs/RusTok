@@ -133,13 +133,32 @@ function status(revision = 7) {
   };
 }
 
-function receipt(action: string, dryRun: boolean, slug = 'forum') {
+function receipt(
+  action: string,
+  dryRun: boolean,
+  slug = 'forum',
+  expectedRevision = 7
+) {
+  const decision =
+    !dryRun &&
+    ['approve', 'reject', 'request_changes', 'hold', 'resume'].includes(action);
+  const settledStatus =
+    action === 'approve'
+      ? 'published'
+      : action === 'reject'
+        ? 'rejected'
+        : action === 'hold'
+          ? 'on_hold'
+          : action === 'request_changes'
+            ? 'changes_requested'
+            : 'approved';
   return {
     action,
     dry_run: dryRun,
     accepted: true,
     request_id: requestId,
-    status: dryRun ? 'dry_run' : 'validated',
+    status: dryRun ? 'dry_run' : decision ? settledStatus : 'validated',
+    ...(decision ? { resultingRequestRevision: expectedRevision + 1 } : {}),
     slug,
     version: '2.0.0',
     warnings: [],
@@ -338,7 +357,14 @@ test('final approval forwards exact reviewed revision and key, without unrelated
     });
     return writes.length === 1
       ? new Response('response lost', { status: 502 })
-      : json(receipt('approve', false));
+      : json(
+          receipt(
+            'approve',
+            false,
+            'forum',
+            JSON.parse(String(init?.body)).expectedRequestRevision
+          )
+        );
   };
   try {
     await act(async () => root.render(content(shared, ownerModule())));
@@ -380,7 +406,14 @@ test('approval refuses a changed publisher even with the same request revision',
         governanceActions: [{ ...validatePolicy, key: 'approve' }]
       });
     writes++;
-    return json(receipt('approve', false));
+    return json(
+      receipt(
+        'approve',
+        false,
+        'forum',
+        JSON.parse(String(init?.body)).expectedRequestRevision
+      )
+    );
   };
   try {
     await act(async () => root.render(content(shared, ownerModule())));
@@ -432,7 +465,14 @@ test('approval override submits the reviewed reason and reason code with the rev
       reason: 'manual review',
       reason_code: 'manual_review_complete'
     });
-    return json(receipt('approve', false));
+    return json(
+      receipt(
+        'approve',
+        false,
+        'forum',
+        JSON.parse(String(init?.body)).expectedRequestRevision
+      )
+    );
   };
   try {
     await act(async () => root.render(content(shared, ownerModule())));
@@ -468,7 +508,14 @@ test('destructive confirmation is invalidated when reviewed request revision cha
     if (init?.method === 'GET') return json(status(revision));
     writes++;
     assert.equal(JSON.parse(String(init?.body)).expectedRequestRevision, 8);
-    return json(receipt('reject', false));
+    return json(
+      receipt(
+        'reject',
+        false,
+        'forum',
+        JSON.parse(String(init?.body)).expectedRequestRevision
+      )
+    );
   };
   try {
     await act(async () => root.render(content(shared, module)));

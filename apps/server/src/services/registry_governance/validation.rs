@@ -2,6 +2,7 @@ use super::*;
 use crate::services::marketplace_catalog::RegistryValidationStageReportRequest;
 use rustok_modules::{
     ModuleCommandContext, ModuleValidationJobEnqueueCommand, ModuleValidationStageReportCommand,
+    ModuleValidationStageReportResult,
 };
 
 impl RegistryGovernanceService {
@@ -34,14 +35,19 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        let status = self
-            .publish_request_status_snapshot_for_authority(&result.request_id, Some(authority))
-            .await?
-            .ok_or_else(|| anyhow!("owner-enqueued registry publish request disappeared"))?;
+        if result.request_id != request.request.id {
+            return Err(anyhow!(
+                "Owner validation receipt request identity mismatch"
+            ));
+        }
         Ok(RegistryValidationQueueResult {
-            status,
+            request_id: result.request_id,
+            slug: request.request.slug,
+            version: request.request.version,
+            request_status: result.request_status,
             queued: result.queued,
             validation_job_id: result.validation_job_id,
+            resulting_request_revision: result.resulting_request_revision,
         })
     }
 
@@ -52,7 +58,7 @@ impl RegistryGovernanceService {
         report: RegistryValidationStageReportRequest,
         context: ModuleCommandContext,
         expected_revision: i64,
-    ) -> anyhow::Result<RegistryValidationStageReportResult> {
+    ) -> anyhow::Result<ModuleValidationStageReportResult> {
         let request = self
             .authorized_publish_request_status_snapshot(
                 request_id,
@@ -62,7 +68,8 @@ impl RegistryGovernanceService {
             )
             .await?;
 
-        self.publication_service()
+        let result = self
+            .publication_service()
             .report_validation_stage(ModuleValidationStageReportCommand {
                 request_id: request.request.id.clone(),
                 expected_revision,
@@ -76,12 +83,12 @@ impl RegistryGovernanceService {
             })
             .await
             .map_err(anyhow::Error::new)?;
-        let stage_status = report.status.trim().to_ascii_lowercase();
-        // The immutable receipt confirms the submitted stage transition, not
-        // the newest attempt (which may already have changed after commit).
-        Ok(RegistryValidationStageReportResult {
-            status: request,
-            stage_status,
-        })
+        if result.request_id != request.request.id
+            || result.slug != request.request.slug
+            || result.version != request.request.version
+        {
+            return Err(anyhow!("Owner validation stage receipt identity mismatch"));
+        }
+        Ok(result)
     }
 }

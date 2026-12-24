@@ -51,8 +51,9 @@ or security-engine expansion in the older work breakdown and checkpoints.
   [Kani](https://model-checking.github.io/kani/) is a candidate for selective
   proof harnesses, not a substitute for ordinary linting. These are evaluation
   candidates, not integrations already shipped or claims of complete coverage.
-- D09 remains the immediate stabilization track for the existing Doctor.
-  D00 retains baseline/inventory evidence; D01–D03 may reuse the existing
+- D09 stabilization of the shipped Doctor is now accepted at the
+  [final tested revision](#d095-self-contained-acceptance-evidence--2026-12-24).
+  Preserve that quality scope and evidence. D00 retains baseline/inventory evidence; D01–D03 may reuse the existing
   local core only for measured uncovered Doctor-owned witnesses, without
   rebuilding general parsing, type resolution, borrowing or interprocedural
   infrastructure. D04–D05 remain deferred and are not automatic bulk
@@ -69,6 +70,1553 @@ or security-engine expansion in the older work breakdown and checkpoints.
   gap remains, stop native development for that family; document external
   coverage or owner verification instead of counting it as active Doctor
   coverage.
+
+### Post-MVP security comparison — 2026-12-24
+
+Maintainer accepted the shipped Doctor MVP and authorized the next security
+development stage. D06–D08 are active **evaluation** work, not accepted
+scanner capabilities. Keep the 691-test D09 acceptance separate. Start with
+D07.1 (unsafe memory), then D07.3 (SQL/injection) and D07.4
+(RusToK authorization and tenant authority) as the next high-value slices.
+Retain independent scheduled tool runs and the current default Doctor gate.
+
+Input main: `ab17f6cf884e22848657c2ab542c7e23063dbe0b`.
+The existing CodeQL Advanced workflow runs Rust in build mode `none`,
+with no query-suite override, at 03:17/15:17 UTC and on manual dispatch.
+At this checkpoint its newly configured scheduled Rust run is not yet
+evidenced. Do not treat old workflow results or a synthetic database as
+workspace coverage.
+
+**External analysis eligibility and version.** GitHub documents CodeQL code
+scanning for public repositories ([availability](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning)).
+The downloaded CLI's LICENSE.md separately restricts free local analysis
+to an OSI-approved open-source codebase (or specified demonstration/query
+testing uses); RusToK currently uses BSL 1.1, not an OSI-approved license.
+Check entitlement/terms before a direct standalone analysis of RusToK.
+This checkpoint ran only an independently authored synthetic query-test
+crate, not the RusToK source with the CLI. The existing GitHub-managed
+workflow is unchanged. See [CLI setup and license notice](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/scan-from-the-command-line/set-up-codeql-cli).
+
+Rust-only CodeQL bundle 2.27.7, SHA-256
+`dd26c2b3ac35582b6001b67a55165fc335f4678ca01634bf050688d3f4ed5ed9`
+([release](https://github.com/github/codeql-action/releases/tag/codeql-bundle-v2.27.7)),
+contains `codeql/rust-queries@0.1.48` and
+`codeql/rust-all@0.2.27`. Resolving bundled suites gave 38 default
+queries (18 in security directories) versus 40 security-extended queries
+(20 in security directories). The two additional query files are
+`AccessAfterLifetime.ql` and `LogInjection.ql`. The default suite already
+contains `AccessInvalidPointer.ql`, SQL injection, command and path
+injection, TLS certificate disabling, and uncontrolled allocation size.
+These are capabilities of this pinned pack, not evidence that the
+scheduled workflow uses this exact pack or that its models cover RusToK.
+
+**Initial ownership and gap map (not a complete D07 inventory):**
+
+| Family | Existing native / owner evidence | Independent tool candidate and unresolved boundary |
+| --- | --- | --- |
+| D07.1 unsafe memory | `P-RUST-MAYBEUNINIT-PROOF`, `P-RUST-UNSAFE-BLOCK-INVARIANT`, `P-RUST-UNSAFE-SEND-SYNC-CONTRACT`, `P-UNSAFE-VEC-SETLEN`, raw ownership and layout review | Compiler/Clippy for resolved validity diagnostics; CodeQL invalid-pointer and lifetime queries; Miri/Kani selectively, not universal proof. |
+| D07.2 FFI | `P-RUST-FFI-UNWIND-BOUNDARY` | No standalone dedicated FFI ABI contract query identified in the resolved suites. Foreign allocator, callback and ownership contracts remain owner review; compare before adding rules. |
+| D07.3 injection | `P-RAW-SQL-INTERP`, historical static identifier allowlist false positive | SQL/command/path/XSS queries. Need to validate source, sink and parameter binding models for actual owner APIs. |
+| D07.4 authorization / tenant | `P-FAIL-CLOSED`, `P-RUST-TENANT-FIELD-IDENTITY-MISMATCH`, `P-RUST-FORWARDING-AUTHORITY-OMITTED` (contract review), `P-TOKEN-CEILING` (owner review) | General data flow is not a tenant/RBAC policy proof. Require concrete owner authority, identity and effect contracts. |
+| D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
+| D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
+| D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND` (last two contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
+
+Source inspection of the pinned Rust model pack found explicit Axum remote
+handler sources and SQLx SQL sinks, but no SeaORM or async-graphql model
+entries by those library paths. RusToK uses SeaORM 2.0.2 and async-graphql
+7.2.1 (workspace manifest). This is a model-inventory observation, not a
+demonstration of missed alerts: interprocedural framework traversal or
+other models may still cover a particular call. For D07.3 the next
+comparative test should distinguish a modeled SQLx control from SeaORM
+`ConnectionTrait::execute_unprepared`, parameterized statements, a static
+identifier allowlist, and an actual owner witness. Do not convert the
+historical parked SQL/validation corpus into vulnerabilities just because
+a query name matches.
+
+**D07.1 first controlled replay.** Create an independent Rust 2024 library
+with no dependencies, named `doctor-codeql-smoke`, version 0.1.0, license
+MIT. Its following source is deliberately unsafe static-analysis test data:
+never execute the positive cases.
+
+```rust
+// SPDX-License-Identifier: MIT
+// Synthetic static-analysis controls only; never execute positive cases.
+pub fn null_across_call() -> u32 {
+    read_value(std::ptr::null())
+}
+
+fn read_value(pointer: *const u32) -> u32 {
+    // SAFETY: deliberately false claim to test that a comment is not proof.
+    unsafe { *pointer }
+}
+
+pub fn checked_null() -> Option<u32> {
+    let pointer = std::ptr::null::<u32>();
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: this branch cannot be reached for this known null pointer.
+    Some(unsafe { *pointer })
+}
+
+pub fn live_pointer() -> u32 {
+    let value = 13u32;
+    let pointer = &raw const value;
+    // SAFETY: value remains live and initialized.
+    unsafe { *pointer }
+}
+
+pub fn lifetime_ended() -> u32 {
+    let pointer = {
+        let local = 42u32;
+        &raw const local
+    };
+    // SAFETY: deliberately false claim to test scope/lifetime reasoning.
+    unsafe { *pointer }
+}
+
+pub fn immediate_uninit() -> u32 {
+    // SAFETY: deliberately false claim; this value is uninitialized.
+    unsafe { std::mem::MaybeUninit::<u32>::uninit().assume_init() }
+}
+
+pub fn initialized() -> u32 {
+    // SAFETY: initialized explicitly.
+    unsafe { std::mem::MaybeUninit::new(42u32).assume_init() }
+}
+```
+
+Run on Rust 1.100.1: `cargo clippy --locked --all-targets --message-format=json
+-- --force-warn clippy::undocumented_unsafe_blocks`, and Doctor
+`hygiene --path <fixture>/src/lib.rs --json` at the input commit.
+Build a CodeQL database in `none` mode and analyze only
+`queries/security/CWE-825/AccessInvalidPointer.ql` and
+`queries/security/CWE-825/AccessAfterLifetime.ql` with the pinned bundle.
+Use separate reports; do not merge or upload the synthetic results as
+RusToK code-scanning alerts.
+
+| Fixture observation | Doctor source | rustc/Clippy | CodeQL (two selected queries) |
+| --- | --- | --- | --- |
+| Null passed across a call, dereferenced (line 9) | no finding | no diagnostic | `rust/access-invalid-pointer`, path evidence |
+| Null check with rejecting branch (line 18) | no finding | no diagnostic | no finding |
+| Live initialized pointee (line 25) | no finding | no diagnostic | no finding |
+| Pointee lifetime ended (line 34) | no finding | no diagnostic | `rust/access-after-lifetime-ended`, path evidence |
+| Immediate uninitialized `u32` (line 39) | `P-RUST-MAYBEUNINIT-PROOF`, heuristic | `clippy::uninit_assumed_init` error and `invalid_value` warning | no finding from these two queries |
+| Initialized `u32` (line 44) | same ID, general audit candidate, not a defect | no diagnostic | no finding |
+
+Doctor scanned one file with zero parse failures; Clippy intentionally failed
+on the uninitialized value (normal and test builds each reported it).
+CodeQL database creation succeeded in 82.21 s, including first-time Rust
+component installation; query analysis and SARIF export succeeded in
+65.69 s, two threads, 2048 MiB requested RAM. SARIF contains exactly the
+two expected pointer findings; both negative pointer controls are clean.
+Sampled process-tree RSS was not reliable in this environment, so peak
+RSS and repository-scale time/precision are unmeasured. The two query
+results demonstrate actual extra signal beyond the current Doctor and
+Clippy, even against misleading SAFETY comments. The compiler/Clippy
+already owns the immediate invalid-value signal on this concrete type;
+the native general initialization audit is not equivalent. Do not add
+native generic pointer/taint machinery for the demonstrated external
+coverage or infer an owner vulnerability from this synthetic test.
+
+On unchanged real owner source
+`crates/modules/rustok-modules/src/storage_process.rs`, Doctor scans one
+file, zero AST parse failures, and two heuristic review findings at lines
+54 (`P-RUST-ZEROED-INVALID-TYPE`) and 68 (`P-RUST-MAYBEUNINIT-PROOF`).
+The source has a documented initialized writable buffer and successful
+FFI return guard before the initialization assumption. This demonstrates
+an existing audit candidate, not a confirmed owner defect. ABI and
+platform-specific initialization validity require owner proof. No CodeQL
+CLI run on this owner file was performed.
+
+Next: review the existing scheduled Rust job and actual extraction/model
+evidence; compare default versus extended on the relevant workload before
+changing its query configuration. Then test explicit SeaORM/Axum and
+async-graphql/tenant/RBAC boundaries. Keep uncovered cases visible, and
+only implement a Doctor-owned diagnostic if a current or historical real
+owner witness plus safe controls and tool comparison justify it.
+No D06–D08 exit is closed by this checkpoint.
+
+### D07.3: SQL injection comparison on actual framework versions — 2026-12-24
+
+Input main: `976b69b86f34f0994f9bafd80e030d1b03fdb16c`.
+The first CodeQL comparison established native ecosystem value for pointer
+checks; this slice tests SQL model coverage instead of adding another
+native taint engine. Use its same pinned CodeQL CLI 2.27.7, query pack
+0.1.48 and Rust library pack 0.2.27. The fixture is an independently
+authored MIT demonstration/query test, not a CLI scan of the BSL RusToK
+codebase. Do not publish its synthetic alerts into the owner's security
+dashboard.
+
+Create a separate temporary Rust 2024 library using Rust 1.100.1 with
+this manifest (exact direct versions taken from the workspace manifest
+and lock; no database servers, migrations, or live HTTP requests):
+
+```toml
+[package]
+name = "doctor-sql-smoke"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false }
+sea-orm = { version = "=2.0.2", default-features = false, features = ["mock"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["postgres"] }
+```
+
+The generated lock contains 169 packages and SHA-256
+`31e22ec42f4d07d22d451d5a0b58c69ee6e8af25a89b2a270c195596df346896`.
+The following source has four positive and three negative cases. The
+positive cases are static analysis controls only; never execute them.
+
+```rust
+// SPDX-License-Identifier: MIT
+// Independent static analysis controls, never expose routes or execute queries.
+use axum::{Router, extract::{Path, State}, routing::get};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use sqlx::{AssertSqlSafe, PgPool, Postgres};
+
+pub fn sea_router() -> Router<DatabaseConnection> {
+    Router::new()
+        .route("/direct/{name}", get(sea_direct))
+        .route("/helper/{name}", get(sea_helper))
+        .route("/raw/{name}", get(sea_raw))
+        .route("/bound/{name}", get(sea_bound))
+        .route("/allow/{name}", get(sea_allowlist))
+}
+
+pub fn sqlx_router() -> Router<PgPool> {
+    Router::new()
+        .route("/dynamic/{name}", get(sqlx_dynamic))
+        .route("/bound/{name}", get(sqlx_bound))
+}
+
+async fn sea_direct(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+
+async fn sea_helper(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let sql = build_query(&name);
+    drop(db.execute_unprepared(&sql).await);
+}
+
+fn build_query(name: &str) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+
+async fn sea_raw(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_string(DbBackend::Postgres, build_query(&name));
+    drop(db.execute_raw(stmt).await);
+}
+
+async fn sea_bound(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres, "SELECT id FROM demo WHERE name = $1", [Value::from(name)],
+    );
+    drop(db.execute_raw(stmt).await);
+}
+
+async fn sea_allowlist(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let table = match name.as_str() {
+        "a" => "demo_a",
+        "b" => "demo_b",
+        _ => return,
+    };
+    drop(db.execute_unprepared(&format!("SELECT id FROM {table}")).await);
+}
+
+async fn sqlx_dynamic(State(pool): State<PgPool>, Path(name): Path<String>) {
+    let sql = build_query(&name);
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(sql)).execute(&pool).await);
+}
+
+async fn sqlx_bound(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>("SELECT id FROM demo WHERE name = $1").bind(name).execute(&pool).await);
+}
+```
+
+`cargo check --locked --lib` and `cargo clippy --locked --lib -- -D warnings`
+both succeeded. No route or query was executed, and no workspace-wide
+build/test was started. Source inspection confirms SeaORM 2.0.2's
+`execute_unprepared(&self, sql: &str)` and `Statement::from_string`
+accept raw SQL strings, whereas `Statement::from_sql_and_values`
+separates SQL text from the value list. SQLx 0.9.1 requires an
+explicit `AssertSqlSafe` wrapper for this dynamic string control; the
+wrapper is not escaping or validation. See [SeaORM raw SQL](https://www.sea-ql.org/SeaORM/docs/basic-crud/raw-sql/),
+[SQLx parameter binding](https://docs.rs/sqlx/0.9.1/sqlx/query/struct.Query.html)
+and [CodeQL Rust library modeling](https://codeql.github.com/docs/codeql-language-guides/customizing-library-models-for-rust/).
+
+Baseline: Doctor scans one source with zero AST parse failures.
+`P-RAW-SQL-INTERP` reports the direct formatted SQL at line 23 and the
+closed identifier allowlist at line 53 (the latter is a review false
+positive, not an injection). It misses cross-function construction at
+line 28, raw Statement construction at line 36, and SQLx at line 58.
+Clippy has no SQL findings; it is not a SQL taint checker.
+
+CodeQL created a database from the fixture in 115.01 s and ran the
+unmodified upstream `rust/sql-injection` query in 104.96 s, returning
+**zero findings** with successful SARIF execution. All four synthetic
+positive cases are missed in the default result; do not assume documented
+SQLx model coverage means the actual dynamic string reaches the sink.
+
+An experimental two-entry model added
+`<sea_orm::database::connection::ConnectionTrait>::execute_unprepared`
+argument 0 and `<sea_orm::database::statement::Statement>::from_string`
+argument 1 as `sql-injection` sinks. On the exact same database it returned
+**one finding, line 23**, with path evidence; no false positives on the
+three negative cases. The SQL text produced in a helper remains missed.
+
+A local diagnostic query enumerated resolved calls, SQL sources and SQL
+sinks in that model run. Axum `get` resolves and creates sources for all
+seven registered handlers. The raw SeaORM sink resolves at lines 23, 28
+and 53; the trial Statement sink resolves at 36; the existing SQLx sinks
+resolve at 58 and 62. Thus missing findings at 28, 36 and 58 are not
+explained by missing source/sink declarations alone. They share the
+helper-produced formatting path; the exact incomplete transfer is not
+yet isolated. Do not add a name-based taint summary to paper over it.
+
+| Control | Doctor | CodeQL default | Final opt-in model |
+| --- | --- | --- | --- |
+| Direct unprepared SQL (23) | finding | missed | finding |
+| Helper-built unprepared SQL (28) | missed | missed | missed |
+| Helper-built raw Statement (36) | missed | missed | missed |
+| Bound values (41–44) | clean | clean | clean |
+| Closed allowlist (53) | review false positive | clean | clean |
+| SQLx helper with explicit assertion (58) | missed | missed | missed |
+| SQLx bound value (62) | clean | clean | clean |
+
+The narrowed, opt-in [model pack](../../../../.github/codeql/rust-security-models/README.md)
+contains only the verified `execute_unprepared` sink entry and pins
+`rust-all@0.2.27`; the unverified Statement model is not shipped. It is
+not enabled in CI. The exact checked-in pack returned the same single finding at line 23
+in a 25.09 s warm rerun (largest-child peak RSS 1,994,024 KiB).
+CodeQL ran with two threads and 4096 MiB requested RAM; cold
+database creation and query runs reported largest-child peak RSS of
+2,181,100 KiB and 2,365,444 KiB respectively (not aggregate process-tree
+RSS). This is a small synthetic database, not platform-scale performance.
+Do not switch or combine tools at this point.
+
+Real-owner controls, independently inspected and scanned with the shipped
+Doctor: `crates/utils/rustok-migrations/src/verification.rs` (quoted
+identifier constructions at lines 214–219 and 377), and
+`crates/modules/rustok-modules/src/oci_admission.rs` (bound semantic
+values and backend-specific placeholders at lines 249–263), both return
+zero AST parse failures and no `P-RAW-SQL-INTERP` findings. These are
+control shapes, not claims of general SQL safety or proof that every
+caller is authorized. The CodeQL CLI did not analyze these owner files.
+Rechecking the 21-file historical D04 source corpus with Doctor found
+the same single SQL finding: `apps/server/src/services/oauth_token_service.rs:1450`,
+where the loop destructures a fixed three-table list at lines 1440–1444.
+This is the previously classified closed-identifier review false
+positive; the independent synthetic allowlist reproduces that problem.
+Keep it on the narrow precision backlog, with positive controls for
+shadowing, mutable values and nonliteral entries before any suppression.
+The previously parked D04 corpus provided no confirmed owner injection
+defect. Do not make its advisory findings blocking, broaden blanket name
+matching, or retire the existing Doctor review until real owner coverage
+and precision have been verified.
+
+Next: isolate cross-function format transfer and the SQLx assertion
+wrapper with smaller controls; test a direct SQLx query and direct
+Statement constructor separately before expanding models. Compare actual
+scheduled extraction and qualified owner evidence when available; then
+review RusToK tenant/RBAC authority contracts. D07.3 remains open.
+
+### D07.3: isolate helper transfer and Statement SQL text — 2026-12-24
+
+Input main: `e4fed9bb642e1d63d651c54fd477d072a5fb5c6f`.
+Continue the seven-case comparison with a second independent, static-only
+MIT fixture. This is not a direct CodeQL analysis of RusToK. Keep the
+same exact direct dependency versions and features, Rust 1.100.1 and
+CodeQL 2.27.7/`rust-queries@0.1.48`/`rust-all@0.2.27` from the previous
+checkpoint. Rename the independent package to `doctor-sql-flow`.
+Its generated 169-package lock SHA-256 is
+`d35e6d81afd7a89683d2e2fa64b5b5ee994deb9acc663e367c2b853bcd6f4bc1`.
+The fixture deliberately separates a direct SQL sink, implicit
+`&String` to `&str` conversion, explicit conversion, owned and borrowed
+helper arguments, identity returns, SQL text versus bound values, and
+the SQLx 0.9.1 assertion wrapper. Do not expose these routes or execute
+their SQL.
+
+```rust
+// SPDX-License-Identifier: MIT
+// Independent static-analysis controls. Never serve routes or execute queries.
+use axum::{Router, extract::{Path, State}, routing::get};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use sqlx::{AssertSqlSafe, PgPool, Postgres};
+
+pub fn sea_routes() -> Router<DatabaseConnection> {
+    Router::new()
+        .route("/direct/{name}", get(sea_direct))
+        .route("/implicit/{name}", get(sea_implicit))
+        .route("/explicit/{name}", get(sea_explicit))
+        .route("/owned/{name}", get(sea_owned))
+        .route("/borrowed/{name}", get(sea_borrowed))
+        .route("/identity/{name}", get(sea_identity))
+        .route("/str-identity/{name}", get(sea_str_identity))
+        .route("/statement/{name}", get(sea_statement))
+        .route("/mixed/{name}", get(sea_mixed))
+        .route("/bound/{name}", get(sea_bound))
+        .route("/constant/{name}", get(sea_constant))
+        .route("/allow/{name}", get(sea_allow))
+}
+
+pub fn sqlx_routes() -> Router<PgPool> {
+    Router::new()
+        .route("/direct/{name}", get(sqlx_direct))
+        .route("/owned/{name}", get(sqlx_owned))
+        .route("/helper/{name}", get(sqlx_helper))
+        .route("/bound/{name}", get(sqlx_bound))
+}
+
+fn build_str(name: &str) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+fn build_owned(name: String) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+fn build_borrowed(name: &String) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+fn identity(name: String) -> String { name }
+fn str_identity(name: &str) -> &str { name }
+fn constant_query(_: String) -> String { "SELECT 1".to_owned() }
+
+async fn sea_direct(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+async fn sea_implicit(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&build_str(&name)).await);
+}
+async fn sea_explicit(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&build_str(name.as_str())).await);
+}
+async fn sea_owned(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&build_owned(name)).await);
+}
+async fn sea_borrowed(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&build_borrowed(&name)).await);
+}
+async fn sea_identity(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let name = identity(name);
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+async fn sea_str_identity(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let name = str_identity(name.as_str());
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+async fn sea_statement(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_string(DbBackend::Postgres, format!("SELECT id FROM demo WHERE name = '{name}'"));
+    drop(db.execute_raw(stmt).await);
+}
+async fn sea_mixed(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres, format!("SELECT id FROM demo WHERE name = '{name}' AND enabled = $1"),
+        [Value::from(true)],
+    );
+    drop(db.execute_raw(stmt).await);
+}
+async fn sea_bound(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres, "SELECT id FROM demo WHERE name = $1", [Value::from(name)],
+    );
+    drop(db.execute_raw(stmt).await);
+}
+async fn sea_constant(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&constant_query(name)).await);
+}
+async fn sea_allow(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let table = match name.as_str() { "a" => "demo_a", "b" => "demo_b", _ => return };
+    drop(db.execute_unprepared(&format!("SELECT id FROM {table}")).await);
+}
+async fn sqlx_direct(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(format!("SELECT id FROM demo WHERE name = '{name}'"))).execute(&pool).await);
+}
+async fn sqlx_owned(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(name)).execute(&pool).await);
+}
+async fn sqlx_helper(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(build_str(&name))).execute(&pool).await);
+}
+async fn sqlx_bound(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>("SELECT id FROM demo WHERE name = $1").bind(name).execute(&pool).await);
+}
+```
+
+`cargo check --locked --lib --jobs 2` succeeded (42.69 s). Scoped Clippy
+with `-D warnings -A clippy::ptr_arg` also succeeded; the single explicit
+exception is intentional only in this test fixture so the borrowed
+`&String` and `&str` controls can be contrasted. No workspace build/test,
+route execution or database service was started.
+
+Run `codeql database create` in Rust build-mode none. Analyze the
+unchanged upstream `SqlInjection.ql` query first with the existing
+opt-in model pack 0.0.1, then with the trial model extensions. Use
+the same database and query each time, `--rerun`, and assert the exact
+line set of successful SARIF results. No synthetic findings are uploaded.
+
+The shipped Doctor at the input revision scanned this one source file
+without AST parse failures and returned SQL review lines 45, 61, 65,
+89. Line 89 is a closed identifier allowlist: advisory false positive,
+not an injection. The original external pack sees a different subset.
+
+| Static control | Expected | Doctor SQL review | Model 0.0.1 | Trial and final model 0.0.2 |
+| --- | --- | --- | --- | --- |
+| Direct SeaORM interpolation (45) | positive | yes | yes | yes |
+| Helper, implicit `&String` → `&str` (48) | positive | no | no | no |
+| Helper, explicit `as_str` (51) | positive | no | no | no |
+| Helper, owned String (54) | positive | no | yes | yes |
+| Helper, borrowed `&String` (57) | positive | no | no | no |
+| Owned identity return (61) | positive | yes | yes | yes |
+| Borrowed identity return (65) | positive | yes | no | no |
+| Direct `Statement::from_string` (68) | positive | no | no | yes |
+| Dynamic SQL text with separate bound value (73) | positive | no | no | yes |
+| Static SQL with dynamic bound value (80) | negative | no | no | no |
+| Helper returns constant despite tainted argument (85) | negative | no | no | no |
+| Static identifier allowlist (89) | negative | review false positive | no | no |
+| SQLx assertion wrapping formatted SQL (92) | positive | no | no | yes |
+| SQLx assertion wrapping owned request string (95) | positive | no | no | yes |
+| SQLx assertion wrapping borrowed helper output (98) | positive | no | no | no |
+| SQLx static SQL plus bound value (101) | negative | no | no | no |
+
+The model extension experiment separately added two SeaORM SQL text
+sinks (argument 1 of `Statement::from_string` and
+`Statement::from_sql_and_values`). Crucially it did not model the bound
+value list as a SQL sink. It also tested a SQLx sink for
+`Argument[0].Field[sqlx_core::sql_str::AssertSqlSafe(0)]` at the
+existing canonical `sqlx_core::query::query` function. The tuple wrapper
+field is meaningful SQL text; merely constructing an assertion does
+not make it a sanitizer or a sink elsewhere. These are precise library
+models, not a heuristic blessing of arbitrary wrappers or new queries.
+
+The resulting [opt-in model pack](../../../../.github/codeql/rust-security-models/README.md)
+0.0.2 contains those three additional rows. Baseline returned 3/12
+expected positive findings, the trial and exact checked-in pack returned
+7/12, with no findings at any of the four negative controls. The final
+pack's expected SARIF result lines are exactly 45, 54, 61, 68, 73, 92,
+95 (no duplicates). All selected queries succeeded. Creation took
+114.52 s (largest child RSS 2,356,548 KiB); baseline query 126.57 s
+(2,285,916 KiB); trial warm query 25.45 s (2,024,572 KiB).
+The exact final pack rerun took 24.21 s (2,004,336 KiB largest-child RSS).
+These are two-thread, 4096 MiB requested-RAM synthetic measurements,
+not an aggregate RSS guarantee or full workspace timing. No workflow
+configuration, native rule or production gate changed.
+
+The differentiating controls show that global analysis is not categorically
+broken: owned String transfer through both formatting and identity helpers
+is detected. In the tested borrowed shapes, even explicit as_str and
+&String without implicit String-to-str coercion are missed. This narrows
+the remaining gap to reference-related transfer/formatting (not just an
+absent SeaORM sink); the exact internal failed step is not proven by
+these outcomes. Do not fabricate an entry for the demonstration helper,
+globally force references to be tainted, infer that String ownership
+changes security, or duplicate general CodeQL flow machinery in Doctor.
+Report the narrowed upstream reference limitation for the pinned version,
+keep the native heuristic in place, and require real owner evidence
+before adding a specialized Doctor fallback. The three new model rows
+solve independent sink/model gaps without resolving borrowed helpers.
+
+A real control read in `crates/modules/rustok-modules/src/security_epoch.rs`
+(lines 190–205) uses a backend-selected fixed SQL suffix in a raw
+Statement constructor. Doctor scans it without AST failure or SQL
+interpolation findings. This is a control shape, not proof of actual
+CodeQL coverage; standalone CodeQL was not run on BSL owner source.
+Next review actual scheduled Rust extraction/results, then prioritize
+tenant/RBAC contract comparisons instead of indefinitely expanding a
+generic reference analyzer. D07.3 remains open.
+
+### D07.4: first native host RBAC authority contract — 2026-12-24
+
+Input main: `0b657bdfffbc0dbf39856fc7090169451639b1b5`.
+Start with the real security contract, not a generic search for
+authorization method names. The historical Channel REST fix
+[3e3c012](https://github.com/RusTokRs/RusTok/commit/3e3c0121fa9d817ca4c1001dcbcdde8684af1632)
+replaced unscoped persisted permission resolution with a token-effective
+gate. Current `apps/server/src/middleware/auth_context.rs` lines 222–244
+and 284 now create and install an authenticated request scope around the
+handler; `RbacService` validates the matching scope before resolving
+persisted authority. The old detection proposal for
+`P-TOKEN-CEILING` based on mere method use would therefore be inaccurate.
+The hygiene catalog now explicitly distinguishes scope-aware calls from
+unscoped re-resolution. Do not automate this older pattern by name.
+
+**Evidence-backed distinct contract.** The accepted
+[invalidated RBAC request-snapshot ADR](../../../../DECISIONS/2026-11-02-invalidated-rbac-request-scope.md)
+distinguishes missing scope (`Ok(None)`) from invalid matching scope
+(`Err`). The canonical host scope module exposes a checked lookup and
+a legacy Option-returning lookup. The latter can be legitimate when
+missing/invalid both deny; it is not a sound absent-scope sentinel
+before the owner grants fallback. The relevant historical change
+[580428f](https://github.com/RusTokRs/RusTok/commit/580428f69cc7c07cab2c4a30749a28f56aed00c5)
+changes all three permission gates to the fallible lookup. On the exact
+historical parent `f60aecb596ceeeff159b4f3c449000c6bbf83203`, the
+same host service has a direct Option read followed immediately by
+persisted authorization in `has_permission`, `has_any_permission`,
+and `has_all_permissions`. This is an already-fixed source witness;
+do not call the current platform vulnerable.
+
+**Ecosystem comparison.** The pinned Rust 1.100.1 Clippy strict
+(`-D warnings`) run on an independently authored minimal typed fixture
+with the same Option-returning and fallible scope APIs plus the same
+two alternative gate shapes passed without a diagnostic. This is
+Rust-valid code; its safety depends on the owner-defined absence versus
+invalidity contract. The previously resolved CodeQL Rust query inventory
+does not contain this RusToK authority-state contract. No CodeQL or
+Clippy run against the complete historical BSL server workspace is
+claimed; no new generic data-flow engine or external requirement is
+needed. Existing host lifecycle and authority source verifiers were
+searched: none checks this exact lossy-lookup/adjacent-fallback shape.
+They remain independent.
+
+Added `P-RBAC-SCOPE-INVALIDITY-FALLBACK` as a **ContractReview**
+native rule, High severity / heuristic confidence, using the existing
+AST scanner and report pipeline only. Scope is the canonical host
+`apps/server/src/services/rbac_service.rs` file and three permission
+gate entrypoints. The lookup must resolve syntactically through an
+explicit canonical import (including aliases) or qualified path; its
+successful direct Option branch returns `Ok` and the immediately
+following awaited, error-propagating persisted authorization call uses the same bare selector
+arguments. Skip conditional/ambiguous local item shapes, name shadows,
+unrelated imports, different selectors, checked lookup and nonadjacent
+fallback. No claim is made about other functions, dynamic call
+resolution, actual feasibility, or all possible authorization bypasses.
+The rule remains opt-in; no strict default or CI trigger changes.
+
+**Verified comparison:** shipped baseline (input main) on both exact
+historical service snapshots returned zero findings, no AST failures.
+Candidate reports three heuristic findings at lines 76, 140 and 205 on
+the parent; zero on the fixed snapshot. All other finding objects
+remain identical. Both versions on current `apps/server/src` scan 410
+Rust files, 129 inclusive findings, zero parse failures, byte-identical
+reports. The two focused Doctor tests passed (owner/alias/qualified paths,
+all three gates, negative mismatched selector, conditional test,
+shadowing, checked lookup, preceding guard, deny-only, unrelated file
+and CLI scope behavior). Scoped Doctor Clippy, formatter,
+documentation verification, remediation gate and strict new-finding
+check (six changed Rust files, zero findings) passed. Catalog coverage:
+834 = 219 native + 12 compiler + 603 owner review, including 71 native
+contract-review IDs (148 ordinary source IDs).
+
+The new diagnostic guards one historically demonstrated, current owner
+contract; D07.4 remains open for additional tenant/identity and authority
+boundaries. No full workspace tests, server/runtime authorization tests,
+CodeQL workflow dispatch, or production owner source changes occurred.
+
+### D07.4: tenant positive cache identity boundary — 2026-12-24
+
+Input main: `497e4a0b13e38f32d4dc90368bb380a08ca4f718`.
+The tenant isolation review first checked the historical Channel REST DTO
+split [c04f05c](https://github.com/RusTokRs/RusTok/commit/c04f05c8e694ec8671f44c46be409a687508fb01).
+Its before version already set the owner input's tenant from the admitted
+`CurrentTenant`; the split improved structural isolation but did not
+demonstrate a cross-tenant write on those bytes. Do not invent a rule
+claiming the mere use of an owner DTO in a transport is a vulnerability.
+
+**Real fixed witness:** [30a89cb](https://github.com/RusTokRs/RusTok/commit/30a89cb67454edeef7bb0cc48a868b8c886e4f2d)
+added local selector and active-state validation to the positive tenant
+cache path. The exact parent is
+`497bc7cbe03243ddfa89c4647c8407688026f527`. Before the fix,
+`TenantCacheInfrastructure::get_or_load_with_coalescing` converted the
+fresh context into the cache envelope directly and returned the converted
+cache result directly. A matching envelope schema/version and cache key
+are not proof of its payload identity. The canonical fixed routine gates
+the nonnil ID, requested UUID/slug/host and active state before a positive
+fill and again before returning hit, filled or coalesced results. Current
+owner documentation and implementation keep the cache generation freshness
+checks as a separate obligation. See [tenant cache source catalog entry](../../../../docs/standards/logic-hygiene-patterns.md)
+`P-TENANT-CACHE-PAYLOAD-IDENTITY`.
+
+**Ecosystem and existing checks.** The independent Rust 1.100.1 typed
+comparison on a minimal static-only crate with a toy cache envelope,
+the same direct fill/return shapes and an explicit identity/activity
+validator passed Clippy `-D warnings` entirely. Compiler validity and
+cache payload authority are different questions. The previously resolved
+CodeQL Rust query inventory has no RusToK-specific selector/positive
+cache contract; no standalone analysis of BSL owner code is claimed.
+The existing tenant FBA/cache architecture source verifiers already
+check owner port wiring, schema/version, canonical cache composition,
+typed envelopes and bounded generation operations, but do not check
+these specific absent-validator conversion shapes. They remain independent.
+
+Registered the existing owner catalog ID `P-TENANT-CACHE-PAYLOAD-IDENTITY`
+as a narrow **ContractReview** source observation (High, heuristic).
+Only the canonical `apps/server/src/middleware/tenant.rs` AST host
+`TenantCacheInfrastructure::get_or_load_with_coalescing` method is
+eligible. The first candidate must be the cache-service
+`load_enveloped_or_fill` loader closure, directly reading the loader's
+context and converting that binding into the positive envelope. The
+second candidate must decode the same awaited cache receipt's value and
+return it directly or via an immediate binding. Respect a visible local
+canonical validation, skip unrelated owners, conditional/ambiguous
+local structures, shadowing, different output bindings and other cache
+paths. The two independent observations describe absent visible identity
+admission, not exploitability or proof of faulty context at runtime.
+The checker does not prove that a visible validator checks the right
+value, propagates failure or is reachable; those remain owner concerns.
+No change to native general data flow, owner runtime, automatic gates or
+CI scheduling.
+
+**Evidence:** Doctor at input revision returned zero observations with
+zero AST failures on the before and fixed snapshots. The candidate
+reported exactly two heuristic observations on the historical parent
+(lines 645 and 678), zero on the fixed snapshot, with no other finding
+changes. On temporary copies of current tenant middleware, removing
+only the fill validation yields one fill observation; restoring the old
+direct return yields one return observation; both changes yield both.
+Removing only the current return-validation statement and retaining the
+decoded-context binding is also covered. These are static regression
+mutations, not modifications to production source. Actual current
+`apps/server/src` inclusive reports remain byte-identical (410 Rust
+files, 129 observations, zero parse failures).
+
+Two focused tests (positive/negative forms, independent boundaries,
+checked paths, path/owner/type controls, shadowed bindings and opt-in
+CLI scope), scoped Doctor Clippy/fmt, docs, remediation gate,
+catalog coverage and strict delta passed. Catalog remains 834 entries:
+220 native, 12 compiler, 602 owner-review, 72 native contract-review
+(148 default native IDs). Only the coverage disposition of this one
+existing catalog entry changed; the broader policy remains owner review.
+No full platform or server runtime tests were executed. D07.4 is still
+open for additional tenant-bound authority witnesses.
+
+### D07.4: Channel facts must preserve the admitted tenant — 2026-12-24
+
+Input main: `3b80281d5df932a230d1adb32f24ec54cd8df82e`. This is the next
+owner-specific authority boundary after RBAC snapshot invalidity and
+positive tenant cache identity. Use the existing catalog contract
+`P-CHANNEL-AUTH-FACT-TENANT-BINDING`; Channel routing is never a tenant
+selector or an authentication provider.
+
+**Historical witness:** [aa9abe8](https://github.com/RusTokRs/RusTok/commit/aa9abe8a7dbf45596049d153790c387439d47175),
+parent `319a61c2673b11635ca378b795215c720db228b1`, replaces the direct
+admitted-user OAuth app projection in
+`apps/server/src/middleware/channel.rs::build_request_facts` with
+rejections for a foreign AuthContext, a mismatched HTTP admission
+tenant binding and a foreign admitted principal tenant. The admitted
+tenant remains the source of routing scope. The current owner code
+preserves those three checks before the Channel facts delegate and
+before custom-router client-ID lookup/cache access. This is a fixed
+historical witness, not a statement about an open exploit.
+
+**Distinct signal.** The existing `verify-runtime-context-invariants.mjs`
+checks the admitted app projection, current-tenant OAuth lookup, locale
+and cache-key facts. It passes on current source and on temporary copies
+where each of the three mismatch checks is removed individually or all
+are removed together. The verifier experiment uses an isolated copy
+overriding only the Channel-source input, not the production verifier or
+owner source. The pinned Rust 1.100.1 Clippy strict pass on an
+independent typed demonstration of the legacy projection and its checked
+replacement also produces no diagnostic. These conditions are valid
+Rust and specific RusToK identity policy, not a compiler error. The
+previous CodeQL Rust query inventory does not define this owner
+authority-binding contract; no standalone CLI scan of the BSL owner
+sources is claimed. Keep the existing source verifier and general
+security tools independent.
+
+Registered the existing owner ID as a High/heuristic **ContractReview**
+native AST observation (not a new default lint or a general analyzer).
+It targets the canonical host `build_request_facts` function with a
+selected tenant and Extensions input, the exact recognized admitted
+OAuth projection and same tenant/app delegation to the fact builder.
+The historical unchecked Option chain and the canonical authenticated
+match-arm projection are supported. Report a missing preceding
+AuthContext mismatch rejection separately from one or both missing
+admission/principal tenant mismatch clauses. The direct recognized
+rejecting checks, including either order of the comparison operands,
+are accepted. Other equivalent guard formulations, preceding helper
+calls, unrelated types, different delegation and ambiguous AST shapes
+are deliberately not inferred. A source observation does not prove
+guard dominance, actual identity compromise or exploitability.
+
+**Verified evidence:** baseline Doctor returned two unrelated existing
+findings on each exact historical service snapshot, with no parse
+failures. Candidate returns two additional contract observations at
+lines 315 and 320 on the parent and zero on the fixed snapshot; all
+other finding objects in each snapshot are unchanged. On temporary
+current-source mutations, deleting only the AuthContext guard returns
+one AuthContext observation, deleting only the HTTP admission binding
+or only the principal tenant check returns one admission observation
+each, and deleting all returns two observations. No production source
+was modified by these test mutations. On the current server source
+corpus, inclusive reports remain byte-identical before/after (410 Rust
+files, 129 findings, zero parse failures).
+
+Focused hygiene/CLI scope tests passed, including the historical and
+current shapes, three single-check deletions, reversed comparisons,
+alternate guard/helper skip controls, different selectors/delegation,
+unrelated files and test-scope exclusion. Scoped Doctor Clippy/fmt,
+docs, remediation gate, catalog and strict delta passed (six changed
+Rust sources, zero new strict findings and zero parse failures).
+Catalog remains 834 = 221 native + 12 compiler + 601 owner review,
+including 73 native contract-review IDs (148 ordinary source IDs).
+No full workspace/server runtime or heavy CI tests were dispatched.
+
+D07.4 now has three verified native owner-contract slices. Further
+expansion should stay evidence-driven. A useful next step is D06's
+security inventory/projection: separate existing native security
+review from ordinary engineering findings without importing or
+duplicating general ecosystem reports or expanding default gates.
+D07.4 itself remains open; the three slices are not a proof of platform
+tenant isolation.
+
+### D06: initial executable security classification and redacted projection — 2026-12-24
+
+Input main: `78af5be894f697490f74f6aea6c1fd2cb6aa6d09`.
+Maintainer continued with a separate security view after three verified
+native D07.4 authority checks. This is a selection of existing diagnostics,
+not another scanner or an external-report merger. It does not activate
+the experimental CodeQL model or change scheduled CI.
+
+- The canonical executable catalog assigns one explicit primary
+  `SecurityFamily` to 33 audited IDs (32 native, one optional compiler
+  `P-RUST-STATIC-MUT-REFERENCE`, 12 of the 33 contract-review only).
+  Authorization, memory safety, FFI, injection, network/filesystem,
+  resource safety, error security, information exposure and deployment
+  security are initial review families. Ordinary performance, redundant
+  syntax, generic error/style patterns and unreviewed owner-only entries
+  are **not selected**, not certified safe. No rule IDs were renumbered;
+  confidence, impact, evidence and existing scope remain independent.
+  The ordinary 834-entry coverage report is unchanged.
+  `coverage --security [--json]` lists the executable selected rules
+  with family, producer and contract-review status, and explicitly counts
+  the 601 unclassified owner-review catalog entries. No claim of complete
+  D07 family coverage, secret discovery, cryptographic proof or dependency
+  scanning is made.
+- `doctor security` (standalone, shared CLI library and xtask's existing
+  dispatch) applies that catalog filter before comparison of Git baseline
+  multiset identities. It automatically includes classified contract-review
+  candidates. Same discovery/worker/source limits and rule/ignore,
+  severity, confidence and optional cargo-diagnostics selectors; nonsecurity
+  explicit `--rule` IDs are rejected. Existing staged/compiler and
+  only-new/compiler constraints remain.
+- Text, JSON (`scope: security_review`), summary, CSV and Markdown use the
+  same report pipeline; redact source snippets, dynamic message/fix and
+  incomplete-source details **after** comparing existing finding
+  identities and before report retention. Preserve rule name, ID,
+  severity/confidence, evidence kind, displayed location and line. Static
+  family-labelled review message points to local source/catalog; displayed
+  paths escape control/bidirectional characters and spreadsheet formula
+  prefixes. Security execution errors do not expose source-derived
+  details. Patches, suggestions and GitHub annotations are explicitly
+  unavailable in this redacted projection. Source path/location metadata
+  is retained; reports still need appropriate handling.
+- Default security view is advisory. Explicit security `--strict` /
+  `--fail-on` uses only high-confidence **code-quality-scope** classified
+  findings and returns 2 for incomplete gated source analysis or failed
+  imported compiler build. Classified contract advisories are visible but
+  never blocking. Ordinary hygiene and its explicit inclusive advisory
+  restrictions are unchanged. No candidate is declared a confirmed
+  vulnerability by severity/confidence alone.
+
+**Verification:** four new focused tests (three CLI, one path rendering)
+and legacy catalog CLI test passed. The CLI tests cover selective mixed
+scope, redaction with synthetic credential-shaped literals in JSON,
+CSV, Markdown and text, strict/advisory separation, focused rules,
+ignored findings, empty and incomplete source reports, one optional
+compiler signal, nonsecurity compiler filter, sanitized capture error,
+staged versus changed inputs, and exact `--only-new` identity comparison
+before redaction. Scoped Clippy/fmt, docs, remediation and strict delta
+passed without a full package/workspace test run. On the real server
+scope, 410 Rust files / 129 inclusive findings / no parse failures,
+legacy hygiene and ordinary catalog JSON are byte-for-byte unchanged.
+The security projection reports 16 findings, exactly the classified
+subset by original rule ID, title, severity, confidence, location and
+evidence; reports at one/four workers are byte-identical. Nine are
+information-exposure reviews, three authorization, two memory-safety,
+one injection and one deployment-security review. These numbers are
+source review observations, not a count of actual vulnerabilities. The
+xtask entrypoint directly calls the shared library; it was not separately
+rebuilt in this checkpoint.
+
+D06.3's initial selectable projection is implemented. D06.1's complete
+owner-review/family inventory, D06.2 richer evidence classification and
+D06.4/5 any safe additional report formats and expanded acceptance
+remain open. Do not reintroduce raw source into security outputs to
+complete a checklist. D07–D08 remain evidence-driven; no blanket rule
+count or new static-analysis engine is approved.
+
+### D06: conservative evidence profiles and redacted review guidance — 2026-12-24
+
+The initial 33 selected IDs now carry one static profile in their existing
+executable registry declarations: primary family, conservative evidence
+level, supported-pattern observation and owner verification/remediation
+guidance. Eighteen are `potential_vulnerability` and fifteen are
+`review_candidate`. None is a confirmed vulnerability verdict. This
+classification is intentionally rule-level: multiple variants can share an
+ID, and the original rule name, evidence producer and location remain the
+finding-specific metadata. Confidence and impact retain their existing
+meaning, independent of evidence level and contract-review scope.
+
+Security text/CSV/Markdown/JSON messages use only these static observations
+and recommendations; raw captured text, dynamic messages and suggested
+fixes remain omitted. Security JSON adds a deterministic `security_rules`
+map keyed only by IDs in the final filtered findings (empty if none).
+Coverage security JSON and the library `security_profile` expose the same
+profiles; ordinary hygiene/coverage serialization and detection are unchanged.
+No new analyzer, new detector, gate, or CI trigger is introduced.
+
+**Verification:** the three security CLI tests and legacy catalog test
+passed with additional assertions for both evidence levels, per-ID profile
+parity, source/credential redaction across existing formats, filtering,
+empty results, compiler evidence and baseline identity. Scoped Clippy and
+formatting passed. Exact previous and candidate binaries on 410 real
+server Rust files produced byte-identical inclusive hygiene and ordinary
+coverage JSON (129 inclusive findings), and identical security report
+metadata and count (16 findings spanning five IDs, no parse failures).
+Only the intentionally revised messages and new profile map differ;
+candidate security JSON is identical at one and four workers. Eleven
+observations have potential-vulnerability profiles, five have review
+profiles; these are investigation leads, not verified vulnerabilities.
+The full suite and separately rebuilt xtask remain maintainer verification.
+
+D06.2 now has conservative classifications and review guidance for the
+initial executable security subset. A confirmed-defect evidence level
+requires individual proof and is deliberately not emitted. D06.1 broader
+inventory, D06.4 further safe adapters, and D06.5 broader acceptance remain
+open; do not infer security coverage or defect status from the labels.
+
+### D07.5: configuration-owner Debug confidentiality review — 2026-12-24
+
+Promoted the existing catalog ID `P-DEBUG-CONFIG-SECRET-REDACTION` from
+owner-review inventory to a narrowly executable, nonblocking AST contract
+review, with the `information_exposure` / `potential_vulnerability`
+security profile. It checks recognized raw fields of the documented
+host configuration, settings and Cache deployment owner declarations.
+The historical CacheSettings location stays supported for Git baselines.
+It reports an explicit Debug derive or direct raw field forwarding in
+the canonical Debug formatter builder chain, even under a misleading
+configured-state label. It does not infer arbitrary types from names,
+redacted wrappers, conditional items, separate builder aliases, formatting
+macros or reachable diagnostic sinks. No broad secret scanner is added.
+
+**Actual defect evidence:** `b98bfcb8a21fa96aa2b9499ef7fa09059752c6b3`
+removed five derived Debug configurations in server settings; its
+parent had five matching native candidates. Host correction
+`4122fe5722d6f44d70b900d7dadb2c8bbe6e43d4` removed two more, with two
+matches on its parent. The previous Doctor returned zero for this ID;
+the new rule matches all seven historical declarations, none in either
+corrected file. The current server and Cache owner have no new matches.
+Two deliberate current-source regressions (raw SMTP field in the
+configured-state formatter and reinstated derived Debug of Cache
+deployment settings) each yield exactly one candidate.
+
+**Ecosystem boundary:** CodeQL's
+[cleartext logging query](https://codeql.github.com/codeql-query-help/rust/rust-cleartext-logging/)
+checks sensitive data reaching logging sinks. This owner contract concerns
+what a config type's Debug implementation exposes before any particular
+logging call exists. A standalone synthetic Rust control demonstrated
+the derived implementation exposes sentinel data in compact and pretty
+Debug while the allowlisted implementation does not; rustc and strict
+standard Clippy accepted both. CodeQL was not run on RusToK in this
+checkpoint; no statement about its actual alert count is made.
+Existing external security scanners remain separate.
+
+**Verification:** two focused new tests, three security CLI regressions,
+scoped Clippy/fmt and docs passed. Existing strict hygiene scope is
+unchanged; real 410-file server inclusive JSON remains byte-identical
+(129 findings, no parse failures). Inventory at the refreshed input was
+221 native / 12 compiler / 602 owner-review; after promotion it is
+222 / 12 / 601. The security inventory is 34 executable IDs; the new
+rule is advisory, including under security strict. Raw values remain
+omitted from security output. Full tests/xtask acceptance are deferred
+to maintainer. D07.5 still needs the remaining Iggy/Storage/connector/Auth
+owner cases and external evidence; no general confidentiality proof.
+
+### D07.5: more confidentiality owner boundaries — 2026-12-24
+
+Extended the same `P-DEBUG-CONFIG-SECRET-REDACTION` AST contract-review ID
+and security profile, rather than registering duplicate rules, to Iggy,
+its connector, Storage and Auth GraphQL/bootstrap/REST. Only the documented
+owner files/types and specific raw fields are selected, including string
+vectors/maps and the opaque acknowledgement enum's historical consumer ID
+and current delivery nonce. The shared single-expression formatter-chain
+scanner now handles the exact unguarded enum-match binding as well as raw
+struct fields. Conditional patterns, shadowed/multistatement builders,
+unknown wrappers, macros, aliases and indirect formatting remain outside
+the rule. Nested Iggy configurations are checked at the actual unsafe leaf,
+not duplicated on the outer wrapper. Rule title/observation text now covers
+credential DTOs as well as configurations.
+
+**History:** compared unchanged previous Doctor with the candidate on
+seven exact before/after pairs (the previous Doctor produced no matches for
+these newly selected owners). Corrected direct exposures:
+
+- `78878bee2` Iggy runtime: 2 leaf configurations (outer wrapper
+  duplicates are not counted).
+- `db1f47681` connector configuration: 2 (2 separate acknowledgement
+  defects remained until the next fix).
+- `f4a861a61` acknowledgement metadata/enum: 2.
+- `368768a9b` S3 endpoint/public URL formatter: 2.
+- `8e1b955f2` local storage base URL: 1 (also visible before the S3 fix;
+  counted only here).
+- `974e5fbe8` Auth credential inputs/bootstrap/browser authorization: 12.
+- `59bf52f9e` Auth recovery input and OAuth redirect formatter: 2 (the
+  two distinct observations that remained after the previous Auth fix).
+
+Total: 23 distinct repaired findings, not an estimate of live
+vulnerabilities. The final corrected owner versions are clean for this
+rule. Six deliberate edits to current source copies (Iggy environment,
+S3 endpoint, GraphQL recovery email, bootstrap password, OAuth redirect,
+and acknowledgement match-arm nonce forwarding) each produce one review.
+The ecosystem comparison from the preceding checkpoint still applies:
+this is an owner-level Debug exposure contract, not a replacement for
+CodeQL's source-to-log-sink analysis. No CodeQL run is claimed.
+
+**Verification:** two focused source tests, two focused CLI tests, three
+security CLI regressions, scoped Clippy and fmt pass. On nine actual owner
+files, ordinary inclusive and security JSON are byte-identical before and
+after (7 inclusive unrelated findings, zero security findings, zero parse
+failures). On 410 real server files, inclusive JSON remains byte-identical
+(129 findings, no parse failures). The ordinary catalog remains unchanged;
+34 executable security IDs, no new gate or CI trigger. Full package tests
+and xtask acceptance are left to the maintainer. D07.5 broader secret-flow,
+crypto/randomness and owner-review gaps remain open.
+
+### D07.5: credential-strength lifecycle and RNG failure — 2026-12-24
+
+Added the `cryptography` primary security family and two narrow
+nonblocking source contract reviews for the canonical Auth credentials
+owner, without adding a cryptographic analyzer:
+
+- Promoted existing `P-AUTH-PHC-REHASH-DIMENSIONS`. The recognized
+  classifier admits the bounded PHC parser, canonical algorithm/version
+  rejection, and exact OR-chain of cost, digest-length and salt-length
+  predicates. The rule distinguishes missing salt, digest or both.
+  Unknown alternative guard/control shapes abstain; a rehash decision
+  is not the same as rejecting an otherwise verifiable legacy hash.
+- Added `P-AUTH-REFRESH-RNG-FAILURE` for the historical direct
+  `rand_core::OsRng.fill_bytes` call on the recognized 32-byte refresh
+  buffer before hexadecimal encoding. It is a panic/failure-propagation
+  review, not a claim of weak OS randomness or a generally complete
+  entropy test. Other RNG APIs, aliases and control flow remain review.
+
+**Historical and independent evidence:** owner correction
+`7a0b75546b638fef50a9233161556a8597167aff` adds both missing rehash
+dimensions, and `f148fa6f62e4c82e94822c4d3b68d9a5877d5c09` replaces
+panic-capable RNG fill with typed failure propagation. The previous Doctor
+had no observations for these IDs; the candidate reports exactly one
+in each historical parent and zero in the corresponding corrected files.
+Four mutations of current owner source (remove salt, remove digest, remove
+both, restore direct infallible RNG fill) each yield one expected review.
+
+A standalone control used the actual workspace Argon2 0.6.0 and
+password-hash 0.6.1 parser/parameter types with the exact old and fixed
+classifier bodies. Five synthetic PHC length combinations demonstrate
+that three weaker admitted credentials were missed by the earlier
+classifier and correctly selected for upgrade by the fixed one, while
+two current/stronger combinations remain untouched. No password hashing
+or real credentials were involved. The same control compiled the exact
+historical RNG generator with rand_core 0.6.4; that release's OS RNG
+implementation panics when its fallible fill returns an error. Strict
+standard Clippy accepted both old implementations; no actual OS entropy
+failure was induced. CodeQL's
+[weak-sensitive-data-hashing query](https://codeql.github.com/codeql-query-help/rust/rust-weak-sensitive-data-hashing/)
+covers weak algorithms for sensitive data, whereas these checks concern
+Auth's established lifecycle and RNG failure contract. CodeQL was not
+run on owner source in this checkpoint; no alert count is asserted.
+
+**Verification:** focused library and CLI tests, four security CLI
+regressions, scoped Clippy/fmt, and standalone synthetic classifier test
+passed. Previous versus candidate inclusive hygiene reports remain
+byte-identical on the actual Auth source (87 Rust files / 33 findings)
+and server (410 Rust files / 129 findings), both without parse failures.
+Catalog changes are precisely the existing owner-review promotion and
+new RNG contract ID: 222 native / 12 compiler / 602 owner-review becomes
+224 / 12 / 601. Security coverage is 36 IDs across ten families, no
+new gate or CI trigger. Full package and xtask acceptance remain with
+the maintainer. D07.5 still has broader cryptography/secret-flow and
+owner-review gaps; neither a clean scan nor strong algorithm choice
+proves complete credential safety.
+
+### D07.6: mounted-secret containment and bounded descriptor reads — 2026-12-24
+
+Added the owner-scoped advisory `P-MOUNTED-SECRET-READ-BOUNDARY` source
+rule in the existing network/filesystem family. It recognizes only the
+canonical mounted-file resolver and its current read helper, the supported
+join/canonicalize/containment statements, and immediate path open or
+descriptor-read operations. A single diagnostic ID distinguishes the
+historical path reopen after containment, unbounded direct read of the
+recognized opened descriptor, and a cap equal to the accepted maximum
+(which cannot distinguish truncation from an exactly-at-limit value).
+The existing owner requires root-relative descriptor opens without
+substituted symlinks on Unix, regular-file validation, a maximum-plus-one
+bounded read and oversize rejection. This rule is not an exhaustive proof
+of those operations: unknown aliases, alternative control/data flow and
+the separate non-Unix open fallback remain owner review. It does not
+infer generic path injection or claim the current platform is safe.
+
+**Actual evidence:** `5f81e9abb35fcfbb70e79ce37dc8fd0d6799b3df` (“Bound
+mounted secret reads and fence filesystem replacement”) replaced the
+historical canonicalize / starts_with / unbounded read-by-path with the
+current checked descriptor owner. The previous Doctor returns zero
+findings on either historical file. The candidate reports one exact
+path reopen on the historical parent, zero on the fixed version.
+Three independent mutations of current source copies (restore
+read-by-path open, remove the reader's cap, change cap to exactly the
+accepted maximum) each yield one appropriate owner-review finding.
+
+**Independent control:** a standalone Linux synthetic-fixture test with
+the real standard filesystem APIs and libc demonstrated that containment
+of an observed pathname does not establish the identity of a subsequent
+open; a no-follow open rejects the replaced final component in this
+controlled case. A four-byte cap on a five-byte input appears to return
+four bytes, whereas maximum plus one followed by rejection distinguishes
+oversize and accepts the exactly-at-limit control. Strict standard Clippy
+accepted the old read and bounded alternatives; the fixture contained no
+real secrets and no external service. CodeQL's
+[path-injection query](https://codeql.github.com/codeql-query-help/rust/rust-path-injection/)
+addresses uncontrolled data reaching file paths; the owner rule concerns
+the later open and the specific secret-read boundary even after path
+containment. No CodeQL owner scan or alert count is claimed.
+
+**Verification:** focused source and CLI tests, four security CLI
+regressions, scoped Clippy and fmt passed. Previous versus candidate
+inclusive JSON is byte-identical on the real Secret resolver source
+(4 Rust files / 2 unrelated findings) and server (410 files / 129
+findings), both without parse failures. Security inventory now contains
+37 explicitly selected IDs; existing gate behavior remains unchanged.
+Full package and separately rebuilt xtask acceptance remain with the
+maintainer. D07.6 still needs network URL/redirect, other filesystem
+owners and platform-specific evidence; no general TOCTOU proof.
+
+### D07.6: direct artifact HTTP destination policy — 2026-12-24
+
+Added owner-scoped advisory `P-ARTIFACT-HTTP-DIRECT-CLIENT` in the existing
+network/filesystem family. The Modules `platform.http` owner requires direct,
+DNS-pinned requests with both process/system proxies and redirects disabled.
+A successful URL/address check does not imply either transport property.
+The source rule recognizes the canonical `restricted_http_client_builder`
+tail and direct builder chains at the shared constructor and pinned invoke
+arm, including explicit overrides on the helper result. The last recognized
+proxy/redirect policy wins. Unknown custom policies, aliases, alternate
+control flow and the independent DNS/address/deadline checks remain owner
+review; this is not general SSRF dataflow or proof of a safe URL.
+
+**Actual evidence:** `b897f0ab36df1a5ecffa6a384425ecd39345267e` corrected the
+previous shared and pinned client construction by applying a single restricted
+builder. Previous Doctor reported zero security findings on both historical
+versions; candidate finds the two missing no-proxy boundaries on the parent
+(lines 52 and 251), zero on the fixed version and current source. Four
+independent copies of current source (remove no-proxy, remove no-redirect,
+remove both, explicitly add a proxy to the pinned caller) each generate one
+appropriate advisory. Explicit custom redirect policies and a zero redirect
+limit are not inferred to follow redirects.
+
+**Independent control:** an isolated synthetic test using reqwest 0.13.5
+with its system-proxy feature, three local loopback HTTP fixtures and a
+synthetic hostname pinned to the origin demonstrated that the historical
+builder reached the configured proxy rather than the pinned origin. Adding
+no-proxy returned the origin's 302 without a follow-up; removing the
+no-redirect policy instead caused a second request to the local redirect
+target. All three variants passed strict standard Clippy. No external HTTP
+destination, real credential or standalone CodeQL owner scan was exercised.
+
+**Verification:** focused source and CLI regression tests, four existing
+security CLI tests, scoped Clippy and fmt passed. Before/after inclusive
+reports byte-match on Modules (410 files / 118 findings) and server (410
+files / 129 findings), without AST parse failures. Security coverage now
+lists 38 explicitly selected IDs (37 source and one compiler); the default
+gate remains unchanged. Full package, xtask and owner-runtime integration
+tests remain with the maintainer. Continue D07.6 against other concrete URL
+owners (credential-bearing endpoints, callback policy) before broadening
+filesystem or resource/concurrency review. No new generic URL analyzer.
+
+### D07.6: OAuth current callback policy and secret URL construction — 2026-12-24
+
+Two owner-scoped advisory IDs extend the network/filesystem family:
+
+- `P-OAUTH-REGISTERED-CALLBACK-POLICY`: recognizes the old direct negated
+  `redirect_uris_list().contains(...)` rejection at the authorize controller,
+  locked code issuance, exchange admission, and locked exchange settlement.
+  Exact registration is necessary but not sufficient when a persisted callback
+  predates the current app-type/manifest policy. The current owner shares
+  `registered_redirect_is_allowed` across the four boundaries. A direct
+  matching current-policy guard alongside membership is not the witnessed
+  regression; arbitrary control flow, helper correctness, callback bindings
+  and transaction effects remain owner review.
+- `P-REMOTE-SECRET-URL-CONSTRUCTION`: recognizes the three direct historical
+  `self.client.get/post(format!(...))` owner templates for Vault Kubernetes
+  login, Vault KV reads and Kubernetes Secrets reads. Their original raw
+  path/mount/namespace/name interpolation is replaced by validated segments
+  and the shared `append_url_path` helper. Unknown templates, aliases,
+  injected clients, custom URL construction and endpoint-policy completeness
+  are not inferred. This is not a general path-injection or SSRF analyzer.
+
+**Actual evidence:** `5b4086949a2e6811a0524f3883331d4e7ad4216c` corrected the
+four OAuth admission guards. The candidate reports the parent at controller
+line 1182, app-service line 992 and token-service lines 640/2120; zero new
+rule findings on its fixed version and current source.
+`e4969ac86c0f1b69986ccf4dc699bf2e3a77cae2` corrected the three remote
+request templates (parent lines 91/138/227); the exact historical
+`crates/rustok-secrets/src/remote.rs` is placed at its current canonical
+path in the fixture because the crate moved. Candidate reports all three
+before, zero on the corrected and current source. Seven restored legacy
+expressions/guards in copies of the four current owner files report all
+seven; unrelated previously present findings remain unchanged.
+
+**Independent control:** a local standalone fixture with url 2.5.9 and
+the current owner validator/path-helper bodies (synthetic app and error
+types, no networking or credentials) checks five registered callback
+values: valid HTTPS with unrelated query is admitted, four policy-invalid
+registered values are rejected. Three unsafe path inputs are parsed by the
+old formatted URL but rejected by the segment validator, and the admitted
+multi-segment input yields the intended path. Strict Clippy and all nine
+controls passed. No standalone CodeQL owner scan or full owner/runtime
+acceptance is claimed.
+
+**Verification:** five focused source regressions and five security CLI
+regressions, scoped Clippy and fmt passed. Previous versus candidate
+inclusive reports byte-match for server (410 files / 129 findings) and
+Secrets (4 files / 2 findings), with zero AST parse failures. Security
+inventory now contains 40 explicitly selected IDs (39 source, one compiler).
+Default hygiene gates are unchanged. Full package/xtask and owner
+integration tests remain with the maintainer. Continue endpoint-policy
+completeness and credential-bearing client redirect evidence where unique
+owner contracts justify it, then D07.7: the existing
+`P-RUST-HTTP-FULL-BODY-BUFFER` already flags the remote resolver's response
+body materialization before size rejection; verify the actual streaming
+cap without creating a duplicate diagnosis.
+
+### D07.7: whole-response materialization at network byte-budget owners — 2026-12-24
+
+Extended the existing `P-RUST-HTTP-FULL-BODY-BUFFER` producer rather than
+adding a second network-resource diagnostic. The generic direct
+`reqwest::get` and typed Content-Length preflight shapes are unchanged.
+The new source branch recognizes three documented owners (Stripe
+`post_form`, artifact HTTP `invoke`, Automation HTTP `execute`) whose
+canonical local request builders produce a stored response. It reports a
+direct awaited `bytes`, `text` or `json` read even after status, length or
+header observations. The artifact's current built-request execute/Ok
+binding is also supported. Unknown response uses, shadows or transfers
+terminate the review; this is not generic reqwest type/alias resolution,
+a proof of request provenance, or runtime resource reachability.
+
+**Historical evidence:** the previous full-body rule missed all three
+historical reads; the candidate detects each on the exact parent and
+none on the fixed version:
+- `c384003d74aa9866293755daa708f2cc1a246344`: Stripe line 196, unbounded
+  successful-response JSON before the streaming 1 MiB ceiling.
+- `4f2257f555c2ea39bd373fb231d75aa7e18d9e4c`: artifact HTTP line 232,
+  header length and post-read size rejection without streaming. Its
+  independent older direct-client policy findings are unchanged.
+- `a0632ba4b81bb477cf4a520c2f06cbe21ff2e4ed`: Workflow HTTP line 104,
+  whole JSON read and defaulted decode. Its historical source is placed
+  at the current Automation owner path for the fixture.
+
+Each current owner already streams its response. Three independent
+current-source copies replacing the chunk loop with a full-body read
+each produce one appropriate finding. On current, unchanged owners no
+new finding is introduced. Remote Secrets' existing full-body diagnostic
+is preserved (do not introduce a duplicate for its actual current
+`read_bounded_json` helper). The owner still preflights Content-Length,
+calls `response.bytes()`, then checks the size; a streaming remediation
+there is a separate owner change, not a Doctor false positive.
+
+**Independent control:** real reqwest 0.13.5, local HTTP/1.1 chunked responses
+without Content-Length, synthetic 8 KiB cap. The old whole-body policy
+materializes 16 KiB before its post-read test rejects; the streaming
+policy rejects while retaining at most 8 KiB and accepts an exactly
+8 KiB response. The fixture passed strict Clippy. The cap bounds retained
+owner bytes, not every individual library read or aggregate process memory.
+No external destination, secret, owner integration or standalone CodeQL
+scan was used.
+
+**Verification:** focused source and security CLI tests, scoped Clippy
+and fmt passed. Inclusive previous/candidate reports are byte-identical
+on Payment (70 files / 20 findings), Modules (410 / 118), Automation
+(13 / 1), Secrets (4 / 2) and server (410 / 129), with zero AST parse
+failures. The inventory remains 40 selected security IDs; existing gate
+and report scope remain unchanged. Full package and xtask acceptance
+remain with the maintainer. Next D07.7: scope of concurrency permits
+and cancellation/deadline ownership; prefer proven incidents over
+generic allocation-pattern proliferation.
+
+### D07.7: Auth blocking work and OCI request permit lifetime — 2026-12-24
+
+Two owner-local advisory rules extend resource safety, without a generic
+lock graph or cancellation analyzer:
+
+- `P-AUTH-CREDENTIAL-WORK-ADMISSION` recognizes the three historical
+  host hash/verify/dummy wrappers dispatching directly to the blocking pool
+  instead of using the Auth owner's bounded async admission. It also
+  recognizes canonical `CredentialWorkBudget::run` forms that acquire a
+  running permit but leave it outside the blocking closure, use a wildcard
+  pattern or explicitly release it before `work()`. A guard bound in the
+  blocking closure remains live until completion/unwind even if the
+  awaiting request is cancelled. Alternative captures, helper/control
+  flow, the independently documented queue deadline and sync admission
+  are not proven by this rule.
+- `P-OCI-REQUEST-PERMIT-REENTRY` recognizes the exact owner
+  `push_blob` adjacent HEAD/empty NOT_FOUND/POST sequence when
+  `OciResponse` visibly owns an `OwnedSemaphorePermit`. The response
+  remains live while the next request initializes a shadowing binding;
+  the one-slot transport cannot readmit its own request. Explicit release
+  and unknown branch shapes are excluded. No general lock-cycle or
+  arbitrary response-lifetime proof is claimed.
+
+**Actual evidence:** `07fd9f805550060332728873f5e41486bb2be747` introduced
+bounded shared credential admission before blocking dispatch; the previous
+Doctor had zero relevant findings at the three historical host wrappers.
+Candidate detects all three on the parent (lines 304/314/348), none on
+the corrected and current source. The previous unrelated PHC rehash finding
+is unchanged. `a5c958837c6ab48f186e018f281c51fe32f88531` corrected the
+OCI HEAD 404 response release; previous Doctor missed it, candidate
+reports parent line 555 and zero on fixed/current transport. Seven
+restored/regressed current-source expressions across the three owners
+(the three host dispatchers, missing/early-dropped/wildcard worker permit,
+and OCI empty branch) each produce their relevant new advisory.
+
+**Independent control:** actual Tokio 1.54.1, one-slot semaphore and
+synthetic blocking work synchronized by channels (no password hashing,
+credentials or OCI network). Aborting the awaiting task while a started
+blocking job is held open frees the outer-only permit, explicit-drop
+permit and wildcard permit, but does not free the permit bound inside the
+job. Work completion releases it. A response retaining the only permit
+prevents the second acquisition until dropped. The local fixture passed
+strict Clippy; this demonstrates concrete ownership behavior, not
+exhaustive integration coverage.
+
+**Verification:** seven focused source and seven security CLI regressions,
+scoped Clippy and fmt passed. Previous versus candidate inclusive reports
+byte-match server (410 files / 129 findings), Auth (87 / 33) and Modules
+(410 / 118), with zero AST parse failures. Security coverage now lists
+42 explicitly selected IDs (41 source, one compiler); both new rules
+are owner advisories and the default gate is unchanged. No full package,
+xtask, OCI registry, Auth owner integration or standalone CodeQL scan.
+Next D07.7: assess the Media response allocation's retained transport slot,
+Auth's exclusive credential queue deadline, and credential broker's joined
+pipe/exit deadline against independently reproduced behavior.
+
+### D07.7: exclusive Auth queue deadline and retained Media response slot — 2026-12-24
+
+Promoted the existing owner-review ID `P-AUTH-CREDENTIAL-QUEUE-DEADLINE`
+to source ContractReview and introduced `P-MEDIA-IMAGE-RESPONSE-ADMISSION`
+in the resource-safety family:
+
+- The Auth rule recognizes the canonical saturated reserve tail that
+  relied on relative `timeout` alone, and current `timeout_at` forms
+  with an omitted recheck or strict greater-than rejection. A successful
+  ready semaphore acquisition may win the timeout poll when observed at
+  or after its deadline. Require one original monotonic deadline and
+  reject at equality as well as later. Recognized waiting admission and
+  returned running permit are part of the source shape; alternate guards,
+  clock sources and arbitrary deadlines remain owner review.
+- The Media rule recognizes the successful public-image response's direct
+  raw `Body::from(image.bytes)` (including a direct clone) and the
+  canonical `admitted_image_bytes` helper returning raw/clone bytes
+  after dropping or retaining the slot only in its own scope. The
+  process-wide admission must follow the backing allocation through the
+  final transport clone; a validated bodyless 304 is not a finding.
+  Arbitrary body wrappers, transfer paths, external buffering and the
+  separate upload admission/deadline contract are not inferred.
+
+**Actual evidence:** `0b895ab537a327d3729f5ec8148250b12fdabb85` corrected
+the exclusive credential queue boundary: previous Doctor missed the
+historical timeout tail, candidate finds it at line 75 and not on the
+fixed/current owner. The unrelated historical PHC finding remains
+unchanged. `6e32679d0917a9e7fe97a4aa8693839fb25393c5` corrected owner
+image response admission and backing ownership; previous Doctor missed
+the historical raw response, candidate reports line 421 and zero on
+fixed/current. Six current-source copies (remove the deadline recheck,
+change it to strict greater-than, return raw image response, return raw
+bytes from the helper, drop the helper permit, bind it only in the
+helper) each report one relevant finding.
+
+**Independent control:** actual Tokio 1.54.1 with a paused clock and
+one-slot semaphore demonstrates that the historical timeout admits a
+ready acquisition observed at 1,999, 2,000 and 2,001 ms against a 2,000 ms
+deadline. The current exclusive check accepts only 1,999 ms. Both
+branches restore the slot after completion/rejection. Actual bytes
+1.12.2 confirms raw returned bytes release a local permit while a
+transport clone remains live, whereas `Bytes::from_owner` retains the
+slot through the final clone drop. The synthetic fixture passes strict
+Clippy; no credential or real image storage/transport was used.
+
+**Verification:** nine focused source, eight security CLI regressions,
+scoped Clippy and fmt passed. Previous versus candidate inclusive reports
+byte-match Auth (87 files / 33 findings), Media (41 / 7), server (410 /
+129), with zero AST parse failures. Security coverage now selects 44 IDs
+(43 source and one compiler); the Auth promotion reduces owner-review
+inventory by one. Both are advisory, with no default gate change.
+No full package, xtask or owner integration, and no standalone CodeQL
+owner scan. Continue D07.7 with the credential broker's joined pipe/exit
+deadline and Media upload's overall multipart deadline only if the
+evidence supports unique owner diagnostics.
+
+### D07.7: whole credential broker exchange and multipart read deadlines — 2026-12-24
+
+Two owner-local contracts extend resource-safety advisory coverage:
+
+- `P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE` recognizes the historical
+  credential broker's adjacent spawned bounded stdout reader,
+  child-wait-only timeout and subsequent reader join. A finite output
+  cap does not ensure EOF or progress; the reader can also detach when
+  its awaiting task is cancelled. The direct unbounded join of the
+  canonical write/read/wait futures in the current helper is also
+  recognized. Keep all three futures in one timeout and owner scope;
+  this is not generic process/cancellation analysis or termination proof.
+- `P-MEDIA-MULTIPART-READ-DEADLINE` recognizes raw awaited multipart
+  field/body operations in the Media upload, profile upload and
+  shared single-file reader. It also recognizes a relative constant
+  timeout in the canonical helper or explicit new deadline per read.
+  Use one original monotonic deadline across field/body/final envelope
+  reads, leaving persistence outside it. Alternate wrappers and
+  arbitrary deadline/control-flow proofs remain owner review.
+
+**Actual evidence:** `485e22a45c97a1aa0f571f1ef8bc46cbba3fefb2`
+corrected the broker's partial deadline; previous Doctor missed the
+historical wait/reader sequence, candidate finds it at parent line
+163, none on fixed/current source. `6e32679d0917a9e7fe97a4aa8693839fb25393c5`
+corrected Media's five raw read sites (parent lines 233/247/307/317/318);
+previous Doctor missed those sites, candidate reports all five before
+and none on fixed/current source. Its separate public-image allocation
+finding is unchanged. Five independent current-source copies yield
+nine appropriate findings: restored historical acquisition and
+unbounded canonical join (one each), raw or reset-deadline multipart
+reads (three each), and the relative helper timeout (one). No owner
+module code is altered.
+
+**Independent control:** actual Tokio 1.54.1, synthetic bounded duplex
+pipes and paused clock (no child process, credentials or real upload).
+A blocked request write exceeds the old child-only deadline; the
+joined exchange times out, and an old separately spawned stdout reader
+remains alive when its outer waiter is cancelled. The joined read
+instead drops its pipe on timeout. Two 60 ms synthetic multipart reads
+each pass a fresh 100 ms timeout (observed 122 ms including timer
+rounding); the original 100 ms shared deadline rejects the second.
+The local fixture passed strict Clippy. This confirms the resource
+ownership/temporal failure modes, not actual process termination or
+whole Media ingress behavior.
+
+**Verification:** eleven focused source and nine security CLI tests,
+scoped Clippy and fmt passed. Previous/candidate inclusive reports
+byte-match Build Publication (5 files / 2 findings), Media (41 / 7)
+and server (410 / 129), without AST parse failures. Security inventory
+now selects 46 IDs (45 source, one compiler); the two new advisories
+leave default gating unchanged. Full package, xtask, actual owner
+integration and standalone CodeQL scan remain unrun. Continue with
+witness-based cancellation ownership, e.g. the Storage probe waiter
+or shutdown/admission boundaries, and D07.8 error-security only where
+existing diagnostics do not already cover the behavior.
+
+### D07.7: Storage probe cancellation ownership and verified cleanup — 2026-12-24
+
+Promoted the existing `P-STORAGE-PROBE-WAITER-CANCELLATION` owner review
+and added `P-STORAGE-PROBE-CLEANUP-VERIFICATION` as resource-safety
+source advisories:
+
+- The former recognizes the historical caller-owned lock and direct
+  same-method put/delete awaits in `probe_storage_backend`, and the
+  canonical `run_owned_storage_probe` forms that await inline, spawn
+  without retaining the admitted guard, discard it with a wildcard or
+  explicitly drop it before the operation. Preserve the independently
+  bounded task's guard through operation, cleanup and result observation.
+  Arbitrary closure capture, shutdown composition and worker lifetime
+  are not inferred.
+- The latter recognizes the historical delete-only success guard of
+  `probe_storage_io` and the current cleanup shape if its HEAD
+  existing-object arm is changed to success. Only a NotFound observation
+  within the cleanup budget establishes absence; a successful delete
+  acknowledgement or an existing object must not be enough. Do not
+  claim this proves remote crash-safe deletion or eventual consistency.
+
+**Actual evidence:** `5fee481322fb5f51c89930d46cc8a1ea26b70282` corrected
+the caller-owned storage probe. Previous Doctor missed the parent
+defect, candidate reports line 69 and none on fixed/current owner.
+`35a44459990ba75b84f394c9af7aba8d5a1c73f9` corrected delete acknowledgement
+without absence verification. Previous Doctor missed it, candidate
+reports parent line 113 and zero on fixed/current. Six independent
+current-source copies (worker missing, early-drop or wildcard guard;
+inline awaiting; delete-only acknowledgment; existing-object HEAD
+treated as success) each yield one relevant new advisory.
+
+**Independent control:** actual Tokio 1.54.1 and object_store 0.14.2
+InMemory with a synthetic stable staging key and channel-controlled
+cleanup. Cancel the caller after a real in-memory write: the old inline
+guard becomes available while the object remains. When the guard is
+retained in an independently spawned task, cancellation leaves the slot
+held until cleanup removes the object; readmission follows that release.
+An explicitly injected no-op deletion acknowledgement reports success
+while actual HEAD still sees the object; a real InMemory delete then
+returns NotFound on HEAD. Strict Clippy and all controls passed.
+No actual remote backend, credential or owner integration was used.
+
+**Verification:** thirteen focused source and ten security CLI
+regressions, scoped Clippy and fmt passed. Inclusive previous/candidate
+reports byte-match server (410 files / 129 findings) and Storage
+(4 / 0), with no AST parse failures. Security coverage now selects 48
+IDs (47 source and one compiler); the cancellation promotion reduces
+unclassified owner-review inventory by one. Default gate unchanged.
+No full package, separately rebuilt xtask, owner integration or
+standalone CodeQL scan. D07.7 remains evidence-driven, not exhaustive;
+next D07.8 error-security should distinguish rejected authentication,
+authority/storage failures and proven fail-open decisions from ordinary
+error classification, using existing owner identifiers where appropriate.
+
+### D07.8: reusable fail-open classes and missing enforcement — 2026-12-24
+
+**Maintainer direction:** retain the existing historical/owner review rules
+rather than removing useful regression coverage. Continue development
+toward reusable failure classes across owners. Historical defects are
+evidence and regression fixtures, not by themselves a reason to introduce
+one rule per old source fragment. Prefer extending stable IDs, and retain
+owner-specific checks only for distinct documented owner invariants;
+do not duplicate the general-purpose ecosystem or change the default
+gate simply to increase detection count.
+
+- Added cross-module `P-RUST-RATE-LIMITER-ABSENCE-BYPASS` (ContractReview,
+  ErrorSecurity). In a syntactically identified async-graphql execution
+  extension, an absent optional limiter extracted from the limiter field
+  directly delegates to the next executor, despite a later awaited
+  rate-limit check on that binding. The rule does not use a file/module
+  allowlist. Non-limiter document-policy absence, a denial response,
+  unrelated/custom extension types, unknown control flow and explicit
+  limiter disablement are not inferred as bypasses. This is a review
+  candidate, not evidence of deployment reachability.
+- Extended the existing `P-RUST-VALIDATION-FAIL-OPEN` direct validation/
+  admission call to equivalent true defaults: constant-true
+  `unwrap_or_else` (Option/Result) and `map_or(true, identity)`. The
+  original eager fallback remains unchanged. Share the shape selector
+  with the experimental D05.1 fail-open provenance fixture so direct
+  and local-alias evidence is consistent without activating a producer
+  switch. Deliberate transformations, nonconstant closures, arbitrary
+  receiver aliases in the native scanner and resolved policy semantics
+  remain outside the supported source shape.
+
+**Evidence:** `22208d9ea5c803a04c7dbbfbb4339e15ce1030da` corrected Auth's
+historical missing GraphQL limiter path (parent line 233); the candidate
+recognizes it and not the fixed/current Auth source. The same rule finds
+an independent live review candidate in Blog
+`src/graphql/rate_limit.rs:455` on current main. Host composition
+normally publishes a limiter even if configuration explicitly disables
+rate limiting; the absence branch still directly delegates. This is
+an owner-contract review, not a reproduced deployed bypass, and the
+Blog owner has not been modified by this Doctor change.
+
+**Complementary-tool control:** a standalone Result/Option truth-table
+fixture confirms that the eager, lazy and identity-map forms return true
+even when validation is unavailable, unlike a false fallback. Standard
+Clippy 1.100.1 recommends the eager syntactic simplification for the lazy
+and identity forms (three warnings); its suggested simplification still
+admits an unavailable decision. Doctor's advisory addresses the policy
+risk, not the syntactic optimization. No standalone CodeQL owner scan
+or claim of missing CodeQL alerts.
+
+**Verification:** focused native rule tests, three D05 fail-open preview
+tests and eleven security CLI regressions, scoped Clippy and fmt.
+Inclusive prior/candidate corpus: 1,484 Rust files across server (410),
+Auth (87), Blog (156), Forum (421) and Modules (410). Exactly one new
+finding in Blog, 398 previous findings unchanged, no AST parse failures;
+no current extra fallback witnesses on this corpus. Security inventory
+now selects 49 IDs (48 source, one compiler), default gate unchanged.
+Full package, xtask and Blog owner integration remain unrun. Continue
+D07.8 with generic error classification and false-success boundaries;
+distinguish backend unavailability from invalid credentials or missing
+authority, and confirm a unique diagnostic class before adding a rule.
 
 ### Verified state
 
@@ -3071,6 +4619,67 @@ reconcile the fresh full Doctor CI suite on this revision before the
 maintainer's release decision. The earlier green run certifies only
 its tested SHA.
 
+### D09.5: self-contained acceptance evidence — 2026-12-24
+
+Input main `fa918d19d5025afe55dcbcefa78cdd1aa26de1ab`. The
+standalone acceptance workflow previously verified the package suite
+and corpus, but still relied on separate local/whole-workspace checks
+for formatting, Clippy and catalog evidence. Make it independently
+sufficient for the shipped quality-scope release check: scoped format
+and strict locked Doctor Clippy, full locked package and selected corpus
+on main, the PR-base checks, and a revision-bound summary and JSON
+artifact of the reconciled catalog inventory. The scheduled aggregate
+CI calls the same workflow with scoped formatting/Clippy skipped only
+because its existing required workspace jobs already perform them.
+Neither gate is weakened. No new workflow trigger or scheduled/PR
+package-suite frequency is added. The existing workflow-definition
+change path starts this one fresh acceptance run. Record the actual
+result against its checked-out commit after execution; do not
+automatically mark the entire future redesign accepted. Local Actionlint
+and immutable action-pin checks (three verifier tests), scoped format,
+four PR-base microtests, positive and rejected inventory-summary
+microfixtures, remediation/architecture and documentation checks pass.
+The full package and strict CI Clippy remain for the actual run.
+
+**Final acceptance result:** [Doctor Acceptance run 51578086255](https://github.com/RusTokRs/RusTok/actions/runs/51578086255/job/159413014766)
+completed successfully on exact checked-out main
+`f0ba9d7f3af93b9a6609025779de66a01ddcae6c` (2026-12-24).
+Both standalone scoped formatting and warnings-denied Clippy steps
+executed and succeeded (neither skipped). Normal locked Doctor tests:
+370 library, 127 CLI, 163 hygiene examples, 31 logic tests;
+**691 passed / 0 failed / 6 ignored**. Explicit selected corpus:
+1 passed in 19.09 seconds (21 sources, no incomplete files or
+full-record handoff deltas); four PR-base selector tests passed.
+The nine corpus comparison rows remain observation-only: raw SQL
+interpolation (one non-control shared positive) and ignored validation
+result (37) are ready for owner review; the other seven lack a
+non-control shared positive. This does not authorize producer
+migration or assert runtime defect coverage. Catalog reconciliation
+passed: **833 = 218 native + 12 compiler + 603 owner review**,
+including 70 contract-review native IDs (148 ordinary source IDs).
+The uploaded `doctor-catalog-coverage` JSON artifact
+(id 17765485824, SHA-256
+`1876793dbaf939715cc97d266c42b46ee093296f3cff0c8f13dce418ab28f580`)
+belongs to this exact run/head. No workspace-wide CI dispatch or
+external publication was performed.
+
+The previous D09.1–D09.4 work and the recorded local remediation,
+architecture, documentation and benchmark evidence, plus all
+successful independent acceptance steps above, close **D09.5 and
+D09 for the shipped quality scope** at the tested revision. No
+known unresolved defects within the tested stabilization slice
+remain; this is not a universal resource, parser, or analysis
+coverage guarantee. The crate's documented resource/coverage
+limitations and conditional owner-review advisories remain in force.
+On refresh `16e4fbbb646267a159ae2906a78b19c3d142aee7` the Doctor
+source/tests/workflow, root manifest/lock, catalog, PR-base scripts,
+and fixed 21-source comparison corpus are unchanged. Separate
+registry/Modules work landed; no claims are made about unrelated
+owner code or overall platform CI. Maintainer publication/release
+decision is distinct; no version bump or external release is made.
+Continue ordinary evidence-driven maintenance and external-tool
+comparison before any expansion of D01–D08.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -3880,7 +5489,7 @@ Product scans or manually dispatched full CI.
 | D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
 | D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
 | D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
-| D09 | D09.1–D09.4 quality scope accepted; full package and corpus passed at `b6dd566`. Four parser failures and two quadratic searches were fixed after that run. D09.5 fresh package evidence and maintainer release decision remain. Broader future-redesign stress/security checks are distinct. |
+| D09 | D09.1–D09.5 shipped quality scope accepted at `f0ba9d7`: [final CI](#d095-self-contained-acceptance-evidence--2026-12-24) 691 passed/0 failed/6 ignored, corpus, scoped fmt/Clippy, PR-base and catalog receipt passed. Maintainer release decision is separate; future-redesign stress/security remains conditional. |
 
 ### Next actions, in order
 
@@ -3891,17 +5500,21 @@ Product scans or manually dispatched full CI.
 2. Keep the active quality rule set frozen for the recorded acceptance revision.
    The named, reproducible packet above already covers catalog and compiler
    overlap accounting;
-   scoped format/Clippy and remediation gate (full Doctor package suite
-   passed at `b6dd566`);
+   scoped format/Clippy and remediation gate (final Doctor package suite
+   passed at `f0ba9d7`);
    standalone/xtask/library and Git selector parity; JSON/CSV/Markdown/
    annotations/advisory-patch behavior, PR 0/1/2 outcomes, positive/negative
    controls, malformed and large-source cases, plus release wall time and peak
    RSS on representative non-Product inputs at 1/2/4 workers. Preserve evidence
    on matching inputs.
    Reuse existing fixtures, not the parked discovery sweeps.
-3. The deferred package result is recorded at `b6dd566`; reconcile
-   remaining stress/inventory coverage, without equating this result
-   with the full redesign. Stay in ordinary maintenance: only confirmed misses, false
+3. Quality-scope D09 acceptance is recorded at `f0ba9d7`; retain
+   the independent CI and exact-revision evidence. Do not equate this
+   result with the full redesign. The next investigation is the external
+   analysis coverage comparison (especially the configured Rust CodeQL
+   run): compare concrete Rustok witnesses and controls, record tool
+   ownership and gaps, and prioritize only Doctor-specific uncovered
+   contracts. Ordinary maintenance continues for confirmed misses, false
    positives, reliability and measured performance cases; no duplicated
    rustc/Clippy/formatting checks or unproven domain assumptions.
 4. Resume D01–D03 common flow acceptance and specific D04/D05 migrations
@@ -7895,10 +9508,10 @@ useful diagnostics preserved, verified defects fixed, no unnecessary new layers.
 
 ### D06 — Code Security classification and reporting
 
-Deferred pending the ecosystem comparison above. Classification of existing
-Doctor-owned evidence may be useful; a separate Doctor security mode and
-report adapters are optional candidates, not a requirement to reproduce
-or consolidate external scanner output.
+The initial redacted security projection is implemented after the
+ecosystem comparison above. Classification is incremental; report adapters
+remain optional and do not need to reproduce or consolidate external
+scanner output.
 
 - [ ] D06.1 — Inventory existing source/compiler/owner-review security rules;
   classify them in the canonical executable catalog without renumbering IDs
@@ -8035,12 +9648,14 @@ auditable evidence, negative fixtures, and no whole-program proof claims.
   input/output safety. Verify optional compiler/external evidence semantics.
   Accepted for the shipped quality scope by the recorded report matrix and
   focused controls; no new security mode is shipped.
-- [ ] D09.5 — Run scoped verification, catalog coverage and remediation gate.
+- [x] D09.5 — Run scoped verification, catalog coverage and remediation gate.
   Resolve all known in-scope defects, record actual verification gaps rather
   than mark complete. Update local README and owner contract to match code,
   archive/remove obsolete implementation paths, and document remaining limits.
+  [Final independent CI evidence](#d095-self-contained-acceptance-evidence--2026-12-24)
+  closes this item for shipped quality scope.
 
-Exit: all required checks executed successfully, benchmark results recorded,
+Exit (shipped quality scope, accepted at `f0ba9d7`): all required checks executed successfully, benchmark results recorded,
 no known unresolved in-scope defects, all inventory entries accounted for, and
 the maintainer can make a production-readiness decision based on evidence.
 Do not keep adding rules indefinitely after the agreed scope is complete.

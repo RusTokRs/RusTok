@@ -9,6 +9,39 @@ For product options, start with the [catalog vocabulary](../README.md#attributes
 and follow [Variant axis delivery](#variant-axis-delivery). The dated reviews below
 record separate work with their own scope and evidence.
 
+## PostgreSQL translation fixture ownership — 2026-12-24
+
+The six Product, Variant, Attribute, AttributeValue, AttributeSchema and
+CategoryForm server translation contracts now use the shared
+[owned PostgreSQL fixture](../../../utils/rustok-test-utils/docs/implementation-plan.md#database-isolation),
+following Product Image. Their primary pools and two independently opened
+replica pools are acquired and registered by that fixture. No database is
+dropped before an exclusive creation succeeds. The seven tests require an
+explicit `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` pointing to a disposable
+PostgreSQL admin environment, with no implicit localhost fallback. Owner
+migration, tenant isolation, revision conflict, replay and business
+assertions are unchanged.
+
+Verification of the seven ignored server targets is pending. Use their
+existing manually dispatched Product Translation PostgreSQL Evidence workflows,
+or one maintainer invocation against an explicitly disposable server:
+
+```sh
+cargo test --locked -p rustok-server --no-default-features --features mod-product \
+  --test product_product_translation_target_postgres \
+  --test product_variant_translation_target_postgres \
+  --test product_attribute_translation_target_postgres \
+  --test product_attribute_value_translation_target_postgres \
+  --test product_attribute_schema_translation_target_postgres \
+  --test product_category_form_translation_target_postgres \
+  --test product_image_translation_target_postgres \
+  -- --ignored
+```
+
+Record the tested revision and the result of every target; compiling without
+executing the ignored tests is not owner evidence. No broad server or
+workspace run is required for this fixture-only change.
+
 ## Cross-owner public contract inventory — 2026-12-23 (CodeGraph audit)
 
 Reviewed base `abf061b9e1`. This is a boundary audit and an open migration

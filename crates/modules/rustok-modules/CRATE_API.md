@@ -258,10 +258,42 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   identity binds the exact source operation. Successful retry and original
   failure resolution are committed together.
 - `ModuleMarketplaceCatalog` and `ModuleGovernanceLifecycleSnapshot` expose
-  transport-neutral marketplace and governance reads.
-  `SeaOrmModuleGovernanceService::stage_publish_artifact_bytes` is the shared
-  upload staging entrypoint: owner-issued key, create-only unattached slot,
-  bounded byte verification on every attempt, read-only attached replay.
+  transport-neutral marketplace and governance reads. List, detail, lifecycle
+  and exact request status each compose registry-owned facts in a committed
+  transaction snapshot. The detail projection adds lifecycle on the same
+  connection, not a subsequent standalone read. The runtime-only
+  `ModuleMarketplaceViewer` carries typed prospective session facts, not
+  authorization. The host verifies live direct scope and passes an owner actor
+  only for private lifecycle; metadata reads stay independent. Registry
+  version/artifact projection binds candidate slugs in bounded SQL pages.
+  Status transport must enforce
+  management authority from that snapshot and a live direct user session;
+  actor-less status is internal. Snapshots do not authorize later writes.
+  `preview_owner_transfer` checks current UUID principal, exact binding and
+  optional reviewed revision before host target IO.
+  `owner_transfer_preflight_replay` separates an immutable exact replay
+  from a fresh currently authorized command; it performs no mutation and
+  does not replace the canonical locked transfer.
+- `ModulePublishRequestDecisionResult` confirms the original review or final
+  publication request identity, resulting status and exact revision successor.
+  Review replays validate the persisted receipt count/status/revision under
+  the current request/owner lock; final publication replays validate the
+  exact release and pinned approval. Fresh settlement reads the durable
+  receipt back before commit. Migration 000350 makes decision receipts and
+  canonical request identity immutable and prevents duplicate outcomes.
+  The caller reads status separately for subsequent commands.
+- Migration 000351 fences creation, yank/unyank, owner transfer, validation
+  enqueue and manual stage-report receipts against their exact durable effect.
+  A newly queued validation attempt always advances the request revision,
+  including recovery of a validating request; observing existing work retains
+  the reviewed revision. Historical enqueue receipts lack a revision and
+  return None, never an inferred successor. Stage reports return
+  `ModuleValidationStageReportResult` with original stage identity, status
+  and resulting request revision. Receipt replays verify identity, uniqueness
+  and monotonic witnesses; affected stage/job identities are retained.
+  `SeaOrmModuleGovernanceService::upload_publish_artifact_bytes` is the shared
+  upload entrypoint: owner-issued key, create-only unattached slot,
+  bounded byte verification and exact attachment receipt on every attempt.
 - `ModuleBuildResultReader`, `ModuleAuthoringBuildCommand`, and
   `ModuleAuthoringPublishCommand` bind authoring and publication to immutable
   build evidence.

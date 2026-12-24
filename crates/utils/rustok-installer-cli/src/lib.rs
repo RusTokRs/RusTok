@@ -27,11 +27,11 @@ use rustok_installer_persistence::{
     CoreUpdateActivation, CoreUpdateHost, CoreUpdateIngress, CoreUpdateMaintenance,
     CoreUpdatePreparation, CoreUpdateRollbackRehearsal, CoreUpdateServing, CoreUpdateTraffic,
     CoreUpdateTrafficHost, CoreUpdateWorkers, InstallerDeployment, InstallerOperationsTools,
-    InstallerPersistenceService, PreparedCoreFiles, SeaOrmInstallerApplyPorts,
-    SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts, authorize_core_recovery_launch_file,
-    authorize_core_update_launch_file, inspect_core_recovery_cutover,
-    inspect_core_recovery_ingress, inspect_core_update_activation, inspect_core_update_ingress,
-    inspect_core_update_serving,
+    InstallerPersistenceService, InstallerStaticModuleSettings, PreparedCoreFiles,
+    SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
+    authorize_core_recovery_launch_file, authorize_core_update_launch_file,
+    inspect_core_recovery_cutover, inspect_core_recovery_ingress, inspect_core_update_activation,
+    inspect_core_update_ingress, inspect_core_update_serving,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use rustok_worker_transport::MutualTlsClientConfig;
@@ -1275,8 +1275,17 @@ impl InstallerCommandProvider {
         }
 
         let importer = CliStarterDemoImporter;
+        let composition = rustok_distribution::composition_identity();
+        let static_settings = InstallerStaticModuleSettings::new(
+            rustok_installer::InstallComposition {
+                revision: composition.revision,
+                hash: composition.hash,
+            },
+            rustok_distribution::compiled_module_settings_schemas(),
+        );
         let ports = SeaOrmInstallerApplyPorts::new(&registry)
             .with_deployment(deployment)
+            .with_static_settings(&static_settings)
             .with_demo_importer(&importer);
         let output = execute_install_apply(&ports, plan, parse_apply_options(args)?)
             .await

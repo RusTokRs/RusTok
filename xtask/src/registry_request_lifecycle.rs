@@ -44,6 +44,10 @@ pub(crate) fn validation_stage_via_registry_live(
     }
 
     if response.request_id.as_deref() != Some(preview.request_id.as_str())
+        || response.action.as_deref() != Some("validation_stage")
+        || response.dry_run != Some(false)
+        || expected_revision.checked_add(1).is_none()
+        || response.resulting_request_revision != expected_revision.checked_add(1)
         || response.status.as_deref() != Some(preview.status.as_str())
     {
         anyhow::bail!(
@@ -90,6 +94,33 @@ pub(crate) fn publish_request_governance_via_registry(
             "Registry publish {} request was not accepted: {}",
             preview.action,
             join_registry_errors(&response.errors)
+        );
+    }
+
+    let status_matches = if dry_run {
+        response.status.as_deref() == Some("dry_run")
+            && response.resulting_request_revision.is_none()
+    } else {
+        let expected = expected_request_revision.and_then(|r| r.checked_add(1));
+        let matches = match command_name {
+            "reject" => response.status.as_deref() == Some("rejected"),
+            "request-changes" => response.status.as_deref() == Some("changes_requested"),
+            "hold" => response.status.as_deref() == Some("on_hold"),
+            "resume" => matches!(
+                response.status.as_deref(),
+                Some("submitted" | "approved" | "changes_requested")
+            ),
+            _ => false,
+        };
+        expected.is_some() && response.resulting_request_revision == expected && matches
+    };
+    if response.request_id.as_deref() != Some(preview.request_id.as_str())
+        || response.action.as_deref() != Some(preview.action.as_str())
+        || response.dry_run != Some(dry_run)
+        || !status_matches
+    {
+        anyhow::bail!(
+            "Registry review receipt does not match the original reviewed command; inspect status and retain the operation key"
         );
     }
 

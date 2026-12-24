@@ -1904,7 +1904,26 @@ the projection. Registry-release projection also belongs to
 durable localized active metadata, canonical artifact references, yanked
 versions, and publisher identity. GraphQL and the public registry adapter consume
 those owner projections without reading registry tables.
-The same owner exposes one request-scoped publish-status snapshot for public
+Catalog list reads release rows, exact artifact contracts and localized
+metadata in one owner snapshot; detail uses that same transaction for its
+lifecycle projection. Standalone lifecycle and exact request status also
+combine their owner, request, stage, retry and event facts in one committed
+snapshot. PostgreSQL uses read-only repeatable read; SQLite uses a transaction.
+No provider/storage IO is performed inside those transactions. Registry
+release and artifact reads select only requested candidate slugs in bounded
+parameter pages. Empty candidate lists perform no registry scans; unrelated
+malformed releases cannot block an exact catalog detail. Provider-supplied
+lifecycle is discarded. Marketplace detail receives a prospective direct-user
+viewer at the host boundary; the host verifies the admitted session and
+permission ceiling before issuing an owner actor context. Manager/current
+owner receives slug lifecycle, an unbound request principal receives only its
+exact request history, and an authorized release publisher outside the slug
+authority receives only release-management state. No actor, OAuth, expired or
+unmatched scope, and unrelated users receive catalog metadata without private
+lifecycle. Actor-visible actions follow the same request and release rules
+as status and writes; null/redacted fields do not prove absence. Snapshot reads
+are not mutation authority or a substitute for reviewed CAS revisions.
+The same owner exposes one request-scoped publish-status snapshot for authorized
 status and approval-preview paths. The status projection loads only the
 addressed immutable request, includes its identity,
 warnings, errors, acceptance fact, override guidance, and semantic next action,
@@ -1912,7 +1931,23 @@ and derives validation stages, gates, override requirements, and actor-visible
 actions from durable facts. It never substitutes a newer request for the same
 slug. The server supplies only authenticated principal/permission facts and
 maps a semantic next action to its own route and response text; it does not
-read a publish-request persistence model or recreate lifecycle policy.
+read a publish-request persistence model or recreate lifecycle policy. The
+REST GET/HEAD status handler requires the live direct user scope and the
+snapshot's management authorization before returning private, non-cacheable
+status. Actor-less owner status is an internal projection, never anonymous
+HTTP authority. Request-scoped previews use the same owner action list and
+any supplied reviewed revision. Staging/signature previews validate command
+shape and current origin/attachment, not external execution or trust.
+Owner transfer authorizes the exact current binding or immutable replay before
+host target IO; write locks and CAS remain mandatory. Creation and validation
+enqueue responses confirm their original owner command status rather than a
+subsequent lifecycle read. Review and approval use
+`ModulePublishRequestDecisionResult`: original request identity, resulting
+status and successor revision. A correct replay returns these same facts,
+not current state. Migration 000350 protects immutable decision receipts,
+canonical request identity and unique original outcomes; fresh decisions
+read back the receipt and exact request effect before commit. Malformed or
+ambiguous historical receipts fail closed rather than inventing outcomes.
 The browser-visible status and generic governance mutation envelopes are the
 strict shared `rustok_api::RegistryPublishStatus` and `RegistryMutationResult`
 contracts. The server carries the owner-issued gate, action, and complete

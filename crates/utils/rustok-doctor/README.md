@@ -8,6 +8,9 @@ same library.
 
 ```text
 cargo xtask doctor coverage
+cargo xtask doctor coverage --security --json
+cargo xtask doctor security --all
+cargo xtask doctor security --changed --only-new --strict
 cargo xtask doctor hygiene --crate product
 cargo xtask doctor hygiene --crate blog --rule P-RUST-CHAR-COUNT-FOR-LIMIT
 cargo xtask doctor hygiene --changed
@@ -38,6 +41,40 @@ checks narrow, verifiable and distinct from owner tests/audits.
 The [ecosystem scope decision](docs/implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
 governs future work; candidate external tools are not claimed as shipped
 integrations.
+
+## Security review
+
+```text
+cargo xtask doctor security --crate product
+cargo xtask doctor security --changed --only-new --json
+cargo xtask doctor security --staged
+cargo xtask doctor coverage --security --json
+```
+
+The security command projects the same existing diagnostics through an
+explicit initial security-family classification in the executable catalog.
+It includes classified contract-review advisories automatically. It is
+not a new analyzer, vulnerability proof, or aggregator of CodeQL and other
+external reports. The ordinary hygiene command, reports and gate policy
+are unchanged. The security report retains stable IDs, rule names, impact,
+confidence, evidence kind, displayed path and line; source snippets,
+dynamic messages and suggestions are omitted deliberately. Each classified
+rule supplies a fixed, reviewed description of the detected pattern and
+specific verification/remediation guidance. A conservative evidence level
+distinguishes a potential vulnerability from a hazardous-operation or
+contract review candidate; neither confirms exploitability. Security JSON
+includes a `security_rules` object keyed by reported rule ID, with the same
+profile as security coverage. Use a local ordinary hygiene
+report if full source evidence is needed and handle it as sensitive data.
+
+The existing selectors and JSON, CSV, Markdown and text reports work in
+security review. A manually requested `--strict` or `--fail-on` gates
+only classified high-confidence code-quality findings and incomplete
+analysis; contract-review findings remain nonblocking. It is not a
+replacement for the full hygiene gate. Security review deliberately
+rejects patches, suggestions and GitHub annotations. No scheduled CI
+trigger or default gate is changed. See the [owner contract](docs/README.md#security-review-projection)
+for report semantics and limitations.
 
 ## Current scope: code quality, not business contracts
 
@@ -289,6 +326,12 @@ Native abstraction review also recognizes attribute-free private argument-free c
 Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. File-size preflight review also recognizes explicit root imports of standard fs, adjacent returning metadata guards and whole-file reads or fresh-file reads into an empty Vec. Metadata is not a read budget. Whole-object store reads through explicitly imported, file-local typed StorageRuntime fields are also reviewed; ranged and streamed reads are excluded. Direct synchronous filesystem calls through explicit root std::fs aliases in async functions/methods are reviewed without guessing deferred closures or local shadows. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
 
 Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures including flat tuple field conversions, and a narrow contains-before-push deduplication loop. A repeated lookup rule flags first-statement key searches in iterator mappings and up to three leading key searches in an ordinary for loop, optionally after a returning rejection guard. The loop shape supports simple field keys and compound equalities through zero-argument accessors without assuming their purity. The same rule reviews a leading per-item any() key membership test in a direct iterator filter; the outer element and captured collection must be distinct, and arbitrary predicates or Option filters remain unassessed. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
+
+The host-specific RBAC scope review additionally detects the canonical permission gate's direct legacy Option-returning request-scope read followed immediately by persisted authorization for the same selector (`P-RBAC-SCOPE-INVALIDITY-FALLBACK`). It is opt-in contract review: a matching invalidated scope is not absence, and the checked scope lookup must propagate errors. This narrow owner shape does not judge arbitrary `RbacService` calls, deny-only reads, or general tenant/RBAC policy.
+
+The tenant cache payload review (`P-TENANT-CACHE-PAYLOAD-IDENTITY`) identifies two previously corrected direct conversions at the host tenant cache boundary: a newly loaded tenant context converted into a positive envelope without visible local validation, and a decoded cache value returned directly or through an immediate binding without visible validation of the selector and active state. It is narrowly scoped opt-in contract review, not a proof of general cache identity, tenant isolation or generation freshness.
+
+The host Channel authority review (`P-CHANNEL-AUTH-FACT-TENANT-BINDING`) identifies the historical unchecked admitted OAuth app projection and the canonical Channel facts builder when its recognizable AuthContext, admitted HTTP scope, or admitted user tenant mismatch rejection is missing. The check is opt-in contract review with a narrow same-tenant/app delegation scope. It does not authorize requests, prove general guard dominance, or infer a failure in unfamiliar equivalent guard formulations.
 
 Native contract review additionally recognizes constant boolean validation/admission predicates with explicitly ignored inputs, unconditional empty lookup results, and private direct forwarding functions. Error-discarding map_err closures are imported from Clippy, not scanned natively. Ignored-input unit success review also covers narrow operation-shaped implementation methods. Intentional no-op providers, redaction, adapter boundaries and owner contracts still require review.
 

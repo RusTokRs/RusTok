@@ -208,8 +208,17 @@ pub(crate) fn publish_via_registry_live(
     let approve_response: RegistryMutationHttpResponse =
         post_registry_json_with_idempotency_parsed(&approve_endpoint, &approve_request, Some(approval_auth_token), Some(&approve_key))
             .with_context(|| format!("Approval outcome not confirmed; request {request_id}, reviewed revision {}, Idempotency-Key {approve_key}", readiness.revision))?;
-    if approve_response.request_id.as_deref() != Some(request_id) {
-        anyhow::bail!("Registry approval receipt is for a different request");
+    if approve_response.request_id.as_deref() != Some(request_id)
+        || approve_response.action.as_deref() != Some("approve")
+        || approve_response.dry_run != Some(false)
+        || approve_response.slug.as_deref() != Some(readiness.slug.as_str())
+        || approve_response.version.as_deref() != Some(readiness.version.as_str())
+        || approve_response.status.as_deref() != Some("published")
+        || approve_response.resulting_request_revision != readiness.revision.checked_add(1)
+    {
+        anyhow::bail!(
+            "Registry approval receipt does not match the original reviewed decision; inspect status and retain the operation key"
+        );
     }
     ensure_publish_step_accepted(
         "approval",

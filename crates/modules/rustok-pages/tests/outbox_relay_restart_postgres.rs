@@ -265,7 +265,19 @@ async fn restarted_relay_dispatches_pending_node_published_before_acknowledging_
     let restarted_target: Arc<dyn EventTransport> = target.clone();
     let restarted_relay = OutboxRelay::new(db.clone(), restarted_target)
         .with_config(relay_config("pages-relay-after-restart"));
-    assert_eq!(restarted_relay.process_pending_once(Some(1)).await?, 1);
+    // Let the real relay observe the durable retry deadline on the database
+    // clock. A scheduler-dependent immediate second claim must not be required.
+    let resumed = tokio::time::timeout(Duration::from_secs(35), async {
+        loop {
+            let count = restarted_relay.process_pending_once(Some(1)).await?;
+            if count != 0 {
+                return Ok::<_, Error>(count);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    assert_eq!(resumed, 1);
 
     let dispatched = SysEvents::find_by_id(event_id)
         .one(&db)
@@ -316,9 +328,8 @@ fn relay_config(worker_id: &str) -> RelayConfig {
         backoff_base: Duration::from_millis(1),
         backoff_max: Duration::from_millis(1),
         max_concurrency: 1,
-        claim_ttl: Duration::from_millis(1),
-        publish_timeout: Duration::from_micros(500),
         worker_id: worker_id.to_string(),
+        ..RelayConfig::default()
     }
 }
 

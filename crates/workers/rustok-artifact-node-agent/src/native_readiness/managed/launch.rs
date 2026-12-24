@@ -27,18 +27,19 @@ use rustok_runtime::{
     RoleMaterializationRequest, snapshot_native_role_for_probe,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdout},
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    process::ChildStdout,
     time::{Instant, timeout, timeout_at},
 };
 use uuid::Uuid;
 
 use super::super::{
     ListeningSocket, NativeReadinessObserver, NativeServingStatus, decode_aggregate_readiness,
-    exact_listener, loopback_reply,
+    exact_owned_listener, loopback_reply,
 };
-use super::{first_install::FirstInstallFence, ingress::LocalIngress};
+use super::{control_pipe::ControlPipe, first_install::FirstInstallFence, ingress::LocalIngress};
 use crate::native_lease::{REVISION, RPC_TIMEOUT, rpc_error, validate_protocol};
+use crate::native_process::{NATIVE_DRAIN_GRACE, OwnedNativeChild};
 use sha2::{Digest, Sha256};
 
 const INGRESS_RECHECK: Duration = Duration::from_millis(200);
@@ -48,6 +49,7 @@ mod recovery_ingress;
 pub use recovery_ingress::NativeRecoveryIngress;
 
 const SERVING_RENEW_BEFORE: Duration = Duration::from_secs(2);
+const SUCCESSOR_HOLD_LIMIT: Duration = Duration::from_secs(300);
 
 /// Node-local exchange with the independent signer. Returned files are
 /// delivery hints until the executor has claimed the exact owner publication.
@@ -215,7 +217,8 @@ impl NativeSuccessorBootConfig<'_> {
 /// as first install. Acknowledging worker admission does not admit traffic.
 #[must_use = "retain or cleanly stop the managed successor"]
 pub struct ManagedSuccessorBoot {
-    child: Child,
+    control: ControlPipe,
+    child: OwnedNativeChild,
     snapshot: NativeRoleProbeSnapshot,
     fence: FirstInstallFence,
     receipt: ModuleStaticNativeLaunchBootReceipt,
@@ -226,6 +229,7 @@ pub struct ManagedSuccessorBoot {
     traffic_attempted: bool,
     admitted_traffic_key: Option<Uuid>,
     ingress_attempted: bool,
+    ingress_cleanup_uncertain: bool,
     serving_attempted: bool,
     loopback_port: u16,
     http: reqwest::Client,
@@ -269,15 +273,14 @@ impl ManagedSuccessorBoot {
 
     async fn recovery_listener(&mut self) -> Result<ListeningSocket, String> {
         if self.child.id() != Some(self.receipt.process_id)
-            || self
+            || !self
                 .child
-                .try_wait()
+                .is_running()
                 .map_err(|_| "could not check owned recovery process")?
-                .is_some()
         {
             return Err("native recovery drain requires the live owned process".into());
         }
-        exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await
+        exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await
     }
 
     /// Submit one already-authorized request over the owned process pipe.
@@ -290,11 +293,10 @@ impl ManagedSuccessorBoot {
             || command.boot != self.receipt
             || command.worker_evidence_digest == self.receipt.signed_evidence_digest
             || self.child.id() != Some(self.receipt.process_id)
-            || self
+            || !self
                 .child
-                .try_wait()
+                .is_running()
                 .map_err(|_| "could not check successor process")?
-                .is_some()
         {
             return Err(
                 "worker admission does not match a fresh request for the owned process".into(),
@@ -314,45 +316,56 @@ impl ManagedSuccessorBoot {
             request.encode()
         }
         .map_err(|_| "invalid successor worker admission frame")?;
-        let stdin = self
-            .child
-            .stdin
-            .as_mut()
-            .ok_or("successor worker control pipe is missing")?;
         self.admission_attempted = true;
-        timeout(Duration::from_secs(5), async {
-            stdin.write_all(&frame).await?;
-            stdin.flush().await?;
+        self.confirm_control_frame(frame, Duration::from_secs(5))
+            .await?;
+        self.admitted_worker_key = Some(admission_key);
+        Ok(())
+    }
+
+    async fn confirm_control_frame(
+        &mut self,
+        frame: Vec<u8>,
+        limit: Duration,
+    ) -> Result<(), String> {
+        let until = self.control.live_deadline()?.min(Instant::now() + limit);
+        let pending = self.control.pending_exchange();
+        timeout_at(until, async {
+            self.control.send_frame(frame.clone()).await?;
             let mut reply = Vec::new();
             (&mut self.output)
                 .take((MANAGED_UPDATE_WORKER_FRAME_MAX + 1) as u64)
                 .read_until(b'\n', &mut reply)
-                .await?;
-            let observed = if recovery {
-                ManagedUpdateWorkerAdmission::read_recovery(reply.as_slice())?
-            } else {
-                ManagedUpdateWorkerAdmission::read(reply.as_slice())?
-            };
-            if observed != Some(request) || reply.as_slice() != frame {
-                return Err(std::io::Error::other(
-                    "successor worker acknowledgement differs",
-                ));
+                .await
+                .map_err(|_| "could not read successor control acknowledgement")?;
+            if reply != frame {
+                return Err("successor control acknowledgement differs".into());
             }
-            Ok::<_, std::io::Error>(())
+            if self.child.id() != Some(self.receipt.process_id)
+                || !self.child.is_running().map_err(
+                    |_| "could not confirm the exact successor process after its control reply",
+                )?
+            {
+                return Err("successor exited during its control exchange".into());
+            }
+            self.control.live_deadline()?;
+            if Instant::now() >= until {
+                return Err(
+                    "successor control acknowledgement arrived after its exchange deadline".into(),
+                );
+            }
+            Ok::<_, String>(())
         })
         .await
-        .map_err(|_| "successor worker admission outcome is unknown after timeout")?
-        .map_err(|_| "successor did not confirm its exact worker admission")?;
-        if self
-            .child
-            .try_wait()
-            .map_err(|_| "could not check successor process")?
-            .is_some()
-        {
-            return Err("successor exited after worker admission".into());
-        }
-        self.admitted_worker_key = Some(admission_key);
+        .map_err(|_| "successor control outcome is unknown after timeout")??;
+        pending.confirm();
         Ok(())
+    }
+
+    fn bound_hold(&self, deadline: Instant) -> Result<Instant, String> {
+        let until = deadline.min(self.control.live_deadline()?);
+        self.control.replace_live_deadline(until)?;
+        Ok(until)
     }
 
     /// Measure the redacted ready endpoint only on this process's exact
@@ -361,13 +374,17 @@ impl ManagedSuccessorBoot {
     pub async fn observe_readiness(
         &mut self,
     ) -> Result<ModuleStaticNativeReadinessObservation, String> {
+        self.control.live_deadline()?;
         let worker_admission_key = self
             .admitted_worker_key
             .ok_or("successor worker admission has not been confirmed")?;
-        let listener = exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
+        let listener =
+            exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
         let (code, body) = loopback_reply(&self.http, self.loopback_port, "/health/ready").await?;
         let readiness = decode_aggregate_readiness(code, &body)?;
-        if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != listener {
+        if exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
+            != listener
+        {
             return Err("successor changed its exact listener during measurement".into());
         }
         let status = match readiness {
@@ -375,6 +392,7 @@ impl ManagedSuccessorBoot {
             NativeServingStatus::Degraded => ModuleStaticNativeReadinessStatus::Degraded,
             NativeServingStatus::Unhealthy => return Err("successor is not ready".into()),
         };
+        self.control.live_deadline()?;
         Ok(ModuleStaticNativeReadinessObservation {
             boot: self.receipt.clone(),
             worker_admission_key,
@@ -391,16 +409,25 @@ impl ManagedSuccessorBoot {
         loop {
             match self.observe_readiness().await {
                 Ok(observation) => return Ok(observation),
-                Err(error) if self.child.id().is_none() => return Err(error),
+                Err(error) if !matches!(self.child.is_running(), Ok(true)) => {
+                    return Err(crate::native_process::terminate_after_failure(
+                        &mut self.child,
+                        error,
+                    )
+                    .await);
+                }
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             }
         }
     }
 
     async fn probe_local_traffic(&mut self, requires_ok: bool) -> Result<(), String> {
-        let socket = exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
+        let socket =
+            exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
         let probe = observe_ingress_http(&self.http, self.loopback_port).await?;
-        if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != socket {
+        if exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
+            != socket
+        {
             return Err(
                 "successor changed its exact socket during the loopback traffic probes".into(),
             );
@@ -433,7 +460,7 @@ impl ManagedSuccessorBoot {
         {
             return Err("traffic decision does not match the owned successor".into());
         }
-        exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
+        exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
         let frame = ManagedUpdateTrafficAdmission {
             launch_dispatch: command.boot.dispatch_key,
             process_id: command.boot.process_id,
@@ -448,38 +475,9 @@ impl ManagedSuccessorBoot {
             frame.encode()
         }
         .map_err(|_| "invalid successor traffic frame")?;
-        let stdin = self
-            .child
-            .stdin
-            .as_mut()
-            .ok_or("successor control pipe is missing")?;
         self.traffic_attempted = true;
-        timeout(Duration::from_secs(3), async {
-            stdin.write_all(&frame).await?;
-            stdin.flush().await?;
-            let mut reply = Vec::new();
-            (&mut self.output)
-                .take((MANAGED_UPDATE_WORKER_FRAME_MAX + 1) as u64)
-                .read_until(b'\n', &mut reply)
-                .await?;
-            if reply != frame {
-                return Err(std::io::Error::other(
-                    "successor traffic acknowledgement differs",
-                ));
-            }
-            Ok::<_, std::io::Error>(())
-        })
-        .await
-        .map_err(|_| "successor traffic outcome is unknown after timeout")?
-        .map_err(|_| "successor did not acknowledge the exact traffic decision")?;
-        if self
-            .child
-            .try_wait()
-            .map_err(|_| "could not check successor process")?
-            .is_some()
-        {
-            return Err("successor exited after traffic admission".into());
-        }
+        self.confirm_control_frame(frame, Duration::from_secs(3))
+            .await?;
         self.admitted_traffic_key = Some(command.decision_key);
         Ok(())
     }
@@ -501,7 +499,7 @@ impl ManagedSuccessorBoot {
         {
             return Err("serving handoff does not match the owned successor".into());
         }
-        exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
+        exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
         let frame = ManagedUpdateServingAdmission {
             launch_dispatch: self.receipt.dispatch_key,
             process_id: self.receipt.process_id,
@@ -511,38 +509,9 @@ impl ManagedSuccessorBoot {
         }
         .encode()
         .map_err(|_| "invalid successor serving frame")?;
-        let stdin = self
-            .child
-            .stdin
-            .as_mut()
-            .ok_or("successor control pipe is missing")?;
         self.serving_attempted = true;
-        timeout(Duration::from_secs(2), async {
-            stdin.write_all(&frame).await?;
-            stdin.flush().await?;
-            let mut reply = Vec::new();
-            (&mut self.output)
-                .take((MANAGED_UPDATE_WORKER_FRAME_MAX + 1) as u64)
-                .read_until(b'\n', &mut reply)
-                .await?;
-            if reply != frame {
-                return Err(std::io::Error::other(
-                    "successor serving acknowledgement differs",
-                ));
-            }
-            Ok::<_, std::io::Error>(())
-        })
-        .await
-        .map_err(|_| "successor serving outcome is unknown after timeout")?
-        .map_err(|_| "successor did not acknowledge the exact serving lease")?;
-        if self
-            .child
-            .try_wait()
-            .map_err(|_| "could not check successor process")?
-            .is_some()
-        {
-            return Err("successor exited during serving handoff".into());
-        }
+        self.confirm_control_frame(frame, Duration::from_secs(2))
+            .await?;
         Ok(())
     }
 
@@ -585,24 +554,28 @@ impl ManagedSuccessorBoot {
         let address = listener
             .local_addr()
             .map_err(|_| "successor ingress has no local address")?;
-        self.supervise_ingress_publication(
-            observer,
-            address,
-            publication_key,
-            None,
-            || std::future::ready(Ok(listener)),
-            |receipt| async move {
-                let key = offer_serving_key(receipt).await?;
-                Ok(ServingOffer {
-                    key,
-                    initial_expires_at: None,
-                })
-            },
-            None,
-            shutdown,
-        )
-        .await
-        .map(|_| ())
+        let result = self
+            .supervise_ingress_publication(
+                observer,
+                address,
+                publication_key,
+                None,
+                || std::future::ready(Ok(listener)),
+                |receipt| async move {
+                    let key = offer_serving_key(receipt).await?;
+                    Ok(ServingOffer {
+                        key,
+                        initial_expires_at: None,
+                    })
+                },
+                None,
+                shutdown,
+            )
+            .await;
+        if result.is_err() {
+            self.control.withdraw();
+        }
+        result.map(|_| ())
     }
 
     /// Run the shared bridge while its exact owner publication is live.
@@ -634,7 +607,8 @@ impl ManagedSuccessorBoot {
         let traffic_key = self
             .admitted_traffic_key
             .ok_or("successor local traffic was not acknowledged")?;
-        if self.ingress_attempted
+        if self.recovery
+            || self.ingress_attempted
             || publication_key.is_nil()
             || address.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST)
             || address.port() == self.loopback_port
@@ -645,7 +619,7 @@ impl ManagedSuccessorBoot {
         self.ingress_attempted = true;
         let dispatch_key = Uuid::new_v4();
         let original_socket =
-            exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
+            exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
         let sent = Instant::now();
         tokio::pin!(shutdown);
         let work = tokio::select! {
@@ -662,19 +636,23 @@ impl ManagedSuccessorBoot {
         {
             return Err("successor ingress targets a different process or port".into());
         }
-        let mut deadline = ingress_deadline(sent, work.remaining_window())?;
+        let mut deadline = self
+            .control
+            .live_deadline()?
+            .min(ingress_deadline(sent, work.remaining_window())?);
         if let Some((local_cap, handoff_expires_at)) = bound {
             if work.expires_at > handoff_expires_at {
                 return Err("owner ingress window exceeds its exact delivered approval".into());
             }
             deadline = deadline.min(local_cap);
         }
-        if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
+        if exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
             != original_socket
             || Instant::now() >= deadline
         {
             return Err("successor listener or ingress window changed before forwarding".into());
         }
+        self.control.replace_live_deadline(deadline)?;
         let listener = tokio::select! {
             biased;
             _ = &mut shutdown => return Ok(IngressExit::Ordinary),
@@ -685,12 +663,13 @@ impl ManagedSuccessorBoot {
                 "bound successor ingress does not match the admitted address or deadline".into(),
             );
         }
+        self.ingress_cleanup_uncertain = true;
         let mut ingress = LocalIngress::start(
             listener,
             original_socket,
             self.snapshot.executable().to_owned(),
             self.loopback_port,
-            Some(deadline),
+            deadline,
         );
         let running = async {
             let observation = tokio::select! {
@@ -723,7 +702,7 @@ impl ManagedSuccessorBoot {
                 let offered = tokio::select! {
                     biased;
                     _ = &mut shutdown => return Ok(IngressExit::Ordinary),
-                    _ = sleep_until(deadline) => return Ok(IngressExit::Ordinary),
+                    _ = sleep_until(deadline) => return Err("successor ingress or serving lease expired".into()),
                     key = &mut offer, if lease.is_none() => Some(key?),
                     _ = sleep(INGRESS_RECHECK) => None,
                 };
@@ -754,7 +733,7 @@ impl ManagedSuccessorBoot {
                     };
                     // Only an exact application acknowledgement can transfer the
                     // still-live bridge to an independently confirmed owner lease.
-                    ingress.replace_live_deadline(adopted.1)?;
+                    super::publish_local_deadline(&ingress, &self.control, adopted.1)?;
                     deadline = adopted.1;
                     lease = Some(adopted.0);
                     tracing::info!(
@@ -782,13 +761,24 @@ impl ManagedSuccessorBoot {
                     if let Ok(Ok(Some(plan))) = checked
                         && plan.is_live()
                         && Instant::now() < deadline
-                        && let Some(pipe) = self.child.stdin.take()
                     {
-                        // No await between the last local check, withdrawing
-                        // ingress and closing the exact owned control pipe.
-                        // From this point no fallback shutdown or second stop.
-                        ingress.withdraw();
-                        drop(pipe);
+                        // Stop accepting and join every forwarded connection
+                        // before delivering EOF to the retained child. The
+                        // owner stop budget may expire during that await.
+                        ingress.close().await?;
+                        self.ingress_cleanup_uncertain = false;
+                        if !plan.is_live() || Instant::now() >= deadline {
+                            return Err("Recovery stop authorization expired while withdrawing ingress".into());
+                        }
+                        if self.recovery_listener().await? != original_socket {
+                            return Err("Recovery backend listener changed while withdrawing ingress".into());
+                        }
+                        if !plan.is_live() || Instant::now() >= deadline {
+                            return Err("Recovery stop authorization expired before EOF".into());
+                        }
+                        // The sole writer checks the stop and serving windows
+                        // again before dropping the pipe and confirming EOF.
+                        self.control.request_eof(Some(plan.deadline())).await?;
                         let result = self.observe_recovery_exit(plan).await;
                         return Ok(IngressExit::Recovery(result));
                     }
@@ -804,7 +794,7 @@ impl ManagedSuccessorBoot {
                             let observed = observer.read_successor_serving(&work, current.lease_key).await?;
                             let bounded = checked_serving_deadline(current, &observed, sent, Some(deadline))?;
                             if bounded < deadline {
-                                ingress.replace_live_deadline(bounded)?;
+                                super::publish_local_deadline(&ingress, &self.control, bounded)?;
                                 deadline = bounded;
                             }
                             if bounded.saturating_duration_since(Instant::now()) > SERVING_RENEW_BEFORE {
@@ -838,13 +828,23 @@ impl ManagedSuccessorBoot {
                     }) => result.map_err(|_| "successor ingress revalidation timed out")??,
                 };
                 if let Some((updated_lease, until)) = update {
-                    ingress.replace_live_deadline(until)?;
+                    super::publish_local_deadline(&ingress, &self.control, until)?;
                     deadline = until;
                     lease = updated_lease;
                 }
             }
         }.await;
-        ingress.close().await;
+        if running.is_err() {
+            self.control.withdraw();
+        }
+        let closed = ingress.close().await;
+        if closed.is_ok() {
+            self.ingress_cleanup_uncertain = false;
+        }
+        if closed.is_err() {
+            self.control.withdraw();
+        }
+        closed?;
         running
     }
 
@@ -854,7 +854,7 @@ impl ManagedSuccessorBoot {
         original_socket: ListeningSocket,
     ) -> Result<(), String> {
         if ingress.is_finished()
-            || exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
+            || exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
                 != original_socket
         {
             return Err("successor ingress or its exact backend listener stopped".into());
@@ -945,7 +945,10 @@ impl ManagedSuccessorBoot {
                 )
                 .await;
         }
-        let deadline = Instant::now() + max_wait;
+        let deadline = match self.bound_hold(Instant::now() + max_wait.min(SUCCESSOR_HOLD_LIMIT)) {
+            Ok(deadline) => deadline,
+            Err(error) => return self.drain_after_successor_failure(error).await,
+        };
         tokio::pin!(shutdown);
         let handoff = tokio::select! {
             biased;
@@ -1021,7 +1024,10 @@ impl ManagedSuccessorBoot {
                     Ok(value) => value,
                     Err(error) => return self.drain_after_successor_failure(error).await,
                 };
-            let end = deadline.min(sent + budget);
+            let end = match self.bound_hold(deadline.min(sent + budget)) {
+                Ok(end) => end,
+                Err(error) => return self.drain_after_successor_failure(error).await,
+            };
             let result = tokio::select! {
                 biased;
                 _ = &mut shutdown => return self.drain().await,
@@ -1152,20 +1158,44 @@ impl ManagedSuccessorBoot {
         &mut self,
         plan: super::NativeRecoveryDrainPlan,
     ) -> Result<NativeRecoveryExit, String> {
-        let status = timeout(Duration::from_secs(15), self.child.wait())
-            .await
-            .map_err(|_| "Recovery stop exit was not confirmed; local fence retained")?
-            .map_err(|_| "could not confirm Recovery stop exit; local fence retained")?;
-        if !status.success() {
-            return Err("Recovery process did not exit cleanly; local fence retained".into());
-        }
+        crate::native_process::confirm_clean_exit(
+            &mut self.child,
+            NATIVE_DRAIN_GRACE,
+            "Recovery process",
+        )
+        .await?;
         Ok(plan.into_exit(self.receipt.clone()))
     }
 
-    async fn drain_after_successor_failure(self, error: String) -> Result<(), String> {
-        match self.drain().await {
-            Ok(()) => Err(error),
-            Err(drain) => Err(format!("{error}; {drain}")),
+    async fn drain_after_successor_failure(mut self, error: String) -> Result<(), String> {
+        if !self.admission_attempted && self.control.live_deadline().is_ok() {
+            // Nothing has been sent to the paused worker gate.
+            return match self.drain().await {
+                Ok(()) => Err(error),
+                Err(drain) => Err(format!("{error}; {drain}")),
+            };
+        }
+        Err(self.cleanup_after_control_loss(error).await)
+    }
+
+    async fn cleanup_after_control_loss(&mut self, reason: String) -> String {
+        self.control.withdraw();
+        let joined = timeout(Duration::from_secs(1), self.control.withdraw_and_join()).await;
+        if matches!(joined, Ok(Ok(()))) {
+            match crate::native_process::confirm_clean_exit(
+                &mut self.child,
+                NATIVE_DRAIN_GRACE,
+                "managed successor after control withdrawal",
+            )
+            .await
+            {
+                Ok(()) => format!(
+                    "{reason}; ordinary host exit confirmed after withdrawal; local fence retained"
+                ),
+                Err(error) => format!("{reason}; {error}"),
+            }
+        } else {
+            crate::native_process::terminate_after_failure(&mut self.child, reason).await
         }
     }
 
@@ -1196,6 +1226,10 @@ impl ManagedSuccessorBoot {
                 )
                 .await;
         }
+        let deadline = match self.bound_hold(deadline) {
+            Ok(deadline) => deadline,
+            Err(error) => return self.drain_after_successor_failure(error).await,
+        };
         tokio::pin!(shutdown);
         let handoff = tokio::select! {
             biased;
@@ -1330,7 +1364,7 @@ impl ManagedSuccessorBoot {
         tokio::select! {
             biased;
             _ = &mut shutdown => {},
-            _ = tokio::time::sleep_until(deadline) => {},
+            _ = tokio::time::sleep_until(deadline) => return self.drain_after_successor_failure("Recovery diagnostic hold expired".into()).await,
             reason = watch_successor_exit(&mut self.child) => return Err(reason),
         }
         self.drain().await
@@ -1344,49 +1378,61 @@ impl ManagedSuccessorBoot {
         shutdown: impl std::future::Future<Output = ()>,
         max_wait: Duration,
     ) -> Result<(), String> {
-        let expired = tokio::select! {
-            biased;
-            _ = shutdown => false,
-            reason = watch_successor_exit(&mut self.child) => return Err(reason),
-            _ = tokio::time::sleep(max_wait) => true,
+        let deadline = match self.bound_hold(Instant::now() + max_wait.min(SUCCESSOR_HOLD_LIMIT)) {
+            Ok(deadline) => deadline,
+            Err(error) => return self.drain_after_successor_failure(error).await,
         };
-        self.drain().await?;
-        if expired {
-            return Err(
-                "paused successor drained without worker admission before its wait limit".into(),
-            );
+        tokio::select! {
+            biased;
+            _ = shutdown => self.drain().await,
+            reason = watch_successor_exit(&mut self.child) => Err(reason),
+            _ = tokio::time::sleep_until(deadline) => self.drain_after_successor_failure(
+                "paused successor hold expired before worker admission".into()
+            ).await,
         }
-        Ok(())
     }
 
     pub async fn drain(mut self) -> Result<(), String> {
-        let pipe = self
-            .child
-            .stdin
-            .take()
-            .ok_or("managed successor control pipe is missing")?;
-        drop(pipe);
-        let status = timeout(Duration::from_secs(15), self.child.wait())
-            .await
-            .map_err(|_| "managed successor exit was not confirmed before deadline")?
-            .map_err(|_| "could not confirm managed successor exit")?;
-        if !status.success() {
-            return Err("managed successor did not exit cleanly".into());
+        if self.ingress_cleanup_uncertain
+            || self.child.id() != Some(self.receipt.process_id)
+            || !matches!(self.child.is_running(), Ok(true))
+        {
+            let reason = "managed successor has no proven live process or ingress cleanup";
+            return Err(self.cleanup_after_control_loss(reason.into()).await);
         }
+        if let Err(error) = self.control.request_eof(None).await {
+            return Err(self.cleanup_after_control_loss(error).await);
+        }
+        crate::native_process::confirm_clean_exit(
+            &mut self.child,
+            NATIVE_DRAIN_GRACE,
+            "managed successor",
+        )
+        .await?;
         self.fence.release()
     }
 }
 
-// Child::wait closes stdin on its first poll, even when the select arm
-// loses. Keep the control pipe open until deliberate drain.
-async fn watch_successor_exit(child: &mut Child) -> String {
+// Observe the retained process without reaping the Linux group leader.
+// The independently owned writer, not a Child::wait poll, decides EOF.
+async fn watch_successor_exit(child: &mut OwnedNativeChild) -> String {
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                return "successor exited without a supervised drain; fence retained".into();
+        match child.is_running() {
+            Ok(false) => {
+                return crate::native_process::terminate_after_failure(
+                    child,
+                    "successor exited without a supervised drain".into(),
+                )
+                .await;
             }
-            Err(_) => return "could not confirm the successor status; fence retained".into(),
-            Ok(None) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(_) => {
+                return crate::native_process::terminate_after_failure(
+                    child,
+                    "could not confirm the successor status".into(),
+                )
+                .await;
+            }
+            Ok(true) => tokio::time::sleep(Duration::from_millis(100)).await,
         }
     }
 }
@@ -1694,8 +1740,13 @@ impl NativeReadinessObserver {
         mut grant: NativeSuccessorLaunch,
         layout: &InstanceLayout,
         config: NativeSuccessorBootConfig<'_>,
+        hold_deadline: Instant,
     ) -> Result<ManagedSuccessorBoot, String> {
         config.validate_settings()?;
+        if hold_deadline <= Instant::now() || hold_deadline > Instant::now() + SUCCESSOR_HOLD_LIMIT
+        {
+            return Err("managed successor requires a bounded local hold deadline".into());
+        }
         if !std::fs::symlink_metadata(config.signed_evidence_file)
             .is_ok_and(|meta| meta.is_file() && meta.len() <= 64 * 1024)
         {
@@ -1704,12 +1755,13 @@ impl NativeReadinessObserver {
         let mut fence = FirstInstallFence::acquire(&layout.run())?;
         let snapshot = grant.verify_staged_image(layout).await?;
         self.revalidate_successor_launch(&mut grant).await?;
-        if !grant.is_live() {
-            return Err("successor dispatch expired before process creation".into());
+        if !grant.is_live() || Instant::now() >= hold_deadline {
+            return Err("successor dispatch or local hold expired before process creation".into());
         }
         let work = &grant.work;
-        let mut child = crate::native_process::command(&snapshot)
-            .map_err(|_| "could not initialize the managed successor command")?
+        let mut command = crate::native_process::command(&snapshot)
+            .map_err(|_| "could not initialize the managed successor command")?;
+        command
             .arg(if grant.recovery {
                 MANAGED_CORE_RECOVERY_COMMAND
             } else {
@@ -1744,47 +1796,86 @@ impl NativeReadinessObserver {
             .env("RUSTOK_PORT", config.loopback_port.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "could not start the managed successor process")?;
-        fence.child_started = true;
-        let id = child
-            .id()
-            .ok_or("managed successor process has no live handle")?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or("managed successor boot acknowledgement pipe is missing")?;
-        let mut reader = BufReader::new(stdout);
-        let mut reply = Vec::new();
-        timeout_at(
-            grant.deadline,
-            (&mut reader).take(4097).read_until(b'\n', &mut reply),
-        )
-        .await
-        .map_err(|_| "managed successor did not confirm boot within its dispatch")?
-        .map_err(|_| "could not read managed successor boot acknowledgement")?;
-        if reply.len() > 4096 || reply.last() != Some(&b'\n') || !grant.is_live() {
-            return Err("managed successor did not confirm a bounded live boot".into());
+            .stderr(Stdio::null());
+        let mut child = fence.spawn(&mut command).await.map_err(|error| {
+            format!("managed successor launch failed; local fence retained: {error}")
+        })?;
+        let control = match child
+            .take_stdin()
+            .ok_or_else(|| "managed successor has no private control pipe".to_string())
+            .and_then(|writer| {
+                ControlPipe::start_owned(
+                    writer,
+                    grant.deadline.min(hold_deadline),
+                    child.stop_handle(),
+                )
+            }) {
+            Ok(control) => control,
+            Err(error) => {
+                return Err(
+                    crate::native_process::terminate_after_failure(&mut child, error).await,
+                );
+            }
+        };
+        let boot = async {
+            let id = child
+                .id()
+                .ok_or("managed successor process has no live handle")?;
+            let stdout = child
+                .take_stdout()
+                .ok_or("managed successor boot acknowledgement pipe is missing")?;
+            let mut reader = BufReader::new(stdout);
+            let mut reply = Vec::new();
+            timeout_at(
+                grant.deadline.min(hold_deadline),
+                (&mut reader).take(4097).read_until(b'\n', &mut reply),
+            )
+            .await
+            .map_err(|_| "managed successor did not confirm boot within its dispatch")?
+            .map_err(|_| "could not read managed successor boot acknowledgement")?;
+            if reply.len() > 4096
+                || reply.last() != Some(&b'\n')
+                || !grant.is_live()
+                || control.live_deadline().is_err()
+            {
+                return Err("managed successor did not confirm a bounded live boot".into());
+            }
+            let receipt: ModuleStaticNativeLaunchBootReceipt = serde_json::from_slice(&reply)
+                .map_err(|_| "managed successor returned an invalid boot receipt")?;
+            if receipt.rollout_id != work.candidate.rollout_id
+                || receipt.dispatch_key != work.dispatch_key
+                || receipt.node_id != self.node_id.to_string()
+                || receipt.signed_evidence_digest != work.signed_evidence_digest
+                || receipt.artifact_digest != work.candidate_artifact_digest
+                || receipt.process_id != id
+                || !child
+                    .is_running()
+                    .map_err(|_| "could not check managed successor handle")?
+            {
+                return Err(
+                    "managed successor boot receipt does not match its exact live process".into(),
+                );
+            }
+            Ok::<_, String>((receipt, reader))
         }
-        let receipt: ModuleStaticNativeLaunchBootReceipt = serde_json::from_slice(&reply)
-            .map_err(|_| "managed successor returned an invalid boot receipt")?;
-        if receipt.rollout_id != work.candidate.rollout_id
-            || receipt.dispatch_key != work.dispatch_key
-            || receipt.node_id != self.node_id.to_string()
-            || receipt.signed_evidence_digest != work.signed_evidence_digest
-            || receipt.artifact_digest != work.candidate_artifact_digest
-            || receipt.process_id != id
-            || child
-                .try_wait()
-                .map_err(|_| "could not check managed successor handle")?
-                .is_some()
-        {
-            return Err(
-                "managed successor boot receipt does not match its exact live process".into(),
-            );
+        .await;
+        let (receipt, reader) = match boot {
+            Ok(boot) => boot,
+            Err(error) => {
+                control.withdraw();
+                return Err(
+                    crate::native_process::terminate_after_failure(&mut child, error).await,
+                );
+            }
+        };
+        // Only the exact live boot receipt transfers the launch window
+        // to the original bounded local hold, never to a new owner grant.
+        if let Err(error) = control.replace_live_deadline(hold_deadline) {
+            control.withdraw();
+            return Err(crate::native_process::terminate_after_failure(&mut child, error).await);
         }
         Ok(ManagedSuccessorBoot {
+            control,
             child,
             snapshot,
             fence,
@@ -1796,6 +1887,7 @@ impl NativeReadinessObserver {
             traffic_attempted: false,
             admitted_traffic_key: None,
             ingress_attempted: false,
+            ingress_cleanup_uncertain: false,
             serving_attempted: false,
             loopback_port: config.loopback_port,
             http: self.http.clone(),
@@ -1997,6 +2089,7 @@ fn validate_successor_work(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
 
     #[test]
     fn loopback_handoff_accepts_only_the_exact_fresh_observation() {
@@ -2133,7 +2226,7 @@ mod tests {
             ListeningSocket { pid, identity },
             executable,
             backend,
-            Some(Instant::now() + Duration::from_secs(5)),
+            Instant::now() + Duration::from_secs(5),
         );
         let http = reqwest::Client::builder()
             .no_proxy()
@@ -2152,7 +2245,7 @@ mod tests {
             ready,
             format!("sha256:{}", hex::encode(Sha256::digest(READY)))
         );
-        bridge.close().await;
+        bridge.close().await.unwrap();
         service.abort();
     }
 

@@ -28,6 +28,7 @@ use sea_orm::{
     IsolationLevel, Statement, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 use url::Url;
 use uuid::Uuid;
@@ -118,6 +119,29 @@ impl SeaOrmInstallerPorts {
     }
 }
 
+/// Host-supplied settings authority embedded in the same compiled composition
+/// that the installer binds to the independently admitted distribution.
+/// This is not a transport DTO and must never be populated from request data.
+pub struct InstallerStaticModuleSettings {
+    composition: rustok_installer::InstallComposition,
+    schemas: BTreeMap<String, Result<HashMap<String, rustok_modules::ModuleSettingSpec>, String>>,
+}
+
+impl InstallerStaticModuleSettings {
+    pub fn new(
+        composition: rustok_installer::InstallComposition,
+        schemas: BTreeMap<
+            String,
+            Result<HashMap<String, rustok_modules::ModuleSettingSpec>, String>,
+        >,
+    ) -> Self {
+        Self {
+            composition,
+            schemas,
+        }
+    }
+}
+
 /// Complete SeaORM adapter for the standalone installer executor. It is
 /// intentionally independent of HTTP host state and verifies the same module
 /// defaults used by the typed installer seed profile.
@@ -125,6 +149,7 @@ pub struct SeaOrmInstallerApplyPorts<'a> {
     registry: &'a rustok_core::ModuleRegistry,
     deployment: InstallerDeployment,
     demo_importer: Option<&'a dyn InstallDemoPort<DatabaseConnection>>,
+    static_settings: Option<&'a InstallerStaticModuleSettings>,
 }
 
 impl<'a> SeaOrmInstallerApplyPorts<'a> {
@@ -133,6 +158,7 @@ impl<'a> SeaOrmInstallerApplyPorts<'a> {
             registry,
             deployment: InstallerDeployment::default(),
             demo_importer: None,
+            static_settings: None,
         }
     }
 
@@ -140,6 +166,11 @@ impl<'a> SeaOrmInstallerApplyPorts<'a> {
         self.deployment = deployment;
         self
     }
+    pub fn with_static_settings(mut self, settings: &'a InstallerStaticModuleSettings) -> Self {
+        self.static_settings = Some(settings);
+        self
+    }
+
     pub fn with_demo_importer(
         mut self,
         importer: &'a dyn InstallDemoPort<DatabaseConnection>,
@@ -274,13 +305,17 @@ impl InstallSeedPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
         runtime: &DatabaseConnection,
         plan: &InstallPlan,
     ) -> Result<InstallSeedOutcome, InstallExecutionError> {
-        SeaOrmInstallerBootstrapPorts::new(
+        let mut ports = SeaOrmInstallerBootstrapPorts::new(
             runtime.clone(),
             self.registry,
             plan.modules.enable.clone(),
-        )
-        .apply_seed_profile(plan, "rustok-cli install apply")
-        .await
+        );
+        if let Some(settings) = self.static_settings {
+            ports = ports.with_static_settings_for_plan(settings, plan)?;
+        }
+        ports
+            .apply_seed_profile(plan, "rustok-cli install apply")
+            .await
     }
 }
 
@@ -377,6 +412,7 @@ pub struct SeaOrmInstallerBootstrapPorts<'a> {
     db: DatabaseConnection,
     registry: &'a rustok_core::ModuleRegistry,
     defaults: Vec<String>,
+    static_settings: Option<&'a InstallerStaticModuleSettings>,
 }
 
 impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
@@ -389,7 +425,25 @@ impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
             db,
             registry,
             defaults,
+            static_settings: None,
         }
+    }
+
+    /// Bind compile-time schema evidence to the already reviewed plan identity.
+    /// The portable apply executor separately verifies the signed distribution
+    /// and confirms the target before it reaches the seed step.
+    pub fn with_static_settings_for_plan(
+        mut self,
+        settings: &'a InstallerStaticModuleSettings,
+        plan: &InstallPlan,
+    ) -> Result<Self, InstallExecutionError> {
+        if plan.topology.composition.as_ref() != Some(&settings.composition) {
+            return Err(InstallExecutionError::new(
+                "installer settings schema composition does not match the reviewed plan",
+            ));
+        }
+        self.static_settings = Some(settings);
+        Ok(self)
     }
 
     pub async fn enabled_modules(
@@ -415,6 +469,14 @@ impl<'a> SeaOrmInstallerBootstrapPorts<'a> {
         if plan.environment.is_production() && plan.seed_profile == SeedProfile::Dev {
             return Err(InstallExecutionError::new(
                 "development seed profile is not allowed for production installations",
+            ));
+        }
+
+        if let Some(settings) = self.static_settings
+            && plan.topology.composition.as_ref() != Some(&settings.composition)
+        {
+            return Err(InstallExecutionError::new(
+                "installer settings schema composition does not match the reviewed plan",
             ));
         }
 
@@ -617,16 +679,21 @@ impl SeedModulePort for SeaOrmInstallerBootstrapPorts<'_> {
         let mut lifecycle = ModuleControlPlane::new(self.db.clone())
             .lifecycle(self.registry, self.defaults.clone());
         if enabled {
-            // The release ledger does not yet carry static settings schemas.
-            // Preserve exact journal replay, but never enable a new module with
-            // an unknown schema or guess one from the host filesystem.
-            lifecycle = lifecycle.with_static_settings_schema_result(
-                module_slug.to_string(),
-                Err(
-                    "installer cannot resolve settings schema from the admitted static release"
-                        .to_string(),
-                ),
-            );
+            // Only the checked executable composition can supply this schema.
+            // Unknown evidence still fails closed; an explicit empty schema is
+            // distinct from missing metadata. Journal replay remains immutable.
+            let schema = self
+                .static_settings
+                .and_then(|settings| settings.schemas.get(module_slug))
+                .cloned()
+                .unwrap_or_else(|| {
+                    Err(
+                        "installer cannot resolve settings schema from the admitted static release"
+                            .to_string(),
+                    )
+                });
+            lifecycle =
+                lifecycle.with_static_settings_schema_result(module_slug.to_string(), schema);
         }
         let context = ModuleCommandContext {
             actor_id,

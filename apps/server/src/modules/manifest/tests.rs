@@ -74,23 +74,32 @@ fn iggy_connector_is_required_and_registered_as_core() {
 fn builtin_catalog_covers_shipped_inventory_and_all_preset_roots() {
     // The shipped inventory is independent of the active deployment.
     // Built-in projections must still agree with shipped package identity.
-    let shipped: ModulesManifest =
-        toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
     let catalog = builtin_module_catalog();
-    for (slug, spec) in &shipped.modules {
-        let builtin = catalog
-            .get(slug.as_str())
-            .unwrap_or_else(|| panic!("missing first-party catalog entry: {slug}"));
-        assert_eq!(builtin.crate_name, spec.crate_name, "{slug}");
-        assert_eq!(builtin.path, spec.path, "{slug}");
-        assert_eq!(builtin.source, spec.source, "{slug}");
-        assert_eq!(builtin.required, spec.required, "{slug}");
-        assert_eq!(
-            builtin.runtime.as_deref().unwrap_or("module"),
-            spec.runtime.as_deref().unwrap_or("module"),
-            "{slug}"
-        );
+    for source in [
+        include_str!("../../../../../modules.toml"),
+        include_str!("../../../../../modules.browser-smoke.toml"),
+        include_str!("../../../../../modules.content.toml"),
+        include_str!("../../../../../modules.digital-case.toml"),
+        include_str!("../../../../../modules.marketplace.toml"),
+        include_str!("../../../../../modules.runtime-local.toml"),
+    ] {
+        let shipped: ModulesManifest = toml::from_str(source).unwrap();
+        for (slug, spec) in &shipped.modules {
+            let builtin = catalog
+                .get(slug.as_str())
+                .unwrap_or_else(|| panic!("missing first-party catalog entry: {slug}"));
+            assert_eq!(builtin.crate_name, spec.crate_name, "{slug}");
+            assert_eq!(builtin.path, spec.path, "{slug}");
+            assert_eq!(builtin.source, spec.source, "{slug}");
+            assert_eq!(builtin.required, spec.required, "{slug}");
+            assert_eq!(
+                builtin.runtime.as_deref().unwrap_or("module"),
+                spec.runtime.as_deref().unwrap_or("module"),
+                "{slug}"
+            );
+        }
     }
+    assert_eq!(catalog["digiseller_connector"].trust_level, "private");
     assert!(
         !catalog.contains_key("security"),
         "Security is not admitted"
@@ -127,6 +136,8 @@ fn reduced_composition_keeps_optional_modules_discoverable() {
         "deal",
         "marketplace",
         "digital_key",
+        "digiseller_connector",
+        "automation",
         "workflow",
         "finance",
     ] {

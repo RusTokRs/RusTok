@@ -1,0 +1,84 @@
+name: Product PostgreSQL owner contract
+
+on:
+  pull_request:
+    paths:
+      - "crates/modules/rustok-product/tests/support/postgres.rs"
+      - "crates/modules/rustok-product/tests/postgres_migrations.rs"
+      - "crates/modules/rustok-product/tests/postgres_facet_counts.rs"
+      - "crates/modules/rustok-product/tests/index_channel_observation_postgres.rs"
+      - "crates/modules/rustok-product/tests/channel_convergence_service_postgres.rs"
+      - "crates/utils/rustok-test-utils/src/postgres_fixture.rs"
+      - "crates/utils/rustok-test-utils/src/postgres_fixture/**"
+      - ".github/workflows/product-postgres-owner-contract.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  product-owner:
+    name: Product migration, facet and observation PostgreSQL evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_MIGRATION_SMOKE_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Check owner fixture formatting
+        run: |
+          rustfmt +"$RUST_TOOLCHAIN" --edition 2024 --config skip_children=true --check \
+            crates/modules/rustok-product/tests/support/postgres.rs \
+            crates/modules/rustok-product/tests/postgres_migrations.rs \
+            crates/modules/rustok-product/tests/postgres_facet_counts.rs \
+            crates/modules/rustok-product/tests/index_channel_observation_postgres.rs \
+            crates/modules/rustok-product/tests/channel_convergence_service_postgres.rs
+      - name: Execute owner PostgreSQL tests excluding the million-row query plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-product \
+            --test postgres_migrations --test postgres_facet_counts --test index_channel_observation_postgres \
+            -- --ignored --test-threads=1 --skip storefront_queries_use_indexes_at_representative_scales \
+            | tee product-owner-postgres.log
+          test "$(grep -Ec '^test result: ok\. 7 passed; 0 failed; 0 ignored;' product-owner-postgres.log)" = 2
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' product-owner-postgres.log
+          grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out;' product-owner-postgres.log
+      - name: Type-check standalone Product and Channel harness without running it
+        run: cargo check --locked -p rustok-product --features service --test channel_convergence_service_postgres

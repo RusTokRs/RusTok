@@ -37,9 +37,12 @@ The agent operates under strict architectural isolation boundaries:
 - `HttpSsrSwitchingCoordinator`: In-memory proxy target model; it does not route requests, admit traffic, or implement production cutover.
 - `FencedWorkerGenerationCoordinator`: Local handoff state; binds the prepared generation and rollback predecessor and rejects reuse of admitted generations. A host must separately enforce these decisions and confirm process drain.
 - `NativeReadinessObserver` (Linux and Windows): Reads the exact supervised native child's loopback readiness under an owner-issued lease. Can send an explicit `ok` as `Healthy` on that same lease; returns the owner receipt without authorizing activation.
-- `ManagedFirstInstall` (Linux and Windows): Owns the exact first-install child, private control pipe and exclusive local launch fence. The bounded probe can report `Healthy` and drain without activation. `supervise_local_ingress` consumes the child and a distinct bound IPv4 loopback listener, verifies readiness via the actual ingress, and records `Active` only for that local topology. It retains the live owner lease until shutdown or drift and withdraws ingress before draining. No public ingress, restart takeover, replacement or recovery authority is granted.
+- `ManagedFirstInstall` (Linux and Windows): Owns the exact first-install child, private control pipe and exclusive local launch fence. The bounded probe can report `Healthy` and drain without activation. `supervise_local_ingress` consumes the child and a distinct bound IPv4 loopback listener, verifies readiness via the actual ingress, and records `Active` only for that local topology. It publishes the live owner lease's conservative local deadline to every ingress task, including all heartbeats during observation. The exact Healthy-to-Active claim transfer must complete inside the previous deadline; the same database expiry never extends the local budget. If the supervisor is awaiting an RPC, the existing bounded ingress still expires independently. A dedicated task owns the sole control writer from before W admission through Prepared/Healthy/Active; the retained Prepared lease is renewed through health reporting and the exact Healthy claim must be obtained within its incumbent window. Deadline expiry or cancelled admission drops stdin and requests ordinary host shutdown. Planned drain first joins ingress, then obtains an exact acknowledged EOF within both the live control and stop deadlines, then proves native exit. Unsolicited EOF, uncertain writes and failure cleanup do not clear the fence. It withdraws ingress before draining. No public ingress, restart takeover, replacement or recovery authority is granted.
 - `ManagedFirstInstallTermination` separates confirmed OS exit from errors revalidating the owner lease or publishing the stopped observation. A trusted in-process supervisor can send that exact `ManagedNativeExit` through the separately authenticated `NativeDrainReporter`; it is not a launch grant or a serialized restart token.
-- `ManagedNativeDrain` (Linux and Windows): Borrows the exact tracked serving child and its verified snapshot, then returns local evidence only after a successful process exit. Does not grant worker or traffic admission.
+- `ManagedNativeDrain` (Linux and Windows): Borrows the exact tracked serving child and its verified snapshot, then returns local evidence only after a successful process exit. On Linux the caller must launch the child as its own process-group leader (e.g. `Command::process_group(0)`); drain inspects the original group while the leader is still waitable. Observed executing members invalidate clean drain, are forcibly terminated within a bound, and cannot become a clean receipt on retry. Public timeout permits another wait on the same tracked child; abandoning a requested drain signals the exact owned group. Stock managed supervisors preserve the launch fence on failure. Windows keeps the direct-child contract, not tree proof. Planned stop checks its original monotonic budget immediately before EOF. Does not grant worker or traffic admission.
+- All stock managed native children retain one process ownership guard. Closing the sole writer arms a separately scheduled 15-second grace timer; it can force the pinned Linux process group or duplicated Windows direct-process handle even without supervisor polling. The guard serializes signal intent with final nonblocking reap and abandonment, exposes only pipe extraction and non-reaping Linux observations, and disallows clean evidence once forced. The timer never reaps or publishes a receipt. The shared stock Linux native command builder installs parent-thread-death SIGKILL before exec and rejects a changed parent PID or installation error; sudden spawning-thread/agent death stops the direct trusted role, not forked descendants. Trusted roles must not clear the setting or change credentials/execute privileged images that clear it. No new receipt or launch authority follows. Linux kernel cgroup/Windows Job Object containment, live freezes and whole-host failure remain separate.
+- Managed first-install and successor launch fences latch the first spawn attempt before OS creation; a failed/uncertain spawn retains the fence, and the same fence cannot spawn twice. All stock native role modes own the original standard child before any async pipe conversion. A partial setup error attempts bounded forced settlement, distinguishing confirmed forced stop from uncertain cleanup. The prestarted independent abandonment reaper accepts only exclusive original handles after the signal guard is detached, polls unreaped children, and never authorizes clean drain. Externally borrowed Tokio children still require caller ownership of spawn and settlement.
+- The local ingress guard uses terminal withdrawal and joins every admitted forwarder before confirming closure. Cancellation or failed close cannot settle a clean stop or release a successor fence. Linux group observation and task joins do not prove escaped descendants, Windows process-tree containment, unobserved host failure or remote-effect quiescence.
 - `NativeDrainReporter`: Sends verified process-exit evidence with a drain-only mTLS identity and validates the returned owner receipt. It does not issue launch or traffic permissions.
 - `NativeDrainReporter::wait_for_dispatch` obtains a short, exclusive `NativePlannedDrain` via the drain-only controller connection. The stock first-install supervisor consumes it only with explicit `maintenance_drain` configuration. It checks the retained Active assignment, actual local health, and a fresh controller revalidation before draining. `PlannedDrainOutcome` includes either the owner receipt or the same dispatch for replay with the preserved exit; uncertain writes keep the fence quarantined. Neither result authorizes successor startup.
 - `NativeReadinessObserver::claim_successor_launch` uses the separate execution mTLS credential. `NativeSuccessorLaunch` retains the checked owner dispatch and monotonic deadline, can revalidate without renewal, and can privately rehash its exact materialized image. It does not itself start the process or authorize workers or ingress.
@@ -47,11 +50,15 @@ The agent operates under strict architectural isolation boundaries:
   starts the actual rehashed server in its paused update mode, under the
   shared local launch fence. Runtime configuration and the diagnostic port
   are explicit, not inherited from the agent. It checks the private,
-  owner-bound PID receipt.
+  owner-bound PID receipt before transferring the independently held sole
+  writer from the launch deadline to the caller's original, at most
+  five-minute monotonic local hold. Recovery uses its signed launch bound.
   `ManagedSuccessorBoot::confirm_worker_admission` sends one already-authorized
   decision to that exact PID and requires its acknowledgement. It never retries
-  an uncertain delivery or opens ingress. A clean drain releases the fence;
-  an uncertain exit leaves it quarantined.
+  an uncertain delivery or opens ingress. A partial frame, cancelled host
+  acknowledgement or expired hold closes the sole writer even if the
+  supervisor is awaiting IO. Only an acknowledged explicit EOF while live
+  plus verified clean exit releases the fence; failure/expiry retains it.
   `ManagedSuccessorBoot::observe_readiness` can measure only after that
   acknowledgement and verifies the same owned listener before and after
   the bounded HTTP request. A ready response is evidence, not permission.
@@ -68,10 +75,15 @@ The agent operates under strict architectural isolation boundaries:
   same application PID once. `supervise_renewable_ingress_bridge` accepts
   an explicit serving key after the ingress receipt, verifies it over the
   execution mTLS connection and changes the existing listener's deadline
-  only after the exact child acknowledges it. It checks owner state and
-  renews with fresh business and readiness measurements through that same
+  and the writer's deadline only after the exact child acknowledges it
+  within the incumbent window. It checks owner state and renews with fresh business and readiness measurements through that same
   listener. An expired, revoked, or otherwise unverified bridge closes
-  without rebinding. Stock orchestration still does not drive this handoff.
+  without rebinding and withdraws the writer. Update can extend its window
+  only on exact serving adoption or next-generation renewal. Recovery
+  retains a separate finite diagnostic hold, not renewable serving.
+  The stock opted-in orchestrator drives this handoff; public routing,
+  Active promotion, escaped descendants and autonomous hard-stop during
+  whole-runtime/host failure remain separate.
 - `NativeCandidatePreflight` (Linux and Windows): A point-in-time result for the verified diagnostic child, returned only after cleanup and a final lease renewal. It is separate from serving readiness and never changes slot, worker, or owner state.
 - `NodeWatchdog`: Active health monitor observing candidate execution windows and triggering recovery on failure.
 - `WatchdogConfig`, `WatchdogStatus`, `WatchdogRecoveryReceipt`: Configuration and outcome receipts for watchdog monitoring.

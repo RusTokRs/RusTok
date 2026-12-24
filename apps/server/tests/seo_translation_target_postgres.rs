@@ -16,8 +16,9 @@ use rustok_server::{
 };
 use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url,
+    postgres_fixture::{PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use rustok_translation::TranslationInventoryService;
 use rustok_translation_targets::{
@@ -39,26 +40,23 @@ const TARGET_KIND: &str = "page";
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn seo_registered_translation_provider_multi_replica_evidence_postgres() -> TestResult<()> {
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
+    let admin_url = std::env::var(ADMIN_URL_ENV).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("set {ADMIN_URL_ENV} explicitly to a disposable PostgreSQL admin URL"),
+        )
+    })?;
     assert_postgres_url(&admin_url);
     let database_name = unique_postgres_database_name("rustok_seo_translation_evidence");
-    let database_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url).await?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let result = run_contract(&database_url).await;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    result
+    with_postgres_database(&admin_url, &database_name, run_contract).await?;
+    Ok(())
 }
 
-async fn run_contract(database_url: &str) -> TestResult<()> {
+async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let auth_config = test_auth_config();
-    let seed_connection = connect_postgres(database_url).await?;
+    let seed_connection = database.connection();
     Migrator::up(&seed_connection, None).await?;
 
     let tenant_id = Uuid::new_v4();
@@ -206,8 +204,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .expect("seed owner cursor");
 
     let actor_id = Uuid::new_v4();
-    let first_connection = connect_postgres(database_url).await?;
-    let second_connection = connect_postgres(database_url).await?;
+    let first_connection = database.connect().await?;
+    let second_connection = database.connect().await?;
     let first_provider = registered_provider(first_connection.clone(), auth_config.clone());
     let second_provider = registered_provider(second_connection.clone(), auth_config.clone());
 
@@ -601,9 +599,6 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     drop(provider);
     drop(first_provider);
     drop(second_provider);
-    first_connection.close().await?;
-    second_connection.close().await?;
-    seed_connection.close().await?;
     Ok(())
 }
 

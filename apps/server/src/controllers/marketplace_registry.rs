@@ -222,6 +222,7 @@ async fn catalog_module(
     post,
     path = "/v2/catalog/publish",
     tag = "marketplace",
+    security((), ("bearer_auth" = [])),
     request_body = RegistryPublishRequest,
     responses(
         (
@@ -238,7 +239,7 @@ async fn catalog_module(
         ),
         (
             status = 200,
-            description = "Dry-run registry publish request accepted and normalized",
+            description = "Input-only dry-run accepted; no namespace permission or availability checked",
             body = RegistryMutationResponse
         ),
         (
@@ -264,6 +265,7 @@ async fn publish(
         dry_run = request.dry_run,
         "Handling marketplace registry publish request"
     );
+    reject_legacy_registry_headers(&headers)?;
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
 
@@ -278,7 +280,8 @@ async fn publish(
             .ok_or_else(|| {
                 Error::Unauthorized("Registry publish operations require authentication".into())
             })?;
-        let authority = authority_from_auth(&headers, auth, "Registry publish operations")?;
+        let authority =
+            live_authority_from_auth(&ctx, &headers, auth, "Registry publish operations").await?;
         if !request.module.ownership.eq_ignore_ascii_case("first_party")
             && !authority.can_manage_modules()
         {
@@ -298,7 +301,7 @@ async fn publish(
                 "External prebuilt and Alloy-authored publish requests require modules.manage authority",
             )));
         }
-        let created = RegistryGovernanceService::new(ctx.db_clone())
+        let request_id = RegistryGovernanceService::new(ctx.db_clone())
             .create_publish_request(&request, &authority, command_context)
             .await
             .map_err(map_registry_governance_error)?;
@@ -306,18 +309,19 @@ async fn publish(
         return Ok((
             StatusCode::ACCEPTED,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "publish".to_string(),
                 dry_run: false,
                 accepted: true,
-                request_id: Some(created.id.clone()),
-                status: Some(created.status),
-                slug: created.slug,
-                version: created.version,
+                request_id: Some(request_id.clone()),
+                status: Some("draft".to_string()),
+                slug: request.module.slug,
+                version: request.module.version,
                 warnings,
                 errors: Vec::new(),
                 next_step: Some(format!(
-                    "Upload the module artifact via PUT {}",
-                    registry_publish_artifact_path().replace("{request_id}", &created.id)
+                    "Inspect {} for the current status and reviewed revision before uploading an artifact.",
+                    registry_publish_status_path().replace("{request_id}", &request_id)
                 )),
             }),
         ));
@@ -326,6 +330,7 @@ async fn publish(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "publish".to_string(),
             dry_run: true,
             accepted: true,
@@ -336,7 +341,7 @@ async fn publish(
             warnings,
             errors: Vec::new(),
             next_step: Some(
-                "Dry-run preview only. Re-run with dry_run=false to create a publish request."
+                "Input-contract preview only: no namespace authority, availability, or live command was checked. Live publication requires a direct user session and owner authorization."
                     .to_string(),
             ),
         }),
@@ -351,12 +356,16 @@ async fn publish(
     params(
         ("request_id" = String, Path, description = "Registry publish request identifier")
     ),
+    security(("bearer_auth" = [])),
     responses(
         (
             status = 200,
             description = "Current lifecycle state of a registry publish request",
             body = RegistryPublishStatusResponse
         ),
+        (status = 400, description = "Invalid registry request"),
+        (status = 401, description = "Direct user authentication required"),
+        (status = 403, description = "Current request management authority required"),
         (
             status = 404,
             description = "Registry publish request was not found"
@@ -368,16 +377,32 @@ async fn publish_status(
     Path(request_id): Path<String>,
     headers: HeaderMap,
     auth_ext: Option<axum::Extension<AuthContextExtension>>,
-) -> Result<Json<RegistryPublishStatusResponse>, Error> {
+) -> Result<Response<Body>, Error> {
     tracing::debug!(%request_id, "Handling marketplace registry publish status request");
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = optional_authority_from_auth(&headers, auth)?;
+    let authority = authority_from_auth(&headers, auth, "Registry publish status")?;
+    let auth = auth.ok_or_else(|| {
+        Error::Unauthorized("Registry publish status requires authentication".into())
+    })?;
+    require_registry_read_scope(&ctx, auth, "Registry publish status").await?;
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, authority.as_ref())
+        .authorized_publish_request_status_snapshot(
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Manage,
+            "read status",
+        )
         .await
-        .map_err(map_registry_governance_error)?
-        .ok_or(Error::NotFound)?;
+        .map_err(map_registry_governance_error)?;
+    if crate::services::rbac_request_scope::current_direct_user_identity()
+        != Some((auth.0.tenant_id, auth.0.user_id))
+    {
+        return Err(http_error(HttpError::forbidden(
+            "forbidden",
+            "Registry publish status requires live direct user authority",
+        )));
+    }
     let next_step = publish_status_next_step(&snapshot.request.id, snapshot.next_action.as_ref());
     let mut warnings = snapshot.request.warnings;
     if let Some(warning) = snapshot.approval_override_warning {
@@ -416,7 +441,11 @@ async fn publish_status(
         next_step,
     };
 
-    Ok(Json(RegistryPublishStatusResponse::from(status)))
+    Ok((
+        [(CACHE_CONTROL, "private, no-store")],
+        Json(RegistryPublishStatusResponse::from(status)),
+    )
+        .into_response())
 }
 
 /// PUT /v2/catalog/publish/{request_id}/artifact - Upload a registry publish artifact
@@ -492,7 +521,8 @@ async fn upload_publish_artifact(
         .ok_or_else(|| {
             Error::Unauthorized("Registry artifact upload requires authentication".into())
         })?;
-    let authority = authority_from_auth(&headers, auth, "Registry artifact upload")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry artifact upload").await?;
     let storage = ctx
         .shared_get::<rustok_storage::StorageRuntime>()
         .ok_or_else(|| Error::Message("StorageRuntime not initialized".to_string()))?;
@@ -565,7 +595,8 @@ async fn stage_external_prebuilt(
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let source_evidence = external_prebuilt_source_evidence(&request)?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "External prebuilt staging")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "External prebuilt staging").await?;
     if !authority.can_manage_modules() {
         return Err(http_error(HttpError::forbidden(
             "forbidden",
@@ -579,12 +610,38 @@ async fn stage_external_prebuilt(
         })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+        .authorized_publish_request_status_snapshot(
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Manage,
+            "stage an artifact for",
+        )
         .await
-        .map_err(map_registry_governance_error)?
-        .ok_or(Error::NotFound)?;
+        .map_err(map_registry_governance_error)?;
     if request.dry_run {
-        validate_registry_stage_preview(&snapshot)?;
+        ensure_registry_preview_scope_still_live(&authority)?;
+        validate_registry_preview_revision(
+            request.expected_request_revision,
+            snapshot.request.revision,
+        )?;
+        validate_registry_stage_preview(&snapshot, "external_prebuilt")?;
+        rustok_modules::ModuleExternalPrebuiltStageCommand {
+            request_id: request_id.clone(),
+            expected_revision: snapshot.request.revision,
+            context: command_context.clone(),
+            actor_principal: authority.principal().to_json_value(),
+            actor_can_manage_modules: authority.can_manage_modules(),
+            artifact_digest: request.artifact_digest.clone(),
+            source_evidence: source_evidence.clone(),
+            provenance_reference: request.provenance_reference.clone(),
+            provenance_digest: request.provenance_digest.clone(),
+            provenance_policy_revision: request.provenance_policy_revision.clone(),
+            quarantine_review_reference: request.quarantine_review_reference.clone(),
+            quarantine_policy_revision: request.quarantine_policy_revision.clone(),
+            quarantine_approved_by_principal: authority.principal().to_json_value(),
+        }
+        .validate()
+        .map_err(|error| map_module_governance_error(&error))?;
         return Ok(Json(RegistryExternalPrebuiltStageResponse {
             attachment_revision: snapshot.attachment_revision,
             stage_revision: None,
@@ -598,7 +655,7 @@ async fn stage_external_prebuilt(
             created: false,
             dry_run: true,
             next_step: Some(
-                "Re-run with dry_run=false and expectedRequestRevision from this preview to persist the external provenance and quarantine stage."
+                "Contract and current request preview only; external evidence and build execution are not verified here. Re-run with dry_run=false and expectedRequestRevision from this preview to persist the external provenance and quarantine stage."
                     .to_string(),
             ),
         }));
@@ -692,7 +749,8 @@ async fn stage_platform_build(
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Platform build staging")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Platform build staging").await?;
     if !authority.can_manage_modules() {
         return Err(http_error(HttpError::forbidden(
             "forbidden",
@@ -706,12 +764,31 @@ async fn stage_platform_build(
         })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+        .authorized_publish_request_status_snapshot(
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Manage,
+            "stage an artifact for",
+        )
         .await
-        .map_err(map_registry_governance_error)?
-        .ok_or(Error::NotFound)?;
+        .map_err(map_registry_governance_error)?;
     if request.dry_run {
-        validate_registry_stage_preview(&snapshot)?;
+        ensure_registry_preview_scope_still_live(&authority)?;
+        validate_registry_preview_revision(
+            request.expected_request_revision,
+            snapshot.request.revision,
+        )?;
+        validate_registry_stage_preview(&snapshot, "platform_built")?;
+        rustok_modules::ModulePublishPlatformBuildStageCommand {
+            request_id: request_id.clone(),
+            expected_revision: snapshot.request.revision,
+            context: command_context.clone(),
+            actor_principal: authority.principal().to_json_value(),
+            build_request_id: request.build_request_id,
+            actor_can_manage_modules: authority.can_manage_modules(),
+        }
+        .validate()
+        .map_err(|error| map_module_governance_error(&error))?;
         return Ok(Json(RegistryPlatformBuildStageResponse {
             attachment_revision: snapshot.attachment_revision,
             stage_revision: None,
@@ -725,7 +802,7 @@ async fn stage_platform_build(
             created: false,
             dry_run: true,
             next_step: Some(
-                "Re-run with dry_run=false and expectedRequestRevision from this preview to bind the completed tenant-scoped platform build."
+                "Contract and current request preview only; external evidence and build execution are not verified here. Re-run with dry_run=false and expectedRequestRevision from this preview to bind the completed tenant-scoped platform build."
                     .to_string(),
             ),
         }));
@@ -818,7 +895,8 @@ async fn record_author_signature_evidence(
         ));
     }
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Author signature evidence")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Author signature evidence").await?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, request.idempotency_key))
         .ok_or_else(|| {
@@ -830,6 +908,24 @@ async fn record_author_signature_evidence(
             .preview_author_signature_evidence(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?;
+        ensure_registry_preview_scope_still_live(&authority)?;
+        validate_registry_preview_revision(
+            request.expected_request_revision,
+            snapshot.request.revision,
+        )?;
+        rustok_modules::ModuleAuthorSignatureEvidenceCommand {
+            request_id: request_id.clone(),
+            expected_revision: snapshot.request.revision,
+            context: command_context.clone(),
+            actor_principal: authority.principal().to_json_value(),
+            actor_can_manage_modules: authority.can_manage_modules(),
+            evidence_reference: request.evidence_reference.clone(),
+            signature_digest_sha256: request.signature_digest_sha256.clone(),
+            signer_identity: request.signer_identity.clone(),
+            policy_revision: request.policy_revision.clone(),
+        }
+        .validate()
+        .map_err(|error| map_module_governance_error(&error))?;
         if snapshot.attachment_revision.is_none()
             || !matches!(
                 snapshot.request.status.as_str(),
@@ -937,7 +1033,7 @@ async fn download_publish_artifact(
         Error::Unauthorized("Registry artifact download requires authentication".to_string())
     })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
-    require_registry_download_scope(&ctx, auth).await?;
+    require_registry_read_scope(&ctx, auth, "Registry artifact download").await?;
     let artifact = governance
         .publish_artifact_download_snapshot(&request_id, &authority)
         .await
@@ -962,7 +1058,7 @@ async fn download_publish_artifact(
     })?;
     // Storage IO may outlive a credential, owner binding or exact attachment.
     // Reauthorize and compare the same owner delivery witness before disclosure.
-    require_registry_download_scope(&ctx, auth).await?;
+    require_registry_read_scope(&ctx, auth, "Registry artifact download").await?;
     let current = governance
         .publish_artifact_download_snapshot(&request_id, &authority)
         .await
@@ -984,42 +1080,33 @@ async fn download_publish_artifact(
     verified_registry_artifact_response(bytes)
 }
 
-async fn require_registry_download_scope(
+async fn require_registry_read_scope(
     ctx: &ServerRuntimeContext,
     auth: &AuthContextExtension,
+    action: &str,
 ) -> Result<(), Error> {
-    use crate::services::rbac_request_scope::{
-        checked_permissions_for, credential_for, current_direct_user_identity,
-        ensure_scope_authority,
-    };
-    let (tenant, user) = (auth.0.tenant_id, auth.0.user_id);
-    let credential_matches = credential_for(&tenant, &user)
-        .flatten()
-        .is_some_and(|credential| {
-            credential.principal_kind == rustok_api::AuthPrincipalKind::DirectUser
-                && credential.session_id == auth.0.session_id
-                && credential.typed().is_some()
-        });
-    let within_permission_ceiling = checked_permissions_for(&tenant, &user)
-        .ok()
-        .flatten()
-        .is_some_and(|permissions| {
-            auth.0
-                .permissions
-                .iter()
-                .all(|permission| rustok_api::has_effective_permission(&permissions, permission))
-        });
-    if !credential_matches
-        || !within_permission_ceiling
-        || current_direct_user_identity() != Some((tenant, user))
-        || ensure_scope_authority(Some(&ctx.db_clone()), &tenant, &user)
+    let viewer = rustok_modules::ModuleMarketplaceViewer::from_authenticated_facts(
+        auth.0.tenant_id,
+        auth.0.user_id,
+        auth.0.session_id,
+        &auth.0.grant_type,
+        auth.0.client_id,
+        &auth.0.permissions,
+    );
+    let authority = match viewer.as_ref() {
+        Some(viewer) => {
+            crate::services::registry_principal::live_registry_read_authority(
+                &ctx.db_clone(),
+                viewer,
+            )
             .await
-            .is_err()
-        || current_direct_user_identity() != Some((tenant, user))
-    {
+        }
+        None => None,
+    };
+    if authority.is_none() {
         return Err(http_error(HttpError::forbidden(
             "forbidden",
-            "Registry artifact download requires live direct user authority",
+            format!("{action} requires live direct user authority"),
         )));
     }
     Ok(())
@@ -1068,12 +1155,12 @@ fn verified_registry_artifact_response(bytes: Vec<u8>) -> Result<Response<Body>,
         ),
         (
             status = 200,
-            description = "Publish request validation already completed or returned the current terminal lifecycle state",
+            description = "Authorized dry-run or original validation enqueue/replay receipt",
             body = RegistryMutationResponse
         ),
         (
             status = 202,
-            description = "Publish request validation was accepted and queued as a background lifecycle step",
+            description = "Original validation enqueue/replay receipt in validating state",
             body = RegistryMutationResponse
         ),
         (
@@ -1097,17 +1184,28 @@ async fn validate_publish_request_step(
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Registry validation operations")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry validation operations").await?;
 
     if request.dry_run {
-        let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
-            .await
-            .map_err(map_registry_governance_error)?
-            .ok_or(Error::NotFound)?;
+        let snapshot = authorized_registry_preview(
+            &RegistryGovernanceService::new(ctx.db_clone()),
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Manage,
+            Some("validate"),
+            request.expected_request_revision,
+        )
+        .await?;
+        if request.retry_rejected != (snapshot.request.status == "rejected") {
+            return Err(Error::Conflict(
+                "Retry intent must match the reviewed rejected validation state".into(),
+            ));
+        }
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "validate".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1115,7 +1213,7 @@ async fn validate_publish_request_step(
                 status: Some("dry_run".to_string()),
                 slug: snapshot.request.slug,
                 version: snapshot.request.version,
-                warnings: vec!["Dry-run preview only. Re-run with dry_run=false to execute publish validation outside the upload path.".to_string()],
+                warnings: vec!["Authorized current-state preview only; no write or replay was performed. Re-run with dry_run=false to execute publish validation outside the upload path.".to_string()],
                 errors: Vec::new(),
                 next_step: Some("Use the same endpoint with dry_run=false and expectedRequestRevision from the reviewed status after artifact upload completes.".to_string()),
             }),
@@ -1140,26 +1238,34 @@ async fn validate_publish_request_step(
         )
         .await
         .map_err(map_registry_governance_error)?;
-    let validated = validation.status;
-    let status_code = if validated.request.status == "validating" {
+    let status_code = if validation.request_status == "validating" {
         StatusCode::ACCEPTED
     } else {
         StatusCode::OK
+    };
+    let warnings = if !validation.queued && validation.validation_job_id.is_some() {
+        vec!["An existing validation job was observed at settlement; inspect current status before retrying.".to_string()]
+    } else {
+        Vec::new()
     };
 
     Ok((
         status_code,
         Json(RegistryMutationResponse {
+            resulting_request_revision: validation.resulting_request_revision,
             action: "validate".to_string(),
             dry_run: false,
-            accepted: validated.accepted,
-            request_id: Some(validated.request.id.clone()),
-            status: Some(validated.request.status),
-            slug: validated.request.slug,
-            version: validated.request.version,
-            warnings: validated.request.warnings,
-            errors: validated.request.errors,
-            next_step: publish_status_next_step(&request_id, validated.next_action.as_ref()),
+            accepted: validation.request_status != "rejected",
+            request_id: Some(validation.request_id.clone()),
+            status: Some(validation.request_status),
+            slug: validation.slug,
+            version: validation.version,
+            warnings,
+            errors: Vec::new(),
+            next_step: Some(format!(
+                "Inspect {} for the current validation lifecycle.",
+                registry_publish_status_path().replace("{request_id}", &validation.request_id)
+            )),
         }),
     ))
 }
@@ -1219,19 +1325,20 @@ async fn report_validation_stage(
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     validate_validation_stage_report_request(&request)?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Registry validation stage reporting")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry validation stage reporting")
+            .await?;
 
     if request.dry_run {
-        let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
-            .await
-            .map_err(map_registry_governance_error)?
-            .ok_or(Error::NotFound)?;
-        if !snapshot.authorization.can_review {
-            return Err(Error::Forbidden(
-                "Registry validation stage reporting requires review authority".into(),
-            ));
-        }
+        let snapshot = authorized_registry_preview(
+            &RegistryGovernanceService::new(ctx.db_clone()),
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Review,
+            None,
+            request.expected_request_revision,
+        )
+        .await?;
         let stage = snapshot
             .validation_stages
             .iter()
@@ -1260,6 +1367,7 @@ async fn report_validation_stage(
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "validation_stage".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1270,7 +1378,7 @@ async fn report_validation_stage(
                 warnings,
                 errors: Vec::new(),
                 next_step: Some(
-                    "Dry-run preview only. Re-run with dry_run=false to persist the validation stage update."
+                    "Authorized current-state preview only; no write or replay was performed. Re-run with dry_run=false to persist the validation stage update."
                         .to_string(),
                 ),
             }),
@@ -1300,13 +1408,14 @@ async fn report_validation_stage(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: Some(result.resulting_request_revision),
             action: "validation_stage".to_string(),
             dry_run: false,
             accepted: true,
-            request_id: Some(result.status.request.id.clone()),
-            status: Some(result.stage_status),
-            slug: result.status.request.slug,
-            version: result.status.request.version,
+            request_id: Some(result.request_id),
+            status: Some(result.status),
+            slug: result.slug,
+            version: result.version,
             warnings: Vec::new(),
             errors: Vec::new(),
             next_step: Some(format!(
@@ -1367,18 +1476,38 @@ async fn approve_publish_request(
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     validate_publish_approve_request(&request)?;
-    let governance = RegistryGovernanceService::new(ctx.db_clone());
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Registry publish approval")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry publish approval").await?;
 
     if request.dry_run {
-        let snapshot = governance
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
-            .await
-            .map_err(map_registry_governance_error)?
-            .ok_or(Error::NotFound)?;
+        if !authority.can_manage_modules() {
+            return Err(Error::Forbidden(
+                "Final approval requires independent MODULES_MANAGE authority".into(),
+            ));
+        }
+        let snapshot = authorized_registry_preview(
+            &RegistryGovernanceService::new(ctx.db_clone()),
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Review,
+            Some("approve"),
+            request.expected_request_revision,
+        )
+        .await?;
+        if request
+            .expected_publisher_id
+            .as_deref()
+            .is_some_and(|publisher| {
+                snapshot.approval_publisher_id.as_deref() != Some(publisher.trim())
+            })
+        {
+            return Err(Error::Conflict(
+                "The reviewed publisher changed; refresh the request status".into(),
+            ));
+        }
         let mut warnings = vec![String::from(
-            "Dry-run preview only. Re-run with dry_run=false to finalize the publish request.",
+            "Authorized current-state preview only; no write or replay was performed. Re-run with dry_run=false to finalize the publish request.",
         )];
         let next_step = if snapshot.approval_override_required {
             if let Some(warning) = snapshot.approval_override_warning {
@@ -1397,6 +1526,7 @@ async fn approve_publish_request(
         return Ok((
             StatusCode::OK,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "approve".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1442,18 +1572,11 @@ async fn approve_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "approve".to_string(),
-            dry_run: false,
-            accepted: approved.accepted,
-            request_id: Some(approved.request.id.clone()),
-            status: Some(approved.request.status),
-            slug: approved.request.slug,
-            version: approved.request.version,
-            warnings: approved.request.warnings,
-            errors: approved.request.errors,
-            next_step: publish_status_next_step(&request_id, approved.next_action.as_ref()),
-        }),
+        Json(registry_decision_mutation_response(
+            "approve",
+            approved,
+            Vec::new(),
+        )),
     ))
 }
 
@@ -1507,17 +1630,23 @@ async fn reject_publish_request(
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let warnings = validate_publish_reject_request(&request)?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Registry publish rejection")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry publish rejection").await?;
 
     if request.dry_run {
-        let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
-            .await
-            .map_err(map_registry_governance_error)?
-            .ok_or(Error::NotFound)?;
+        let snapshot = authorized_registry_preview(
+            &RegistryGovernanceService::new(ctx.db_clone()),
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Review,
+            Some("reject"),
+            request.expected_request_revision,
+        )
+        .await?;
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "reject".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1528,7 +1657,7 @@ async fn reject_publish_request(
                 warnings: warnings
                     .into_iter()
                     .chain(std::iter::once(
-                        "Dry-run preview only. Re-run with dry_run=false to persist the governance rejection."
+                        "Authorized current-state preview only; no write or replay was performed. Re-run with dry_run=false to persist the governance rejection."
                             .to_string(),
                     ))
                     .collect(),
@@ -1584,18 +1713,9 @@ async fn reject_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "reject".to_string(),
-            dry_run: false,
-            accepted: rejected.accepted,
-            request_id: Some(rejected.request.id.clone()),
-            status: Some(rejected.request.status),
-            slug: rejected.request.slug,
-            version: rejected.request.version,
-            warnings,
-            errors: rejected.request.errors,
-            next_step: publish_status_next_step(&request_id, rejected.next_action.as_ref()),
-        }),
+        Json(registry_decision_mutation_response(
+            "reject", rejected, warnings,
+        )),
     ))
 }
 
@@ -1649,17 +1769,24 @@ async fn request_changes_publish_request(
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let warnings = validate_publish_request_changes_request(&request)?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Registry request-changes operations")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry request-changes operations")
+            .await?;
 
     if request.dry_run {
-        let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
-            .await
-            .map_err(map_registry_governance_error)?
-            .ok_or(Error::NotFound)?;
+        let snapshot = authorized_registry_preview(
+            &RegistryGovernanceService::new(ctx.db_clone()),
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Review,
+            Some("request_changes"),
+            request.expected_request_revision,
+        )
+        .await?;
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "request_changes".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1670,7 +1797,7 @@ async fn request_changes_publish_request(
                 warnings: warnings
                     .into_iter()
                     .chain(std::iter::once(
-                        "Dry-run preview only. Re-run with dry_run=false to request a fresh artifact revision."
+                        "Authorized current-state preview only; no write or replay was performed. Re-run with dry_run=false to request a fresh artifact revision."
                             .to_string(),
                     ))
                     .collect(),
@@ -1727,18 +1854,11 @@ async fn request_changes_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "request_changes".to_string(),
-            dry_run: false,
-            accepted: updated.accepted,
-            request_id: Some(updated.request.id.clone()),
-            status: Some(updated.request.status),
-            slug: updated.request.slug,
-            version: updated.request.version,
+        Json(registry_decision_mutation_response(
+            "request_changes",
+            updated,
             warnings,
-            errors: updated.request.errors,
-            next_step: publish_status_next_step(&request_id, updated.next_action.as_ref()),
-        }),
+        )),
     ))
 }
 
@@ -1792,17 +1912,23 @@ async fn hold_publish_request(
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let warnings = validate_publish_hold_request(&request)?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Registry hold operations")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry hold operations").await?;
 
     if request.dry_run {
-        let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
-            .await
-            .map_err(map_registry_governance_error)?
-            .ok_or(Error::NotFound)?;
+        let snapshot = authorized_registry_preview(
+            &RegistryGovernanceService::new(ctx.db_clone()),
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Review,
+            Some("hold"),
+            request.expected_request_revision,
+        )
+        .await?;
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "hold".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1813,7 +1939,7 @@ async fn hold_publish_request(
                 warnings: warnings
                     .into_iter()
                     .chain(std::iter::once(
-                        "Dry-run preview only. Re-run with dry_run=false to place the request on hold."
+                        "Authorized current-state preview only; no write or replay was performed. Re-run with dry_run=false to place the request on hold."
                             .to_string(),
                     ))
                     .collect(),
@@ -1868,18 +1994,9 @@ async fn hold_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "hold".to_string(),
-            dry_run: false,
-            accepted: updated.accepted,
-            request_id: Some(updated.request.id.clone()),
-            status: Some(updated.request.status),
-            slug: updated.request.slug,
-            version: updated.request.version,
-            warnings,
-            errors: updated.request.errors,
-            next_step: publish_status_next_step(&request_id, updated.next_action.as_ref()),
-        }),
+        Json(registry_decision_mutation_response(
+            "hold", updated, warnings,
+        )),
     ))
 }
 
@@ -1933,17 +2050,23 @@ async fn resume_publish_request(
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let warnings = validate_publish_resume_request(&request)?;
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = authority_from_auth(&headers, auth, "Registry resume operations")?;
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry resume operations").await?;
 
     if request.dry_run {
-        let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
-            .await
-            .map_err(map_registry_governance_error)?
-            .ok_or(Error::NotFound)?;
+        let snapshot = authorized_registry_preview(
+            &RegistryGovernanceService::new(ctx.db_clone()),
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Review,
+            Some("resume"),
+            request.expected_request_revision,
+        )
+        .await?;
         return Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "resume".to_string(),
                 dry_run: true,
                 accepted: true,
@@ -1954,7 +2077,7 @@ async fn resume_publish_request(
                 warnings: warnings
                     .into_iter()
                     .chain(std::iter::once(
-                        "Dry-run preview only. Re-run with dry_run=false to resume the held request."
+                        "Authorized current-state preview only; no write or replay was performed. Re-run with dry_run=false to resume the held request."
                             .to_string(),
                     ))
                     .collect(),
@@ -2011,18 +2134,9 @@ async fn resume_publish_request(
 
     Ok((
         StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "resume".to_string(),
-            dry_run: false,
-            accepted: updated.accepted,
-            request_id: Some(updated.request.id.clone()),
-            status: Some(updated.request.status),
-            slug: updated.request.slug,
-            version: updated.request.version,
-            warnings,
-            errors: updated.request.errors,
-            next_step: publish_status_next_step(&request_id, updated.next_action.as_ref()),
-        }),
+        Json(registry_decision_mutation_response(
+            "resume", updated, warnings,
+        )),
     ))
 }
 
@@ -2299,7 +2413,7 @@ async fn fail_remote_validation_stage(
     post,
     path = "/v2/catalog/yank",
     tag = "marketplace",
-    security(("bearer_auth" = [])),
+    security((), ("bearer_auth" = [])),
     request_body = RegistryYankRequest,
     responses(
         (
@@ -2340,6 +2454,7 @@ async fn yank(
         version_len = request.version.len(),
         "Handling marketplace registry yank request"
     );
+    reject_legacy_registry_headers(&headers)?;
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let warnings = validate_yank_request(&request)?;
@@ -2375,7 +2490,8 @@ async fn yank(
             .ok_or_else(|| {
                 Error::Unauthorized("Registry yank operations require authentication".into())
             })?;
-        let authority = authority_from_auth(&headers, auth, "Registry yank operations")?;
+        let authority =
+            live_authority_from_auth(&ctx, &headers, auth, "Registry yank operations").await?;
         let release = RegistryGovernanceService::new(ctx.db_clone())
             .yank_release(
                 &request.slug,
@@ -2391,6 +2507,7 @@ async fn yank(
         return Ok((
             StatusCode::OK,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "yank".to_string(),
                 dry_run: false,
                 accepted: true,
@@ -2408,6 +2525,7 @@ async fn yank(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "yank".to_string(),
             dry_run: true,
             accepted: true,
@@ -2418,7 +2536,7 @@ async fn yank(
                 warnings,
                 errors: Vec::new(),
                 next_step: Some(
-                "Dry-run preview only. Re-run with dry_run=false, a non-empty reason, and a supported reason_code to yank the published release."
+                "Input-contract preview only: no release existence, revision, or authority was checked. Live yank requires a direct user session, reviewed expectedRevision, idempotency key, reason, and supported reason_code."
                     .to_string(),
             ),
         }),
@@ -2430,7 +2548,7 @@ async fn yank(
     post,
     path = "/v2/catalog/unyank",
     tag = "marketplace",
-    security(("bearer_auth" = [])),
+    security((), ("bearer_auth" = [])),
     request_body = RegistryUnyankRequest,
     responses(
         (
@@ -2471,6 +2589,7 @@ async fn unyank(
         version_len = request.version.len(),
         "Handling marketplace registry un-yank request"
     );
+    reject_legacy_registry_headers(&headers)?;
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let warnings = validate_unyank_request(&request)?;
@@ -2506,7 +2625,8 @@ async fn unyank(
             .ok_or_else(|| {
                 Error::Unauthorized("Registry un-yank operations require authentication".into())
             })?;
-        let authority = authority_from_auth(&headers, auth, "Registry un-yank operations")?;
+        let authority =
+            live_authority_from_auth(&ctx, &headers, auth, "Registry un-yank operations").await?;
         let release = RegistryGovernanceService::new(ctx.db_clone())
             .unyank_release(
                 &request.slug,
@@ -2522,6 +2642,7 @@ async fn unyank(
         return Ok((
             StatusCode::OK,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "unyank".to_string(),
                 dry_run: false,
                 accepted: true,
@@ -2539,6 +2660,7 @@ async fn unyank(
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "unyank".to_string(),
             dry_run: true,
             accepted: true,
@@ -2549,7 +2671,7 @@ async fn unyank(
             warnings,
             errors: Vec::new(),
             next_step: Some(
-                "Dry-run preview only. Re-run with dry_run=false, a non-empty reason, and a supported reason_code to restore the yanked release."
+                "Input-contract preview only: no release existence, revision, or authority was checked. Live un-yank requires a direct user session, reviewed expectedRevision, idempotency key, reason, and supported reason_code."
                     .to_string(),
             ),
         }),
@@ -2605,6 +2727,21 @@ async fn transfer_owner(
         .map_err(|error| Error::BadRequest(error.to_string()))?;
     let warnings = validate_owner_transfer_request(&request)?;
 
+    let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+    let authority =
+        live_authority_from_auth(&ctx, &headers, auth, "Registry owner transfer operations")
+            .await?;
+    let auth = auth.ok_or_else(|| {
+        Error::Unauthorized("Registry owner transfer requires authentication".into())
+    })?;
+    let new_owner =
+        crate::services::registry_principal::RegistryPrincipalRef::user(request.new_owner_user_id)
+            .ok_or_else(|| {
+                Error::BadRequest(
+                    "Registry owner transfer requires a non-nil new_owner_user_id".into(),
+                )
+            })?;
+    let governance = RegistryGovernanceService::new(ctx.db_clone());
     if !request.dry_run {
         let reason = request
             .reason
@@ -2628,26 +2765,13 @@ async fn transfer_owner(
                         .to_string(),
                 )
         })?;
-        let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
         let expected_revision = request.expected_revision.filter(|revision| (1..i64::MAX).contains(revision)).ok_or_else(|| Error::BadRequest("Live registry action requires positive expectedRevision from the reviewed lifecycle".into()))?;
         let idempotency_key = required_non_nil_idempotency_key(&headers)?;
-        let command_context = auth
-            .map(|auth| registry_platform_command_context(auth, idempotency_key))
-            .ok_or_else(|| {
-                Error::Unauthorized("Registry owner transfer requires authentication".into())
-            })?;
-        let authority = authority_from_auth(&headers, auth, "Registry owner transfer operations")?;
-        let new_owner = crate::services::registry_principal::RegistryPrincipalRef::user(
-            request.new_owner_user_id,
-        )
-        .ok_or_else(|| {
-            Error::BadRequest(
-                "Registry owner transfer requires a non-nil new_owner_user_id".to_string(),
-            )
-        })?;
-        RegistryGovernanceService::new(ctx.db_clone())
+        let command_context = registry_platform_command_context(auth, idempotency_key);
+        governance
             .transfer_registry_slug_owner(
                 &request.slug,
+                auth.0.tenant_id,
                 &new_owner,
                 expected_revision,
                 (reason, reason_code),
@@ -2660,6 +2784,7 @@ async fn transfer_owner(
         return Ok((
             StatusCode::OK,
             Json(RegistryMutationResponse {
+                resulting_request_revision: None,
                 action: "owner_transfer".to_string(),
                 dry_run: false,
                 accepted: true,
@@ -2674,9 +2799,22 @@ async fn transfer_owner(
         ));
     }
 
+    governance
+        .preview_registry_slug_owner_transfer(
+            &request.slug,
+            auth.0.tenant_id,
+            &new_owner,
+            request.expected_revision,
+            &authority,
+        )
+        .await
+        .map_err(map_registry_governance_error)?;
+    ensure_registry_preview_scope_still_live(&authority)?;
+
     Ok((
         StatusCode::OK,
         Json(RegistryMutationResponse {
+            resulting_request_revision: None,
             action: "owner_transfer".to_string(),
             dry_run: true,
             accepted: true,
@@ -2687,7 +2825,7 @@ async fn transfer_owner(
             warnings,
             errors: Vec::new(),
             next_step: Some(format!(
-                "Dry-run preview only. Re-run with dry_run=false, a non-empty reason, and a supported reason_code ({}) to transfer the persisted owner binding.",
+                "Owner-binding and target preview only; no transfer was reserved. Re-run with dry_run=false, the reviewed expectedRevision, idempotency key, reason, and reason_code ({}).",
                 REGISTRY_OWNER_TRANSFER_REASON_CODES.join(", ")
             )),
         }),
@@ -2753,7 +2891,10 @@ pub fn router() -> crate::routes::ServerRouter {
             registry_runner_fail_path(),
             post(fail_remote_validation_stage),
         )
-        .route(registry_owner_transfer_path(), post(transfer_owner))
+        .route(
+            registry_owner_transfer_path(),
+            post(transfer_owner).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         .route(registry_yank_path(), post(yank))
         .route(registry_unyank_path(), post(unyank))
 }
@@ -3031,12 +3172,85 @@ fn validate_yank_request(request: &RegistryYankRequest) -> Result<Vec<String>, E
     Ok(warnings)
 }
 
+fn validate_registry_preview_revision(expected: Option<i64>, current: i64) -> Result<(), Error> {
+    if let Some(expected) = expected {
+        let expected = required_registry_expected_revision(Some(expected))?;
+        if expected != current {
+            return Err(map_module_governance_error(
+                &ModuleGovernanceError::PublishRequestRevisionConflict { expected, current },
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Preview is a read-point policy decision, never a write or receipt replay.
+/// Do not synthesize capability from request status alone.
+fn require_registry_preview_action(
+    snapshot: &rustok_modules::ModuleGovernancePublishRequestStatusSnapshot,
+    action: &str,
+) -> Result<(), Error> {
+    if snapshot
+        .governance_actions
+        .iter()
+        .any(|candidate| candidate.key == action)
+    {
+        return Ok(());
+    }
+    if action == "approve" && snapshot.request.status == "approved" {
+        return Err(Error::Forbidden(
+            "Final approval requires independent MODULES_MANAGE authority".into(),
+        ));
+    }
+    Err(Error::Conflict(format!(
+        "Registry action '{action}' is not currently available for this request; refresh its status"
+    )))
+}
+
+fn ensure_registry_preview_scope_still_live(authority: &RegistryAuthority) -> Result<(), Error> {
+    let current_user =
+        crate::services::rbac_request_scope::current_direct_user_identity().map(|(_, user)| user);
+    if current_user.is_none() || current_user != authority.principal().user_id() {
+        return Err(Error::Forbidden(
+            "Registry preview requires live direct user authority".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn authorized_registry_preview(
+    governance: &RegistryGovernanceService,
+    request_id: &str,
+    authority: &RegistryAuthority,
+    permission: RegistryPublishRequestPermission,
+    action: Option<&str>,
+    expected_revision: Option<i64>,
+) -> Result<rustok_modules::ModuleGovernancePublishRequestStatusSnapshot, Error> {
+    let snapshot = governance
+        .authorized_publish_request_status_snapshot(
+            request_id,
+            authority,
+            permission,
+            action.unwrap_or("preview"),
+        )
+        .await
+        .map_err(map_registry_governance_error)?;
+    ensure_registry_preview_scope_still_live(authority)?;
+    validate_registry_preview_revision(expected_revision, snapshot.request.revision)?;
+    if let Some(action) = action {
+        require_registry_preview_action(&snapshot, action)?;
+    }
+    Ok(snapshot)
+}
+
 /// Review decisions must be bound to the revision supplied by the reviewer.
 /// The owner performs the actual CAS under lock, after replay lookup.
 fn validate_registry_stage_preview(
     snapshot: &rustok_modules::ModuleGovernancePublishRequestStatusSnapshot,
+    expected_origin: &str,
 ) -> Result<(), Error> {
-    if snapshot.attachment_revision.is_none()
+    if snapshot.request.artifact_origin != expected_origin
+        || snapshot.attachment_revision.is_none()
         || !matches!(
             snapshot.request.status.as_str(),
             "submitted" | "validating" | "approved"
@@ -3305,7 +3519,7 @@ fn reject_legacy_registry_headers(headers: &HeaderMap) -> Result<(), Error> {
     Ok(())
 }
 
-/// Derive registry authority for a mutating operation from verified
+/// Derive registry authority for a private registry operation from verified
 /// authentication context.
 ///
 /// Missing auth maps to HTTP 401. Non-direct or invalid grants map to HTTP
@@ -3334,12 +3548,20 @@ fn authority_from_auth(
     }
 }
 
-fn optional_authority_from_auth(
+/// Every private preview and user mutation must be bound to the same
+/// live admitted direct-user scope as status/download. Owner writes still
+/// authorize and CAS under their own locks; this is not write authority.
+async fn live_authority_from_auth(
+    ctx: &ServerRuntimeContext,
     headers: &HeaderMap,
     auth: Option<&AuthContextExtension>,
-) -> Result<Option<RegistryAuthority>, Error> {
-    reject_legacy_registry_headers(headers)?;
-    Ok(auth.and_then(|extension| RegistryAuthority::from_session(&extension.0)))
+    action_label: &str,
+) -> Result<RegistryAuthority, Error> {
+    let authority = authority_from_auth(headers, auth, action_label)?;
+    let auth =
+        auth.ok_or_else(|| Error::Unauthorized(format!("{action_label} requires authentication")))?;
+    require_registry_read_scope(ctx, auth, action_label).await?;
+    Ok(authority)
 }
 
 /// Builds the sole command-evidence representation accepted by tenant-scoped
@@ -3494,6 +3716,32 @@ fn runner_claim_payload(
         suggested_blocked_reason_code: claim.suggested_blocked_reason_code,
         artifact_checksum_sha256: claim.artifact_checksum_sha256,
         crate_name: claim.crate_name,
+    }
+}
+
+/// A completed review is a successful command, even if it rejects the
+/// publication request. Current status/errors/gates belong to a separate GET.
+fn registry_decision_mutation_response(
+    action: &str,
+    receipt: rustok_modules::ModulePublishRequestDecisionResult,
+    warnings: Vec<String>,
+) -> RegistryMutationResponse {
+    let next_step = format!(
+        "Inspect {} for current lifecycle before issuing another command.",
+        registry_publish_status_path().replace("{request_id}", &receipt.request_id)
+    );
+    RegistryMutationResponse {
+        action: action.to_owned(),
+        dry_run: false,
+        accepted: true,
+        request_id: Some(receipt.request_id),
+        status: Some(receipt.resulting_status),
+        resulting_request_revision: Some(receipt.resulting_revision),
+        slug: receipt.slug,
+        version: receipt.version,
+        warnings,
+        errors: Vec::new(),
+        next_step: Some(next_step),
     }
 }
 
@@ -3669,10 +3917,9 @@ fn required_non_nil_idempotency_key(headers: &HeaderMap) -> Result<Uuid, Error> 
 }
 
 fn validate_registry_slug(slug: &str) -> Result<(), Error> {
-    let slug = slug.trim();
-    if slug.is_empty() {
+    if slug.is_empty() || slug.trim() != slug || slug.len() > 128 {
         return Err(Error::BadRequest(
-            "Registry mutation request must include a non-empty slug".to_string(),
+            "Registry mutation slug must be non-empty, unpadded, and at most 128 bytes".to_string(),
         ));
     }
     if !slug
@@ -3687,7 +3934,7 @@ fn validate_registry_slug(slug: &str) -> Result<(), Error> {
 }
 
 fn validate_registry_version(version: &str) -> Result<(), Error> {
-    Version::parse(version.trim()).map_err(|error| {
+    Version::parse(version).map_err(|error| {
         Error::BadRequest(format!(
             "Registry mutation version '{version}' is not valid semver: {error}"
         ))
@@ -3749,6 +3996,145 @@ mod marketplace_registry_tests {
         )
         .await;
         assert!(matches!(result, Err(crate::error::Error::Unauthorized(_))));
+    }
+
+    #[test]
+    fn review_response_confirms_original_rejected_decision_and_settled_revision() {
+        let receipt = rustok_modules::ModulePublishRequestDecisionResult {
+            request_id: "rpr_1".into(),
+            slug: "sample-module".into(),
+            version: "1.0.0".into(),
+            resulting_status: "rejected".into(),
+            resulting_revision: 8,
+        };
+        let response = super::registry_decision_mutation_response("reject", receipt, Vec::new());
+        let wire = serde_json::to_value(response).expect("decision wire");
+        assert_eq!(
+            wire["accepted"], true,
+            "reject is a successfully settled command"
+        );
+        assert_eq!(wire["status"], "rejected");
+        assert_eq!(wire["resultingRequestRevision"], 8);
+        assert_eq!(wire["request_id"], "rpr_1");
+        assert_eq!(wire["errors"], serde_json::json!([]));
+    }
+
+    fn preview_fixture(
+        status: &str,
+        actions: &[&str],
+    ) -> rustok_modules::ModuleGovernancePublishRequestStatusSnapshot {
+        serde_json::from_value(serde_json::json!({
+            "request": {
+                "id": "rpr_1", "revision": 4, "slug": "sample-module", "version": "1.0.0",
+                "status": status, "artifact_origin": "platform_built",
+                "requested_by_principal": {}, "warnings": [], "errors": [],
+                "created_at": "2026-12-24T00:00:00Z", "updated_at": "2026-12-24T00:00:00Z"
+            },
+            "attachment_revision": 2,
+            "authorization": {"can_manage": true, "can_review": true},
+            "rejected_retry_allowed": false, "follow_up_gates": [], "validation_stages": [],
+            "approval_override_required": false, "approval_override_reason_codes": [],
+            "governance_actions": actions.iter().map(|key| serde_json::json!({
+                "key": key, "reason_required": false, "reason_code_required": false,
+                "reason_codes": [], "destructive": false
+            })).collect::<Vec<_>>(),
+            "accepted": true
+        }))
+        .expect("registry preview fixture")
+    }
+
+    #[test]
+    fn registry_preview_checks_reviewed_revision_origin_and_actor_visible_action() {
+        use crate::error::Error;
+        assert!(super::validate_registry_preview_revision(None, 4).is_ok());
+        assert!(super::validate_registry_preview_revision(Some(4), 4).is_ok());
+        assert!(super::validate_registry_preview_revision(Some(2), 4).is_err());
+        assert!(super::validate_registry_preview_revision(Some(0), 4).is_err());
+        let mut snapshot = preview_fixture("approved", &["hold", "reject"]);
+        assert!(super::require_registry_preview_action(&snapshot, "hold").is_ok());
+        assert!(matches!(
+            super::require_registry_preview_action(&snapshot, "approve"),
+            Err(Error::Forbidden(_))
+        ));
+        assert!(matches!(
+            super::require_registry_preview_action(&snapshot, "resume"),
+            Err(Error::Conflict(_))
+        ));
+        assert!(super::validate_registry_stage_preview(&snapshot, "platform_built").is_ok());
+        assert!(super::validate_registry_stage_preview(&snapshot, "external_prebuilt").is_err());
+        snapshot.attachment_revision = None;
+        assert!(super::validate_registry_stage_preview(&snapshot, "platform_built").is_err());
+    }
+
+    #[tokio::test]
+    async fn private_validation_preview_and_live_command_reject_unbound_session_before_database_io()
+    {
+        use axum::response::IntoResponse;
+        use rustok_api::context::{AuthContext, AuthContextExtension};
+        let auth = AuthContextExtension(AuthContext {
+            tenant_id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            client_id: None,
+            permissions: vec![rustok_api::Permission::MODULES_MANAGE],
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        });
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        for dry_run in [true, false] {
+            let result = super::validate_publish_request_step(
+                axum::extract::State(ctx.clone()),
+                axum::extract::Path("rpr_1".into()),
+                HeaderMap::new(),
+                Some(axum::Extension(auth.clone())),
+                axum::Json(super::RegistryPublishValidationRequest {
+                    schema_version: 1,
+                    dry_run,
+                    expected_request_revision: Some(4),
+                    retry_rejected: false,
+                }),
+            )
+            .await;
+            let Err(error) = result else {
+                panic!("unbound direct session must not dispatch private request");
+            };
+            assert_eq!(error.into_response().status(), StatusCode::FORBIDDEN);
+        }
+    }
+
+    #[tokio::test]
+    async fn publish_status_requires_live_direct_user_even_without_middleware() {
+        use axum::response::IntoResponse;
+        use rustok_api::context::{AuthContext, AuthContextExtension};
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let auth = AuthContextExtension(AuthContext {
+            tenant_id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            client_id: None,
+            permissions: vec![rustok_api::Permission::MODULES_MANAGE],
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        });
+        for (credential, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(axum::Extension(auth)), StatusCode::FORBIDDEN),
+        ] {
+            let result = super::publish_status(
+                axum::extract::State(ctx.clone()),
+                axum::extract::Path("rpr_1".to_string()),
+                HeaderMap::new(),
+                credential,
+            )
+            .await;
+            assert_eq!(result.unwrap_err().into_response().status(), expected);
+        }
     }
 
     #[tokio::test]
@@ -3957,7 +4343,7 @@ mod marketplace_registry_tests {
     }
 
     #[test]
-    fn required_and_optional_registry_authority_share_direct_session_policy() {
+    fn registry_authority_requires_direct_session() {
         use axum::response::IntoResponse;
         use rustok_api::context::{AuthContext, AuthContextExtension};
         use uuid::Uuid;
@@ -3980,11 +4366,6 @@ mod marketplace_registry_tests {
             grant_type: "direct".to_string(),
         });
         assert!(super::authority_from_auth(&headers, Some(&auth), "Publish").is_ok());
-        assert!(
-            super::optional_authority_from_auth(&headers, Some(&auth))
-                .unwrap()
-                .is_some()
-        );
         auth.0.session_id = Uuid::nil();
         assert_eq!(
             super::authority_from_auth(&headers, Some(&auth), "Publish")
@@ -3992,11 +4373,6 @@ mod marketplace_registry_tests {
                 .into_response()
                 .status(),
             StatusCode::FORBIDDEN
-        );
-        assert!(
-            super::optional_authority_from_auth(&headers, Some(&auth))
-                .unwrap()
-                .is_none()
         );
     }
 

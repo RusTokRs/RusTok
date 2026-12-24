@@ -68,6 +68,18 @@ pub struct ModuleOwnerTransferCommand {
     pub reason_code: String,
 }
 
+/// Owner-issued outcome of one settled review or final publication command.
+/// It identifies the original committed transition, not the request's later
+/// lifecycle. Exact replays return these same facts after live authorization.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModulePublishRequestDecisionResult {
+    pub request_id: String,
+    pub slug: String,
+    pub version: String,
+    pub resulting_status: String,
+    pub resulting_revision: i64,
+}
+
 /// Authenticated host input for a terminal publish-request rejection.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModulePublishRequestRejectCommand {
@@ -261,12 +273,27 @@ pub struct ModuleValidationJobEnqueueResult {
     pub request_status: String,
     pub queued: bool,
     pub validation_job_id: Option<String>,
+    /// Original settled request revision. Legacy enqueue receipts did not
+    /// distinguish a fresh validating recovery from a revision advance.
+    pub resulting_request_revision: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleValidationJobClaimCommand {
     pub validation_job_id: String,
     pub actor_principal: serde_json::Value,
+}
+
+/// Original manual stage report outcome, even if the stage or request moved on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleValidationStageReportResult {
+    pub request_id: String,
+    pub slug: String,
+    pub version: String,
+    pub stage_id: String,
+    pub stage_key: String,
+    pub status: String,
+    pub resulting_request_revision: i64,
 }
 
 /// Exact claim presented by validation-owned publication evidence writers.

@@ -337,6 +337,89 @@ impl SeaOrmModuleGovernanceService {
         })
     }
 
+    /// Owner-authorized read point for a dry-run target availability check.
+    /// Does not inspect users, reserve a key, mutate the binding or authorize
+    /// a later transfer. Current owner authority precedes all target IO.
+    pub async fn preview_owner_transfer(
+        &self,
+        slug: &str,
+        actor: &ModuleGovernanceActorContext,
+        new_owner: &serde_json::Value,
+        expected_revision: Option<i64>,
+    ) -> Result<(), ModuleGovernanceError> {
+        if slug.is_empty()
+            || slug.trim() != slug
+            || !governance_principal_user_id(&actor.principal)
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .is_some_and(|id| !id.is_nil())
+            || !governance_principal_user_id(new_owner)
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .is_some_and(|id| !id.is_nil())
+            || expected_revision.is_some_and(|revision| !(1..i64::MAX).contains(&revision))
+        {
+            return Err(ModuleGovernanceError::InvalidOwnerTransferCommand);
+        }
+        let binding = self
+            .owner_binding_snapshot(slug)
+            .await?
+            .ok_or(ModuleGovernanceError::OwnerBindingNotFound)?;
+        validate_owner_transfer_binding(
+            &binding.owner_principal,
+            binding.revision,
+            &actor.principal,
+            actor.can_manage_modules,
+            new_owner,
+            expected_revision,
+        )
+    }
+
+    /// Check exact immutable replay before any external target lookup. A
+    /// historical replay is a confirmed result, even if the actor relinquished
+    /// ownership or the original target is no longer active. Fresh transfers
+    /// must prove current owner and revision before the host samples target
+    /// availability, then execute the normal locked write/replay.
+    pub async fn owner_transfer_preflight_replay(
+        &self,
+        command: &ModuleOwnerTransferCommand,
+    ) -> Result<bool, ModuleGovernanceError> {
+        command.validate()?;
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
+        let binding = tx.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT revision, CAST(owner_principal AS TEXT) AS owner_principal FROM registry_module_owners WHERE slug = {}", backend.placeholder(1)),
+            [command.slug.clone().into()],
+        )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::OwnerBindingNotFound)?;
+        let previous_owner = required_json_text(&binding, "owner_principal")?;
+        let current_revision = required_column::<i64>(&binding, "revision")?;
+        let receipt = OwnerTransferReceipt {
+            slug: &command.slug,
+            context: &command.context,
+            expected_revision: command.expected_revision,
+            previous_owner_principal: &previous_owner,
+            new_owner_principal: &command.new_owner_principal,
+            actor_principal: &command.actor_principal,
+            actor_can_manage_modules: command.actor_can_manage_modules,
+            reason: &command.reason,
+            reason_code: &command.reason_code,
+        };
+        let replay = owner_transfer_replay(&tx, backend, &receipt).await?;
+        if !replay {
+            validate_owner_transfer_binding(
+                &previous_owner,
+                current_revision,
+                &command.actor_principal,
+                command.actor_can_manage_modules,
+                &command.new_owner_principal,
+                Some(command.expected_revision),
+            )?;
+        }
+        tx.commit().await.map_err(store_error)?;
+        Ok(replay)
+    }
+
     /// Transfers a registry slug binding and records its immutable audit fact
     /// in the same transaction.
     pub async fn transfer_owner(
@@ -380,17 +463,14 @@ impl SeaOrmModuleGovernanceService {
             tx.commit().await.map_err(store_error)?;
             return Ok(());
         }
-        if !governance_actor_can_transfer_owner(
+        validate_owner_transfer_binding(
             &previous_owner,
+            current_revision,
             &command.actor_principal,
             command.actor_can_manage_modules,
-        ) {
-            return Err(ModuleGovernanceError::OwnerTransferUnauthorized);
-        }
-        require_reviewed_revision(command.expected_revision, current_revision)?;
-        if principal_matches_governance_actor(Some(&previous_owner), &command.new_owner_principal) {
-            return Err(ModuleGovernanceError::OwnerUnchanged);
-        }
+            &command.new_owner_principal,
+            Some(command.expected_revision),
+        )?;
 
         let update = tx
             .execute_raw(Statement::from_sql_and_values(
@@ -454,6 +534,26 @@ impl SeaOrmModuleGovernanceService {
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         Ok(())
     }
+}
+
+fn validate_owner_transfer_binding(
+    previous_owner: &serde_json::Value,
+    current_revision: i64,
+    actor: &serde_json::Value,
+    actor_can_manage_modules: bool,
+    new_owner: &serde_json::Value,
+    expected_revision: Option<i64>,
+) -> Result<(), ModuleGovernanceError> {
+    if !governance_actor_can_transfer_owner(previous_owner, actor, actor_can_manage_modules) {
+        return Err(ModuleGovernanceError::OwnerTransferUnauthorized);
+    }
+    if let Some(expected) = expected_revision {
+        require_reviewed_revision(expected, current_revision)?;
+    }
+    if principal_matches_governance_actor(Some(previous_owner), new_owner) {
+        return Err(ModuleGovernanceError::OwnerUnchanged);
+    }
+    Ok(())
 }
 
 fn require_reviewed_revision(expected: i64, current: i64) -> Result<(), ModuleGovernanceError> {

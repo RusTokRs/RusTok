@@ -43,11 +43,15 @@ const RESOURCE_KIND: &str = "image";
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn product_image_registered_translation_provider_multi_replica_evidence_postgres()
 -> TestResult<()> {
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
+    let admin_url = std::env::var(ADMIN_URL_ENV).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("set {ADMIN_URL_ENV} explicitly to a disposable PostgreSQL admin URL"),
+        )
+    })?;
     assert_postgres_url(&admin_url);
     let database_name = unique_postgres_database_name("rustok_image_translation_evidence");
     with_postgres_database(&admin_url, &database_name, run_contract).await?;

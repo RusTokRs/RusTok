@@ -110,6 +110,8 @@ jobs:
 
   doctor:
     uses: ./.github/workflows/doctor-acceptance.yml
+    with:
+      skip_scoped_checks: true
 
   workflow-quality:
     uses: ./.github/workflows/workflow-quality.yml

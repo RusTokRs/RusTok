@@ -17,6 +17,7 @@ use crate::{
 #[derive(Default)]
 struct Options {
     hotspots: bool,
+    security: bool,
     top: Option<usize>,
     crate_names: Option<String>,
     path: Option<PathBuf>,
@@ -45,7 +46,10 @@ struct Options {
 }
 
 fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
-    writeln!(stdout, "Usage: cargo xtask doctor coverage [--json]")?;
+    writeln!(
+        stdout,
+        "Usage: cargo xtask doctor coverage [--security] [--json]"
+    )?;
     crate::hygiene::pagination_preview::usage(stdout)?;
     writeln!(
         stdout,
@@ -79,6 +83,26 @@ fn usage(stdout: &mut impl Write) -> std::io::Result<()> {
         stdout,
         "  [--include-contract-review (advisory reports only; not a gate)]"
     )?;
+    writeln!(
+        stdout,
+        "Usage: cargo xtask doctor security [same hygiene selectors and severity/confidence filters] [--strict | --fail-on P0|P1|P2]"
+    )?;
+    writeln!(
+        stdout,
+        "  [--json] [--summary-only] [--csv FILE] [--markdown-report FILE] [--rule IDS | --ignore-rule IDS]"
+    )?;
+    writeln!(
+        stdout,
+        "  [--threads N] [--cargo-diagnostics FILE] [--only-new with --diff REF or --changed]"
+    )?;
+    writeln!(
+        stdout,
+        "  Security includes classified contract advisories; gates only high-confidence code-quality rules."
+    )?;
+    writeln!(
+        stdout,
+        "  Security output omits source snippets and dynamic details; patches, annotations and suggestions are unavailable."
+    )?;
     Ok(())
 }
 
@@ -97,11 +121,22 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
                 .ok_or_else(|| format!("{argument} requires a value"))
         };
         match argument.as_str() {
-            "hygiene" | "hotspots" => {
-                if seen.contains("hygiene") && seen.contains("hotspots") {
-                    return Err("hygiene and hotspots are mutually exclusive".to_owned());
+            "hygiene" | "hotspots" | "security" => {
+                if ["hygiene", "hotspots", "security"]
+                    .iter()
+                    .filter(|name| seen.contains(**name))
+                    .count()
+                    > 1
+                {
+                    return Err(if seen.contains("security") {
+                        "hygiene, hotspots and security are mutually exclusive"
+                    } else {
+                        "hygiene and hotspots are mutually exclusive"
+                    }
+                    .to_owned());
                 }
                 options.hotspots = argument == "hotspots";
+                options.security = argument == "security";
             }
             "--help" | "-h" => {
                 usage(stdout).map_err(report::output_error)?;
@@ -190,6 +225,10 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
     } else {
         options.fail_on
     };
+    if options.security && (options.patch.is_some() || options.annotations || options.suggest_fixes)
+    {
+        return Err("security reports omit source evidence and cannot use --patch, --github-annotations, or --suggest-fixes".to_owned());
+    }
     if options.include_contract_review
         && (gate.is_some()
             || options.patch.is_some()
@@ -205,7 +244,16 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
         if !options.ignored.is_empty() {
             return Err("--rule and --ignore-rule are mutually exclusive".to_owned());
         }
-        if !options.include_contract_review
+        if options.security
+            && let Some(id) = options
+                .selected_rules
+                .iter()
+                .find(|id| crate::catalog::security_family(id).is_none())
+        {
+            return Err(format!("--rule {id} is not classified for security review"));
+        }
+        if !options.security
+            && !options.include_contract_review
             && let Some(id) = options
                 .selected_rules
                 .iter()
@@ -253,7 +301,9 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
         return Err("hotspots accepts selection, --top and --json options".to_owned());
     }
     if options.only_new && (options.hotspots || !(options.changed || options.diff.is_some())) {
-        return Err("--only-new requires hygiene with --diff REF or --changed".to_owned());
+        return Err(
+            "--only-new requires hygiene or security with --diff REF or --changed".to_owned(),
+        );
     }
     if options.only_new && options.cargo_diagnostics.is_some() {
         return Err(
@@ -676,7 +726,12 @@ fn scan_source_version<'a, 'b>(
 }
 
 fn in_report_scope(options: &Options, finding: &Finding) -> bool {
-    (options.include_contract_review || crate::catalog::code_quality_rule(finding.pattern_id))
+    let scope = if options.security {
+        crate::catalog::security_family(finding.pattern_id).is_some()
+    } else {
+        options.include_contract_review || crate::catalog::code_quality_rule(finding.pattern_id)
+    };
+    scope
         && (options.selected_rules.is_empty()
             || options.selected_rules.contains(finding.pattern_id))
 }
@@ -689,6 +744,46 @@ fn selected_finding(options: &Options, finding: &Finding) -> bool {
         && options
             .confidence
             .is_none_or(|confidence| finding.confidence == confidence)
+}
+
+// Security reports keep location and stable diagnostic metadata but never
+// emit captured source snippets or potentially source-derived cause/fix
+// text. Escape untrusted path control characters and spreadsheet formula
+// prefixes in the displayed path only. Baseline identity is compared first.
+fn security_display_path(path: &str) -> String {
+    let mut escaped = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if ch.is_control()
+            || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            escaped.extend(ch.escape_default());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    if matches!(
+        escaped.trim_start().chars().next(),
+        Some('=' | '+' | '-' | '@')
+    ) {
+        escaped.insert(0, '\'');
+    }
+    escaped
+}
+
+fn security_redact(finding: &mut Finding) {
+    let Some(profile) = crate::catalog::security_profile(finding.pattern_id) else {
+        return;
+    };
+    finding.file = security_display_path(&finding.file);
+    finding.content = "[source evidence omitted in security review]".to_owned();
+    finding.message = format!(
+        "Security {} ({}). Observed pattern: {} Review: {} Severity/confidence do not establish exploitability.",
+        profile.evidence_level.label(),
+        profile.family.label(),
+        profile.observation,
+        profile.review,
+    );
+    finding.suggested_fix = None;
 }
 
 #[derive(serde::Serialize)]
@@ -716,6 +811,8 @@ struct JsonReport<'a> {
     target: &'a str,
     total_findings: usize,
     scope: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    security_rules: Option<BTreeMap<&'static str, crate::SecurityProfile>>,
 }
 
 // A requested thread count is an upper bound, not a mandate to create
@@ -966,6 +1063,11 @@ fn scan(
                         findings.retain(|finding| in_report_scope(options, finding));
                         let existing_findings = previous.remove_existing(&mut findings);
                         findings.retain(|finding| selected_finding(options, finding));
+                        if options.security {
+                            for finding in &mut findings {
+                                security_redact(finding);
+                            }
+                        }
                         if findings.len() < findings.capacity() / 2 || findings.is_empty() {
                             findings.shrink_to_fit();
                         }
@@ -1502,7 +1604,12 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             stdout,
         );
     }
-    if options.include_contract_review {
+    if options.security {
+        description = security_display_path(&description);
+        description.push_str(
+            " (security review; contract advisories nonblocking; source evidence omitted)",
+        );
+    } else if options.include_contract_review {
         description.push_str(" (includes contract-review advisories)");
     }
     if !options.selected_rules.is_empty() {
@@ -1580,6 +1687,12 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             .any(|failure| failure.lexical_skipped);
     let mut ast_failures = baseline_failures;
     ast_failures.extend(current_failures);
+    if options.security {
+        for failure in &mut ast_failures {
+            failure.file = security_display_path(&failure.file);
+            failure.message = "Security source analysis incomplete; inspect the source or admission limits locally.".to_owned();
+        }
+    }
     let fail_on = if options.strict {
         Some(Severity::Medium)
     } else {
@@ -1594,9 +1707,11 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
         2
     } else {
         i32::from(fail_on.is_some_and(|limit| {
-            findings
-                .iter()
-                .any(|finding| finding.confidence == Confidence::High && finding.severity <= limit)
+            findings.iter().any(|finding| {
+                finding.confidence == Confidence::High
+                    && finding.severity <= limit
+                    && (!options.security || crate::catalog::code_quality_rule(finding.pattern_id))
+            })
         }))
     };
     // Validate every patch input before opening any requested report.
@@ -1638,7 +1753,18 @@ fn execute(options: Options, stdout: &mut impl Write) -> Result<i32, String> {
             scanned_files: count,
             target: &description,
             total_findings: findings.len(),
-            scope: if options.include_contract_review {
+            security_rules: options.security.then(|| {
+                findings
+                    .iter()
+                    .filter_map(|finding| {
+                        crate::security_profile(finding.pattern_id)
+                            .map(|profile| (finding.pattern_id, profile))
+                    })
+                    .collect()
+            }),
+            scope: if options.security {
+                "security_review"
+            } else if options.include_contract_review {
                 "including_contract_review"
             } else {
                 "code_quality"
@@ -1688,14 +1814,28 @@ fn run_command(args: &[String], stdout: &mut impl Write) -> Result<i32, String> 
             [option] if option == "--json" => {
                 root().and_then(|root| crate::catalog::run(&root, true, stdout))
             }
+            [option] if option == "--security" => {
+                root().and_then(|root| crate::catalog::run_security(&root, false, stdout))
+            }
+            [first, second]
+                if (first == "--security" && second == "--json")
+                    || (first == "--json" && second == "--security") =>
+            {
+                root().and_then(|root| crate::catalog::run_security(&root, true, stdout))
+            }
             [option] if matches!(option.as_str(), "--help" | "-h") => {
                 usage(stdout).map_err(report::output_error)?;
                 Ok(0)
             }
-            _ => Err("coverage accepts only --json".to_owned()),
+            _ => Err("coverage accepts only --json and --security".to_owned()),
         }
     } else {
-        parse(args, stdout)?.map_or(Ok(0), |options| execute(options, stdout))
+        parse(args, stdout)?.map_or(Ok(0), |options| {
+            let security = options.security;
+            execute(options, stdout).map_err(|error| if security {
+                "security review could not be completed; inspect source selection, diagnostic capture, output paths or scanner limits locally".to_owned()
+            } else { error })
+        })
     }
 }
 
@@ -2011,5 +2151,23 @@ mod scan_worker_tests {
         assert_eq!(scan_worker_count(21, usize::MAX), MAX_HYGIENE_WORKERS);
         assert_eq!(scan_worker_count(2000, usize::MAX), MAX_HYGIENE_WORKERS);
         assert_eq!(scan_worker_count(2000, 0), 1);
+    }
+}
+
+#[cfg(test)]
+mod security_display_tests {
+    #[test]
+    fn security_display_path_escapes_controls_and_formula_prefixes() {
+        let raw = " =tenant\r\u{202e}.rs";
+        let shown = super::security_display_path(raw);
+        assert!(shown.starts_with("' =tenant"));
+        assert!(shown.contains("\\r"));
+        assert!(shown.contains("\\u{202e}"));
+        assert!(!shown.contains('\r'));
+        assert!(!shown.contains('\u{202e}'));
+        assert_eq!(
+            super::security_display_path("src/tenant.rs"),
+            "src/tenant.rs"
+        );
     }
 }

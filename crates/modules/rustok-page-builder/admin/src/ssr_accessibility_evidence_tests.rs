@@ -103,17 +103,16 @@ fn element_containing<'a>(
 }
 
 fn opening_tag_containing<'a>(html: &'a str, marker: &str, opening_tag: &str) -> &'a str {
-    let marker_index = html
-        .find(marker)
-        .unwrap_or_else(|| panic!("missing rendered marker {marker:?}"));
-    let start = html[..marker_index]
-        .rfind(opening_tag)
-        .unwrap_or_else(|| panic!("missing opening tag {opening_tag:?} before {marker:?}"));
-    let end = html[marker_index..]
-        .find('>')
-        .map(|offset| marker_index + offset)
-        .unwrap_or_else(|| panic!("missing end of opening tag after {marker:?}"));
-    &html[start..=end]
+    // The inline adapter script can mention a marker as a selector before
+    // the actual element. Search opening tags, not the first bare substring.
+    html.match_indices(opening_tag)
+        .find_map(|(start, _)| {
+            let tail = &html[start..];
+            let end = tail.find('>')?;
+            let tag = &tail[..=end];
+            tag.contains(marker).then_some(tag)
+        })
+        .unwrap_or_else(|| panic!("missing rendered {opening_tag:?} with {marker:?}"))
 }
 
 fn has_native_disabled_attribute(opening_tag: &str) -> bool {

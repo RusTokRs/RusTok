@@ -7041,3 +7041,1190 @@ fn contract_review_cannot_drive_gates_annotations_or_patches() {
     let result = doctor(dir.path(), &["hotspots", "--include-contract-review"]);
     assert_eq!(result.status.code(), Some(2), "{result:?}");
 }
+
+#[test]
+fn rbac_scope_invalidity_fallback_is_opt_in_contract_review() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/services/rbac_service.rs";
+    fs::create_dir_all(root.join("apps/server/src/services")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use super::rbac_request_scope::permissions_for;
+use super::rbac_runtime::authorize_request;
+impl RbacService {
+    pub async fn has_permission(db: &Db, tenant: &Id, actor: &Id) -> Result<bool> {
+        if let Some(permissions) = permissions_for(tenant, actor) {
+            return Ok(permissions);
+        }
+        let outcome = authorize_request(db, tenant, actor, Check::Single).await?;
+        Ok(outcome)
+    }
+}
+"#,
+    )
+    .unwrap();
+    let output = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-RBAC-SCOPE-INVALIDITY-FALLBACK")
+    );
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-RBAC-SCOPE-INVALIDITY-FALLBACK")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn tenant_cache_payload_identity_is_opt_in_contract_review() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/middleware/tenant.rs";
+    fs::create_dir_all(root.join("apps/server/src/middleware")).unwrap();
+    fs::write(root.join(path), r#"use crate::context::TenantContext;
+struct CachedTenantContext;
+impl TenantCacheInfrastructure {
+    async fn get_or_load_with_coalescing(&self, cache_key: &str, loader: F) -> Result<TenantContext> {
+        let result = self.cache_service.load_enveloped_or_fill(
+            backend, cache_key, TENANT_CONTEXT_SCHEMA_VERSION, policy,
+            || async move {
+                let context = loader().await?;
+                let cached = CachedTenantContext::from(context);
+                CacheEnvelope::new(TENANT_CONTEXT_SCHEMA_VERSION, now, cached)
+            },
+        ).await?;
+        Ok(TenantContext::from(result.value))
+    }
+}
+"#).unwrap();
+    let output = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-TENANT-CACHE-PAYLOAD-IDENTITY")
+    );
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-TENANT-CACHE-PAYLOAD-IDENTITY")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn channel_auth_fact_tenant_binding_is_opt_in_contract_review() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/middleware/channel.rs";
+    fs::create_dir_all(root.join("apps/server/src/middleware")).unwrap();
+    fs::write(root.join(path), r#"fn build_request_facts(tenant_id: Uuid, headers: &Headers, query: Query, peer: Ip, settings: &Settings, extensions: &Extensions) -> Result<Facts> {
+    let oauth_app_id = extensions.get::<crate::extractors::auth::HttpUserAdmission>()
+        .and_then(|admission| admission.current_user())
+        .and_then(|user| user.oauth_app_id());
+    build_request_facts_for_context(tenant_id, headers, query, peer, settings, oauth_app_id, locales)
+}
+"#).unwrap();
+    let output = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["pattern_id"] == "P-CHANNEL-AUTH-FACT-TENANT-BINDING")
+    );
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "including_contract_review");
+    assert_eq!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["pattern_id"] == "P-CHANNEL-AUTH-FACT-TENANT-BINDING")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn security_projection_redacts_and_preserves_independent_scope() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = r#"fn insecure() {
+    let token = "SYNTHETIC_SECURITY_TEST_SECRET"; reqwest::Client::builder().danger_accept_invalid_certs(true);
+    let _ = unsafe { 42 };
+}
+fn admission(scope: PermissionScope) -> bool {
+    match scope { PermissionScope::None => true, _ => false }
+}
+"#;
+    fs::write(root.join("test-source.rs"), source).unwrap();
+    let output = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "test-source.rs",
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let inclusive: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("SYNTHETIC_SECURITY_TEST_SECRET"));
+    let output = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "test-source.rs",
+            "--json",
+            "--csv",
+            "security.csv",
+            "--markdown-report",
+            "security.md",
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "security_review");
+    assert!(inclusive.get("security_rules").is_none());
+    let rules = report["security_rules"].as_object().unwrap();
+    assert_eq!(rules.len(), 2);
+    for id in ["P-TLS-DANGER-BYPASS", "P-FAIL-CLOSED"] {
+        let profile = rustok_doctor::security_profile(id).unwrap();
+        assert_eq!(rules[id], serde_json::to_value(profile).unwrap());
+        assert_eq!(rules[id]["evidence_level"], "potential_vulnerability");
+    }
+    let expected = inclusive["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| rustok_doctor::security_family(o["pattern_id"].as_str().unwrap()).is_some())
+        .map(|o| {
+            (
+                o["pattern_id"].clone(),
+                o["line"].clone(),
+                o["severity"].clone(),
+                o["confidence"].clone(),
+                o["evidence"].clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{report}");
+    assert_eq!(
+        findings
+            .iter()
+            .map(|o| (
+                o["pattern_id"].clone(),
+                o["line"].clone(),
+                o["severity"].clone(),
+                o["confidence"].clone(),
+                o["evidence"].clone()
+            ))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|o| o["pattern_id"] == "P-TLS-DANGER-BYPASS")
+    );
+    assert!(findings.iter().any(|o| o["pattern_id"] == "P-FAIL-CLOSED"));
+    assert!(findings.iter().all(|o| o["suggested_fix"].is_null()
+        && o["content"] == "[source evidence omitted in security review]"));
+    for output in [
+        String::from_utf8(output.stdout).unwrap(),
+        fs::read_to_string(root.join("security.csv")).unwrap(),
+        fs::read_to_string(root.join("security.md")).unwrap(),
+        String::from_utf8(doctor(root, &["security", "--path", "test-source.rs"]).stdout).unwrap(),
+    ] {
+        assert!(
+            !output.contains("SYNTHETIC_SECURITY_TEST_SECRET"),
+            "{output}"
+        );
+        assert!(output.contains("P-TLS-DANGER-BYPASS"), "{output}");
+        assert!(
+            output.contains("potential_vulnerability")
+                || output.contains(r"potential\_vulnerability"),
+            "{output}"
+        );
+        assert!(
+            output.contains("Verify actual client configuration"),
+            "{output}"
+        );
+        assert!(
+            output.contains("Inspect the caller decision contract"),
+            "{output}"
+        );
+    }
+    // Source heuristic/advisory findings do not become blocking by
+    // choosing security strict.
+    let strict = doctor(
+        root,
+        &["security", "--path", "test-source.rs", "--strict", "--json"],
+    );
+    assert!(strict.status.success(), "{strict:?}");
+
+    let selected = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "test-source.rs",
+            "--rule",
+            "P-FAIL-CLOSED",
+            "--json",
+        ],
+    );
+    assert!(selected.status.success(), "{selected:?}");
+    let selected: Value = serde_json::from_slice(&selected.stdout).unwrap();
+    assert_eq!(selected["total_findings"], 1);
+    assert_eq!(selected["findings"][0]["pattern_id"], "P-FAIL-CLOSED");
+    assert_eq!(selected["security_rules"].as_object().unwrap().len(), 1);
+    assert!(
+        selected["security_rules"]
+            .get("P-TLS-DANGER-BYPASS")
+            .is_none()
+    );
+    let ignored = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "test-source.rs",
+            "--ignore-rule",
+            "P-FAIL-CLOSED",
+            "--json",
+        ],
+    );
+    assert!(ignored.status.success(), "{ignored:?}");
+    let ignored: Value = serde_json::from_slice(&ignored.stdout).unwrap();
+    assert_eq!(ignored["total_findings"], 1);
+    assert!(ignored["security_rules"].get("P-FAIL-CLOSED").is_none());
+    for args in [
+        vec![
+            "security",
+            "--path",
+            "test-source.rs",
+            "--rule",
+            "P-ZERO-INCLUDE",
+        ],
+        vec!["security", "--path", "test-source.rs", "--suggest-fixes"],
+        vec![
+            "security",
+            "--path",
+            "test-source.rs",
+            "--github-annotations",
+        ],
+        vec![
+            "security",
+            "--path",
+            "test-source.rs",
+            "--patch",
+            "no.patch",
+        ],
+        vec!["security", "hygiene"],
+        vec!["security", "hotspots"],
+    ] {
+        let output = doctor(root, &args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    assert!(!root.join("no.patch").exists());
+    fs::write(root.join("clean.rs"), "fn harmless() {}").unwrap();
+    let clean = doctor(
+        root,
+        &["security", "--path", "clean.rs", "--strict", "--json"],
+    );
+    assert!(clean.status.success(), "{clean:?}");
+    let clean: Value = serde_json::from_slice(&clean.stdout).unwrap();
+    assert_eq!(clean["total_findings"], 0);
+    assert_eq!(clean["security_rules"], serde_json::json!({}));
+    // An incomplete scan cannot be made green by filtering its findings.
+    fs::write(
+        root.join("incomplete.rs"),
+        "fn broken(SYNTHETIC_SECURITY_TEST_SECRET {",
+    )
+    .unwrap();
+    let incomplete = doctor(
+        root,
+        &["security", "--path", "incomplete.rs", "--strict", "--json"],
+    );
+    assert_eq!(incomplete.status.code(), Some(2), "{incomplete:?}");
+    assert!(
+        !String::from_utf8_lossy(&incomplete.stdout).contains("SYNTHETIC_SECURITY_TEST_SECRET")
+    );
+    let incomplete: Value = serde_json::from_slice(&incomplete.stdout).unwrap();
+    assert_eq!(
+        incomplete["ast_parse_failures"].as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn security_projection_compiler_and_baseline_identity() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let line = "static mut SYNTHETIC_COMPILER_SECRET: u32 = 0;";
+    fs::write(root.join("compiler.rs"), line).unwrap();
+    let capture = root.join("cargo.jsonl");
+    write_cargo_capture(
+        &capture,
+        &[
+            compiler_message("static_mut_refs", Path::new("compiler.rs"), 1, 1, line),
+            compiler_message("let_underscore_lock", Path::new("compiler.rs"), 1, 1, line),
+        ],
+        Some(true),
+    );
+    let output = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "compiler.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--strict",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("SYNTHETIC_COMPILER_SECRET"));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-RUST-STATIC-MUT-REFERENCE"
+    );
+    assert_eq!(report["findings"][0]["evidence"]["code"], "static_mut_refs");
+    let profile = &report["security_rules"]["P-RUST-STATIC-MUT-REFERENCE"];
+    assert_eq!(profile["evidence_level"], "review_candidate");
+    assert!(profile["review"].as_str().unwrap().contains("aliasing"));
+
+    git(root, &["init", "-q"]);
+    let source = |token: &str| {
+        format!(
+            "fn operation() {{ let token = \"{token}\"; reqwest::Client::builder().danger_accept_invalid_certs(true); }}\n"
+        )
+    };
+    fs::write(root.join("owner.rs"), source("SYNTHETIC_BASELINE_SECRET")).unwrap();
+    git(root, &["add", "owner.rs"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ],
+    );
+    fs::write(
+        root.join("owner.rs"),
+        format!("\n{}", source("SYNTHETIC_BASELINE_SECRET")),
+    )
+    .unwrap();
+    let unchanged = doctor(
+        root,
+        &["security", "--diff", "HEAD", "--only-new", "--json"],
+    );
+    assert!(unchanged.status.success(), "{unchanged:?}");
+    let unchanged: Value = serde_json::from_slice(&unchanged.stdout).unwrap();
+    assert_eq!(unchanged["total_findings"], 0);
+    assert_eq!(unchanged["security_rules"], serde_json::json!({}));
+    assert_eq!(unchanged["baseline"]["existing_findings"], 1);
+    fs::write(root.join("owner.rs"), source("SYNTHETIC_CHANGED_SECRET")).unwrap();
+    let changed = doctor(
+        root,
+        &["security", "--diff", "HEAD", "--only-new", "--json"],
+    );
+    assert!(changed.status.success(), "{changed:?}");
+    assert!(!String::from_utf8_lossy(&changed.stdout).contains("SYNTHETIC_CHANGED_SECRET"));
+    let changed: Value = serde_json::from_slice(&changed.stdout).unwrap();
+    assert_eq!(changed["total_findings"], 1);
+    assert_eq!(changed["baseline"]["existing_findings"], 0);
+    git(root, &["add", "owner.rs"]);
+    fs::write(root.join("owner.rs"), "fn harmless() {}\n").unwrap();
+    let staged = doctor(root, &["security", "--staged", "--json"]);
+    assert!(staged.status.success(), "{staged:?}");
+    let staged: Value = serde_json::from_slice(&staged.stdout).unwrap();
+    assert_eq!(staged["total_findings"], 1);
+    let working = doctor(root, &["security", "--changed", "--only-new", "--json"]);
+    assert!(working.status.success(), "{working:?}");
+    let working: Value = serde_json::from_slice(&working.stdout).unwrap();
+    assert_eq!(working["total_findings"], 0);
+
+    fs::write(
+        root.join("bad.jsonl"),
+        "{\"reason\":\"compiler-message\",\"message\":\"SYNTHETIC_CAPTURE_SECRET\"}\n",
+    )
+    .unwrap();
+    let invalid = doctor(
+        root,
+        &[
+            "security",
+            "--path",
+            "compiler.rs",
+            "--cargo-diagnostics",
+            "bad.jsonl",
+            "--json",
+        ],
+    );
+    assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("SYNTHETIC_CAPTURE_SECRET"));
+}
+
+#[test]
+fn security_coverage_lists_only_explicit_executable_categories() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let output = doctor(&root, &["coverage", "--security", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scope"], "security_review");
+    for id in [
+        "P-RBAC-SCOPE-INVALIDITY-FALLBACK",
+        "P-TENANT-CACHE-PAYLOAD-IDENTITY",
+        "P-CHANNEL-AUTH-FACT-TENANT-BINDING",
+    ] {
+        assert_eq!(report["patterns"][id]["family"], "authorization");
+        assert_eq!(report["patterns"][id]["contract_review"], true);
+    }
+    assert_eq!(
+        report["patterns"]["P-RUST-STATIC-MUT-REFERENCE"]["coverage"],
+        "compiler"
+    );
+    assert_eq!(
+        report["patterns"]["P-RUST-STATIC-MUT-REFERENCE"]["family"],
+        "memory_safety"
+    );
+    assert!(report["patterns"]["P-ZERO-INCLUDE"].is_null());
+    assert!(rustok_doctor::security_profile("P-ZERO-INCLUDE").is_none());
+    let mut levels = std::collections::BTreeSet::new();
+    let mut observations = std::collections::BTreeSet::new();
+    for (id, entry) in report["patterns"].as_object().unwrap() {
+        let profile = rustok_doctor::security_profile(id).unwrap();
+        for field in ["family", "evidence_level", "observation", "review"] {
+            assert_eq!(
+                entry[field],
+                serde_json::to_value(profile).unwrap()[field],
+                "{id}"
+            );
+        }
+        assert!(
+            !profile.observation.is_empty() && !profile.review.is_empty(),
+            "{id}"
+        );
+        assert!(observations.insert(profile.observation), "{id}");
+        levels.insert(profile.evidence_level.label());
+    }
+    assert_eq!(
+        levels,
+        std::collections::BTreeSet::from(["potential_vulnerability", "review_candidate"])
+    );
+    assert_eq!(
+        report["patterns"].as_object().unwrap().len() as u64,
+        report["source_rules"].as_u64().unwrap() + report["compiler_rules"].as_u64().unwrap()
+    );
+}
+
+#[test]
+fn secret_debug_owner_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/common/settings.rs";
+    fs::create_dir_all(root.join("apps/server/src/common")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"struct SmtpSettings { password: String }
+impl std::fmt::Debug for SmtpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpSettings")
+            .field("SYNTHETIC_DEBUG_SECRET_SENTINEL", &self.password)
+            .finish()
+    }
+}
+"#,
+    )
+    .unwrap();
+    let hygiene = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(hygiene.status.success(), "{hygiene:?}");
+    let report: Value = serde_json::from_slice(&hygiene.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_DEBUG_SECRET_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_DEBUG_SECRET_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-DEBUG-CONFIG-SECRET-REDACTION"
+    );
+    let profile = &report["security_rules"]["P-DEBUG-CONFIG-SECRET-REDACTION"];
+    assert_eq!(profile["family"], "information_exposure");
+    assert_eq!(profile["evidence_level"], "potential_vulnerability");
+}
+
+#[test]
+fn secret_debug_ack_owner_security_projection_redacts_enum_match() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-iggy-connector/src/lib.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-iggy-connector/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"enum ConnectorAckToken { IggySdk { delivery_nonce: uuid::Uuid } }
+impl std::fmt::Debug for ConnectorAckToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IggySdk { delivery_nonce: nonce } => f.debug_struct("ConnectorAckToken::IggySdk")
+                .field("SYNTHETIC_ACK_DEBUG_SENTINEL", nonce)
+                .finish(),
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_ACK_DEBUG_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_ACK_DEBUG_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-DEBUG-CONFIG-SECRET-REDACTION"
+    );
+    assert_eq!(report["findings"][0]["line"], 6);
+}
+
+#[test]
+fn auth_crypto_owner_review_is_advisory_and_classified() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-auth/src/credentials.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-auth/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use rand_core::{OsRng, RngCore};
+pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
+    let Some((parsed, params)) = parse_bounded_password_hash(password_hash) else { return true; };
+    if parsed.algorithm.as_str() != "argon2id" { return true; }
+    if parsed.version != Some(0x13) { return true; }
+    params.m_cost() < Params::DEFAULT_M_COST
+        || params.t_cost() < Params::DEFAULT_T_COST
+        || params.p_cost() < Params::DEFAULT_P_COST
+}
+pub fn generate_refresh_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+"#,
+    )
+    .unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert!(!report["findings"].as_array().unwrap().iter().any(|f| {
+        f["pattern_id"] == "P-AUTH-PHC-REHASH-DIMENSIONS"
+            || f["pattern_id"] == "P-AUTH-REFRESH-RNG-FAILURE"
+    }));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let profiles = report["security_rules"].as_object().unwrap();
+    for id in ["P-AUTH-PHC-REHASH-DIMENSIONS", "P-AUTH-REFRESH-RNG-FAILURE"] {
+        assert_eq!(profiles[id]["family"], "cryptography");
+        assert_eq!(profiles[id]["evidence_level"], "potential_vulnerability");
+        let matches = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["pattern_id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["confidence"], "heuristic");
+        assert_eq!(
+            matches[0]["content"],
+            "[source evidence omitted in security review]"
+        );
+    }
+}
+
+#[test]
+fn mounted_secret_read_boundary_owner_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/utils/rustok-secrets/src/lib.rs";
+    fs::create_dir_all(root.join("crates/utils/rustok-secrets/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"impl SecretResolver for MountedFileResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString, SecretError> {
+        let path = self.root.join(key);
+        let root = self.root.canonicalize().map_err(error)?;
+        let path = path.canonicalize().map_err(error)?;
+        if !path.starts_with(&root) { return Err(error); }
+        let value = tokio::fs::read_to_string(path).await.map_err(|_| "SYNTHETIC_MOUNTED_SECRET")?;
+        Ok(SecretString::from(value))
+    }
+}
+"#,
+    )
+    .unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["pattern_id"] == "P-MOUNTED-SECRET-READ-BOUNDARY")
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_MOUNTED_SECRET"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_MOUNTED_SECRET"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-MOUNTED-SECRET-READ-BOUNDARY"
+    );
+    assert_eq!(
+        report["security_rules"]["P-MOUNTED-SECRET-READ-BOUNDARY"]["family"],
+        "network_filesystem"
+    );
+}
+
+#[test]
+fn artifact_http_direct_client_owner_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-modules/src/capability_http.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-modules/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use reqwest::Client;
+fn restricted_http_client_builder(timeout: Duration) -> reqwest::ClientBuilder {
+    Client::builder().timeout(SYNTHETIC_PROXY_SENTINEL).redirect(reqwest::redirect::Policy::none())
+}
+"#,
+    )
+    .unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_PROXY_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PROXY_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-ARTIFACT-HTTP-DIRECT-CLIENT";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "network_filesystem");
+    assert_eq!(
+        report["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
+}
+
+#[test]
+fn url_owner_security_reviews_are_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pairs = [
+        (
+            "apps/server/src/controllers/oauth.rs",
+            "P-OAUTH-REGISTERED-CALLBACK-POLICY",
+            r#"async fn validate_authorize_request() -> Result<()> {
+    if !app.redirect_uris_list().contains(&redirect_uri) { return Err(SYNTHETIC_URL_SENTINEL); }
+    Ok(())
+}"#,
+        ),
+        (
+            "crates/utils/rustok-secrets/src/remote.rs",
+            "P-REMOTE-SECRET-URL-CONSTRUCTION",
+            r#"impl SecretResolver for KubernetesSecretResolver {
+    async fn resolve(&self, key: &str) {
+        let SYNTHETIC_URL_SENTINEL = self.client.get(format!("{}/api/v1/namespaces/{}/secrets/{}", self.api_server, self.namespace, name));
+    }
+}"#,
+        ),
+    ];
+    for (path, id, source) in pairs {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), source).unwrap();
+        let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+        assert!(normal.status.success(), "{normal:?}");
+        let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+        assert_eq!(report["total_findings"], 0);
+        let inclusive = doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                path,
+                "--include-contract-review",
+                "--json",
+            ],
+        );
+        assert!(inclusive.status.success(), "{inclusive:?}");
+        assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_URL_SENTINEL"));
+        let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+        assert!(security.status.success(), "{security:?}");
+        assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_URL_SENTINEL"));
+        let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], id);
+        assert_eq!(report["security_rules"][id]["family"], "network_filesystem");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}
+
+#[test]
+fn http_owner_whole_body_security_projection_uses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-payment/src/stripe_provider.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"impl StripePaymentProvider {
+    async fn post_form<T>(&self) -> PaymentResult<T> {
+        let request = self.client.post(url).form(form);
+        let response = request.send().await.map_err(error)?;
+        response.json::<T>().await.map_err(SYNTHETIC_RESPONSE_SENTINEL)
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_RESPONSE_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_RESPONSE_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-HTTP-FULL-BODY-BUFFER";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+}
+
+#[test]
+fn permit_owner_security_projection_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pairs = [
+        (
+            "apps/server/src/auth.rs",
+            "P-AUTH-CREDENTIAL-WORK-ADMISSION",
+            r#"pub async fn hash_password_async(password: String) -> Result<String> {
+    tokio::task::spawn_blocking(move || hash_password(&SYNTHETIC_PERMIT_SENTINEL)).await.map_err(error)?
+}"#,
+        ),
+        (
+            "crates/modules/rustok-modules/src/oci_transport.rs",
+            "P-OCI-REQUEST-PERMIT-REENTRY",
+            r#"struct OciResponse { response: reqwest::Response, _permit: tokio::sync::OwnedSemaphorePermit }
+impl OciRegistryTransport {
+    async fn push_blob(&self) -> Result<()> {
+        let response = self.request(OciRequest { method: Method::HEAD }).await?;
+        match response.response.status() {
+            StatusCode::OK => return Ok(()),
+            StatusCode::NOT_FOUND => {}, // SYNTHETIC_PERMIT_SENTINEL
+            _ => return Err(error()),
+        }
+        let response = self.request(OciRequest { method: Method::POST }).await?;
+        Ok(())
+    }
+}"#,
+        ),
+    ];
+    for (path, id, source) in pairs {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), source).unwrap();
+        let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+        assert!(normal.status.success(), "{normal:?}");
+        let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+        assert_eq!(report["total_findings"], 0);
+        let inclusive = doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                path,
+                "--include-contract-review",
+                "--json",
+            ],
+        );
+        assert!(inclusive.status.success(), "{inclusive:?}");
+        if id == "P-AUTH-CREDENTIAL-WORK-ADMISSION" {
+            assert!(
+                String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_PERMIT_SENTINEL")
+            );
+        }
+        let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+        assert!(security.status.success(), "{security:?}");
+        assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PERMIT_SENTINEL"));
+        let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], id);
+        assert_eq!(
+            report["findings"][0]["content"],
+            "[source evidence omitted in security review]"
+        );
+        assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}
+
+#[test]
+fn deadline_and_media_security_reviews_are_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pairs = [
+        (
+            "crates/modules/rustok-auth/src/credentials.rs",
+            "P-AUTH-CREDENTIAL-QUEUE-DEADLINE",
+            r#"impl CredentialWorkBudget {
+    async fn reserve(&self) -> Result<OwnedSemaphorePermit> {
+        if let Ok(permit) = self.try_reserve() { return Ok(permit); }
+        let _waiting = self.waiting.try_acquire().map_err(error)?;
+        tokio::time::timeout(self.wait_timeout, Arc::clone(&self.running).acquire_owned()).await.map_err(SYNTHETIC_DEADLINE_SENTINEL)?.map_err(error)
+    }
+}"#,
+        ),
+        (
+            "crates/modules/rustok-media/src/controllers/mod.rs",
+            "P-MEDIA-IMAGE-RESPONSE-ADMISSION",
+            r#"pub async fn public_image() -> HttpResult<Response<Body>> {
+    Response::builder().status(StatusCode::OK).body(Body::from(image.bytes)).map_err(SYNTHETIC_DEADLINE_SENTINEL)
+}"#,
+        ),
+    ];
+    for (path, id, source) in pairs {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), source).unwrap();
+        let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+        assert!(normal.status.success(), "{normal:?}");
+        let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+        assert_eq!(report["total_findings"], 0);
+        let inclusive = doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                path,
+                "--include-contract-review",
+                "--json",
+            ],
+        );
+        assert!(inclusive.status.success(), "{inclusive:?}");
+        assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_DEADLINE_SENTINEL"));
+        let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+        assert!(security.status.success(), "{security:?}");
+        assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_DEADLINE_SENTINEL"));
+        let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], id);
+        assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}
+
+#[test]
+fn exchange_deadline_security_reviews_are_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pairs = [
+        (
+            "crates/utils/rustok-build-publication/src/credentials.rs",
+            "P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE",
+            r#"impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
+    async fn acquire(&self) -> Result<()> {
+        let output = tokio::spawn(read_bounded(stdout));
+        let status = timeout(minimum_ttl, child.wait()).await.map_err(SYNTHETIC_EXCHANGE_SENTINEL)?;
+        let output = output.await.map_err(error)?;
+        Ok(())
+    }
+}"#,
+        ),
+        (
+            "crates/modules/rustok-media/src/controllers/mod.rs",
+            "P-MEDIA-MULTIPART-READ-DEADLINE",
+            r#"async fn read_single_file(mut multipart: Multipart) -> Result<()> {
+    let field = multipart.next_field().await.map_err(SYNTHETIC_EXCHANGE_SENTINEL)?;
+    Ok(())
+}"#,
+        ),
+    ];
+    for (path, id, source) in pairs {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), source).unwrap();
+        let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+        assert!(normal.status.success(), "{normal:?}");
+        let normal_report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+        assert!(
+            !normal_report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["pattern_id"] == id)
+        );
+        let inclusive = doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                path,
+                "--include-contract-review",
+                "--json",
+            ],
+        );
+        assert!(inclusive.status.success(), "{inclusive:?}");
+        assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_EXCHANGE_SENTINEL"));
+        let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+        assert!(security.status.success(), "{security:?}");
+        assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_EXCHANGE_SENTINEL"));
+        let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+        let hits = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["pattern_id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}
+
+#[test]
+fn storage_probe_security_reviews_are_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"async fn run_owned_storage_probe() -> Result<()> {
+    let guard = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT,
+        await_worker_startup_or_stop(stop, Arc::clone(&state.operation_lock).lock_owned()))
+        .await.map_err(error)?.ok_or_else(error)?;
+    tokio::spawn(async move { operation.await }).await.map_err(SYNTHETIC_STORAGE_SENTINEL)?
+}
+async fn probe_storage_io() -> Result<()> {
+    let cleanup = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, storage.objects.delete(probe)).await;
+    if !matches!(cleanup, Ok(Ok(()))) { return Err(error()); }
+    round_trip.map_err(str::to_owned)
+}
+"#).unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let normal_report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    let ids = [
+        "P-STORAGE-PROBE-WAITER-CANCELLATION",
+        "P-STORAGE-PROBE-CLEANUP-VERIFICATION",
+    ];
+    assert!(
+        !normal_report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| ids.iter().any(|id| f["pattern_id"] == *id))
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_STORAGE_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_STORAGE_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    for id in ids {
+        let hits = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["pattern_id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}
+
+#[test]
+fn rate_limiter_absence_security_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/policy.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::extensions::{Extension, NextExecute};
+impl Extension for Policy {
+    async fn execute(&self, ctx: &ExtensionContext<'_>, operation_name: Option<&str>, next: NextExecute<'_>) -> Response {
+        let Some(SYNTHETIC_LIMITER_SENTINEL) = self.limiter.as_ref() else {
+            return next.run(ctx, operation_name).await;
+        };
+        match SYNTHETIC_LIMITER_SENTINEL.0.check_rate_limit(key).await { Ok(()) => {}, Err(_) => return denied() }
+        next.run(ctx, operation_name).await
+    }
+}
+"#).unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LIMITER_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_LIMITER_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-RATE-LIMITER-ABSENCE-BYPASS";
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "error_security");
+}

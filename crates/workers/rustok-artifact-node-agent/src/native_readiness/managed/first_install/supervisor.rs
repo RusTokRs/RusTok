@@ -1,14 +1,14 @@
 //! Independently owned first-install ingress for single-host loopback installs.
 
-use super::super::NativePlannedDrain;
 use super::super::ingress::LocalIngress;
+use super::super::{NativePlannedDrain, publish_local_deadline};
 use super::*;
 use crate::native_readiness::serving_report;
 use rustok_modules::ModuleStaticNativePredecessorDrainReceipt;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::{future::Future, net::Ipv4Addr};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, time::timeout_at};
 #[cfg(test)]
 use tokio::{net::TcpStream, time::timeout};
 const HEALTH_INTERVAL: Duration = Duration::from_secs(2);
@@ -67,6 +67,22 @@ impl ManagedFirstInstall {
         shutdown: impl Future<Output = ()>,
         planned: impl Future<Output = NativePlannedDrain>,
     ) -> Result<ManagedFirstInstallTermination, String> {
+        let result = self
+            .supervise_ingress(observer, listener, shutdown, planned)
+            .await;
+        match result {
+            Err(error) if self.child.id().is_some() => Err(self.cleanup_after_failure(error).await),
+            result => result,
+        }
+    }
+
+    async fn supervise_ingress(
+        &mut self,
+        observer: &mut NativeReadinessObserver,
+        listener: TcpListener,
+        shutdown: impl Future<Output = ()>,
+        planned: impl Future<Output = NativePlannedDrain>,
+    ) -> Result<ManagedFirstInstallTermination, String> {
         tokio::pin!(shutdown, planned);
         let address = listener
             .local_addr()
@@ -75,53 +91,55 @@ impl ManagedFirstInstall {
             return Err("local first install requires distinct IPv4 loopback ingress".into());
         }
         let port = address.port();
-        let work = self.claim_healthy(observer).await?;
-        let mut lease = NativeAssignmentLease::new(&work);
-        lease.renew(&mut observer.controller).await?;
-        let mut pipe = self
-            .child
-            .stdin
-            .take()
-            .ok_or("managed Core control pipe missing")?;
+        let (work, mut lease) = self.claim_healthy_lease(observer).await?;
         let mut ingress = LocalIngress::start(
             listener,
             self.listener,
             self.snapshot.executable().to_owned(),
             self.port,
-            None,
+            lease.live_deadline()?,
         );
+        let observation = self.work_observation(&work, NativeServingStatus::Ok);
         let observed = lease
-            .watch(&mut observer.controller, async {
-                if loopback_reply(&observer.http, port, "/health").await?.0
-                    != reqwest::StatusCode::SERVICE_UNAVAILABLE
-                {
-                    return Err("local Core ingress responded before admission".into());
-                }
-                pipe.write_all(&[rustok_runtime::MANAGED_CORE_ADMIT_TRAFFIC])
-                    .await
-                    .map_err(|_| "local Core could not receive traffic admission")?;
-                let deadline = Instant::now() + Duration::from_secs(5);
-                loop {
+            .watch_with_deadline(
+                &mut observer.controller,
+                async {
                     if loopback_reply(&observer.http, port, "/health").await?.0
-                        == reqwest::StatusCode::OK
+                        != reqwest::StatusCode::SERVICE_UNAVAILABLE
                     {
-                        break;
+                        return Err("local Core ingress responded before admission".into());
                     }
-                    if Instant::now() >= deadline {
-                        return Err("local Core did not admit application traffic".into());
+                    if ingress.is_finished() {
+                        return Err("local Core ingress expired before traffic admission".into());
                     }
-                    sleep(Duration::from_millis(50)).await;
-                }
-                if probe(&observer.http, port).await? != NativeServingStatus::Ok
-                    || exact_listener(&mut self.child, &self.snapshot, self.port).await?
-                        != self.listener
-                {
-                    return Err("local Core did not prove ready through its ingress".into());
-                }
-                Ok::<_, String>(self.work_observation(&work, NativeServingStatus::Ok))
-            })
+                    self.control
+                        .send_byte(rustok_runtime::MANAGED_CORE_ADMIT_TRAFFIC)
+                        .await?;
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    loop {
+                        if loopback_reply(&observer.http, port, "/health").await?.0
+                            == reqwest::StatusCode::OK
+                        {
+                            break;
+                        }
+                        if Instant::now() >= deadline {
+                            return Err("local Core did not admit application traffic".into());
+                        }
+                        sleep(Duration::from_millis(50)).await;
+                    }
+                    if probe(&observer.http, port).await? != NativeServingStatus::Ok
+                        || exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
+                            != self.listener
+                    {
+                        return Err("local Core did not prove ready through its ingress".into());
+                    }
+                    Ok::<_, String>(observation)
+                },
+                |deadline| publish_local_deadline(&ingress, &self.control, deadline),
+            )
             .await??;
         lease.renew(&mut observer.controller).await?;
+        publish_local_deadline(&ingress, &self.control, lease.live_deadline()?)?;
         let report = serving_report(
             &work,
             observed,
@@ -132,28 +150,26 @@ impl ManagedFirstInstall {
             .submit_serving_report(&work, &lease, report)
             .await?;
 
-        // Reporting Active consumes the Healthy claim. Adopt only the
-        // owner's next Active claim for this exact retained child.
-        let active = observer.claim_managed_assignment().await?;
-        if active.rollout.rollout_id != work.rollout.rollout_id
-            || active.rollout.rollout_revision != work.rollout.rollout_revision
-            || active.rollout.status != ModuleStaticDistributionRolloutStatus::Converged
-            || active.assignment.node_id != work.assignment.node_id
-            || active.assignment.role != work.assignment.role
-            || active.assignment.candidate_artifact_digest != self.snapshot.artifact_digest()
-            || active.assignment.phase != ModuleReconciliationPhase::Active
-            || active.assignment.observation_revision != receipt.observation_revision
-            || active.expected_observation_revision != receipt.observation_revision
-            || active.claim_id.is_nil()
-            || active.assignment.active_claim_id != Some(active.claim_id)
-        {
-            return Err("local Core could not retain its exact owner assignment".into());
+        // Reporting Active consumes the Healthy claim. The entire new
+        // claim/heartbeat handoff must finish inside the original local
+        // window. A new owner claim cannot resurrect a closed ingress.
+        let handoff_deadline = lease.live_deadline()?;
+        let (active, mut lease) = timeout_at(handoff_deadline, async {
+            let active = observer.claim_managed_assignment().await?;
+            validate_active_handoff(&work, &active, receipt.observation_revision)?;
+            let mut active_lease = NativeAssignmentLease::new(&active);
+            active_lease.renew(&mut observer.controller).await?;
+            Ok::<_, String>((active, active_lease))
+        })
+        .await
+        .map_err(|_| "local Core Active claim handoff exceeded the Healthy lease")??;
+        if Instant::now() >= handoff_deadline {
+            return Err("local Core Active claim handoff exceeded the Healthy lease".into());
         }
-        let mut lease = NativeAssignmentLease::new(&active);
-        lease.renew(&mut observer.controller).await?;
+        publish_local_deadline(&ingress, &self.control, lease.live_deadline()?)?;
         let mut accept_plan = true;
         let running = loop {
-            let result = lease.watch(&mut observer.controller, async {
+            let result = lease.watch_with_deadline(&mut observer.controller, async {
                 loop {
                     let handoff = tokio::select! {
                         biased;
@@ -171,7 +187,7 @@ impl ManagedFirstInstall {
                         _ = sleep(HEALTH_INTERVAL) => None,
                     };
                     if ingress.is_finished()
-                        || exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                        || exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
                             != self.listener
                         || probe(&observer.http, port).await? != NativeServingStatus::Ok
                     {
@@ -187,7 +203,7 @@ impl ManagedFirstInstall {
                         }
                     }
                 }
-            })
+            }, |deadline| publish_local_deadline(&ingress, &self.control, deadline))
             .await
             .and_then(|result| result);
             if matches!(&result, Ok(Some(plan)) if !plan.is_live()) {
@@ -197,9 +213,24 @@ impl ManagedFirstInstall {
             break result;
         };
 
-        ingress.close().await;
-        self.child.stdin = Some(pipe);
-        let drained = self.confirm_child_exit().await;
+        // Loss of authority or health is not an authorized planned stop.
+        // Withdraw the worker writer now, even if joining ingress stalls.
+        if running.is_err() {
+            self.control.withdraw();
+        }
+        ingress.close().await?;
+        let running = match running {
+            Ok(Some(plan)) if !plan.is_live() => {
+                self.control.withdraw();
+                Err("native drain authorization expired while withdrawing ingress".into())
+            }
+            running => running,
+        };
+        let stop_deadline = match &running {
+            Ok(Some(plan)) => Some(plan.stop_deadline()),
+            _ => None,
+        };
+        let drained = self.confirm_child_exit(stop_deadline).await;
         let supervision_error = match running {
             Ok(Some(mut plan)) if drained.is_ok() => {
                 let exit = drained?;
@@ -235,7 +266,7 @@ impl ManagedFirstInstall {
         // can be rejected because a new desired rollout revoked the lease.
         // Keep the tracked clean exit for the separately authorized drainer.
         let mut owner_report_error = None;
-        if drained.is_ok() || matches!(self.child.try_wait(), Ok(Some(_))) {
+        if drained.is_ok() || self.child.id().is_none() {
             let observation = self.work_observation(&active, NativeServingStatus::Unhealthy);
             let report = serving_report(
                 &active,
@@ -278,6 +309,81 @@ impl ManagedFirstInstall {
             status,
         }
     }
+}
+
+/// The new Active claim changes only observation state/claim identity, not
+/// the immutable serving deployment or its assigned node/role.
+fn validate_active_handoff(
+    healthy: &ModuleStaticDistributionAssignmentWorkItem,
+    active: &ModuleStaticDistributionAssignmentWorkItem,
+    observation_revision: u64,
+) -> Result<(), String> {
+    let mut expected = healthy.rollout.clone();
+    expected.status = ModuleStaticDistributionRolloutStatus::Converged;
+    if active.rollout != expected
+        || active.assignment.node_id != healthy.assignment.node_id
+        || active.assignment.role != healthy.assignment.role
+        || active.assignment.ordinal != healthy.assignment.ordinal
+        || active.assignment.candidate_artifact_digest
+            != healthy.assignment.candidate_artifact_digest
+        || active.assignment.predecessor_artifact_digest
+            != healthy.assignment.predecessor_artifact_digest
+        || active.assignment.phase != ModuleReconciliationPhase::Active
+        || active.assignment.observation_revision != observation_revision
+        || active.expected_observation_revision != observation_revision
+        || active.claim_id.is_nil()
+        || active.claim_id == healthy.claim_id
+        || active.assignment.active_claim_id != Some(active.claim_id)
+        || active.assignment.claim_expires_at != Some(active.lease_expires_at)
+        || active.assignment.claimed_by_agent != healthy.assignment.claimed_by_agent
+        || active
+            .assignment
+            .claimed_by_agent
+            .as_ref()
+            .is_none_or(String::is_empty)
+        || healthy.expected_observation_revision.checked_add(1) != Some(observation_revision)
+    {
+        return Err("local Core could not retain its exact owner assignment".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn active_ingress_handoff_requires_the_exact_next_claim_and_deployment() {
+    let mut healthy = crate::native_preparer::test_work(Uuid::new_v4(), b"core");
+    healthy.rollout.status = ModuleStaticDistributionRolloutStatus::Activating;
+    healthy.assignment.phase = ModuleReconciliationPhase::Healthy;
+    healthy.expected_observation_revision = 2;
+    healthy.assignment.observation_revision = 2;
+    let mut active = healthy.clone();
+    active.claim_id = Uuid::new_v4();
+    active.assignment.active_claim_id = Some(active.claim_id);
+    active.rollout.status = ModuleStaticDistributionRolloutStatus::Converged;
+    active.assignment.phase = ModuleReconciliationPhase::Active;
+    active.assignment.observation_revision = 3;
+    active.expected_observation_revision = 3;
+    validate_active_handoff(&healthy, &active, 3).unwrap();
+    let mut invalid = active.clone();
+    invalid.rollout.bundle_root_digest = "other".into();
+    assert!(validate_active_handoff(&healthy, &invalid, 3).is_err());
+    invalid = active.clone();
+    invalid.rollout.composition_revision += 1;
+    assert!(validate_active_handoff(&healthy, &invalid, 3).is_err());
+    invalid = active.clone();
+    invalid.claim_id = healthy.claim_id;
+    invalid.assignment.active_claim_id = Some(invalid.claim_id);
+    assert!(validate_active_handoff(&healthy, &invalid, 3).is_err());
+    invalid = active.clone();
+    invalid.assignment.claimed_by_agent = Some("another-agent".into());
+    assert!(validate_active_handoff(&healthy, &invalid, 3).is_err());
+    invalid = active.clone();
+    invalid.assignment.claim_expires_at = None;
+    assert!(validate_active_handoff(&healthy, &invalid, 3).is_err());
+    invalid = active.clone();
+    invalid.assignment.ordinal += 1;
+    assert!(validate_active_handoff(&healthy, &invalid, 3).is_err());
+    assert!(validate_active_handoff(&healthy, &active, 4).is_err());
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -653,8 +759,8 @@ fi
             let reserve = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = reserve.local_addr().unwrap().port();
             drop(reserve);
-            let mut child = crate::native_process::command(&snapshot)
-                .unwrap()
+            let mut command = crate::native_process::command(&snapshot).unwrap();
+            command
                 .args([
                     "--exact",
                     "native_readiness::managed::tests::managed_child_fixture",
@@ -663,15 +769,12 @@ fi
                 .env(CHILD_HTTP, "1")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            fence.child_started = true;
+                .stderr(Stdio::null());
+            let mut child = fence.spawn(&mut command).await.unwrap();
             let pid = child.id().unwrap();
             let listener = timeout(Duration::from_secs(8), async {
                 loop {
-                    if let Ok(listener) = exact_listener(&mut child, &snapshot, port).await {
+                    if let Ok(listener) = exact_owned_listener(&mut child, &snapshot, port).await {
                         break listener;
                     }
                     sleep(Duration::from_millis(20)).await;
@@ -679,8 +782,24 @@ fi
             })
             .await
             .unwrap();
+            let until = Instant::now() + Duration::from_secs(60);
+            let control =
+                ControlPipe::start_owned(child.take_stdin().unwrap(), until, child.stop_handle())
+                    .unwrap();
+            let mut prepared = healthy.clone();
+            prepared.claim_id = Uuid::new_v4();
+            prepared.assignment.active_claim_id = Some(prepared.claim_id);
+            prepared.assignment.claimed_by_agent = Some("exec".into());
+            prepared.rollout.status = ModuleStaticDistributionRolloutStatus::Preparing;
+            prepared.assignment.phase = ModuleReconciliationPhase::Prepared;
+            prepared.expected_observation_revision = 1;
+            prepared.assignment.observation_revision = 1;
+            let mut prepared_lease = NativeAssignmentLease::new(&prepared);
+            prepared_lease.deadline = Some(until);
             let core = ManagedFirstInstall {
                 child,
+                control,
+                prepared_lease,
                 snapshot,
                 fence,
                 listener,
@@ -693,7 +812,7 @@ fi
                     artifact_digest: healthy.assignment.candidate_artifact_digest.clone(),
                     status: NativeServingStatus::Ok,
                 },
-                work: healthy,
+                work: prepared,
                 healthy_revision: Some(2),
             };
             let result = timeout(
@@ -821,7 +940,12 @@ fi
                     expired.expires_unix_ms = chrono::Utc::now().timestamp_millis();
                     assert!(config.validate_handoff(&receipt, &expired).is_err());
                     let boot = observer
-                        .start_managed_successor(offer, &layout, config)
+                        .start_managed_successor(
+                            offer,
+                            &layout,
+                            config,
+                            Instant::now() + Duration::from_secs(30),
+                        )
                         .await
                         .unwrap();
                     assert_ne!(boot.receipt().process_id, pid);

@@ -1870,7 +1870,7 @@ try {
       registryGovernanceServiceSource,
     ) ||
     !registryGovernanceServiceSource.includes(
-      "pub status: ModuleGovernancePublishRequestStatusSnapshot",
+      "pub resulting_request_revision: Option<i64>",
     ) ||
     /pub\s+struct\s+RegistryPublish(?:Request(?:Status|Authorization)?|ArtifactDownload)Snapshot\b/.test(
       [registryGovernanceServiceSource, registryGovernanceReleaseAdapterSource].join(
@@ -1893,7 +1893,7 @@ try {
       "anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot>",
     ) ||
     !registryGovernancePublishingAdapterSource.includes(
-      "anyhow::Result<ModuleGovernanceRequestSnapshot>",
+      "anyhow::Result<String>",
     ) ||
     /\bschema_version\b/.test(
       [registryMutationResponseSource, registryPublishStatusResponseSource].join(
@@ -1911,9 +1911,91 @@ try {
       "registry publish-status and mutation responses must preserve the owner-issued complete validation-stage snapshot through one strict rustok-api browser contract, without server/Admin-local DTOs or response-version fallbacks",
     );
   }
+  const registryValidationAdapterSource = read("apps/server/src/services/registry_governance/validation.rs");
+  const creationAdapterStart = registryGovernancePublishingAdapterSource.indexOf("pub async fn create_publish_request(");
+  const creationAdapterEnd = registryGovernancePublishingAdapterSource.indexOf("pub fn publish_request_warnings(", creationAdapterStart);
+  const creationAdapter = registryGovernancePublishingAdapterSource.slice(creationAdapterStart, creationAdapterEnd);
+  const enqueueAdapterStart = registryValidationAdapterSource.indexOf("pub async fn validate_publish_request(");
+  const enqueueAdapterEnd = registryValidationAdapterSource.indexOf("pub async fn report_validation_stage(", enqueueAdapterStart);
+  const enqueueAdapter = registryValidationAdapterSource.slice(enqueueAdapterStart, enqueueAdapterEnd);
+  const stageReportAdapter = registryValidationAdapterSource.slice(enqueueAdapterEnd);
+  const commandReceiptMigration = read("crates/modules/rustok-modules/src/migrations/m20261224_000351_registry_command_receipts.rs");
+  if (
+    !enqueueAdapter.includes("resulting_request_revision: result.resulting_request_revision") ||
+    !stageReportAdapter.includes("anyhow::Result<ModuleValidationStageReportResult>") ||
+    !stageReportAdapter.includes("Ok(result)") ||
+    !registryPublishStatusControllerSource.includes("resulting_request_revision: Some(result.resulting_request_revision)") ||
+    !registryPublishStatusControllerSource.includes("resulting_request_revision: validation.resulting_request_revision") ||
+    !commandReceiptMigration.includes("registry command receipt is immutable") ||
+    !commandReceiptMigration.includes("registry_stage_report_receipt") ||
+    !commandReceiptMigration.includes("registry_enqueue_receipt") ||
+    !commandReceiptMigration.includes("resulting_request_revision IS NOT NULL")
+  ) {
+    fail("registry validation enqueue and stage reports must preserve the exact owner receipt, reject conflicting effects and never invent a historical enqueue revision");
+  }
+  const privatePreviewStart = registryPublishStatusControllerSource.indexOf("async fn authorized_registry_preview(");
+  const privatePreview = registryPublishStatusControllerSource.slice(privatePreviewStart, registryPublishStatusControllerSource.indexOf("fn validate_registry_stage_preview(", privatePreviewStart));
+  if (
+    creationAdapter.includes("publish_request_status_snapshot_for_authority(") ||
+    enqueueAdapter.includes("publish_request_status_snapshot_for_authority(") ||
+    !enqueueAdapter.includes("request_status: result.request_status") ||
+    !privatePreview.includes("authorized_publish_request_status_snapshot(") ||
+    !privatePreview.includes("validate_registry_preview_revision(") ||
+    !privatePreview.includes("require_registry_preview_action(") ||
+    !privatePreview.includes("ensure_registry_preview_scope_still_live(") ||
+    !registryPublishStatusControllerSource.includes("live_authority_from_auth(") ||
+    /\.publish_request_status_snapshot_for_authority\(/.test(registryPublishStatusControllerSource)
+  ) {
+    fail("private registry previews must use live direct authority and the exact action/revision, and create/validation replies must carry original owner receipts rather than later status reads");
+  }
+  const transferAdapterStart = registryGovernanceReleaseAdapterSource.indexOf("pub(crate) async fn transfer_registry_slug_owner(");
+  const transferAdapterEnd = registryGovernanceReleaseAdapterSource.indexOf("pub(crate) async fn preview_registry_slug_owner_transfer(", transferAdapterStart);
+  const transferAdapter = registryGovernanceReleaseAdapterSource.slice(transferAdapterStart, transferAdapterEnd);
+  const transferPreviewStart = transferAdapterEnd;
+  const transferPreviewEnd = registryGovernanceReleaseAdapterSource.indexOf("async fn require_active_owner_transfer_target(", transferPreviewStart);
+  const transferPreview = registryGovernanceReleaseAdapterSource.slice(transferPreviewStart, transferPreviewEnd);
+  const transferMiddleware = read("apps/server/src/middleware/registry_artifact_access.rs");
+  if (
+    !transferAdapter.includes("owner_transfer_preflight_replay(") ||
+    !transferAdapter.includes("if !replay") ||
+    transferAdapter.indexOf("owner_transfer_preflight_replay(") >= transferAdapter.indexOf("require_active_owner_transfer_target(") ||
+    !transferPreview.includes("preview_owner_transfer(") ||
+    transferPreview.indexOf("preview_owner_transfer(") >= transferPreview.indexOf("require_active_owner_transfer_target(") ||
+    transferMiddleware.includes("users::Entity::find_by_id(")
+  ) {
+    fail("owner transfer must authorize current owner or exact historical replay before any tenant user target lookup");
+  }
+  const reviewAdapterStart = registryGovernancePublishingAdapterSource.indexOf("pub async fn approve_publish_request(");
+  const reviewAdapter = registryGovernancePublishingAdapterSource.slice(reviewAdapterStart);
+  const decisionReceiptOwnerSource = read("crates/modules/rustok-modules/src/governance/receipts_reviews.rs");
+  const publicationDecisionSource = read("crates/modules/rustok-modules/src/governance/publication.rs");
+  const decisionMigrationSource = read("crates/modules/rustok-modules/src/migrations/m20261224_000350_registry_decision_receipts.rs");
+  const nextDecisionContract = read("apps/next-admin/src/features/modules/components/detail/governance-contract.ts");
+  const nativeDecisionContract = read("apps/admin/src/features/modules/components/detail/governance.rs");
+  const cliDecisionReceipt = read("xtask/src/registry_request_lifecycle.rs");
+  if (
+    !reviewAdapter.includes("anyhow::Result<ModulePublishRequestDecisionResult>") ||
+    reviewAdapter.includes("publish_request_status_snapshot_for_authority(") ||
+    !decisionReceiptOwnerSource.includes("o.resulting_status, o.resulting_revision") ||
+    !decisionReceiptOwnerSource.includes("receipt_count") ||
+    !decisionReceiptOwnerSource.includes("read_publish_request_review_result(tx, backend, receipt, true)") ||
+    !publicationDecisionSource.includes("read_publication_decision_receipt(") ||
+    !publicationDecisionSource.includes("receipt_count") ||
+    !decisionMigrationSource.includes("registry decision receipt is immutable") ||
+    !decisionMigrationSource.includes("same_outcome") ||
+    !registryPublishStatusApiSource.includes("resultingRequestRevision") ||
+    !registryPublishStatusControllerSource.includes("resulting_request_revision: Some(receipt.resulting_revision)") ||
+    !nextDecisionContract.includes("result.resultingRequestRevision") ||
+    !nativeDecisionContract.includes("result.resulting_request_revision") ||
+    !cliDecisionReceipt.includes("response.resulting_request_revision")
+  ) {
+    fail("review and approval must confirm the exact immutable, unique owner decision receipt and reviewed successor, not a later status projection");
+  }
   const privateDownloadStart = registryPublishStatusControllerSource.indexOf("async fn download_publish_artifact(");
   const privateDownloadEnd = registryPublishStatusControllerSource.indexOf("/// POST /v2/catalog/publish/{request_id}/validate", privateDownloadStart);
   const privateDownloadSource = registryPublishStatusControllerSource.slice(privateDownloadStart, privateDownloadEnd);
+  const registryPrincipalSource = read("apps/server/src/services/registry_principal.rs");
+  const privateReadAuthority = registryPrincipalSource.slice(registryPrincipalSource.indexOf("pub(crate) async fn live_registry_read_authority("));
   const registryArtifactMiddlewareSource = read("apps/server/src/middleware/registry_artifact_access.rs");
   const downloadMiddlewareStart = registryArtifactMiddlewareSource.indexOf("RegistryOperation::ArtifactDownload => {");
   const downloadMiddlewareEnd = registryArtifactMiddlewareSource.indexOf("RegistryOperation::ManageMutation => {", downloadMiddlewareStart);
@@ -1927,7 +2009,9 @@ try {
     (privateDownloadSource.match(/publish_artifact_download_snapshot\(&request_id, &authority\)/g) ?? []).length !== 2 ||
     !privateDownloadSource.includes("read_verified_publish_artifact(") ||
     !privateDownloadSource.includes("if current != artifact") ||
-    !privateDownloadSource.includes("ensure_scope_authority(") ||
+    !privateDownloadSource.includes("live_registry_read_authority(") ||
+    !privateReadAuthority.includes("ensure_scope_authority(") ||
+    !privateReadAuthority.includes("credential.session_id == viewer.session_id") ||
     !privateDownloadSource.includes("CONTENT_DISPOSITION") ||
     /signed_download_url|require_remote_executor_access|VerifiedRegistryRunnerAccess/.test(privateDownloadSource) ||
     !downloadMiddlewareSource.includes("is_registry_session") ||
@@ -1938,6 +2022,39 @@ try {
     registryPublishStatusCatalogSource.includes("artifactDownloadUrl")
   ) {
     fail("private registry downloads must bind current direct-user authority and exact upload receipt before and after verified storage IO, never a generic runner secret or signed redirect");
+  }
+  const statusHandlerStart = registryPublishStatusControllerSource.indexOf("async fn publish_status(");
+  const statusHandlerEnd = registryPublishStatusControllerSource.indexOf("/// PUT /v2/catalog/publish/", statusHandlerStart);
+  const statusHandler = registryPublishStatusControllerSource.slice(statusHandlerStart, statusHandlerEnd);
+  const catalogAdapterSource = read("apps/server/src/services/marketplace_catalog_adapter.rs");
+  const statusProjectionStart = registryOwnerProjectionSource.indexOf("pub async fn publish_request_status_snapshot(");
+  const statusProjection = registryOwnerProjectionSource.slice(statusProjectionStart);
+  const lifecycleProjectionStart = registryOwnerProjectionSource.indexOf("pub async fn lifecycle_snapshot(");
+  const lifecycleProjectionEnd = registryOwnerProjectionSource.indexOf("pub async fn owner_binding_snapshot(", lifecycleProjectionStart);
+  const lifecycleProjection = registryOwnerProjectionSource.slice(lifecycleProjectionStart, lifecycleProjectionEnd);
+  if (
+    !statusHandler.includes("authority_from_auth(") ||
+    !statusHandler.includes("require_registry_read_scope(") ||
+    !statusHandler.includes("authorized_publish_request_status_snapshot(") ||
+    !statusHandler.includes("RegistryPublishRequestPermission::Manage") ||
+    !statusHandler.includes("private, no-store") ||
+    /optional_authority_from_auth|publish_request_status_snapshot_for_authority/.test(statusHandler) ||
+    !statusProjection.includes("begin_snapshot_transaction(") ||
+    !statusProjection.includes("rejected_request_retry_allowed(connection,") ||
+    !lifecycleProjection.includes("begin_snapshot_transaction(") ||
+    !registryOwnerProjectionSource.includes("Self::published_artifact_contracts_selected(connection, &selection)") ||
+    !registryOwnerProjectionSource.includes("RegistryReleaseSelection::Slugs(page)") ||
+    !registryOwnerProjectionSource.includes("Self::lifecycle_snapshot_for_actor_on(&tx, &entry.slug, actor)") ||
+    !registryOwnerProjectionSource.includes("entry.registry_lifecycle = None") ||
+    !registryOwnerProjectionSource.includes("governance_actor_can_manage_request_principals(") ||
+    !registryOwnerProjectionSource.includes("AND request_id = {}") ||
+    !catalogAdapterSource.includes("live_registry_read_authority(&self.db, viewer)") ||
+    !catalogAdapterSource.includes("actor.as_ref()") ||
+    !catalogAdapterSource.includes("current_direct_user_identity()") ||
+    !catalogAdapterSource.includes(".apply_marketplace_detail_projection(") ||
+    catalogAdapterSource.includes(".lifecycle_snapshot(")
+  ) {
+    fail("registry status and catalog detail must use a coherent owner snapshot; private status requires live direct user and exact management authority");
   }
   if (
     !registryGovernanceOwnerSource.includes(
@@ -2292,7 +2409,7 @@ try {
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_owner_transfer_operations",
     ) ||
-    !/\.transfer_registry_slug_owner\(\s*&request\.slug,\s*&new_owner,\s*expected_revision,\s*\(reason,\s*reason_code\),\s*&authority,\s*command_context,/s.test(
+    !/\.transfer_registry_slug_owner\(\s*&request\.slug,\s*auth\.0\.tenant_id,\s*&new_owner,\s*expected_revision,\s*\(reason,\s*reason_code\),\s*&authority,\s*command_context,/s.test(
       registryHttpController,
     )
   ) {

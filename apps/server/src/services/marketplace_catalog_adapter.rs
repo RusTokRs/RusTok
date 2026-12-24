@@ -150,6 +150,7 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
     async fn get(
         &self,
         slug: &str,
+        viewer: Option<rustok_modules::ModuleMarketplaceViewer<'_>>,
         preferred_locale: Option<String>,
         fallback_locale: Option<String>,
     ) -> Result<Option<MarketplaceModule>, ModuleMarketplaceError> {
@@ -175,25 +176,43 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
             return Ok(None);
         };
         let entry = map_catalog_entry(module, &self.registry, &installed)?;
-        let mut entry = rustok_modules::ModuleControlPlane::new(self.db.clone())
-            .publication()
-            .apply_marketplace_projection(
-                vec![entry],
-                preferred_locale.as_deref(),
-                fallback_locale.as_deref(),
-            )
-            .await
-            .map_err(|_| ModuleMarketplaceError::Unavailable)?
-            .pop()
-            .ok_or(ModuleMarketplaceError::InvalidContract)?;
         if entry.kind != "optional" {
             return Ok(None);
         }
-        entry.registry_lifecycle = rustok_modules::ModuleControlPlane::new(self.db.clone())
+        let authority = match viewer.as_ref() {
+            Some(viewer) => {
+                crate::services::registry_principal::live_registry_read_authority(&self.db, viewer)
+                    .await
+            }
+            None => None,
+        };
+        let actor =
+            authority
+                .as_ref()
+                .map(|authority| rustok_modules::ModuleGovernanceActorContext {
+                    principal: authority.principal().to_json_value(),
+                    can_manage_modules: authority.can_manage_modules(),
+                });
+        let mut entry = rustok_modules::ModuleControlPlane::new(self.db.clone())
             .publication()
-            .lifecycle_snapshot(&entry.slug)
+            .apply_marketplace_detail_projection(
+                entry,
+                preferred_locale.as_deref(),
+                fallback_locale.as_deref(),
+                actor.as_ref(),
+            )
             .await
             .map_err(|_| ModuleMarketplaceError::Unavailable)?;
+        // Scope invalidation/expiry while the owner read was in flight must
+        // not disclose private state. Metadata remains independent.
+        if entry.registry_lifecycle.is_some()
+            && !viewer.as_ref().is_some_and(|viewer| {
+                crate::services::rbac_request_scope::current_direct_user_identity()
+                    == Some((viewer.tenant_id, viewer.user_id))
+            })
+        {
+            entry.registry_lifecycle = None;
+        }
         map_marketplace_entry(entry).map(Some)
     }
 

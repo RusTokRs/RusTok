@@ -13,6 +13,8 @@ on:
       - "crates/modules/rustok-pages/contracts/evidence/pages-publish-rollback-outbox-cache-postgres-source.json"
       - "crates/modules/rustok-pages/contracts/evidence/pages-artifact-rollback-postgres-execution.json"
       - "crates/modules/rustok-outbox/src/**"
+      - "crates/libs/rustok-outbox-storage/src/**"
+      - "crates/libs/rustok-core/src/events/transactional.rs"
       - "docs/modules/pages-page-builder-postgres-outbox-cache-packet-2026-08-04.md"
       - ".github/workflows/pages-artifact-rollback-postgres-evidence.yml"
   workflow_dispatch:
@@ -64,6 +66,10 @@ jobs:
           const path = 'crates/modules/rustok-pages/contracts/evidence/pages-artifact-rollback-postgres-execution.json';
           const contract = JSON.parse(fs.readFileSync(path, 'utf8'));
           const fail = (message) => { console.error(message); process.exit(1); };
+          if (!Array.isArray(contract.required_source_files) || contract.required_source_files.length === 0 || new Set(contract.required_source_files).size !== contract.required_source_files.length) fail('required source files must be non-empty and unique');
+          for (const sourcePath of contract.required_source_files) {
+            if (!fs.lstatSync(sourcePath, { throwIfNoEntry: false })?.isFile()) fail(`${sourcePath}: required source must be a regular non-symlink file`);
+          }
           if (contract.format !== 'pages_artifact_rollback_postgres_execution_source_v1') fail('execution contract format drifted');
           if (contract.status !== 'source_ready_main_execution_pending') fail('execution contract status drifted');
           if (contract.workflow !== '.github/workflows/pages-artifact-rollback-postgres-evidence.yml') fail('workflow binding drifted');

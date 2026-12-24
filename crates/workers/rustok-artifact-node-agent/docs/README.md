@@ -144,10 +144,92 @@ public or fleet route. It checks the exact child owns the private listener
 before and after each upstream connect, and verifies readiness and ordinary
 HTTP through the ingress before reporting `Active`. The still-running
 supervisor claims and renews the converged assignment, periodically checks
-readiness, and withdraws ingress on health or lease loss. On shutdown it
-closes ingress, drains the exact child, and records the stopped assignment
-under the retained lease. A controller outage or ambiguous exit can leave
-the owner state requiring reconciliation. Do not automatically restart this
+readiness, and withdraws ingress on health or lease loss. The listener and
+each forwarded connection have a bounded owner-clock-derived monotonic
+deadline even on first install. Every accepted heartbeat updates the live
+window, and a repeated owner expiry cannot extend it. The Healthy-to-Active
+claim and first heartbeat finish within the previous window and preserve
+the exact deployment, assignment, agent and next observation identity.
+There is no unbounded first-install ingress or reopening after expiry.
+If the supervisor is awaiting an RPC, separately scheduled ingress
+tasks close at the previous deadline. A distinct task also owns the sole
+first-install control writer before the W worker admission. Accepted
+heartbeats publish the same conservative deadline throughout the Prepared
+health observation, exact Prepared-to-Healthy handoff and Active
+supervision. The incumbent Prepared budget is retained instead of inferred
+from the stale original assignment. Cancellation or expiry during a
+control write closes the pipe without replaying a partial admission.
+The host's existing EOF protocol immediately closes its admission gate
+and requests ordinary worker shutdown, without needing another supervisor
+poll. The stock Update and Recovery worker-control sequences use the same
+independent writer. Closing its sole stdin (including explicit EOF, expiry
+or cancelled admission) starts a separate bounded 15-second grace timer.
+If the child owner has not settled the process when it expires, the timer
+signals the exact retained process group on Linux or duplicated direct
+process handle on Windows, even while the supervisor awaits IO. It retries
+signaling for at most another three seconds, but does not reap or report
+exit. A synchronous guard serializes force intent, final nonblocking reap,
+and handle abandonment. Even a zero-status leader cannot acquire clean
+evidence after force intent. Only the owner can certify the observed exit;
+there is no guarantee during whole-runtime/host freeze or of external
+effect quiescence. All stock Linux native launches (offline, diagnostic,
+first-install, Update and Recovery) additionally install
+`PR_SET_PDEATHSIG(SIGKILL)` before exec via the shared command builder.
+The pre-exec hook checks the original parent PID after setting the signal,
+so a role cannot execute after reparenting before installation. If either
+check fails, launch fails closed. Linux delivers this signal upon death of
+the spawning thread, including abrupt agent death without an EOF watchdog
+or Rust Drop. A normal role exit remains possible while the parent lives.
+The setting is not inherited by forked descendants and can be cleared by
+privileged exec or credential changes; trusted stock roles must not do so
+or explicitly clear it. This direct-role fail-stop is neither kernel
+process-tree containment nor a clean exit receipt.
+The shared managed launch fence latches the attempt before OS spawn.
+Tokio's high-level process spawn could start a standard child but return
+an error while adapting pipes or registering its reaper. Stock native
+launches instead retain the original standard child and establish the
+exact signal guard before converting stdin/stdout individually. Partial
+pipe registration failure triggers bounded forced settlement; confirmed
+forced exit and unconfirmed cleanup remain distinct failures. Cancellation
+and guard-initialization failure request an exact stop and transfer any
+unreaped handle to a dedicated reaper started before OS creation. It polls
+without blocking the runtime, never signals after guard detachment, and
+does not certify clean drain. A child whose exit cannot be established
+remains uncertain. Preserve the durable file even for an apparently early
+spawn failure and prohibit another spawn with the same fence. Deliberate
+reconciliation must establish quiescence before releasing it. The public
+borrowed-child path retains its caller-owned Tokio spawn contract.
+On intentional shutdown it closes ingress, obtains a live explicit EOF
+acknowledgement, drains the exact child, and records the stopped assignment
+under the retained lease. Ingress withdrawal is terminal: the listener is
+closed, all admitted forwarding tasks are joined, and an unsuccessful or
+cancelled close cannot be used to release a launch fence. The stop dispatch
+is checked again after closing ingress and inside the sole writer task
+immediately before acknowledged EOF. Watchdog/cancelled EOF never
+authorizes a planned stop receipt or fence release. Failure cleanup joins
+the writer with a bounded wait, allows ordinary host shutdown, and retains
+the fence even if the resulting process exit is successful. On a
+normal error path or drain timeout the supervisor attempts bounded
+termination and waits for the owned child handle. Linux stock launches
+use a dedicated process group, retain the leader without reaping during
+status checks, and inspect group members before accepting the leader's
+successful exit. Executing residual members invalidate clean drain and
+trigger bounded forced group cleanup; if it cannot be confirmed, the fence
+remains quarantined. A previously reaped leader cannot authorize numeric
+PGID signaling or certify group cleanup. Public Linux borrowed drain requires
+its caller to create the dedicated group. Windows retains direct-child
+termination; there is no Windows tree guarantee in this slice. Before a
+successful drain, a previously exited successor or missing control pipe is
+rejected. Offline startup probes retain the child outside the lease-watched
+future and explicitly reap it on lease loss. Drop requests Linux group
+termination before releasing the leader handle, but it cannot wait.
+Trusted roles must not escape the group, change UID to evade proc visibility,
+or run an independent reaper. This is bounded group observation, not an
+atomic kernel cgroup membership proof. The Linux direct-role parent-death
+signal is not evidence of group quiescence after abrupt agent/host death.
+Escaped descendants and externally committed operations require separate
+host evidence. A controller outage or ambiguous exit can leave the owner
+state requiring reconciliation. Do not automatically restart this
 first-install mode or clear a quarantined lock. Use a separate deliberate
 recovery operation.
 
@@ -247,15 +329,23 @@ handoff and owner dispatch. A missing, stale or mismatched handoff does not
 launch a process. A valid handoff permits one boot attempt under the
 existing exclusive fence;
 uncertain boot does not allow another attempt. This mode retains the exact
-paused child for up to five minutes, until shutdown or a child failure.
+paused child for up to five minutes from before process creation, until
+shutdown or failure. The sole writer task initially expires at the earlier
+launch or hold deadline. Only an exact boot receipt obtained within that
+window transfers the writer to the original local hold, not a new owner
+permission.
 Without `worker_handoff_file`, it never sends worker admission. With that
 optional distinct absolute path, publish the JSON from `install update-workers`
 atomically for this boot. The agent rejects expired or mismatched delivery
 before sending one worker frame. The server still verifies and consumes the
 durable one-use decision. After the exact acknowledgement the supervisor
 probes `/health/ready` for up to 30 seconds within the same five-minute hold,
-checking that the same PID owns the exact loopback listener. The hold ends
-with a clean drain on timeout; an unexpected exit stays fenced. There is
+checking that the same PID owns the exact loopback listener. The writer
+independently expires at the hold deadline, even while awaiting a signer or
+owner RPC. A partial frame or cancelled/mismatched host acknowledgement
+withdraws it immediately. Expiry or uncertain admission requests ordinary
+shutdown and retains the fence; only an explicit live EOF acknowledgement
+and verified clean exit may release it. There is
 no business admission without a separate traffic handoff, no Active
 report, and no automatic crash/restart resumption.
 
@@ -266,7 +356,8 @@ is atomic and refuses to overwrite an existing observation. The signer's
 runner reads this one observation, and delivers the separately authorized
 `install update-traffic` output atomically to the second path. The agent
 rejects substitution of the sample, port or PID and sends at most one V
-frame after the worker acknowledgement. During the exact window it verifies
+frame after the worker acknowledgement. The Update hold narrows to the
+accepted traffic window. During the exact window it verifies
 `/health` and `/health/ready` directly on the same owned listener. Use a private
 backend port without a reverse proxy; the supervisor rejects reusing the
 predecessor's ingress port. Without a separate ingress publication or
@@ -284,8 +375,12 @@ path. The agent claims the exact publication over execution mTLS before
 binding, verifies both health routes through the bridge, and writes the
 owner-acknowledged measurement receipt without replacement. That receipt
 is evidence only. Expiry, withdrawal, lost authority or failed measurement
-closes the port and existing connections. Unless separately configured
-for renewal, the stock path stops at the temporary publication. Neither
+closes the port and existing connections. The sole writer shares the
+accepted temporary ingress deadline in Update, so worker shutdown does not
+wait on supervisor IO. Unless separately configured for renewal, the stock
+path stops at the temporary publication. Recovery retains only its bounded
+diagnostic hold after a temporary traffic/ingress subwindow ends; it cannot
+adopt a renewable serving lease. Neither
 mode marks the rollout Active.
 
 ## Successor serving lease
@@ -298,11 +393,16 @@ signed decision and atomically deliver the JSON handoff while both the
 receipt and publication are still live. By default no renewable handoff
 is read. The same execution mTLS principal reads that grant, and the existing child
 must acknowledge the exact handoff over its private pipe before the
-listener's deadline changes. Reads of the same generation never extend it.
+listener and control writer deadlines change. Both remain bounded by
+the incumbent window until Q acknowledgement. Reads of the same generation
+never extend either window.
 Only a successful next-generation renewal based on fresh `/health` and
 `/health/ready` measurements through the same bridge can extend it. Failure
 to confirm current authority or meet the deadline closes the listener and
-its connections. Production signer provisioning, public routing and
+its connections and withdraws the worker/traffic writer. A planned Recovery
+stop of this Update incumbent first joins ingress, then obtains explicit
+EOF acknowledgement within both the serving and original stop budgets;
+watchdog EOF cannot authorize its receipt. Production signer provisioning, public routing and
 the `Active` transition remain separate.
 
 The Linux test `successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss`

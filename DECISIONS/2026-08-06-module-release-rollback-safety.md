@@ -229,6 +229,89 @@ arbitrary-command, or Next.js authority, and reports authenticated monotonic
 receipts. Application/module processes cannot write the deployment root or
 access the agent control socket.
 
+For a retained native child, every local ingress is bounded by the
+conservative monotonic deadline derived from the accepted owner grant.
+The acceptor and each connection observe expiry independently of the
+supervisor's RPC or observation future. Only a live accepted renewal or the
+exact owner-authorized claim transition may replace the local deadline.
+Replaying the same owner expiry cannot extend it; an expired window cannot
+reopen. First-install Prepared-to-Healthy and Healthy-to-Active claim handoffs
+must settle inside their respective incumbent local windows. The sole
+first-install worker/traffic pipe writer is owned by a deadline-watched
+task before worker admission and tracks the accepted owner lease even
+during the supervisor's RPC awaits. Expiry, cancellation or an uncertain
+admission withdraws the writer without replay. Host EOF requests ordinary
+shutdown; an authorized planned stop requires independently acknowledged
+EOF within both the live control window and original stop deadline,
+followed by verified native exit. Unsolicited EOF is not clean-stop evidence.
+The local task deadline does not establish hard real-time enforcement during
+process/host freeze or physical worker quiescence. The same sole-writer
+guard covers stock Update and Recovery: launch and local hold bounds apply
+until an exact boot acknowledgement transfers to the original local hold.
+Update narrows it to temporary traffic and ingress authority; only exact
+Q acknowledgement inside the incumbent window and exact next-generation
+serving renewal can extend it. Recovery may remain diagnostic-only until
+its original non-renewable hold after temporary traffic/ingress expires;
+no Q is permitted. Unacknowledged or partial frames and control loss
+withdraw the writer, never certify clean stop. The Recovery stop of a
+serving Update incumbent requires an acknowledged EOF within both the
+original stop dispatch and current serving windows after ingress join.
+
+A stock managed writer's actual closure, intentional or unsolicited,
+also arms a separate finite escalation task. It allows a single 15-second
+ordinary-shutdown grace interval from EOF, then signals the original
+retained Linux process group or duplicated Windows direct-process handle
+with bounded retries for three seconds. No supervisor poll is required.
+A shared short ownership lock serializes force intent, synchronous final
+reaping and abandonment, so an old numeric PGID cannot be targeted after
+leader settlement. The stock child owner does not expose raw mutable child
+access. Force intent is sticky before signaling and invalidates clean
+evidence even if the original leader returned zero. The watchdog never
+reaps, publishes an exit receipt, or clears a fence; only the exact owner
+can settle. This is an in-agent task, not independent kernel/host failure
+enforcement. Stock Linux native launches also require pre-exec installation
+of kernel parent-thread-death SIGKILL, followed by a check that the child's
+parent is the original agent PID. Failure or prior reparenting aborts the
+spawn; death after installation signals the direct role without agent code,
+including abrupt process death or loss of the spawning thread. Trusted
+roles must not clear the setting or change credentials/execute privileged
+images that clear it. The setting is cleared for forked descendants. Neither
+this direct-role fail-stop nor the asynchronous watchdog establishes
+escaped-descendant containment, a Windows process-tree guarantee, protection
+against a live frozen agent, or proof of external effects stopping. A
+kernel-generated stop is failure, never a clean-drain receipt or authority
+to clear a quarantined launch fence. Managed launch fences must be
+quarantined before invoking spawn, not after a child handle is returned:
+async registration may fail after creating the OS process. Conservatively
+treat every attempted spawn error as failure, with no automatic retry or
+release. Stock native execution owns the original standard OS child before
+any async pipe conversion, and installs the exact stop guard first. A
+partial registration error forces bounded settlement of that handle;
+cancellation or unconfirmed settlement transfers exclusive unreaped
+ownership after signal detachment to an independent reaper started before
+OS creation. Reaper startup failure aborts launch. The reaper polls without
+blocking the agent runtime, never signals or authors a receipt, and
+unavailable or unresolved reaping is not clean evidence. An externally
+borrowed Tokio child remains the caller's spawn responsibility.
+
+Terminal local ingress withdrawal must join all
+forwarding tasks before a planned control-pipe EOF. Recheck the original
+non-renewable stop deadline immediately before that irreversible request.
+A failed/uncertain drain may trigger bounded termination using its retained
+OS handle; this is failure cleanup, not clean-stop evidence or permission
+to clear the local launch fence. Linux stock native roles run in their own
+process group; the leader remains waitable through group inspection and
+signaling. Detecting executing members after leader exit invalidates clean
+drain and triggers forced cleanup. Never signal a numeric group after its
+leader is reaped, and do not infer clean success from forced cleanup or a
+zero leader exit alone. This cooperative group inspection is not atomic
+cgroup containment; trusted roles must not escape the group, evade proc
+visibility or use independent reapers. Windows tree control remains open.
+A claimed/expired DB lease, signal delivery, a previously reaped child or
+cancellation are not execution-quiescence proof. Escaped descendants, host
+or agent death with residual descendants, and external effects require
+separate controls; no sustained Recovery readiness is inferred.
+
 Those components are supplied as one independently deployable signed
 operations-tool release. Installer bootstrap and every affected operation bind
 its exact package/component digests, target, signer/evidence identity, and

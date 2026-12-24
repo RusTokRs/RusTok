@@ -1039,10 +1039,20 @@ impl RootQuery {
         }
         let tenant = ctx.data::<TenantContext>()?;
         let request_context = ctx.data::<RequestContext>()?;
+        let auth = ctx.data::<rustok_api::AuthContext>()?;
+        let viewer = rustok_modules::ModuleMarketplaceViewer::from_authenticated_facts(
+            auth.tenant_id,
+            auth.user_id,
+            auth.session_id,
+            &auth.grant_type,
+            auth.client_id,
+            &auth.permissions,
+        );
         ctx.data::<rustok_modules::SharedModuleMarketplaceCatalog>()?
             .0
             .get(
                 trimmed_slug,
+                viewer,
                 Some(request_context.locale.clone()),
                 Some(tenant.default_locale.clone()),
             )

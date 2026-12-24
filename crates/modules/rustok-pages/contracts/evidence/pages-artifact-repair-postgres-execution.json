@@ -15,7 +15,8 @@
     "crates/modules/rustok-pages/src/services/page/artifact_binding_replacement.rs",
     "crates/modules/rustok-pages/src/migrations/m20260806_000014_add_explicit_artifact_rebuild.rs",
     "crates/modules/rustok-pages/src/migrations/m20260807_000015_create_page_artifact_binding_replacements.rs",
-    "crates/modules/rustok-outbox/src/transactional.rs",
+    "crates/libs/rustok-core/src/events/transactional.rs",
+    "crates/libs/rustok-outbox-storage/src/transactional.rs",
     "crates/modules/rustok-page-builder/contracts/page-builder-fba-registry.json",
     "crates/modules/rustok-pages/contracts/evidence/pages-artifact-repair-postgres-execution.json",
     ".github/workflows/pages-artifact-repair-postgres-evidence.yml"
@@ -25,7 +26,7 @@
     "exact_main_event": "push",
     "exact_main_branch": "main",
     "postgres": "16",
-    "rust_toolchain": "1.96.0",
+    "rust_toolchain": "1.100.1",
     "source_verifier": "node crates/modules/rustok-pages/scripts/verify/verify-pages-explicit-artifact-repair-postgres.mjs",
     "integration_test": "cargo test --locked -p rustok-pages --test explicit_artifact_repair_postgres -- --nocapture",
     "cargo_check": "cargo check --locked -p rustok-pages --all-targets",

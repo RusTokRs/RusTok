@@ -27,8 +27,9 @@ use rustok_product::{
     },
 };
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url,
+    postgres_fixture::{PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Statement};
 use sea_orm_migration::MigratorTrait;
@@ -39,40 +40,28 @@ use uuid::Uuid;
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit disposable RUSTOK_MIGRATION_SMOKE_ADMIN_URL"]
 async fn effective_axis_policy_sparse_creation_rollback_and_concurrent_product_writes_postgres()
 -> TestResult<()> {
-    let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".into());
+    let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
     assert_postgres_url(&admin_url);
     let name = unique_postgres_database_name("rustok_product_axis_policy");
-    let url = postgres_database_url(&admin_url, &name);
-    let admin = connect_postgres(&admin_url).await?;
-    create_postgres_database(&admin, &name).await?;
-    let result = run_contract(&url).await;
-    drop_postgres_database_if_exists(&admin, &name).await?;
-    admin.close().await?;
-    result
+    with_postgres_database(&admin_url, &name, run_contract).await?;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access; source only until run by the maintainer"]
+#[ignore = "requires explicit disposable RUSTOK_MIGRATION_SMOKE_ADMIN_URL; maintainer execution"]
 async fn attribute_definition_lifecycle_receipts_and_reference_fences_postgres() -> TestResult<()> {
-    let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".into());
+    let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
     assert_postgres_url(&admin_url);
     let name = unique_postgres_database_name("rustok_attribute_lifecycle");
-    let url = postgres_database_url(&admin_url, &name);
-    let admin = connect_postgres(&admin_url).await?;
-    create_postgres_database(&admin, &name).await?;
-    let result = attribute_definition_contract(&url).await;
-    drop_postgres_database_if_exists(&admin, &name).await?;
-    admin.close().await?;
-    result
+    with_postgres_database(&admin_url, &name, attribute_definition_contract).await?;
+    Ok(())
 }
 
-async fn run_contract(url: &str) -> TestResult<()> {
-    let db = connect_postgres(url).await?;
+async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
+    let db = database.connection();
     Migrator::up(&db, None).await?;
     let tenant = Uuid::new_v4();
     let other_tenant = Uuid::new_v4();
@@ -422,8 +411,8 @@ async fn run_contract(url: &str) -> TestResult<()> {
             category_binding(race.id, color.id, VariantAxisPolicy::Allowed),
         )
         .await?;
-    let first = connect_postgres(url).await?;
-    let second = connect_postgres(url).await?;
+    let first = database.connect().await?;
+    let second = database.connect().await?;
     let writer = catalog_owner(first.clone());
     let policy_writer = schema_owner(second.clone());
     let barrier = tokio::sync::Barrier::new(2);
@@ -490,7 +479,6 @@ async fn run_contract(url: &str) -> TestResult<()> {
     .await?;
     standalone_recovery_contract(&db, &owner, &catalog, tenant, actor, color.id, [red, blue])
         .await?;
-    db.close().await?;
     Ok(())
 }
 
@@ -1245,8 +1233,8 @@ fn definition_input(
     })
 }
 
-async fn attribute_definition_contract(url: &str) -> TestResult<()> {
-    let db = connect_postgres(url).await?;
+async fn attribute_definition_contract(database: PostgresDatabase) -> TestResult<()> {
+    let db = database.connection();
     Migrator::up(&db, None).await?;
     let tenant = Uuid::new_v4();
     let other_tenant = Uuid::new_v4();
@@ -1861,8 +1849,8 @@ async fn attribute_definition_contract(url: &str) -> TestResult<()> {
         None,
         None,
     )?;
-    let first = connect_postgres(url).await?;
-    let second = connect_postgres(url).await?;
+    let first = database.connect().await?;
+    let second = database.connect().await?;
     let archive_owner = schema_owner(first.clone());
     let bind_owner = schema_owner(second.clone());
     let barrier = tokio::sync::Barrier::new(2);
@@ -1914,8 +1902,5 @@ async fn attribute_definition_contract(url: &str) -> TestResult<()> {
     )
     .await?;
     assert_eq!(current.options.unwrap()[0].is_archived, archive.applied);
-    first.close().await?;
-    second.close().await?;
-    db.close().await?;
     Ok(())
 }

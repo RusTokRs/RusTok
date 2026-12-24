@@ -11,8 +11,7 @@ use rustok_server::models::_entities::{roles, user_roles};
 use rustok_server::models::{tenants, users};
 use rustok_server::services::rbac_service::RbacService;
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url, postgres_fixture::with_postgres_database, unique_postgres_database_name,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, Set,
@@ -27,7 +26,7 @@ type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const RBAC_POSTGRES_ADMIN_URL_ENV: &str = "RUSTOK_MIGRATION_SMOKE_ADMIN_URL";
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn role_grant_retirement_serializes_with_shared_oauth_admission() -> TestResult<()> {
     use rustok_auth::tenant_admission::{
         lock_active_auth_tenant, lock_active_auth_tenant_for_delegation_revocation,
@@ -85,7 +84,7 @@ async fn role_grant_retirement_serializes_with_shared_oauth_admission() -> TestR
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn concurrent_role_replacement_serializes_one_target_and_advances_two_generations() {
     with_rbac_postgres_database("rustok_rbac_role_replace", |db_a, db_b| async move {
         let tenant_id = insert_tenant(&db_a, "role-replacement").await?;
@@ -104,7 +103,7 @@ async fn concurrent_role_replacement_serializes_one_target_and_advances_two_gene
         let barrier = Arc::new(Barrier::new(2));
         let barrier_a = Arc::clone(&barrier);
         let barrier_b = Arc::clone(&barrier);
-        let task_a = tokio::spawn(async move {
+        let task_a = async move {
             barrier_a.wait().await;
             RbacService::replace_user_role_committed(
                 &task_db_a,
@@ -114,8 +113,8 @@ async fn concurrent_role_replacement_serializes_one_target_and_advances_two_gene
                 UserRole::Admin,
             )
             .await
-        });
-        let task_b = tokio::spawn(async move {
+        };
+        let task_b = async move {
             barrier_b.wait().await;
             RbacService::replace_user_role_committed(
                 &task_db_b,
@@ -125,10 +124,11 @@ async fn concurrent_role_replacement_serializes_one_target_and_advances_two_gene
                 UserRole::Manager,
             )
             .await
-        });
+        };
 
-        task_a.await??;
-        task_b.await??;
+        let (result_a, result_b) = tokio::join!(task_a, task_b);
+        result_a?;
+        result_b?;
 
         let assignments = user_roles::Entity::find()
             .filter(user_roles::Column::UserId.eq(target_user_id))
@@ -174,7 +174,7 @@ async fn concurrent_role_replacement_serializes_one_target_and_advances_two_gene
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn concurrent_super_admin_demotions_preserve_one_active_super_admin() {
     with_rbac_postgres_database("rustok_rbac_super_admin", |db_a, db_b| async move {
         let tenant_id = insert_tenant(&db_a, "super-admin-continuity").await?;
@@ -198,7 +198,7 @@ async fn concurrent_super_admin_demotions_preserve_one_active_super_admin() {
         let barrier = Arc::new(Barrier::new(2));
         let barrier_a = Arc::clone(&barrier);
         let barrier_b = Arc::clone(&barrier);
-        let first = tokio::spawn(async move {
+        let first = async move {
             barrier_a.wait().await;
             RbacService::replace_user_role_committed(
                 &task_db_a,
@@ -208,8 +208,8 @@ async fn concurrent_super_admin_demotions_preserve_one_active_super_admin() {
                 UserRole::Admin,
             )
             .await
-        });
-        let second = tokio::spawn(async move {
+        };
+        let second = async move {
             barrier_b.wait().await;
             RbacService::replace_user_role_committed(
                 &task_db_b,
@@ -219,9 +219,10 @@ async fn concurrent_super_admin_demotions_preserve_one_active_super_admin() {
                 UserRole::Admin,
             )
             .await
-        });
+        };
 
-        let outcomes = [first.await?, second.await?];
+        let (first, second) = tokio::join!(first, second);
+        let outcomes = [first, second];
         let success_count = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
         if success_count != 1 {
             return Err(format!(
@@ -276,7 +277,7 @@ async fn concurrent_super_admin_demotions_preserve_one_active_super_admin() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn stale_repeatable_read_cannot_remove_the_last_active_super_admin() {
     with_rbac_postgres_database("rustok_rbac_continuity_snapshot", |db_a, db_b| async move {
         let tenant = insert_tenant(&db_a, "continuity-snapshot").await?;
@@ -319,7 +320,7 @@ async fn stale_repeatable_read_cannot_remove_the_last_active_super_admin() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn concurrent_generation_reservations_are_unique_contiguous_and_committed() {
     with_rbac_postgres_database("rustok_rbac_generation", |db_a, db_b| async move {
         let generation_before = rustok_rbac::read_permission_invalidation_generation(&db_a).await?;
@@ -332,7 +333,7 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
                 db_b.clone()
             };
             let barrier = Arc::clone(&barrier);
-            tasks.push(tokio::spawn(async move {
+            tasks.push(async move {
                 barrier.wait().await;
                 let transaction = db.begin().await?;
                 use rustok_core::resilience::retry::PostgresTransactionConflict;
@@ -356,13 +357,13 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
                         Err(error.into())
                     }
                 }
-            }));
+            });
         }
 
         let mut generations = Vec::with_capacity(tasks.len());
         let mut rejected = 0;
-        for task in tasks {
-            match task.await?? {
+        for outcome in futures_util::future::join_all(tasks).await {
+            match outcome? {
                 Some(generation) => generations.push(generation),
                 None => rejected += 1,
             }
@@ -409,7 +410,7 @@ async fn concurrent_generation_reservations_are_unique_contiguous_and_committed(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn explicit_generation_reservation_rejects_active_rls_even_with_permissive_policy() {
     with_rbac_postgres_database("rustok_rbac_generation_rls", |db_a, _db_b| async move {
         let baseline = rustok_rbac::read_permission_invalidation_generation(&db_a).await?;
@@ -461,7 +462,7 @@ async fn explicit_generation_reservation_rejects_active_rls_even_with_permissive
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn standalone_replacement_locks_continuity_and_destination_in_uuid_order() {
     use std::time::Duration;
 
@@ -516,7 +517,7 @@ async fn standalone_replacement_locks_continuity_and_destination_in_uuid_order()
                 .await?
                 .ok_or("writer backend missing")?
                 .try_get("", "pid")?;
-            let task = tokio::spawn(async move {
+            let writer_work = async move {
                 let changed = if slug_writer {
                     rustok_rbac::replace_persisted_user_role_by_slug_on(
                         &writer, tenant, target, "admin",
@@ -533,36 +534,48 @@ async fn standalone_replacement_locks_continuity_and_destination_in_uuid_order()
                 };
                 writer.commit().await?;
                 Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(changed)
-            });
-            let observation = tokio::time::timeout(Duration::from_secs(4), async {
-                loop {
-                    let blocked: bool = holder
-                        .query_one_raw(Statement::from_string(
-                            DbBackend::Postgres,
-                            format!("SELECT cardinality(pg_blocking_pids({pid})) > 0 AS blocked"),
+            };
+            tokio::pin!(writer_work);
+            let (observation, early_result) = {
+                let observation = tokio::time::timeout(Duration::from_secs(4), async {
+                    loop {
+                        let blocked: bool = holder
+                            .query_one_raw(Statement::from_string(
+                                DbBackend::Postgres,
+                                format!(
+                                    "SELECT cardinality(pg_blocking_pids({pid})) > 0 AS blocked"
+                                ),
+                            ))
+                            .await?
+                            .ok_or("writer wait observation missing")?
+                            .try_get("", "blocked")?;
+                        if blocked {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                    // Waiting for the lower UUID must not retain the higher UUID.
+                    holder
+                        .execute_unprepared(&format!(
+                            "SELECT id FROM roles WHERE id = '{high}' FOR UPDATE NOWAIT"
                         ))
-                        .await?
-                        .ok_or("writer wait observation missing")?
-                        .try_get("", "blocked")?;
-                    if blocked {
-                        break;
-                    }
-                    if task.is_finished() {
-                        return Err("writer completed without waiting for the lower role".into());
-                    }
-                    tokio::task::yield_now().await;
+                        .await?;
+                    Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+                });
+                tokio::pin!(observation);
+                tokio::select! {
+                    result = &mut writer_work => (
+                        Ok(Err("writer completed without waiting for the lower role".into())),
+                        Some(result),
+                    ),
+                    result = &mut observation => (result, None),
                 }
-                // Waiting for the lower UUID must not retain the higher UUID.
-                holder
-                    .execute_unprepared(&format!(
-                        "SELECT id FROM roles WHERE id = '{high}' FOR UPDATE NOWAIT"
-                    ))
-                    .await?;
-                Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
-            })
-            .await;
+            };
             holder.rollback().await?;
-            let changed = task.await?;
+            let changed = match early_result {
+                Some(result) => result,
+                None => writer_work.await,
+            };
             observation.map_err(|_| "writer did not reach the lower role fence")??;
             if !changed? {
                 return Err("expected a non-noop demotion".into());
@@ -575,7 +588,7 @@ async fn standalone_replacement_locks_continuity_and_destination_in_uuid_order()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn role_mutation_write_mode_rejects_late_table_upgrade() {
     use std::time::Duration;
 
@@ -775,7 +788,7 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn lifecycle_cursor_observation_is_read_only_and_detects_committed_aba() {
     use rustok_modules::SeaOrmModulePolicyRevisionConsumer;
     use std::time::Duration;
@@ -847,7 +860,7 @@ async fn lifecycle_cursor_observation_is_read_only_and_detects_committed_aba() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn static_intent_generation_observes_committed_sql_aba_and_rejects_history_reset() {
     use rustok_modules::SeaOrmModulePolicyRevisionConsumer;
     use std::time::Duration;
@@ -911,35 +924,29 @@ async fn static_intent_generation_observes_committed_sql_aba_and_rejects_history
 
 async fn with_rbac_postgres_database<T, F, Fut>(prefix: &str, test: F) -> TestResult<T>
 where
-    F: FnOnce(DatabaseConnection, DatabaseConnection) -> Fut,
-    Fut: Future<Output = TestResult<T>>,
+    F: FnOnce(DatabaseConnection, DatabaseConnection) -> Fut + Send + 'static,
+    Fut: Future<Output = TestResult<T>> + Send + 'static,
+    T: Send + 'static,
 {
-    let admin_url = std::env::var(RBAC_POSTGRES_ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
+    let admin_url = std::env::var(RBAC_POSTGRES_ADMIN_URL_ENV).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "set {RBAC_POSTGRES_ADMIN_URL_ENV} explicitly to a disposable PostgreSQL admin URL"
+            ),
+        )
+    })?;
     assert_postgres_url(&admin_url);
-
     let database_name = unique_postgres_database_name(prefix);
-    let target_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url)
-        .await
-        .map_err(|error| format!("PostgreSQL admin database must be reachable: {error}"))?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let test_result = async {
-        let db_a = connect_postgres(&target_url).await?;
-        Migrator::up(&db_a, None).await?;
-        let db_b = connect_postgres(&target_url).await?;
-        let result = test(db_a.clone(), db_b.clone()).await;
-        db_a.close().await?;
-        db_b.close().await?;
-        result
-    }
-    .await;
-
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    test_result
+    Ok(
+        with_postgres_database(&admin_url, &database_name, move |database| async move {
+            let db_a = database.connection();
+            Migrator::up(&db_a, None).await?;
+            let db_b = database.connect().await?;
+            test(db_a, db_b).await
+        })
+        .await?,
+    )
 }
 
 async fn insert_tenant(db: &DatabaseConnection, suffix: &str) -> TestResult<Uuid> {

@@ -33,6 +33,7 @@ In RusToK, demo and starter content is **declarative, typed, and domain-governed
 | **Server GraphQL API** | [`apps/server/src/graphql/starter.rs`](../../apps/server/src/graphql/starter.rs) | Provides the `importStarter` mutation for web installer and admin console. |
 | **Default Content** | [`crates/utils/rustok-starter/src/embedded/default_starter.json`](../../crates/utils/rustok-starter/src/embedded/default_starter.json) | The official demo blueprint containing landing page, blog, forum, and navigation. |
 | **Integration Test** | [`crates/utils/rustok-starter/tests/starter_import_integration.rs`](../../crates/utils/rustok-starter/tests/starter_import_integration.rs) | Complete end-to-end import verification against real database migrations. |
+| **Mounted native storefront smoke** | [`apps/server/tests/content_demo_storefront_mount_sqlite.rs`](../../apps/server/tests/content_demo_storefront_mount_sqlite.rs) | Checks actual Leptos document routes using the real starter owners in separate demo-on/off SQLite fixtures. Uses explicit admitted module policy and trusted request context; does not replace the signed PostgreSQL installer pilot. |
 
 ---
 
@@ -135,6 +136,7 @@ The `StarterEngine` executes domain drivers in strict topological order to guara
 - Imports landing pages and informational pages with canonical Fly documents (component tree and authored CSS rules).
 - **Domain Invariant:** In RusToK, pages created via `PageService::create_page` start in `ContentStatus::Draft`. For demo landing pages to render on the storefront (e.g. `/` route), the driver immediately transitions the page through `service.publish_reviewed` using the canonical `PageBuilderReviewedPublishRuntime` contract (`starter-blueprint-landing` scenario).
 - For pages declaring `assign_as_homepage: true`, exact RU/EN reviewed publications are assigned to the active default Channel Site slot through Channel's CAS command, only if that locale has no existing assignment. A slug by itself does not make a homepage.
+- Localized demo landing documents use explicit-language section destinations (`/ru/modules/blog`, `/en/modules/blog`, and the corresponding Forum paths), so a visitor keeps the document language even when the browser or tenant defaults differ. The host resolves the configured section route. Navigation menu entries remain language-neutral, and the built-in composition projection removes both link forms for unavailable owners.
 
 ### 4.3 Blog Driver & Author Identity
 - Imports categories, tags, and articles.

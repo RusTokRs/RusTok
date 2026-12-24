@@ -2830,7 +2830,8 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
 - Manual stage reports at `POST /v2/catalog/publish/{request_id}/stages` require reviewed `expectedRequestRevision` and a non-nil UUID `Idempotency-Key` for live calls. The owner checks current review authority under the request lock before receipt replay. All current publication profiles require origin-specific owner evidence; fresh manual reports and dry-run previews for those stages are rejected. The response confirms the original report status, not the newest stage attempt.
 - Final registry publication at `POST /v2/catalog/publish/{request_id}/approve` requires a non-nil UUID `Idempotency-Key` and the caller-reviewed `expectedRequestRevision` and `expectedPublisherId` from `approvalPublisherId` for live requests. The owner requires an independently authenticated platform module manager, rejects self-approval by stable principal identity, derives the effective publisher from the locked owner/request, and derives incomplete-stage override evidence under the request lock. Marketplace approval evidence, its audit event, the exact release artifact reference, receipt and one revision increment commit in the same transaction. Replay binds actor, reviewed revision and normalized override reason/code to the existing release; current mutable validation stage state is not reconstructed. Trace and correlation remain audit evidence. A failed publication leaves no new approval fact.
 - Live registry yank, unyank and owner-transfer require the caller-reviewed `expectedRevision` from the exact marketplace lifecycle and a non-nil `Idempotency-Key`. Release actions use the existing permanent release authority witness; a status mutation must advance it exactly once under the existing platform/release fence. Owner transfers use a monotonic owner-binding revision protected by database guards. Exact replay binds action, target, reviewed revision, actor and reason code; legacy receipts with no reviewed revision cannot authorize replay. Release authority is rechecked before replay, while the original owner-transfer actor can replay their own committed receipt after relinquishing ownership without another write. Reuse of a release UUID across yank and unyank conflicts. Same-timestamp ABA changes cannot pass CAS.
-- Live registry review transitions at `POST /v2/catalog/publish/{request_id}/reject`, `request-changes`, `hold`, and `resume` require a non-nil `Idempotency-Key` and a positive `expectedRequestRevision` copied from the reviewed GET status. The host does not substitute the revision from its later authorization read. Under the owner request lock, non-platform reviewers must still hold the persisted owner binding; owner replay precedes the CAS and binds the operation kind, reviewed revision, actor and reason code. Trace, correlation and free-text reason are audit facts. A changed revision or replay identity returns a conflict; a revoked owner is denied. Dry-run previews remain non-mutating and do not reserve an operation key.
+- Exact registry publish status GET/HEAD requires a live direct user bearer and current request management authority. The handler enforces this even without the routing middleware and returns private, non-cacheable status. Request revision, attachment, owner binding, stage proof, retry policy and actor-visible actions come from one committed owner snapshot. Catalog detail likewise uses a single snapshot for registry versions and lifecycle; subsequent writes still use reviewed revisions and live owner authority. Marketplace GraphQL and native Admin pass a typed direct-user viewer to the shared host catalog; it checks the exact admitted session and credential permission ceiling before owner projection, not merely `modules:read`. Provider lifecycle is discarded, request-only access restricts audit history to that exact request, former publisher access is release-only, and owner/manager actions are actor-filtered. Unrelated and non-direct viewers receive metadata only. Both Admin clients clear private detail on scope change, refresh or failed observation rather than present redaction as absence.
+- Live registry review transitions at `POST /v2/catalog/publish/{request_id}/reject`, `request-changes`, `hold`, and `resume` require a non-nil `Idempotency-Key` and a positive `expectedRequestRevision` copied from the reviewed GET status. The host does not substitute the revision from its later authorization read. Under the owner request lock, non-platform reviewers must still hold the persisted owner binding; owner replay precedes the CAS and binds the operation kind, reviewed revision, actor and reason code. Trace, correlation and free-text reason are audit facts. A changed revision or replay identity returns a conflict; a revoked owner is denied. Dry-run previews remain non-mutating and do not reserve an operation key. Request-scoped preview and live controller handlers both require exact live direct-user scope, even without router middleware. Private previews check the same owner action list, review/manage authority and any supplied revision; final approval requires independent manager authority. Staging/signature preview validates origin, current attachment and owner command shape, not external trust/build execution. Publish-create/yank/unyank dry-runs are stateless input-contract checks only, not evidence of live authority or readiness. Owner transfer performs owner authorization/replay preflight before host target lookup; exact replay does not depend on a still-active target, and fresh target errors do not distinguish inactive or cross-tenant/nonexistent users. Creation and enqueue responses confirm original durable command status rather than reading a subsequent lifecycle; callers inspect authorized GET for current status. Live approve/reject/request-changes/hold/resume likewise return their exact immutable owner result with `resultingRequestRevision` equal to the reviewed revision plus one. A successful rejection is an accepted command with status `rejected`, not a failed write. Both native and Next Admin and CLI check exact decision status and revision before settling the operation key. Current warnings/errors/actions are obtained from GET, never a post-command read substituted for a receipt. Migration 000350 preserves history and rejects new duplicate or mutated decision receipts. Migration 000351 fences create/yank/unyank/owner-transfer/enqueue/stage-report receipts against original durable effects. Live validation enqueue returns `resultingRequestRevision` equal to the reviewed revision for an existing-job observation or plus one for new work, including recovery. Historical enqueue receipts omit that field when no revision was recorded. Live stage reporting returns the original stage status and exact reviewed successor; current stage/request state remains a separate GET.
 - Live registry release yanking likewise requires a non-nil `Idempotency-Key`. The session and telemetry derive the global-registry command context; the owner locks the exact release and records actor, trace, correlation, principal, privilege, reason, and reason code in an immutable receipt. Only the exact retry succeeds after a yank; changed input fails closed.
 - Live registry owner transfer likewise requires a non-nil `Idempotency-Key`. The owner locks the slug binding, records the previous and new owner with actor, trace, correlation, privilege, and reason facts, and accepts only an identical retry.
 - Live registry publish-request creation requires a non-nil `Idempotency-Key`. The request ID remains the deterministic business-command identity, while a separate immutable create receipt binds the authenticated actor, trace, correlation, principal, and privilege facts for exact replay.
@@ -3032,11 +3033,74 @@ the frame path and uses the frame CSP, `X-Frame-Options: SAMEORIGIN`,
 `no-referrer`, and disabled browser capabilities. It does not create a second
 editor bundle or pass auth, tenant, locale, or document data to the frame URL.
 
+## Concurrent PostgreSQL fixture ownership (2026-12-24)
+
+The ignored Blog Comments schedule audit and RBAC concurrency server
+targets use the shared owned PostgreSQL fixture. They require explicit
+disposable RUSTOK_MIGRATION_SMOKE_ADMIN_URL, service migrations run on the
+owned primary, and the independent second pool is registered before
+the owner test starts. The schedule CAS races still use two real blocking
+workers with a barrier, now joined in a synchronous thread scope before
+the fixture can clean up. RBAC races poll all independent transaction
+futures together (including eight generation reservations), preserving the
+barriers, lock waits and timeouts without detached tasks. The ordered role
+lock test polls the writer and observation together and retains early
+completion as a failure, then rolls back the holder before awaiting the
+writer completion.
+
+Source migration only: PostgreSQL runtime evidence is pending. The
+existing RBAC runtime evidence workflow includes the RBAC concurrency
+target; Blog schedule audit can be selected separately with the explicit
+database configuration. The subprocess fault, durable recovery and Redis
+restart harnesses are separate remaining migrations; their external
+process/proxy cleanup requires additional ownership treatment.
+
 ## Health and runtime guardrails
 
 - [health.md](./health.md) is the canonical document for readiness, runtime guardrails, `registry_only` smoke, and rollout evidence.
 - `apps/server` must explicitly distinguish between `DeploymentProfile` and `settings.rustok.runtime.host_mode`.
 - For reduced hosts, the health/runtime surface must describe the actually deployed runtime, not the full monolith by default.
+
+## Platform Translation PostgreSQL fixture ownership (2026-12-24)
+
+Eight server contracts in the Alloy, Flex, OAuth, SEO and Taxonomy families
+use the [shared exclusive PostgreSQL fixture](../../../crates/utils/rustok-test-utils/docs/implementation-plan.md#database-isolation).
+The tests require an explicit disposable `RUSTOK_MIGRATION_SMOKE_ADMIN_URL`,
+reuse the owned primary, and register every independent replica, observer,
+recovery and deletion pool. Flex and Taxonomy phase-boundary pool closures
+remain explicit: observations must occur after the preceding replicas have
+closed. The supervisor still tracks these pools (closing a closed SQLx pool
+is safe) and handles early failures and terminal cleanup. Former post-close
+teardown sleeps are removed; controlled race deadlines and polling are
+unchanged. The separate Flex selected-journal logical WAL/replication-slot
+scenario originally already created exclusively but could leak resources
+on panic or cancellation. The follow-up now uses the same supervisor. On
+PostgreSQL 16, database deletion removes its inactive database-specific logical
+slots under the database lock, but refuses an active slot
+([PostgreSQL 16.16 drop implementation](https://github.com/postgres/postgres/blob/REL_16_16/src/backend/commands/dbcommands.c)).
+No global slot-name drop is needed. The selected-journal test checks the slot
+is absent after cleanup; a new disposable logical WAL case proves a duplicate
+slot in a different database fails with SQLSTATE 42710, that cancellation
+removes the owned inactive slot and database, and that an independent sentinel
+slot survives both paths. No live publisher or broker is started; production
+journal, checkpoint admission, and Flex assertions remain unchanged.
+
+Owner evidence is pending. Use the existing scoped workflows, or the
+following targets with `cargo test --locked -p rustok-server --no-default-features`, their stated `--features`, and `-- --ignored`:
+
+| Feature profile | Integration target |
+| --- | --- |
+| mod-alloy | alloy_script_presentation_translation_target_postgres |
+| mod-flex | flex_schema_translation_target_postgres |
+| mod-flex | flex_standalone_translation_policy_rbac_postgres |
+| mod-flex | flex_standalone_translation_target_postgres (all three ignored tests require explicit disposable PostgreSQL with logical WAL; existing owner workflow enables it) |
+| mod-translation | oauth_app_translation_target_postgres |
+| mod-seo,mod-translation | seo_translation_target_postgres |
+| mod-taxonomy,mod-flex | taxonomy_category_flex_translation_policy_rbac_postgres |
+| mod-taxonomy,mod-flex | taxonomy_category_flex_translation_target_postgres |
+
+Record actual executed counts and the tested revision per owner; do not
+treat skipped or unexecuted tests as evidence.
 
 ## Verification
 
@@ -3048,6 +3112,35 @@ Minimum local verification path for changes in `apps/server`:
 - targeted contract checks for GraphQL, REST, server functions, and health/runtime surface;
 - separate check of health/runtime paths if deployment profile, `host_mode`, or remote executor/runtime guardrails are affected.
 - export API contracts via `node scripts/verify/export-reference-artifacts.mjs artifacts/reference`; the Bash wrapper `scripts/verify/export-reference-artifacts.sh` is intended for CI and Unix environments.
+
+### Commerce-family Translation PostgreSQL fixture ownership (2026-12-24)
+
+The six server composition tests for Commerce Collection, Fulfillment Shipping
+Option, Inventory Stock Location, Marketplace Seller, Pricing Price List and
+Region use the [shared owned PostgreSQL fixture](../../../crates/utils/rustok-test-utils/docs/implementation-plan.md#database-isolation).
+The supervisor exclusively creates the database, registers the primary and
+two independently opened replica pools, and performs cleanup after the work.
+Four former post-close teardown sleeps are removed; cleanup awaits the pools
+and the database drop instead. Each ignored test requires an explicit disposable
+`RUSTOK_MIGRATION_SMOKE_ADMIN_URL`; there is no implicit localhost fallback.
+The registered owner provider, migrations, tenant and revision isolation,
+race, replay and cursor assertions are unchanged.
+
+Scoped owner evidence is pending. Use the existing feature-sliced
+PostgreSQL Evidence workflows or the following exact targets (each with
+`--locked -p rustok-server --no-default-features` and `-- --ignored`):
+
+| Cargo feature | Integration target |
+| --- | --- |
+| `mod-commerce` | `commerce_collection_translation_target_postgres` |
+| `mod-fulfillment` | `fulfillment_shipping_option_translation_target_postgres` |
+| `mod-inventory` | `inventory_stock_location_translation_target_postgres` |
+| `mod-marketplace_seller` | `marketplace_seller_translation_target_postgres` |
+| `mod-pricing` | `pricing_price_list_translation_target_postgres` |
+| `mod-region` | `region_translation_target_postgres` |
+
+Record the checked-out revision and executed test count for every owner.
+A build or a zero-test run is not runtime evidence.
 
 ## Related documents
 

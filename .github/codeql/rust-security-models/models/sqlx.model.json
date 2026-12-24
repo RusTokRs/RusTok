@@ -1,0 +1,13 @@
+{
+  "extensions": [
+    {
+      "addsTo": {
+        "pack": "codeql/rust-all",
+        "extensible": "sinkModel"
+      },
+      "data": [
+        ["sqlx_core::query::query", "Argument[0].Field[sqlx_core::sql_str::AssertSqlSafe(0)]", "sql-injection", "manual"]
+      ]
+    }
+  ]
+}

@@ -1131,16 +1131,20 @@ mod tests {
         state.prepare_server_preview_request().expect("preview");
         let attempt = state.preview_request.as_ref().expect("attempt").id;
 
-        state
-            .dispatch_intent(UiIntent::Undo)
-            .expect("undo with no history is a no-op");
-
-        assert!(state.preview_attempt_active(attempt));
-        assert!(state.preview_in_progress);
-        assert_eq!(
-            state.server_preview_html.as_deref(),
-            Some("<main>last good preview</main>")
-        );
+        let before = state.controller.clone();
+        for intent in [UiIntent::Undo, UiIntent::Redo] {
+            let effects = state
+                .dispatch_intent(intent)
+                .expect("empty history is a no-op");
+            assert!(effects.is_empty());
+            assert_eq!(state.controller, before, "no revision or UI dirty change");
+            assert!(state.preview_attempt_active(attempt));
+            assert!(state.preview_in_progress);
+            assert_eq!(
+                state.server_preview_html.as_deref(),
+                Some("<main>last good preview</main>")
+            );
+        }
     }
 
     #[test]

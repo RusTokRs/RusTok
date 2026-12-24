@@ -1902,8 +1902,63 @@ backend preflight.
   undispatched grants with no deadline are inert. The approval receipt does
   not mean the process has exited. The opt-in agent revalidates
   it immediately before withdrawing ingress. A missing or expired dispatch
-  leaves the old process serving. Successor launch now has a separate
-  operator-side Modules decision and a signed `rustok.core_update_launch`
+  before withdrawal leaves the old process serving. Once withdrawal begins,
+  the local forwarder joins every accepted connection before the supervisor
+  closes the owned control pipe. The original stop deadline is checked
+  immediately before EOF; if it expired, no planned exit receipt is emitted.
+  Failed startup, unclean drain or an unconfirmed ingress join triggers
+  bounded cleanup without clearing the launch fence. On Linux the
+  supervisor launches an isolated process group and retains the unreaped
+  leader until group settlement. Executing group members after leader exit
+  invalidate clean stop; forced group cleanup cannot create a receipt.
+  This is observational cooperative-group evidence, not complete process
+  tree or external-effect proof, and Windows still has direct-child control.
+  First-install ingress now shares the same bounded local deadline mechanism
+  as temporary successor/Recovery ingress. Its accepted owner heartbeat
+  updates the independently timed forwarding window, and the exact
+  Healthy-to-Active claim handoff is bounded by the incumbent local budget.
+  Repeated owner expiry cannot extend authority and expired windows cannot
+  reopen. This constrains local TCP admission/forwarding even while the
+  supervisor is awaiting owner IO. The first-install worker/traffic
+  control writer is now retained by a separately timed task before W and
+  tracks the accepted Prepared, Healthy and Active windows; the first
+  claim handoff cannot revive an expired control pipe. Watchdog EOF
+  closes host admission and requests ordinary shutdown, but only a
+  still-authorized explicit EOF acknowledgement followed by proved
+  clean exit can produce a planned stop receipt. No claim is made that
+  workers have ceased before that proof or on whole-runtime freeze.
+  The same sole-writer task now supervises stock Update and Recovery
+  from launch (earlier launch/hold window) through the original bounded
+  diagnostic hold; an exact boot receipt must arrive while live.
+  Update narrows to the temporary traffic and ingress budgets, and can
+  extend only with exact Q acknowledgement in the incumbent window or
+  next-generation owner renewal. Recovery does not adopt serving and
+  retains diagnostic-only operation until its original hold after temporary
+  traffic/ingress closes. Uncertain multi-byte frames or cancelled host
+  replies withdraw the writer instead of retrying. Owner loss or expiry
+  preserves the fence even after ordinary exit. Actual stock writer closure
+  independently starts the finite 15-second graceful-shutdown timer.
+  Without owner settlement it signals the exact original still-pinned Linux
+  group or duplicate Windows direct-process handle, retrying within a
+  three-second bound. The stop guard serializes force, final nonblocking
+  reap and handle abandonment; force intent invalidates clean evidence
+  even if the leader returns zero. The task signals only; the owner still
+  must settle the exact exit and preserve the fence on failure. The stock
+  Linux native command builder also installs parent-thread-death SIGKILL
+  before exec and fails closed if the original parent PID no longer
+  matches. This independently stops the direct trusted role when the
+  spawning agent thread dies, including abrupt process termination. It
+  does not cover forked descendants (the setting is not inherited), a
+  live frozen agent or credential changes that clear the setting. Whole
+  process-tree/host-loss containment, Windows Job Objects and external
+  effects remain unproved; no crash can author a clean receipt. Managed
+  launch quarantines the durable fence before OS creation, since async
+  registration can fail after creation. Stock roles now own the original
+  standard child before adapting pipes, and force bounded settlement if
+  adaptation fails. A prestarted independent reaper retains abandoned
+  handles after signal detachment; unresolved reaping is not receipt
+  evidence. No spawn error or repeat attempt releases this fence. Successor
+  launch now has a separate operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only
   controller RPC dispatches that already authorized launch once and only
@@ -2034,8 +2089,9 @@ backend preflight.
   not reinterpreted. Tests changed only a journal timestamp on a disposable
   Content target and verified refusal before initial dispatch and on replay.
   An opted-in successor supervisor now revalidates the dispatch and exact
-  PID/listener before withdrawing local ingress and closing only its owned
-  child's control pipe. It writes a one-use local record only after clean
+  PID/listener before withdrawing local ingress and obtaining an explicit
+  EOF acknowledgement from its sole writer within both the original stop
+  and current serving windows. It writes a one-use local record only after clean
   exit and releases the local fence only after recording that evidence.
   The agent now submits its local exit evidence over the separate
   `RecordRecoveryDrain` mTLS RPC before releasing the local fence. The

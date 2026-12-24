@@ -247,6 +247,7 @@ pub async fn patch_page_metadata(request: PageMetadataPatch) -> Result<PageDetai
 }
 
 /// Submit the Pages-owned save, retaining any stable retry identity.
+#[cfg(feature = "ssr")]
 pub async fn save_page_document_with_key(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -269,6 +270,7 @@ pub async fn save_page_document_with_key(
 }
 
 /// A read-only reconciliation probe for uncertain document saves.
+#[cfg(feature = "ssr")]
 pub async fn fetch_page_document_save_receipt(
     token: Option<String>,
     tenant_slug: Option<String>,

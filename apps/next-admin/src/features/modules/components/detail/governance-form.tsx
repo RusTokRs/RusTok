@@ -561,10 +561,9 @@ export function GovernanceForm({
           {t('governance.no.request')}
         </p>
       )}
-      {module.registryLifecycle?.ownerBinding !== undefined && (
+      {module.registryLifecycle?.ownerBinding && (
         <p className='text-muted-foreground text-xs break-all'>
-          Registry owner:{' '}
-          {module.registryLifecycle.ownerBinding?.owner ?? 'Unbound'}
+          Registry owner: {module.registryLifecycle.ownerBinding.owner}
           {module.registryLifecycle.ownerBinding &&
             ` · revision ${module.registryLifecycle.ownerBinding.revision}`}
         </p>
@@ -761,6 +760,11 @@ export function GovernanceForm({
               {result.accepted ? 'Accepted' : 'Pending / Rejected'}
             </Badge>
           </div>
+          {result.resultingRequestRevision != null && (
+            <p className='text-muted-foreground'>
+              {result.status} · r{result.resultingRequestRevision}
+            </p>
+          )}
           {result.next_step && (
             <p className='text-muted-foreground'>
               <span className='text-foreground font-medium'>Next step: </span>

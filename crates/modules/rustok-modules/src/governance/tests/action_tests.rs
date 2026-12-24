@@ -43,7 +43,7 @@ async fn release_yank_persists_release_and_audit_fact_together() {
                 event_type TEXT NOT NULL, actor_principal TEXT NOT NULL, publisher_principal TEXT NULL,\
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
-        "CREATE TABLE registry_release_unyank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL)",
+        "CREATE TABLE registry_release_unyank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, expected_revision INTEGER NULL)",
         "CREATE TABLE registry_release_yank_operations (\
                 operation_id TEXT PRIMARY KEY NOT NULL, expected_revision INTEGER NULL, release_id TEXT NOT NULL,\
                 idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\
@@ -225,7 +225,7 @@ async fn release_unyank_is_a_separate_idempotent_transition() {
                 event_type TEXT NOT NULL, actor_principal TEXT NOT NULL, publisher_principal TEXT NULL,\
                 details TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
-        "CREATE TABLE registry_release_yank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL)",
+        "CREATE TABLE registry_release_yank_operations (release_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, expected_revision INTEGER NULL)",
         "CREATE TABLE registry_release_unyank_operations (\
                 operation_id TEXT PRIMARY KEY NOT NULL, expected_revision INTEGER NULL, release_id TEXT NOT NULL,\
                 idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL,\
@@ -424,10 +424,63 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
         reason: "maintenance handoff".to_string(),
         reason_code: "maintenance_handoff".to_string(),
     };
+    assert!(
+        !service
+            .owner_transfer_preflight_replay(&command)
+            .await
+            .unwrap()
+    );
+    let mut unrelated = command.clone();
+    unrelated.actor_can_manage_modules = false;
+    unrelated.context.actor_id = unrelated_actor_id;
+    unrelated.actor_principal = serde_json::json!({"kind":"user","user_id":unrelated_actor_id});
+    unrelated.context.idempotency_key = Uuid::new_v4();
+    assert_eq!(
+        service.owner_transfer_preflight_replay(&unrelated).await,
+        Err(ModuleGovernanceError::OwnerTransferUnauthorized)
+    );
+    let preview_actor = ModuleGovernanceActorContext {
+        principal: command.actor_principal.clone(),
+        can_manage_modules: true,
+    };
+    let preview_target = serde_json::json!({"kind":"user","user_id":Uuid::new_v4()});
+    service
+        .preview_owner_transfer("sample_module", &preview_actor, &preview_target, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .preview_owner_transfer(
+                "sample_module",
+                &ModuleGovernanceActorContext {
+                    principal: unrelated.actor_principal.clone(),
+                    can_manage_modules: false,
+                },
+                &preview_target,
+                None
+            )
+            .await,
+        Err(ModuleGovernanceError::OwnerTransferUnauthorized)
+    );
+    assert_eq!(
+        service
+            .preview_owner_transfer("sample_module", &preview_actor, &preview_target, Some(2))
+            .await,
+        Err(ModuleGovernanceError::RegistryGovernanceRevisionConflict {
+            expected: 2,
+            current: 1
+        })
+    );
     service
         .transfer_owner(command.clone())
         .await
         .expect("transfer owner");
+    assert!(
+        service
+            .owner_transfer_preflight_replay(&command)
+            .await
+            .unwrap()
+    );
     service
         .transfer_owner(command.clone())
         .await
@@ -443,6 +496,12 @@ async fn owner_transfer_persists_binding_and_audit_fact_together() {
     );
     let mut changed_revision = command.clone();
     changed_revision.expected_revision = 2;
+    assert_eq!(
+        service
+            .owner_transfer_preflight_replay(&changed_revision)
+            .await,
+        Err(ModuleGovernanceError::OwnerTransferIdempotencyConflict)
+    );
     assert_eq!(
         service.transfer_owner(changed_revision).await,
         Err(ModuleGovernanceError::OwnerTransferIdempotencyConflict)
@@ -616,14 +675,16 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
         "INSERT INTO registry_module_owners (slug, owner_principal) VALUES ('sample_module', ?)",
         [actor_principal.to_string().into()],
     )).await.expect("bind current reviewer");
-    service
+    let held = service
         .hold_publish_request(hold.clone())
         .await
         .expect("hold request");
-    service
-        .hold_publish_request(hold.clone())
-        .await
-        .expect("hold request replay");
+    assert_eq!(held.resulting_status, "on_hold");
+    assert_eq!(held.resulting_revision, 2);
+    assert_eq!(
+        service.hold_publish_request(hold.clone()).await.unwrap(),
+        held
+    );
     let mut changed_revision = hold.clone();
     changed_revision.expected_revision = 2;
     assert_eq!(
@@ -650,28 +711,31 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
         .await
         .expect("transfer owner");
     assert_eq!(
-        service.hold_publish_request(hold).await,
+        service.hold_publish_request(hold.clone()).await,
         Err(ModuleGovernanceError::PublishRequestReviewUnauthorized)
     );
     let resume_idempotency_key = Uuid::new_v4();
-    service
-        .resume_publish_request(ModulePublishRequestResumeCommand {
-            request_id: "request-1".to_string(),
-            expected_revision: 2,
-            context: ModuleCommandContext {
-                actor_id,
-                tenant_id: None,
-                trace_id: format!("test:review:{resume_idempotency_key}"),
-                correlation_id: resume_idempotency_key,
-                idempotency_key: resume_idempotency_key,
-            },
-            actor_principal,
-            actor_can_manage_modules: true,
-            reason: "window closed".to_string(),
-            reason_code: "review_complete".to_string(),
-        })
+    let resume = ModulePublishRequestResumeCommand {
+        request_id: "request-1".to_string(),
+        expected_revision: 2,
+        context: ModuleCommandContext {
+            actor_id,
+            tenant_id: None,
+            trace_id: format!("test:review:{resume_idempotency_key}"),
+            correlation_id: resume_idempotency_key,
+            idempotency_key: resume_idempotency_key,
+        },
+        actor_principal: actor_principal.clone(),
+        actor_can_manage_modules: true,
+        reason: "window closed".to_string(),
+        reason_code: "review_complete".to_string(),
+    };
+    let resumed = service
+        .resume_publish_request(resume.clone())
         .await
         .expect("resume request");
+    assert_eq!(resumed.resulting_status, "approved");
+    assert_eq!(resumed.resulting_revision, 3);
     let request = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
@@ -708,4 +772,25 @@ async fn hold_then_resume_preserves_predecessor_state_and_audit_facts() {
         .collect::<Vec<_>>();
     assert!(event_types.iter().any(|event| event == "request_held"));
     assert!(event_types.iter().any(|event| event == "request_resumed"));
+    let mut fresh_hold = hold.clone();
+    fresh_hold.expected_revision = 3;
+    fresh_hold.actor_can_manage_modules = true;
+    fresh_hold.context.idempotency_key = Uuid::new_v4();
+    let latest = service.hold_publish_request(fresh_hold).await.unwrap();
+    assert_eq!(latest.resulting_revision, 4);
+    assert_eq!(latest.resulting_status, "on_hold");
+    assert_eq!(
+        service
+            .resume_publish_request(resume.clone())
+            .await
+            .unwrap(),
+        resumed,
+        "a replay confirms original resume, not later hold"
+    );
+    // An unproven/corrupt historical receipt cannot fabricate an outcome.
+    database.execute_unprepared("UPDATE registry_publish_request_review_operations SET resulting_revision=99 WHERE operation_kind='resume'").await.unwrap();
+    assert!(matches!(
+        service.resume_publish_request(resume).await,
+        Err(ModuleGovernanceError::Store(_))
+    ));
 }

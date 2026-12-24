@@ -592,6 +592,13 @@ pub struct RegistryMutationResponse {
     pub accepted: bool,
     pub request_id: Option<String>,
     pub status: Option<String>,
+    /// Original settled request revision (review, approval, validation enqueue
+    /// or stage report), never a later read. Legacy enqueue may omit it.
+    #[serde(
+        rename = "resultingRequestRevision",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resulting_request_revision: Option<i64>,
     pub slug: String,
     pub version: String,
     pub warnings: Vec<String>,

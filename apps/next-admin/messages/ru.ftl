@@ -991,7 +991,7 @@ modules-governance-request = Заявка
 modules-governance-reviewed-publisher = Проверенный издатель
 modules-governance-loading = загрузка…
 modules-governance-unavailable = недоступна
-modules-governance-no-request = Для этого модуля нет заявки на публикацию.
+modules-governance-no-request = Заявка на публикацию этого модуля не видна текущей сессии.
 
 # RBAC Management
 rbac-title = Роли и разрешения

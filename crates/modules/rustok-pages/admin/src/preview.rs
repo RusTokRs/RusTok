@@ -16,9 +16,13 @@
 //! owner would be a preview of whoever's draft the token names, which is why there is no
 //! unattributed entry point here.
 
+#[cfg(feature = "ssr")]
 use crate::browser_intent::PagesBrowserIntentError;
+#[cfg(feature = "ssr")]
 use crate::builder::{self, PagesBuilderSaveSnapshot};
+#[cfg(feature = "ssr")]
 use crate::model::PageDetail;
+#[cfg(feature = "ssr")]
 use rustok_page_builder::dto::{
     PageBuilderCapabilityResponse, PageBuilderPreviewRuntime, PreviewPageBuilderInput,
 };
@@ -26,6 +30,7 @@ use rustok_page_builder::dto::{
 use rustok_page_builder_admin::SsrDraftSessionSnapshot;
 use rustok_page_builder_admin::SsrDraftSessionStore;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "ssr")]
 use serde_json::Value;
 
 /// What a preview render produced.
@@ -229,6 +234,7 @@ async fn render_preview_document(
 /// A preview must be scoped to the requested page and to a document the current
 /// principal may read. Pages computes document_readable from current RBAC and
 /// page-owner scope, not from possession of a draft token.
+#[cfg(feature = "ssr")]
 fn ensure_preview_page_access(
     page: &PageDetail,
     expected_page_id: &str,

@@ -1,6 +1,6 @@
 //! Contract tests verifying the architectural invariants and public API of `rustok-pages-admin`.
 
-use crate::access::pages_editor_permissions_from_effective;
+use crate::access::{effective_permissions_grant, pages_editor_permissions_from_effective};
 use crate::browser_problem::{
     BROWSER_DOCUMENT_UNAVAILABLE_CODE, BROWSER_DRAFT_GENERATION_CONFLICT_CODE,
     BROWSER_PROJECT_HASH_CONFLICT_CODE, BROWSER_REVISION_CONFLICT_CODE,
@@ -52,12 +52,22 @@ fn effective_permission_contract_enforces_least_privilege() {
         CapabilityState::full()
     );
 
-    // An update-only grant can author but cannot publish
-    let author = pages_editor_permissions_from_effective(&["pages:update".to_string()]);
+    // The Page Builder's Publish port saves the working copy, not the
+    // public artifact. Update can edit/save but is not a publication grant.
+    let author_grants = ["pages:update".to_string()];
+    let author = pages_editor_permissions_from_effective(&author_grants);
     assert!(author.edit);
     assert!(author.properties);
     assert!(author.assets);
-    assert!(!author.publish);
+    assert!(author.publish);
+    assert!(!effective_permissions_grant(
+        &author_grants,
+        "pages:publish"
+    ));
+    assert_eq!(
+        pages_editor_permissions_from_effective(&["pages:publish".to_string()]),
+        CapabilityState::read_only()
+    );
 
     // Permissions outside the Pages resource, missing snapshots, and
     // malformed entries fail closed to read-only
@@ -119,7 +129,13 @@ fn symbol_usage_contract_prevents_unsafe_deletion() {
 #[test]
 fn template_and_symbol_validation_contracts() {
     // Template key bounds
-    assert_eq!(validate_template_key("default").unwrap(), "default");
+    assert_eq!(validate_template_key("landing").unwrap(), "landing");
+    for reserved in ["default", "DEFAULT"] {
+        assert_eq!(
+            validate_template_key(reserved).unwrap_err(),
+            TemplateValidationError::ReservedKey
+        );
+    }
     assert_eq!(
         validate_template_key("").unwrap_err(),
         TemplateValidationError::EmptyKey

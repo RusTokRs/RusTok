@@ -13,11 +13,49 @@ use tokio::{
 const INGRESS_LIMIT: usize = 64;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Owns the real local ingress. Dropping the guard withdraws the listener
-/// and all in-flight connections instead of leaving a detached forwarder.
+/// A local ingress always has a bounded owner-derived window; withdrawal is terminal.
+#[derive(Clone, Copy, Debug)]
+enum IngressWindow {
+    Bounded(Instant),
+    Withdrawn,
+}
+
+impl IngressWindow {
+    fn live(self) -> bool {
+        match self {
+            Self::Bounded(until) => Instant::now() < until,
+            Self::Withdrawn => false,
+        }
+    }
+}
+
+/// Each connection independently reacts to withdrawal/expiry, including
+/// while it is verifying the listener or waiting for upstream IO.
+async fn wait_for_withdrawal(window: &mut watch::Receiver<IngressWindow>) {
+    loop {
+        let current = *window.borrow_and_update();
+        let IngressWindow::Bounded(until) = current else {
+            return;
+        };
+        if Instant::now() >= until {
+            return;
+        }
+        tokio::select! {
+            biased;
+            changed = window.changed() => {
+                if changed.is_err() { return; }
+            }
+            _ = sleep_until(until) => {}
+        }
+    }
+}
+
+/// Owns the real local ingress. Withdrawal is terminal, closes the
+/// listener and joins the connection tasks before reporting completion.
 pub(super) struct LocalIngress {
-    task: JoinHandle<()>,
-    deadline: watch::Sender<Option<Instant>>,
+    task: Option<JoinHandle<()>>,
+    window: watch::Sender<IngressWindow>,
+    close_failed: bool,
 }
 
 impl LocalIngress {
@@ -26,111 +64,172 @@ impl LocalIngress {
         process: ListeningSocket,
         executable: PathBuf,
         port: u16,
-        deadline: Option<Instant>,
+        deadline: Instant,
     ) -> Self {
-        let (deadline, mut window) = watch::channel(deadline);
+        let (window, mut receiver) = watch::channel(IngressWindow::Bounded(deadline));
         let task = tokio::spawn(async move {
             let mut connections = JoinSet::new();
             loop {
-                let until = *window.borrow_and_update();
-                if until.is_some_and(|until| Instant::now() >= until) {
+                if !receiver.borrow().live() {
                     break;
                 }
                 tokio::select! {
                     biased;
-                    changed = window.changed() => {
-                        if changed.is_err() { break; }
-                    }
-                    _ = async { if let Some(until) = until { sleep_until(until).await } else { std::future::pending::<()>().await } } => {}
+                    _ = wait_for_withdrawal(&mut receiver) => break,
                     _ = connections.join_next(), if !connections.is_empty() => {}
                     accepted = listener.accept(), if connections.len() < INGRESS_LIMIT => {
                         let Ok((mut client, _)) = accepted else { break; };
-                        if window.borrow().is_some_and(|until| Instant::now() >= until) {
+                        if !receiver.borrow().live() {
                             break;
                         }
                         let executable = executable.clone();
+                        let mut connection_window = receiver.clone();
                         connections.spawn(async move {
-                            let verify = || async {
-                                let image = executable.clone();
-                                timeout(IO_TIMEOUT, tokio::task::spawn_blocking(move || {
-                                    platform::listener_identity(process.pid, &image, port)
-                                })).await.ok().and_then(Result::ok).and_then(Result::ok) == Some(process.identity)
-                            };
-                            if !verify().await { return; }
-                            let Ok(Ok(mut upstream)) = timeout(IO_TIMEOUT, TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await else { return; };
-                            // The established socket cannot be retargeted. Verify
-                            // both sides of connect before forwarding any bytes.
-                            if verify().await
-                                && let Err(error) = copy_bidirectional(&mut client, &mut upstream).await
-                            {
-                                tracing::debug!(kind = ?error.kind(), "local Core connection ended");
+                            tokio::select! {
+                                biased;
+                                _ = wait_for_withdrawal(&mut connection_window) => {}
+                                _ = async {
+                                    let verify = || async {
+                                        let image = executable.clone();
+                                        timeout(IO_TIMEOUT, tokio::task::spawn_blocking(move || {
+                                            platform::listener_identity(process.pid, &image, port)
+                                        })).await.ok().and_then(Result::ok).and_then(Result::ok) == Some(process.identity)
+                                    };
+                                    if !verify().await { return; }
+                                    let Ok(Ok(mut upstream)) = timeout(IO_TIMEOUT, TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await else { return; };
+                                    // The established socket cannot be retargeted. Verify
+                                    // both sides of connect before forwarding any bytes.
+                                    if verify().await
+                                        && let Err(error) = copy_bidirectional(&mut client, &mut upstream).await
+                                    {
+                                        tracing::debug!(kind = ?error.kind(), "local Core connection ended");
+                                    }
+                                } => {}
                             }
                         });
                     }
                 }
             }
+            // Drop the listener before waiting on connection cancellation.
+            // An aborted JoinSet's Drop alone does not join its children.
+            drop(listener);
+            connections.shutdown().await;
         });
-        Self { task, deadline }
+        Self {
+            task: Some(task),
+            window,
+            close_failed: false,
+        }
     }
 
     /// Change a still-live bounded window without replacing the listener or
-    /// the connections it owns. Unbounded first-install ingress is unchanged.
-    /// The supervisor must prove the owner transition before calling this.
-    pub(super) fn replace_live_deadline(&mut self, next: Instant) -> Result<(), String> {
-        if !self.task.is_finished()
-            && self.deadline.send_if_modified(|current| {
+    /// the connections it owns. The supervisor must prove the owner renewal
+    /// or handoff before calling this. An elapsed deadline cannot reopen.
+    pub(super) fn replace_live_deadline(&self, next: Instant) -> Result<(), String> {
+        if !self.is_finished()
+            && self.window.send_if_modified(|current| {
                 let now = Instant::now();
-                if !current.is_some_and(|until| now < until) || now >= next {
+                if !matches!(*current, IngressWindow::Bounded(until) if now < until) || now >= next
+                {
                     return false;
                 }
-                *current = Some(next);
+                *current = IngressWindow::Bounded(next);
                 true
             })
         {
             Ok(())
         } else {
-            Err("successor ingress window is no longer live".into())
+            Err("native ingress window is no longer live".into())
         }
     }
 
     pub(super) fn is_finished(&self) -> bool {
-        self.task.is_finished()
+        self.task.as_ref().is_none_or(JoinHandle::is_finished) || !self.window.borrow().live()
     }
 
     pub(super) fn withdraw(&self) {
-        self.task.abort();
+        self.window
+            .send_modify(|window| *window = IngressWindow::Withdrawn);
     }
 
-    pub(super) async fn close(&mut self) {
+    /// Cancellation-safe: retain the join handle until it has settled.
+    pub(super) async fn close(&mut self) -> Result<(), String> {
         self.withdraw();
-        if let Err(error) = (&mut self.task).await
-            && !error.is_cancelled()
-        {
-            tracing::warn!("local Core ingress task did not exit normally");
+        if let Some(task) = self.task.as_mut() {
+            let outcome = task.await;
+            self.task = None;
+            self.close_failed = outcome.is_err();
+        }
+        if self.close_failed {
+            Err("local Core ingress termination was not confirmed".into())
+        } else {
+            Ok(())
         }
     }
 }
 
 impl Drop for LocalIngress {
     fn drop(&mut self) {
-        self.task.abort();
+        // The task owns the sockets and joins the connection tasks. Sending
+        // withdrawal even during cancellation lets it finish cleanup rather
+        // than aborting the parent and leaving its children unjoined.
+        self.withdraw();
     }
 }
 
 #[cfg(test)]
 #[tokio::test]
 async fn expired_ingress_window_cannot_be_replaced_even_before_the_task_wakes() {
-    let (deadline, _window) = watch::channel(Some(Instant::now() - Duration::from_millis(1)));
+    let (window, mut receiver) = watch::channel(IngressWindow::Bounded(
+        Instant::now() - Duration::from_millis(1),
+    ));
     let mut bridge = LocalIngress {
-        task: tokio::spawn(std::future::pending()),
-        deadline,
+        task: Some(tokio::spawn(async move {
+            wait_for_withdrawal(&mut receiver).await
+        })),
+        window,
+        close_failed: false,
     };
     assert!(
         bridge
             .replace_live_deadline(Instant::now() + Duration::from_secs(1))
             .is_err()
     );
-    bridge.close().await;
+    bridge.close().await.unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn close_retains_join_after_cancel_and_never_masks_task_failure() {
+    let (window, _receiver) = watch::channel(IngressWindow::Bounded(
+        Instant::now() + Duration::from_secs(30),
+    ));
+    let (finish, wait) = tokio::sync::oneshot::channel();
+    let mut bridge = LocalIngress {
+        task: Some(tokio::spawn(async move {
+            wait.await.unwrap();
+            panic!("fixture ingress failure");
+        })),
+        window,
+        close_failed: false,
+    };
+    assert!(
+        timeout(Duration::from_millis(10), bridge.close())
+            .await
+            .is_err()
+    );
+    assert!(bridge.task.is_some());
+    assert!(
+        bridge
+            .replace_live_deadline(Instant::now() + Duration::from_secs(10))
+            .is_err()
+    );
+    finish.send(()).unwrap();
+    assert!(bridge.close().await.is_err());
+    assert!(
+        bridge.close().await.is_err(),
+        "failed cleanup must remain unconfirmed"
+    );
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -157,6 +256,20 @@ mod tests {
 
     #[tokio::test]
     async fn bounded_bridge_forwards_to_exact_child_then_withdraws() {
+        exercise_withdrawal(false, false).await;
+    }
+
+    #[tokio::test]
+    async fn explicit_withdrawal_joins_live_forwarding_before_return() {
+        exercise_withdrawal(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn renewed_window_expires_independently_without_supervisor_polling() {
+        exercise_withdrawal(false, true).await;
+    }
+
+    async fn exercise_withdrawal(explicit_close: bool, renew: bool) {
         let executable = std::env::current_exe().unwrap().canonicalize().unwrap();
         let port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .unwrap()
@@ -188,12 +301,20 @@ mod tests {
         .unwrap();
         let entry = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let public = entry.local_addr().unwrap();
+        let original_deadline = Instant::now()
+            + if explicit_close {
+                Duration::from_secs(30)
+            } else if renew {
+                Duration::from_secs(2)
+            } else {
+                Duration::from_millis(650)
+            };
         let mut ingress = LocalIngress::start(
             entry,
             ListeningSocket { pid, identity },
             executable,
             port,
-            Some(Instant::now() + Duration::from_millis(650)),
+            original_deadline,
         );
         let mut stream = TcpStream::connect(public).await.unwrap();
         stream.write_all(b"proof").await.unwrap();
@@ -203,6 +324,48 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(&echoed, b"proof");
+        if renew {
+            let next_deadline = original_deadline + Duration::from_secs(1);
+            ingress.replace_live_deadline(next_deadline).unwrap();
+            let mut byte = [0];
+            // With no supervisor work after publication, the same connection
+            // remains live past the original window, but not the new one.
+            assert!(
+                tokio::time::timeout_at(
+                    original_deadline + Duration::from_millis(100),
+                    stream.read(&mut byte)
+                )
+                .await
+                .is_err()
+            );
+            assert_eq!(
+                timeout(Duration::from_secs(2), stream.read(&mut byte))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            assert!(
+                ingress
+                    .replace_live_deadline(Instant::now() + Duration::from_secs(10))
+                    .is_err()
+            );
+            assert!(TcpStream::connect(public).await.is_err());
+            ingress.close().await.unwrap();
+            assert!(child.wait().await.unwrap().success());
+            return;
+        }
+        if explicit_close {
+            ingress.close().await.unwrap();
+            // A successful close is idempotent and cannot revive the window.
+            ingress.close().await.unwrap();
+            assert!(
+                ingress
+                    .replace_live_deadline(Instant::now() + Duration::from_secs(30))
+                    .is_err()
+            );
+            assert!(TcpStream::connect(public).await.is_err());
+        }
         let mut one = [0];
         assert_eq!(
             timeout(Duration::from_secs(2), stream.read(&mut one))
@@ -212,7 +375,7 @@ mod tests {
             0
         );
         assert!(TcpStream::connect(public).await.is_err());
-        ingress.close().await;
+        ingress.close().await.unwrap();
         assert!(child.wait().await.unwrap().success());
     }
 }

@@ -1,11 +1,46 @@
 //! Published artifact contracts, Rhai workspaces, and marketplace metadata projections.
 
-use sea_orm::{ConnectionTrait, Statement};
+use sea_orm::{ConnectionTrait, Statement, Value};
 use semver::Version;
 
 use super::helpers::*;
 use super::projections::*;
 use super::*;
+
+/// Catalog candidate slugs are chunked by the caller; use bound parameters
+/// rather than scanning every unrelated release or building SQL from a slug.
+pub(super) enum RegistryReleaseSelection<'a> {
+    All,
+    Exact(&'a str, &'a str),
+    Slugs(&'a [&'a str]),
+}
+
+impl RegistryReleaseSelection<'_> {
+    fn predicate(&self, backend: SupportedBackend) -> (String, Vec<Value>) {
+        match self {
+            Self::All => (String::new(), Vec::new()),
+            Self::Exact(slug, version) => (
+                format!(
+                    " AND release.slug = {} AND release.version = {}",
+                    backend.placeholder(1),
+                    backend.placeholder(2)
+                ),
+                vec![(*slug).to_owned().into(), (*version).to_owned().into()],
+            ),
+            Self::Slugs(slugs) if slugs.is_empty() => (" AND 1 = 0".into(), Vec::new()),
+            Self::Slugs(slugs) => (
+                format!(
+                    " AND release.slug IN ({})",
+                    (1..=slugs.len())
+                        .map(|position| backend.placeholder(position))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                slugs.iter().map(|slug| (*slug).to_owned().into()).collect(),
+            ),
+        }
+    }
+}
 
 impl SeaOrmModuleGovernanceService {
     pub async fn published_artifact_contracts(
@@ -20,19 +55,20 @@ impl SeaOrmModuleGovernanceService {
         connection: &C,
         release: Option<(&str, &str)>,
     ) -> Result<Vec<ModulePublishedArtifactContract>, ModuleGovernanceError> {
+        let selection = match release {
+            Some((slug, version)) => RegistryReleaseSelection::Exact(slug, version),
+            None => RegistryReleaseSelection::All,
+        };
+        Self::published_artifact_contracts_selected(connection, &selection).await
+    }
+
+    pub(super) async fn published_artifact_contracts_selected<C: ConnectionTrait>(
+        connection: &C,
+        selection: &RegistryReleaseSelection<'_>,
+    ) -> Result<Vec<ModulePublishedArtifactContract>, ModuleGovernanceError> {
         let backend =
             SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
-        let (predicate, values) = match release {
-            Some((slug, version)) => (
-                format!(
-                    " AND release.slug = {} AND release.version = {}",
-                    backend.placeholder(1),
-                    backend.placeholder(2)
-                ),
-                vec![slug.to_owned().into(), version.to_owned().into()],
-            ),
-            None => (String::new(), Vec::new()),
-        };
+        let (predicate, values) = selection.predicate(backend);
         let rows = connection.query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -224,20 +260,24 @@ impl SeaOrmModuleGovernanceService {
         })
     }
 
-    pub(crate) async fn marketplace_release_projections(
-        &self,
+    pub(super) async fn marketplace_release_projections<C: ConnectionTrait>(
+        connection: &C,
+        selection: &RegistryReleaseSelection<'_>,
     ) -> Result<Vec<RegistryMarketplaceReleaseProjection>, ModuleGovernanceError> {
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
-        let rows = self
-            .db
-            .query_all_raw(Statement::from_string(
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
+        let (predicate, values) = selection.predicate(backend);
+        let rows = connection
+            .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
-                "SELECT id, slug, version, status, \
-                        CAST(publisher_principal AS TEXT) AS publisher_principal, \
-                        checksum_sha256, default_locale, published_at \
-                 FROM registry_module_releases \
-                 ORDER BY published_at DESC, id DESC"
-                    .to_string(),
+                format!(
+                    "SELECT release.id, release.slug, release.version, release.status, \
+                        CAST(release.publisher_principal AS TEXT) AS publisher_principal, \
+                        release.checksum_sha256, release.default_locale, release.published_at \
+                 FROM registry_module_releases release WHERE 1 = 1{predicate} \
+                 ORDER BY release.published_at DESC, release.id DESC"
+                ),
+                values,
             ))
             .await
             .map_err(store_error)?;
@@ -263,16 +303,16 @@ impl SeaOrmModuleGovernanceService {
             .collect()
     }
 
-    pub(crate) async fn marketplace_release_metadata(
-        &self,
+    pub(crate) async fn marketplace_release_metadata<C: ConnectionTrait>(
+        connection: &C,
         release_id: &str,
         preferred_locale: Option<&str>,
         fallback_locale: Option<&str>,
     ) -> Result<RegistryMarketplaceTranslationProjection, ModuleGovernanceError> {
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
         let mark = |position| backend.placeholder(position);
-        let rows = self
-            .db
+        let rows = connection
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(

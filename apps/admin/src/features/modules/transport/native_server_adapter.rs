@@ -929,14 +929,23 @@ pub async fn marketplace_module_native(
 ) -> Result<Option<MarketplaceModule>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (_app_ctx, _auth, tenant) = modules_server_context().await?;
+        let (_app_ctx, auth, tenant) = modules_server_context().await?;
         let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
             .await
             .map_err(|err| server_error(err.to_string()))?;
+        let viewer = rustok_modules::ModuleMarketplaceViewer::from_authenticated_facts(
+            auth.tenant_id,
+            auth.user_id,
+            auth.session_id,
+            &auth.grant_type,
+            auth.client_id,
+            &auth.permissions,
+        );
         marketplace_catalog_handle()?
             .0
             .get(
                 &slug,
+                viewer,
                 Some(request_context.locale),
                 Some(tenant.default_locale),
             )

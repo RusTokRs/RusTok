@@ -2,6 +2,10 @@ name: Content Demo Native Pilot
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/content-demo-native.yml"
 
 permissions:
   contents: read
@@ -18,12 +22,43 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
+  static-settings:
+    name: Compiled Content settings and seed admission
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: native-content-settings
+      - name: Verify core composition compiles without optional Content modules
+        run: cargo check --locked -p rustok-distribution --no-default-features --lib
+      - name: Verify compiled package authority and schema defaults
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-distribution --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation,mod-profiles,mod-forms,mod-media,mod-seo,mod-comments,mod-moderation,mod-notifications,mod-flex,mod-reactions --lib compiled_
+      - name: Verify settings normalization and wrong composition rejection
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-installer-persistence --no-default-features --test admin_provisioning_atomicity verified_static_settings
+      - name: Verify missing schema still fails closed and exact replay survives
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-installer-persistence --no-default-features --test admin_provisioning_atomicity seed_module_retry_reuses_original_revision_and_detects_later_change
+
   native-demo:
     name: Signed fixture Content with demo off and on
+    needs: static-settings
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - name: Require main fixture dispatch
+      - name: Require exact main fixture run
         run: test "$GITHUB_REF" = refs/heads/main
 
       - name: Checkout exact source

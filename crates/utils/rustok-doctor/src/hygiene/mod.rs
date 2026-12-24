@@ -1308,7 +1308,7 @@ fn scan_crate_source_observed(
     if !scan.vendored
         && let Some(parsed) = parsed
     {
-        let (ast_findings, ast_occurrences) = ast::scan_observed(
+        let (mut ast_findings, ast_occurrences) = ast::scan_observed(
             &parsed,
             &lines,
             scan.test_file,
@@ -1320,6 +1320,38 @@ fn scan_crate_source_observed(
             !scan.migration,
             map_ast_evidence,
         );
+        if !scan.test_file
+            && !scan.build_file
+            && path.ends_with(Path::new("apps/server/src/services/rbac_service.rs"))
+        {
+            ast_findings.extend(ast::rbac_scope::scan(&parsed));
+        } else if !scan.test_file
+            && !scan.build_file
+            && path.ends_with(Path::new("apps/server/src/middleware/tenant.rs"))
+        {
+            ast_findings.extend(ast::tenant_cache::scan(&parsed));
+        } else if !scan.test_file
+            && !scan.build_file
+            && path.ends_with(Path::new("apps/server/src/middleware/channel.rs"))
+        {
+            ast_findings.extend(ast::channel_auth::scan(&parsed));
+        }
+        if !scan.test_file && !scan.build_file {
+            ast_findings.extend(ast::secret_debug::scan(path, &parsed));
+            ast_findings.extend(ast::security_gate::scan(&parsed));
+            ast_findings.extend(ast::url_owner::scan(path, &parsed));
+            ast_findings.extend(ast::http_body_owner::scan(path, &parsed));
+            ast_findings.extend(ast::permit_owner::scan(path, &parsed));
+            if path.ends_with(Path::new("crates/modules/rustok-auth/src/credentials.rs")) {
+                ast_findings.extend(ast::auth_crypto::scan(&parsed));
+            } else if path.ends_with(Path::new("crates/utils/rustok-secrets/src/lib.rs")) {
+                ast_findings.extend(ast::mounted_secret::scan(&parsed));
+            } else if path.ends_with(Path::new(
+                "crates/modules/rustok-modules/src/capability_http.rs",
+            )) {
+                ast_findings.extend(ast::artifact_http::scan(&parsed));
+            }
+        }
         let map = map_ast_evidence
             .then(|| crate::dataflow::SourceMap::new(content, &parsed))
             .flatten();

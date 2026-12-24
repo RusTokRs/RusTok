@@ -1,3 +1,5 @@
+import type { MarketplaceModule } from '@/shared/api/modules';
+
 /** Compare the exact captured request scope and sequence, never tenant labels alone. */
 export function isModuleRefreshCurrent<T extends object>(
   expectedScope: T,
@@ -6,6 +8,19 @@ export function isModuleRefreshCurrent<T extends object>(
   currentRequest: number
 ): boolean {
   return expectedScope === currentScope && expectedRequest === currentRequest;
+}
+
+/** Keep metadata visible but never render prior private lifecycle unless the
+ * detail response is confirmed for this exact request scope. */
+export function marketplaceDetailForScope<T extends object>(
+  detail: MarketplaceModule,
+  observedScope: T | null,
+  currentScope: T,
+  confirmed: boolean
+): MarketplaceModule {
+  return confirmed && observedScope === currentScope
+    ? detail
+    : { ...detail, registryLifecycle: undefined };
 }
 
 /** Read composition after observing the build, including when it just finished. */

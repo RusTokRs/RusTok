@@ -68,7 +68,8 @@ impl ManagedSuccessorBoot {
                 "Recovery ingress handoff does not match the original traffic window".into(),
             );
         }
-        let original = exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
+        let original =
+            exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?;
         let publication = handoff.publication_key;
         let dispatch = Uuid::new_v4();
         let rollout = self.receipt.rollout_id;
@@ -96,7 +97,9 @@ impl ManagedSuccessorBoot {
             );
         }
         let mut deadline = end.min(ingress_deadline(sent, work.remaining_window())?);
-        if exact_listener(&mut self.child, &self.snapshot, self.loopback_port).await? != original {
+        if exact_owned_listener(&mut self.child, &self.snapshot, self.loopback_port).await?
+            != original
+        {
             return Err("Recovery backend listener changed before ingress binding".into());
         }
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
@@ -106,12 +109,13 @@ impl ManagedSuccessorBoot {
             _ = sleep_until(deadline) => return Ok(false),
             result = TcpListener::bind(address) => result.map_err(|_| "could not bind Recovery loopback ingress")?,
         };
+        self.ingress_cleanup_uncertain = true;
         let mut bridge = LocalIngress::start(
             listener,
             original,
             self.snapshot.executable().to_owned(),
             self.loopback_port,
-            Some(deadline),
+            deadline,
         );
 
         let result = async {
@@ -166,7 +170,14 @@ impl ManagedSuccessorBoot {
                 }
             }
         }.await;
-        bridge.close().await;
+        if result.is_err() {
+            self.control.withdraw();
+        }
+        if let Err(error) = bridge.close().await {
+            self.control.withdraw();
+            return Err(error);
+        }
+        self.ingress_cleanup_uncertain = false;
         result
     }
 }

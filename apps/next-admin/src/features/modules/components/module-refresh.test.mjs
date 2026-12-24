@@ -11,6 +11,7 @@ import {
 import {
   admitsModuleCommand,
   isModuleRefreshCurrent,
+  marketplaceDetailForScope,
   moduleOrchestrationAvailability,
   readModuleOrchestration,
   reconcileModuleRegistry,
@@ -256,6 +257,7 @@ const governancePolicy = {
 };
 const governanceCommand = {
   action: 'reject',
+  expectedRequestRevision: 7,
   slug: 'forum',
   requestId: 'request',
   version: '2.0.0',
@@ -285,6 +287,7 @@ const governanceReceipt = {
   accepted: true,
   request_id: 'request',
   status: 'rejected',
+  resultingRequestRevision: 8,
   slug: 'forum',
   version: '2.0.0',
   warnings: [],
@@ -392,12 +395,11 @@ test('only an exact owner receipt settles a governance command', () => {
     requireGovernanceReceipt(governanceReceipt, governanceCommand),
     governanceReceipt
   );
-  assert.equal(
+  assert.throws(() =>
     requireGovernanceReceipt(
       { ...governanceReceipt, accepted: false },
       governanceCommand
-    ).accepted,
-    false
+    )
   );
   for (const invalid of [
     null,
@@ -407,7 +409,10 @@ test('only an exact owner receipt settles a governance command', () => {
     { ...governanceReceipt, slug: 'other' },
     { ...governanceReceipt, version: 'other' },
     { ...governanceReceipt, accepted: 'true' },
-    { ...governanceReceipt, warnings: null }
+    { ...governanceReceipt, warnings: null },
+    { ...governanceReceipt, resultingRequestRevision: 9 },
+    { ...governanceReceipt, resultingRequestRevision: undefined },
+    { ...governanceReceipt, status: 'approved' }
   ])
     assert.throws(() => requireGovernanceReceipt(invalid, governanceCommand));
   const transfer = {
@@ -423,7 +428,8 @@ test('only an exact owner receipt settles a governance command', () => {
         action: 'owner_transfer',
         request_id: null,
         version: '',
-        status: 'owner_transferred'
+        status: 'owner_transferred',
+        resultingRequestRevision: undefined
       },
       transfer
     ).version,
@@ -432,11 +438,51 @@ test('only an exact owner receipt settles a governance command', () => {
   const yank = { ...governanceCommand, action: 'yank', requestId: null };
   assert.equal(
     requireGovernanceReceipt(
-      { ...governanceReceipt, action: 'yank', status: 'yanked' },
+      {
+        ...governanceReceipt,
+        action: 'yank',
+        status: 'yanked',
+        resultingRequestRevision: undefined
+      },
       yank
     ).version,
     '2.0.0'
   );
+});
+
+test('enqueue confirms the reviewed revision, successor, or explicitly unknown legacy receipt', () => {
+  const command = { ...governanceCommand, action: 'validate' };
+  const receipt = {
+    ...governanceReceipt,
+    action: 'validate',
+    status: 'validating'
+  };
+  for (const revision of [
+    undefined,
+    command.expectedRequestRevision,
+    command.expectedRequestRevision + 1
+  ]) {
+    assert.equal(
+      requireGovernanceReceipt(
+        { ...receipt, resultingRequestRevision: revision },
+        command
+      ).status,
+      'validating'
+    );
+  }
+  for (const revision of [
+    command.expectedRequestRevision - 1,
+    command.expectedRequestRevision + 2,
+    NaN,
+    '8'
+  ]) {
+    assert.throws(() =>
+      requireGovernanceReceipt(
+        { ...receipt, resultingRequestRevision: revision },
+        command
+      )
+    );
+  }
 });
 
 test('owner transfer and release review bind exact catalog lifecycle facts', () => {
@@ -496,4 +542,34 @@ test('owner transfer and release review bind exact catalog lifecycle facts', () 
     ),
     null
   );
+});
+
+test('private marketplace lifecycle is visible only for an exact confirmed detail scope', () => {
+  const scope = { tenantId: 'tenant', expectedSessionId: 'session' };
+  const other = { ...scope };
+  const detail = {
+    slug: 'sample',
+    name: 'Sample',
+    registryLifecycle: {
+      latestRequest: { id: 'private' },
+      governanceActions: []
+    }
+  };
+  assert.equal(marketplaceDetailForScope(detail, scope, scope, true), detail);
+  for (const [observed, confirmed] of [
+    [other, true],
+    [scope, false],
+    [null, true]
+  ]) {
+    const redacted = marketplaceDetailForScope(
+      detail,
+      observed,
+      scope,
+      confirmed
+    );
+    assert.equal(redacted.slug, 'sample');
+    assert.equal(redacted.name, 'Sample');
+    assert.equal(redacted.registryLifecycle, undefined);
+  }
+  assert.equal(detail.registryLifecycle.latestRequest.id, 'private');
 });

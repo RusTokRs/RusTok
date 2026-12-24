@@ -875,7 +875,11 @@ fn build_shared_runtime_extensions_with_host_providers(
 
 pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     prepared: PreparedModuleRuntimeExtensions,
+    // Only these optional owner adapters distinguish the registry-only host mode.
+    #[cfg(any(feature = "mod-tax", feature = "mod-cart", feature = "mod-product"))]
     settings: &RustokSettings,
+    #[cfg(not(any(feature = "mod-tax", feature = "mod-cart", feature = "mod-product")))]
+    _: &RustokSettings,
     runtime_ctx: ServerRuntimeContext,
     auth_config: AuthConfig,
 ) -> Result<ModuleRuntimeExtensions> {

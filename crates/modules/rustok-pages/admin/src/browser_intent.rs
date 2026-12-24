@@ -1516,7 +1516,9 @@ mod tests {
         dispatch_browser_intent(&mut controller, opened).expect("open page form");
         assert_eq!(open_page(&controller), (1, Some("about".to_string())));
 
-        let created = form_envelope("create_page", json!({ "page_id": "contact", "name": "" }));
+        let mut created = form_envelope("create_page", json!({ "page_id": "contact", "name": "" }));
+        created.command_sequence = Some(controller.editor().revision().command_sequence);
+        created.project_hash = Some(controller.editor().revision().project_hash.hex());
         dispatch_browser_intent(&mut controller, created).expect("create page form");
         assert_eq!(open_page(&controller), (2, Some("contact".to_string())));
     }

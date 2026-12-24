@@ -15,7 +15,10 @@ use serde_json::{Map, Value, json};
 use std::time::Instant;
 
 fn document_with_nodes(nodes: usize) -> fly::ProjectDocument {
-    let children: Vec<Value> = (0..nodes)
+    // The wrapper itself consumes one node of the production render budget.
+    // Keep the documented scenario size exact, including that wrapper.
+    assert!(nodes >= 2);
+    let children: Vec<Value> = (0..nodes - 1)
         .map(|index| {
             json!({
                 "id": format!("node-{index}"),
@@ -91,7 +94,7 @@ fn main() {
                 maximum_nodes: nodes + 100,
                 ..ValidationLimits::default()
             });
-        let target = format!("node-{}", nodes - 1);
+        let target = format!("node-{}", nodes - 2);
         bench(&format!("apply_patch[{nodes} nodes]"), iterations, || {
             let mut style = Map::new();
             style.insert("margin".to_string(), Value::String("8px".to_string()));

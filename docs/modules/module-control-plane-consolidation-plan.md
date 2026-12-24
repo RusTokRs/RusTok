@@ -153,8 +153,57 @@ below wherever they differ.
   Native serving lease issuance, continuity acknowledgement, renewal and
   Update activation also verify the exact persisted owner evidence and
   original lease deadline at settlement. Activation rechecks authority and
-  both heads after transactional outbox writes; physical supervision and
-  sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
+  both heads after transactional outbox writes. The node agent now joins
+  local ingress and connection tasks before planned stop, samples the
+  original stop deadline immediately before EOF, and performs bounded
+  direct-child termination/reaping on failed startup or drain. Lost offline
+  probe authority does not discard process ownership. Forced or uncertain
+  stops retain the launch fence; previously exited successors cannot prove
+  a clean drain. Every native loopback ingress, including first install, now
+  has an independently timed owner-derived monotonic budget. Accepted
+  heartbeats update it without reviving an expired window or extending the
+  same owner expiry; the Healthy-to-Active claim handoff is bounded by the
+  previous deadline and exact immutable deployment/assignment identity.
+  This closes the local supervisor-await ingress gap. First-install native
+  worker admission now has a dedicated sole writer task with the same live
+  owner-derived deadline, beginning before W. The Prepared lease survives
+  health reporting and a Healthy claim handoff is bounded by the incumbent
+  window. Expiry or uncertain admission withdraws the writer (host EOF
+  requests ordinary worker shutdown), independently of supervisor awaits.
+  Only a live explicit EOF and proved exit authorize planned stop. Update
+  and Recovery now use the same independent sole-writer task, from launch
+  through the original bounded diagnostic hold. Update narrows to temporary
+  traffic/ingress and can extend only with the exact serving adoption or
+  next-generation renewal inside the incumbent window. Recovery has no
+  serving extension; its temporary ingress expires separately from its
+  diagnostic hold. Uncertain multi-byte frame/host acknowledgement closes
+  the writer. Watchdog EOF never certifies clean stop. The writer closure
+  now also arms a separately scheduled 15-second grace timer followed by
+  bounded signals to the original pinned Linux group or duplicated Windows
+  direct-process handle. The sole child owner serializes force intent,
+  final nonblocking reap and abandonment; raw mutable child access is not
+  exposed. Force intent is irreversible even for a zero-status leader.
+  The timer never reaps or certifies exit. Stock Linux native launches arm
+  kernel parent-thread-death SIGKILL before exec and recheck the original
+  parent PID to close the pre-arm reparenting race. Installation failure
+  aborts launch; abrupt agent or spawning-thread death stops the direct
+  trusted role without polling. Forked descendants do not inherit this
+  setting; privileged exec/credential changes can clear it. This is
+  failure cleanup, not a receipt. Complete kernel containment and
+  host failure enforcement remain outstanding. The managed local fence
+  now latches before OS creation and prohibits another attempt. Stock
+  native launches retain the standard OS child and its exact stop guard
+  before converting individual async pipes. Partial registration failure
+  causes bounded forced settlement; the independent prestarted reaper
+  retains abandoned unreaped handles without blocking the runtime. No
+  setup failure or unconfirmed exit can authorize fence release. Linux native launches
+  additionally isolate cooperating roles in their own group and defer
+  leader reaping until group settlement. An observed executing member
+  after leader exit forces bounded group cleanup and prevents a clean stop
+  receipt or launch-fence release. A raw reaped leader cannot authorize
+  group signaling. Windows tree control, escaped descendants, whole-runtime
+  freeze, verified worker quiescence, abrupt host/agent loss, external
+  effects and sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in
@@ -3712,7 +3761,33 @@ multi-node reconciliation path consumed by those transports.
   browser DTOs in `rustok-api`. The server transfers the owner-issued complete
   validation-stage snapshot through its REST adapter, and native Admin aliases
   the strict shared types rather than defining local status/mutation models or
-  response fallbacks.
+  response fallbacks. Status GET/HEAD now checks live direct-user scope and
+  exact request management authority in the handler, with non-cacheable
+  responses. Registry status, lifecycle, release and detail projections
+  combine their owner facts within one committed read snapshot. PostgreSQL
+  uses the existing read-only repeatable-read transaction; SQLite uses a
+  transaction. This does not establish a cross-owner host/provider snapshot.
+  The shared marketplace detail verifies a live direct-user viewer before
+  private owner projection. Request principals without a binding see
+  exact-request history only; former publishers retain release management
+  without access to a later owner's private request history. Admin detail
+  paths discard stale private lifecycle on refresh; metadata queries bind
+  only candidate slugs. Request-bound REST dry-runs now require live
+  direct-user scope, owner action authority and reviewed revision; public
+  schema-only previews do not assert readiness. Owner-transfer target
+  lookup follows exact owner/replay preflight, and create/enqueue replies
+  return the original owner command status instead of a subsequent read.
+  Approval/review now return the original committed status and successor
+  revision; native and Next Admin and CLI verify these fields. Migration
+  000350 protects request identity, exact original outcome and immutable
+  decision receipts; no historic result is fabricated. Migration 000351
+  extends settlement to create, yank/unyank, owner transfer, enqueue and
+  stage-report receipts. New validation attempts (including recovery) advance
+  the reviewed request revision; observing existing work does not. Legacy
+  enqueue revisions remain unknown. Stage report returns its original
+  attempt/status and exact successor. SQLite negative receipt/REPLACE tests
+  are authored; stock PostgreSQL migration and cumulative adapter/runtime
+  verification remain pending.
 - [x] Reuse canonical framework-neutral build/release snapshots across
   `SharedBuildControl`, GraphQL, and native admin. `rustok-api` owns the typed
   status/stage/profile contract, `rustok-build` alone maps SeaORM persistence,

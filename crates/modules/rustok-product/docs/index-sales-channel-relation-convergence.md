@@ -157,6 +157,37 @@ to the compiled `rustok-channel-service` path.
 cargo test -p rustok-product --features service --test channel_convergence_service_postgres -- --ignored
 ```
 
+### Supervised fixture follow-up (2026-12-24)
+
+The existing standalone scenario now acquires Product and Channel databases as
+one group through `with_product_postgres_databases`, backed by
+`rustok-test-utils::postgres_fixture::with_postgres_databases`. Product alone
+receives its real owner migrations; the Channel database keeps its independent
+setup. Each Product restart and the Channel service are direct registered
+children. Readiness and convergence still race process exit against the original
+10- and 35-second deadlines. Intentional outages await process termination before
+the next phase. The supervisor cancels and joins the worker, reaps all children,
+closes both owners' pools, and removes only databases it successfully created.
+An uncertain reap retains both databases rather than dropping one while a service
+may still use it. No service or broker is mocked.
+
+The same Product fixture helper now serves the 16 single-database owner tests
+in `postgres_migrations`, `postgres_facet_counts`, and
+`index_channel_observation_postgres`, with unchanged migration prerequisites
+and owner assertions. The [scoped Product owner workflow](../../../../.github/workflows/product-postgres-owner-contract.yml)
+runs 15 smaller actual PostgreSQL tests, excluding the explicit
+one-million-product query plan case, and type-checks the standalone harness
+without starting it. The standalone Channel binary case and scale test remain
+maintainer-run:
+
+```sh
+cargo test --locked -p rustok-product --test postgres_migrations --test postgres_facet_counts --test index_channel_observation_postgres -- --ignored --test-threads=1 --skip storefront_queries_use_indexes_at_representative_scales
+cargo test --locked -p rustok-product --test postgres_migrations storefront_queries_use_indexes_at_representative_scales -- --ignored --exact
+```
+
+The retained historical runtime result above predates this fixture change;
+new exact-head runtime verification is pending.
+
 Suggested commands, intentionally not run by the implementation agent:
 
 ```bash

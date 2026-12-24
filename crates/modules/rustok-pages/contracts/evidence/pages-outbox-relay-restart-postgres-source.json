@@ -50,9 +50,10 @@
   },
   "linked_sources": {
     "outbox_relay": "crates/modules/rustok-outbox/src/relay.rs",
-    "transactional_event_bus": "crates/modules/rustok-outbox/src/transactional.rs",
-    "outbox_transport": "crates/modules/rustok-outbox/src/transport.rs",
-    "outbox_entity": "crates/modules/rustok-outbox/src/entity.rs",
+    "transactional_event_bus": "crates/libs/rustok-core/src/events/transactional.rs",
+    "outbox_transactional_writer": "crates/libs/rustok-outbox-storage/src/transactional.rs",
+    "outbox_transport": "crates/libs/rustok-outbox-storage/src/transport.rs",
+    "outbox_entity": "crates/libs/rustok-outbox-storage/src/entity.rs",
     "pages_cache_owner": "crates/modules/rustok-pages/src/cache_invalidation.rs",
     "previous_postgres_packet": "crates/modules/rustok-pages/contracts/evidence/pages-publish-rollback-outbox-cache-postgres-source.json"
   },

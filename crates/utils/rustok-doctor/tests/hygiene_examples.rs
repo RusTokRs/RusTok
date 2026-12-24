@@ -7052,3 +7052,1623 @@ fn test_skip_requires_unconditional_log_and_success_shaped_return() {
         .collect();
     assert_eq!(lines, [18]);
 }
+
+#[test]
+fn rbac_scope_invalidity_fallback_matches_only_the_host_owner_gate() {
+    const OWNER: &str = "apps/server/src/services/rbac_service.rs";
+    const RULE: &str = "P-RBAC-SCOPE-INVALIDITY-FALLBACK";
+    let source = r#"use super::rbac_request_scope::{permissions_for as scoped_permissions_for, checked_permissions_for};
+use super::rbac_runtime::authorize_request as authorize_rbac_request;
+impl RbacService {
+    pub async fn has_permission(db: &Db, tenant: &Id, actor: &Id) -> Result<bool> {
+        ensure_scope_authority(Some(db), tenant, actor).await?;
+        if let Some(permissions) = scoped_permissions_for(tenant, actor) {
+            return Ok(permissions);
+        }
+        let outcome = authorize_rbac_request(db, tenant, actor, Check::Single).await?;
+        Ok(outcome)
+    }
+}
+"#;
+    let findings = |path: &str, text: &str| {
+        rustok_doctor::scan_source(Path::new(path), text)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == RULE)
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(findings(OWNER, source), [6]);
+    assert_eq!(
+        findings(
+            OWNER,
+            &source
+                .replace(
+                    "scoped_permissions_for(tenant, actor)",
+                    "crate::services::rbac_request_scope::permissions_for(tenant, actor)"
+                )
+                .replace(
+                    "authorize_rbac_request(db, tenant, actor,",
+                    "super::rbac_runtime::authorize_request(db, tenant, actor,"
+                ),
+        ),
+        [6]
+    );
+    for method in ["has_any_permission", "has_all_permissions"] {
+        assert_eq!(
+            findings(
+                OWNER,
+                &source.replace("has_permission(", &format!("{method}("))
+            ),
+            [6]
+        );
+    }
+    let negative = [
+        source.replace("scoped_permissions_for(tenant, actor)", "checked_permissions_for(tenant, actor)?"),
+        source.replace("authorize_rbac_request(db, tenant, actor,", "authorize_rbac_request(db, tenant, other_actor,"),
+        source.replace("let outcome = authorize_rbac_request", "ensure_scope_not_invalidated(tenant, actor)?; let outcome = authorize_rbac_request"),
+        source.replace("return Ok(permissions);", "process(permissions);"),
+        source.replace("Check::Single).await?", "Check::Single)"),
+        source.replace("pub async fn has_permission", "pub fn has_permission"),
+        source.replace("use super::rbac_request_scope::", "use unrelated::rbac_request_scope::"),
+        source.replace("use super::rbac_runtime::", "use unrelated::rbac_runtime::"),
+        source.replace("if let Some(permissions)", "let scoped_permissions_for = unrelated_lookup; if let Some(permissions)"),
+        source.replace("if let Some(permissions)", "let authorize_rbac_request = unrelated_lookup; if let Some(permissions)"),
+        source.replace("pub async fn has_permission", "#[cfg(test)] pub async fn has_permission"),
+        source.replace("impl RbacService", "impl OtherService"),
+        source.replace("impl RbacService", "impl OtherTrait for RbacService"),
+        source.replace("has_permission(", "diagnostics("),
+        source.replace("let outcome = authorize_rbac_request(db, tenant, actor, Check::Single).await?;\n        Ok(outcome)", "Err(Denied)"),
+    ];
+    for case in negative {
+        assert!(
+            findings(OWNER, &case).is_empty(),
+            "unexpected match:\n{case}"
+        );
+    }
+    assert!(findings("src/rbac_service.rs", source).is_empty());
+    assert!(findings("tests/apps/server/src/services/rbac_service.rs", source).is_empty());
+}
+
+#[test]
+fn tenant_cache_payload_identity_checks_both_owner_boundaries() {
+    const OWNER: &str = "apps/server/src/middleware/tenant.rs";
+    const RULE: &str = "P-TENANT-CACHE-PAYLOAD-IDENTITY";
+    let source = r#"use crate::context::{TenantContext, TenantContextExtension};
+struct CachedTenantContext;
+impl TenantCacheInfrastructure {
+    async fn get_or_load_with_coalescing(&self, cache_key: &str, loader: F) -> Result<TenantContext> {
+        let result = self.cache_service.load_enveloped_or_fill(
+            backend, cache_key, TENANT_CONTEXT_SCHEMA_VERSION, policy,
+            || async move {
+                let context = loader().await?;
+                let cached = CachedTenantContext::from(context);
+                let generated_at = now()?;
+                CacheEnvelope::new(TENANT_CONTEXT_SCHEMA_VERSION, generated_at, cached)
+                    .and_then(|envelope| Ok(envelope)).map_err(to_core)
+            },
+        ).await.map_err(to_core)?;
+        match result.source { _ => {} }
+        Ok(TenantContext::from(result.value))
+    }
+}
+"#;
+    let observations = |path: &str, text: &str| {
+        rustok_doctor::scan_source(Path::new(path), text)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == RULE)
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(observations(OWNER, source), [9, 16]);
+    let fill_checked = source.replace(
+        "let cached = CachedTenantContext::from(context);",
+        "validate_loaded_tenant_context(&context, identifier)?;\n                let cached = CachedTenantContext::from(context);",
+    );
+    let return_checked = |text: &str| {
+        text.replace(
+            "Ok(TenantContext::from(result.value))",
+            "let context = TenantContext::from(result.value);\n        validate_loaded_tenant_context(&context, identifier).map_err(to_core)?;\n        Ok(context)",
+        )
+    };
+    assert_eq!(observations(OWNER, &fill_checked), [17]);
+    assert_eq!(observations(OWNER, &return_checked(source)), [9]);
+    assert!(observations(OWNER, &return_checked(&fill_checked)).is_empty());
+    let bound_without_gate = source.replace(
+        "Ok(TenantContext::from(result.value))",
+        "let context = TenantContext::from(result.value);\n        Ok(context)",
+    );
+    assert_eq!(observations(OWNER, &bound_without_gate), [9, 16]);
+    assert_eq!(
+        observations(
+            OWNER,
+            &bound_without_gate.replace("Ok(context)", "Ok(other)")
+        ),
+        [9]
+    );
+
+    for case in [
+        source.replace("impl TenantCacheInfrastructure", "impl OtherCache"),
+        source.replace("struct CachedTenantContext;", "struct OtherContext;"),
+        source.replace("use crate::context::", "use unrelated::context::"),
+        source.replace(
+            "async fn get_or_load_with_coalescing",
+            "#[cfg(test)] async fn get_or_load_with_coalescing",
+        ),
+        source.replace("get_or_load_with_coalescing(", "other_method("),
+        source.replace(
+            "self.cache_service.load_enveloped_or_fill(",
+            "self.other_service.load_enveloped_or_fill(",
+        ),
+        source.replace(
+            "self.cache_service.load_enveloped_or_fill(",
+            "self.cache_service.other_load(",
+        ),
+    ] {
+        assert!(observations(OWNER, &case).is_empty(), "{case}");
+    }
+    for case in [
+        source.replace(
+            "let cached = CachedTenantContext::from(context);",
+            "let cached = CachedTenantContext::from(other);",
+        ),
+        source.replace(
+            "let generated_at = now()?;",
+            "let cached = checked_payload()?;\n                let generated_at = now()?;",
+        ),
+        source.replace("generated_at, cached)", "generated_at, other)"),
+    ] {
+        let found = observations(OWNER, &case);
+        assert_eq!(found.len(), 1, "{case}");
+        assert!(!found.contains(&9), "{case}");
+    }
+    for case in [
+        source.replace("Ok(TenantContext::from(result.value))", "Ok(TenantContext::from(other.value))"),
+        source.replace("Ok(TenantContext::from(result.value))", "validate_loaded_tenant_context(&TenantContext::from(result.value.clone()), identifier)?;\n        Ok(TenantContext::from(result.value))"),
+        source.replace("Ok(TenantContext::from(result.value))", "let result = checked_result()?;\n        Ok(TenantContext::from(result.value))"),
+    ] {
+        assert_eq!(observations(OWNER, &case), [9], "{case}");
+    }
+    assert!(observations("src/middleware/tenant.rs", source).is_empty());
+    assert!(observations("tests/apps/server/src/middleware/tenant.rs", source).is_empty());
+}
+
+#[test]
+fn channel_auth_fact_tenant_binding_checks_both_admission_sources() {
+    const OWNER: &str = "apps/server/src/middleware/channel.rs";
+    const RULE: &str = "P-CHANNEL-AUTH-FACT-TENANT-BINDING";
+    let guard = r#"    if extensions.get::<AuthContextExtension>().is_some_and(|auth| auth.0.tenant_id != tenant_id) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+"#;
+    let admitted = r#"    let oauth_app_id = match extensions.get::<crate::extractors::auth::HttpUserAdmission>() {
+        Some(crate::extractors::auth::HttpUserAdmission::Authenticated { user, tenant_context_id, .. }) => {
+            if *tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            user.oauth_app_id()
+        }
+        _ => None,
+    };
+"#;
+    let old = r#"    let oauth_app_id = extensions.get::<crate::extractors::auth::HttpUserAdmission>()
+        .and_then(|admission| admission.current_user())
+        .and_then(|user| user.oauth_app_id());
+"#;
+    let src = |guard: &str, app: &str| {
+        format!(
+            "fn build_request_facts(tenant_id: Uuid, headers: &Headers, query: Query, peer_ip: Ip, settings: &Settings, extensions: &Extensions) -> Result<Facts> {{\n{guard}{app}    build_request_facts_for_context(tenant_id, headers, query, peer_ip, settings, oauth_app_id, locales)\n}}"
+        )
+    };
+    let findings = |path: &str, text: &str| {
+        rustok_doctor::scan_source(Path::new(path), text)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == RULE)
+            .map(|finding| finding.rule_name.to_string())
+            .collect::<Vec<_>>()
+    };
+    let auth = "Channel Auth Context Tenant Binding Missing";
+    let user = "Channel OAuth Admission Tenant Binding Incomplete";
+    assert!(findings(OWNER, &src(guard, admitted)).is_empty());
+    let legacy = findings(OWNER, &src("", old));
+    assert_eq!(legacy.len(), 2);
+    assert!(legacy.iter().any(|name| name == auth));
+    assert!(legacy.iter().any(|name| name == user));
+    assert_eq!(findings(OWNER, &src(guard, old)), [user]);
+    assert_eq!(findings(OWNER, &src("", admitted)), [auth]);
+    for missing in [
+        admitted.replace("*tenant_context_id != Some(tenant_id) || ", ""),
+        admitted.replace(" || user.user.tenant_id != tenant_id", ""),
+        admitted.replace("            if *tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id {\n                return Err(StatusCode::FORBIDDEN);\n            }\n", ""),
+    ] {
+        assert_eq!(findings(OWNER, &src(guard, &missing)), [user]);
+    }
+    let reversed = admitted.replace(
+        "if *tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id",
+        "if tenant_id != user.user.tenant_id || Some(tenant_id) != *tenant_context_id",
+    );
+    assert!(findings(OWNER, &src(guard, &reversed)).is_empty());
+    for alternative in [
+        src("    bind_authority(tenant_id, extensions)?;\n", old),
+        src(
+            guard,
+            &admitted.replace(
+                "*tenant_context_id != Some(tenant_id) || user.user.tenant_id != tenant_id",
+                "foreign_identity(user, tenant_context_id, tenant_id)",
+            ),
+        ),
+        src("", old).replace(
+            "build_request_facts_for_context(tenant_id,",
+            "build_request_facts_for_context(other_tenant,",
+        ),
+        src("", old).replace(
+            "settings, oauth_app_id, locales",
+            "settings, other_app, locales",
+        ),
+        src("", old).replace(
+            "crate::extractors::auth::HttpUserAdmission",
+            "other::HttpUserAdmission",
+        ),
+        src("", old).replace("fn build_request_facts(", "fn unrelated_facts("),
+        src("", old).replace(
+            "fn build_request_facts(",
+            "#[cfg(test)] fn build_request_facts(",
+        ),
+    ] {
+        assert!(findings(OWNER, &alternative).is_empty(), "{alternative}");
+    }
+    assert!(findings("src/middleware/channel.rs", &src("", old)).is_empty());
+    assert!(findings("tests/apps/server/src/middleware/channel.rs", &src("", old)).is_empty());
+}
+
+#[test]
+fn secret_debug_owner_review_targets_raw_configuration_fields() {
+    let source = r#"#[derive(Clone, Debug)]
+struct SmtpSettings { username: String, password: std::string::String }
+#[derive(Debug)]
+struct SearchSettings { url: String, api_key: Option<String> }
+struct RegistryRemoteExecutorSettings { shared_token: Option<String> }
+impl std::fmt::Debug for RegistryRemoteExecutorSettings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("RegistryRemoteExecutorSettings")
+            .field("present", &self.shared_token)
+            .finish()
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .collect::<Vec<_>>()
+    };
+    let path = "apps/server/src/common/settings.rs";
+    let findings = selected(path, source);
+    assert_eq!(
+        findings.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [1, 3, 9]
+    );
+    assert!(findings.iter().all(|f| {
+        f.confidence == rustok_doctor::Confidence::Heuristic
+            && f.evidence == rustok_doctor::Evidence::Ast
+    }));
+    assert!(selected("src/settings.rs", source).is_empty());
+
+    for clean in [
+        r#"#[derive(Debug)] struct SmtpSettings { password: SecretString }"#,
+        r#"#[derive(other::Debug)] struct SmtpSettings { password: String }"#,
+        r#"#[derive(Debug)] struct OtherSettings { password: String }"#,
+        r#"mod other { #[derive(Debug)] struct SmtpSettings { password: String } }"#,
+        r#"#[cfg(test)] #[derive(Debug)] struct SmtpSettings { password: String }"#,
+        r#"#[derive(Debug)] struct SmtpSettings { #[cfg(test)] password: String }"#,
+        r#"#[derive(Debug)] struct SmtpSettings { password: bool }"#,
+        r#"struct SmtpSettings { password: String }
+impl std::fmt::Debug for SmtpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpSettings").field("password_configured", &!self.password.is_empty()).finish()
+    }
+}"#,
+        r#"struct SmtpSettings { password: String }
+impl OtherDebug for SmtpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpSettings").field("password", &self.password).finish()
+    }
+}"#,
+        r#"struct SmtpSettings { password: String }
+impl std::fmt::Debug for SmtpSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        other.debug_struct("SmtpSettings").field("password", &self.password).finish()
+    }
+}"#,
+    ] {
+        assert!(selected(path, clean).is_empty(), "{clean}");
+    }
+
+    let host = r#"#[derive(Debug)] struct HostConfig { settings: serde_json::Value }
+#[derive(Debug)] struct DatabaseConfig { uri: String }
+#[derive(Debug)] struct JwtConfig { mac_root: String }
+#[derive(Debug)] struct AuthConfig { jwt: JwtConfig }
+"#;
+    assert_eq!(selected("apps/server/src/host.rs", host).len(), 3);
+    let cache = r#"#[derive(Debug)] struct CacheDeploymentSettings { redis_url: std::option::Option<std::string::String> }"#;
+    assert_eq!(
+        selected("crates/modules/rustok-cache/src/settings.rs", cache).len(),
+        1
+    );
+    assert!(selected(path, cache).is_empty());
+}
+
+#[test]
+fn secret_debug_extended_owner_review_checks_raw_collections_and_credentials() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .collect::<Vec<_>>()
+    };
+    let iggy = "crates/modules/rustok-iggy/src/config.rs";
+    let source = r#"#[derive(Debug)] struct BundledConfig { arguments: Vec<String>, environment: std::collections::BTreeMap<String, String> }
+struct ExternalConfig { addresses: std::vec::Vec<String>, password: String }
+impl std::fmt::Debug for ExternalConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalConfig")
+            .field("addresses_configured", &self.addresses)
+            .field("password_configured", &!self.password.is_empty())
+            .finish()
+    }
+}
+#[derive(Debug)] struct IggyConfig { bundled: BundledConfig, external: ExternalConfig }
+"#;
+    assert_eq!(
+        selected(iggy, source)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [1, 6]
+    );
+    assert!(selected("src/config.rs", source).is_empty());
+    let clean = r#"#[derive(Debug)] struct BundledConfig { arguments: Vec<SecretString>, environment: BTreeMap<String, SecretString> }
+#[derive(Debug)] struct ExternalConfig { addresses: Vec<RedactedAddress>, password: SecretString }
+"#;
+    assert!(selected(iggy, clean).is_empty());
+
+    let connector = "crates/modules/rustok-iggy-connector/src/lib.rs";
+    let source = r#"#[derive(Debug)] struct BundledConnectorConfig { environment: BTreeMap<String, String> }
+#[derive(Debug)] struct ExternalConnectorConfig { addresses: Vec<String> }
+#[derive(Debug)] struct SubscriberMessageMetadata { ack_token: Option<String> }
+#[derive(Debug)] enum ConnectorAckToken { IggySdk { consumer_id: String }, Simulated { stream: String } }
+"#;
+    assert_eq!(selected(connector, source).len(), 4);
+    let current = r#"enum ConnectorAckToken { IggySdk { delivery_nonce: uuid::Uuid }, Simulated { stream: String } }
+impl std::fmt::Debug for ConnectorAckToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IggySdk { delivery_nonce: nonce } => f.debug_struct("ConnectorAckToken::IggySdk")
+                .field("nonce_configured", nonce)
+                .finish(),
+            Self::Simulated { stream } => f.debug_struct("ConnectorAckToken::Simulated").field("stream", stream).finish(),
+        }
+    }
+}
+"#;
+    let hits = selected(connector, current);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [6]);
+    assert!(selected("src/lib.rs", current).is_empty());
+    for clean in [
+        current.replace(".field(\"nonce_configured\", nonce)", ".field(\"nonce_configured\", &true)"),
+        current.replace("Self::IggySdk { delivery_nonce: nonce } =>", "Self::IggySdk { delivery_nonce: nonce } if condition =>"),
+        r#"#[derive(Debug)] enum ConnectorAckToken { IggySdk { delivery_nonce: Opaque }, Simulated { consumer_id: String } }"#.to_string(),
+    ] {
+        assert!(selected(connector, &clean).is_empty(), "{clean}");
+    }
+
+    let storage = "crates/utils/rustok-storage/src/runtime.rs";
+    let s3 = r#"struct S3StorageConfig { endpoint_url: Option<String>, public_base_url: Option<String>, bucket: String }
+impl fmt::Debug for S3StorageConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("S3StorageConfig").field("endpoint_url", &self.endpoint_url)
+            .field("public_base_url", &self.public_base_url)
+            .field("bucket", &self.bucket)
+            .finish()
+    }
+}"#;
+    assert_eq!(
+        selected(storage, s3)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [4, 5]
+    );
+
+    let graphql = "crates/modules/rustok-auth/src/graphql/auth_types.rs";
+    let credentials = r#"#[derive(Debug)] struct SignInInput { email: String, password: String }
+#[derive(Debug)] struct ForgotPasswordInput { email: String }
+#[derive(Debug)] struct UpdateProfileInput { name: Option<String> }
+#[derive(Debug)] struct SignUpInput { password: SecretString }
+"#;
+    assert_eq!(
+        selected(graphql, credentials)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        selected(
+            "crates/modules/rustok-auth/src/bootstrap.rs",
+            "#[derive(Debug)] struct AuthUserBootstrapRequest { email: String, password: String }"
+        )
+        .len(),
+        1
+    );
+    let rest = "crates/modules/rustok-auth/src/rest.rs";
+    let oauth = r#"struct TokenRequest { redirect_uri: Option<String>, client_secret: Option<String>, grant_type: String }
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenRequest").field("redirect_uri", &self.redirect_uri)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
+            .field("grant_type", &self.grant_type).finish()
+    }
+}
+#[derive(Debug)] struct AuthorizeRequest { code_challenge: String }
+"#;
+    assert_eq!(
+        selected(rest, oauth)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [4, 9]
+    );
+    let shadowed = r#"struct TokenRequest { redirect_uri: Option<String> }
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let f = other_builder;
+        f.debug_struct("TokenRequest").field("redirect_uri", &self.redirect_uri).finish()
+    }
+}"#;
+    assert!(selected(rest, shadowed).is_empty());
+}
+
+#[test]
+fn auth_crypto_owner_review_targets_rehash_dimensions_and_rng_failure() {
+    let path = Path::new("crates/modules/rustok-auth/src/credentials.rs");
+    let old = r#"pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
+    let Some((parsed, params)) = parse_bounded_password_hash(password_hash) else { return true; };
+    if parsed.algorithm.as_str() != "argon2id" { return true; }
+    if parsed.version != Some(0x13) { return true; }
+    params.m_cost() < Params::DEFAULT_M_COST
+        || params.t_cost() < Params::DEFAULT_T_COST
+        || params.p_cost() < Params::DEFAULT_P_COST
+}
+"#;
+    let digest =
+        "        || params.output_len().is_none_or(|len| len < Params::DEFAULT_OUTPUT_LEN)\n";
+    let salt = "        || parsed.salt.as_ref().is_none_or(|salt| salt.len() < Salt::RECOMMENDED_LENGTH)\n";
+    let check = |source: &str| {
+        rustok_doctor::scan_source(path, source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-PHC-REHASH-DIMENSIONS")
+            .collect::<Vec<_>>()
+    };
+    let with = |extra: &str| format!("{}{extra}}}\n", old.strip_suffix("}\n").unwrap());
+    let both = check(old);
+    assert_eq!(both.len(), 1);
+    assert!(both[0].rule_name.contains("Salt And Digest"));
+    let missing_salt = check(&with(digest));
+    assert_eq!(missing_salt.len(), 1);
+    assert!(missing_salt[0].rule_name.contains("Omits Salt"));
+    let missing_digest = check(&with(salt));
+    assert_eq!(missing_digest.len(), 1);
+    assert!(missing_digest[0].rule_name.contains("Omits Digest"));
+    assert!(check(&with(&format!("{digest}{salt}"))).is_empty());
+    assert!(check(&with("        || owner_checks(&parsed, &params)\n")).is_empty());
+    assert!(
+        check(&old.replace(
+            "    params.m_cost()",
+            "    if alternate_check() { return true; }\n    params.m_cost()"
+        ))
+        .is_empty()
+    );
+    assert!(check(&old.replace("return true; }", "return false; }")).is_empty());
+    assert!(
+        rustok_doctor::scan_source(Path::new("src/credentials.rs"), old)
+            .iter()
+            .all(|f| f.pattern_id != "P-AUTH-PHC-REHASH-DIMENSIONS")
+    );
+    assert!(
+        both.iter()
+            .chain(&missing_salt)
+            .chain(&missing_digest)
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+
+    let rng = r#"use rand_core::{OsRng, RngCore};
+pub fn generate_refresh_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+"#;
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(path, source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-REFRESH-RNG-FAILURE")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(rng).len(), 1);
+    assert_eq!(
+        selected(&rng.replace("OsRng.fill_bytes", "rand_core::OsRng.fill_bytes")).len(),
+        1
+    );
+    assert!(
+        selected(&rng.replace("rand_core::{OsRng, RngCore}", "other::{OsRng, RngCore}")).is_empty()
+    );
+    assert!(selected(&rng.replace("OsRng.fill_bytes(&mut bytes);", "OsRng.try_fill_bytes(&mut bytes).map_err(|_| AuthError::RefreshTokenGenerationFailed)?;")).is_empty());
+    assert!(selected(&rng.replace("generate_refresh_token", "test_rng")).is_empty());
+    assert!(selected(&rng.replace("[0u8; 32]", "[0u8; 16]")).is_empty());
+}
+
+#[test]
+fn mounted_secret_read_boundary_owner_review_checks_path_and_byte_limits() {
+    let path = "crates/utils/rustok-secrets/src/lib.rs";
+    let legacy = r#"impl SecretResolver for MountedFileResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString, SecretError> {
+        let path = self.root.join(key);
+        let root = self.root.canonicalize().map_err(error)?;
+        let path = path.canonicalize().map_err(error)?;
+        if !path.starts_with(&root) { return Err(error); }
+        let value = tokio::fs::read_to_string(path).await.map_err(error)?;
+        Ok(SecretString::from(value))
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-MOUNTED-SECRET-READ-BOUNDARY")
+            .collect::<Vec<_>>()
+    };
+    let hits = selected(path, legacy);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 7);
+    assert!(hits[0].rule_name.contains("Reopened By Path"));
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(selected("src/lib.rs", legacy).is_empty());
+    for clean in [
+        legacy.replace("MountedFileResolver", "OtherResolver"),
+        legacy.replace("return Err(error);", "record_error();"),
+        legacy.replace("let value =", "let path = different_path; let value ="),
+        legacy.replace("tokio::fs::read_to_string(path)", "owner_safe_read(path)"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+
+    let current = r#"fn read_mounted_secret(root: &Path, key: &str) -> Result<SecretString, SecretError> {
+    let path = root.join(key);
+    let root = root.canonicalize().map_err(error)?;
+    let path = path.canonicalize().map_err(error)?;
+    let relative = path.strip_prefix(&root).map_err(error)?;
+    let metadata = path.metadata().map_err(error)?;
+    if !metadata.is_file() || metadata.len() > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    let file = open_mounted_secret(&root, relative).map_err(error)?;
+    let metadata = file.metadata().map_err(error)?;
+    if !metadata.is_file() || metadata.len() > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    let mut value = String::new();
+    file.take(MAX_MOUNTED_SECRET_BYTES + 1).read_to_string(&mut value).map_err(error)?;
+    if value.len() as u64 > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    Ok(SecretString::from(value))
+}
+"#;
+    assert!(selected(path, current).is_empty());
+    let reopened = current.replace(
+        "open_mounted_secret(&root, relative)",
+        "std::fs::File::open(path)",
+    );
+    let hits = selected(path, &reopened);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Reopened By Path"));
+    let unbounded = current.replace("file.take(MAX_MOUNTED_SECRET_BYTES + 1)", "file");
+    let hits = selected(path, &unbounded);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Without Byte Budget"));
+    let truncating = current.replace("MAX_MOUNTED_SECRET_BYTES + 1", "MAX_MOUNTED_SECRET_BYTES");
+    let hits = selected(path, &truncating);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Cannot Detect Oversize"));
+    let other_file = unbounded.replace(
+        "let mut value",
+        "let file = independent_reader; let mut value",
+    );
+    assert!(selected(path, &other_file).is_empty());
+    let unknown_bound = current.replace("MAX_MOUNTED_SECRET_BYTES + 1", "owner_read_budget");
+    assert!(selected(path, &unknown_bound).is_empty());
+}
+
+#[test]
+fn artifact_http_direct_client_owner_review_checks_both_policy_dimensions() {
+    let path = "crates/modules/rustok-modules/src/capability_http.rs";
+    let legacy = r#"use reqwest::{Client, Method};
+impl ArtifactHttpCapabilityBroker {
+    fn with_timeout_and_limit(timeout: Duration, limit: usize) -> SandboxResult<Self> {
+        let client = Client::builder().timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none()).build().map_err(error)?;
+        Ok(Self { client })
+    }
+}
+impl CapabilityBroker for ArtifactHttpCapabilityBroker {
+    async fn invoke(&self) -> SandboxResult<()> {
+        let client = match resolve_public_target().await? {
+            Some((host, addr)) => Client::builder().timeout(self.timeout)
+                .redirect(reqwest::redirect::Policy::none()).resolve(&host, addr).build().map_err(error)?,
+            None => self.client.clone(),
+        };
+        Ok(())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-ARTIFACT-HTTP-DIRECT-CLIENT")
+            .collect::<Vec<_>>()
+    };
+    let hits = selected(path, legacy);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [4, 12]);
+    assert!(
+        hits.iter()
+            .all(|f| f.rule_name == "Artifact HTTP Client Allows Proxies"
+                && f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    assert!(selected("src/capability_http.rs", legacy).is_empty());
+    assert!(
+        selected(
+            path,
+            &legacy.replace("ArtifactHttpCapabilityBroker", "OtherBroker")
+        )
+        .is_empty()
+    );
+    assert!(
+        selected(
+            path,
+            &legacy.replace("reqwest::{Client, Method}", "other::{Client, Method}")
+        )
+        .is_empty()
+    );
+    let helper = r#"use reqwest::Client;
+fn restricted_http_client_builder(timeout: Duration) -> reqwest::ClientBuilder {
+    Client::builder().timeout(timeout).redirect(reqwest::redirect::Policy::none()).no_proxy()
+}
+"#;
+    assert!(selected(path, helper).is_empty());
+    let missing_proxy = selected(path, &helper.replace(".no_proxy()", ""));
+    assert_eq!(missing_proxy.len(), 1);
+    assert!(missing_proxy[0].rule_name.ends_with("Allows Proxies"));
+    let missing_redirect = selected(
+        path,
+        &helper.replace(".redirect(reqwest::redirect::Policy::none())", ""),
+    );
+    assert_eq!(missing_redirect.len(), 1);
+    assert!(missing_redirect[0].rule_name.ends_with("Allows Redirects"));
+    let both = selected(
+        path,
+        &helper.replace(
+            ".redirect(reqwest::redirect::Policy::none()).no_proxy()",
+            "",
+        ),
+    );
+    assert_eq!(both.len(), 1);
+    assert!(both[0].rule_name.ends_with("Allows Proxies And Redirects"));
+    assert_eq!(
+        selected(
+            path,
+            &helper.replace("Policy::none()", "Policy::limited(2)")
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        selected(
+            path,
+            &helper.replace(".no_proxy()", ".no_proxy().proxy(proxy)")
+        )
+        .len(),
+        1
+    );
+    assert!(
+        selected(
+            path,
+            &helper.replace(".no_proxy()", ".proxy(proxy).no_proxy()")
+        )
+        .is_empty()
+    );
+    for unknown in [
+        helper.replace("Policy::none()", "Policy::custom(policy)"),
+        helper.replace("Policy::none()", "Policy::limited(0)"),
+        helper.replace(".no_proxy()", ".other_builder_policy()"),
+        helper.replace("Client::builder()", "alternate_builder()"),
+        helper.replace(
+            "    Client::builder()",
+            "    #[cfg(unix)] Client::builder()",
+        ),
+    ] {
+        assert!(selected(path, &unknown).is_empty(), "{unknown}");
+    }
+    let override_consumer = legacy.replace(
+        "Client::builder().timeout(self.timeout)",
+        "restricted_http_client_builder(self.timeout).proxy(proxy)",
+    );
+    assert_eq!(
+        selected(
+            path,
+            &format!(
+                "{helper}{}",
+                override_consumer.replace("use reqwest::{Client, Method};", "")
+            )
+        )
+        .len(),
+        2
+    );
+}
+
+#[test]
+fn oauth_registered_callback_policy_owner_review_checks_membership_at_authority_boundaries() {
+    let controller = "apps/server/src/controllers/oauth.rs";
+    let issue = "apps/server/src/services/oauth_app.rs";
+    let token = "apps/server/src/services/oauth_token_service.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-OAUTH-REGISTERED-CALLBACK-POLICY")
+            .collect::<Vec<_>>()
+    };
+    let authorize = r#"async fn validate_authorize_request() -> Result<()> {
+    if !app.redirect_uris_list().contains(&redirect_uri) { return Err(error()); }
+    Ok(())
+}"#;
+    let hits = select(controller, authorize);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 2);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    let issuance = format!(
+        "impl OAuthAppService {{ {} }}",
+        authorize.replace("validate_authorize_request", "generate_authorization_code")
+    );
+    assert_eq!(select(issue, &issuance).len(), 1);
+    let initial = authorize
+        .replace("validate_authorize_request", "validate_authorization_code")
+        .replace("&redirect_uri", "&code.redirect_uri");
+    let commit = initial
+        .replace(
+            "validate_authorization_code",
+            "commit_authorization_code_exchange",
+        )
+        .replace("app.redirect_uris_list", "current_app.redirect_uris_list");
+    assert_eq!(select(token, &format!("{initial}\n{commit}")).len(), 2);
+    let fixed = authorize.replace(
+        "app.redirect_uris_list().contains(&redirect_uri)",
+        "registered_redirect_is_allowed(&app, &redirect_uri)",
+    );
+    assert!(select(controller, &fixed).is_empty());
+    let redundant = authorize.replace("    Ok(())", "    if !registered_redirect_is_allowed(&app, &redirect_uri) { return Err(error()); }\n    Ok(())");
+    assert!(select(controller, &redundant).is_empty());
+    for unknown in [
+        authorize.replace("validate_authorize_request", "different_method"),
+        authorize.replace("return Err(error());", "observe();"),
+        authorize.replace("contains(&redirect_uri)", "contains(&other_uri)"),
+        authorize.replace("app.redirect_uris_list()", "other.redirect_uris_list()"),
+        authorize.replace("    if", "    #[cfg(unix)] if"),
+    ] {
+        assert!(select(controller, &unknown).is_empty(), "{unknown}");
+    }
+    assert!(select("src/controllers/oauth.rs", authorize).is_empty());
+}
+
+#[test]
+fn remote_secret_url_construction_owner_review_checks_three_historical_templates() {
+    let path = "crates/utils/rustok-secrets/src/remote.rs";
+    let source = r#"impl VaultResolver {
+    async fn token(&self) {
+        let response = self.client.post(format!("{}/v1/auth/{}/login", self.endpoint, auth_mount.trim_matches('/'))).send().await;
+    }
+}
+impl SecretResolver for VaultResolver {
+    async fn resolve(&self, key: &str) {
+        let request = self.client.get(format!("{}/v1/{}/data/{}", self.endpoint, self.kv_mount.trim_matches('/'), path.trim_matches('/')));
+    }
+}
+impl SecretResolver for KubernetesSecretResolver {
+    async fn resolve(&self, key: &str) {
+        let response = self.client.get(format!("{}/api/v1/namespaces/{}/secrets/{}", self.api_server, self.namespace, name)).send().await;
+    }
+}
+"#;
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-REMOTE-SECRET-URL-CONSTRUCTION")
+            .collect::<Vec<_>>()
+    };
+    let hits = select(path, source);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [3, 8, 13]);
+    assert!(
+        hits.iter()
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    let fixed = source.replace("format!(\"{}/v1/auth/{}/login\", self.endpoint, auth_mount.trim_matches('/'))", "url")
+        .replace("format!(\"{}/v1/{}/data/{}\", self.endpoint, self.kv_mount.trim_matches('/'), path.trim_matches('/'))", "url")
+        .replace("format!(\"{}/api/v1/namespaces/{}/secrets/{}\", self.api_server, self.namespace, name)", "url");
+    assert!(select(path, &fixed).is_empty());
+    assert!(select("src/remote.rs", source).is_empty());
+    assert!(select(path, &source.replace("self.client", "other_client")).is_empty());
+    assert!(
+        select(
+            path,
+            &source
+                .replace("impl SecretResolver", "impl OtherResolver")
+                .replace("fn token", "fn other")
+        )
+        .is_empty()
+    );
+    assert!(select(path, &source.replace("format!", "unknown_format!")).is_empty());
+    assert!(
+        select(
+            path,
+            &source
+                .replace("let response", "#[cfg(unix)] let response")
+                .replace("let request", "#[cfg(unix)] let request")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn owner_http_stored_response_review_reuses_the_whole_body_rule() {
+    let stripe = "crates/modules/rustok-payment/src/stripe_provider.rs";
+    let artifact = "crates/modules/rustok-modules/src/capability_http.rs";
+    let workflow = "crates/modules/rustok-automation/src/steps/http.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-FULL-BODY-BUFFER")
+            .collect::<Vec<_>>()
+    };
+    let direct = r#"impl StripePaymentProvider {
+    async fn post_form<T>(&self) -> PaymentResult<T> {
+        let mut request = self.client.post(url).bearer_auth(token).form(form);
+        if let Some(key) = key { request = request.header("Idempotency-Key", key); }
+        let response = request.send().await.map_err(error)?;
+        let status = response.status();
+        if !status.is_success() { return Err(error()); }
+        response.json::<T>().await.map_err(error)
+    }
+}"#;
+    let hits = select(stripe, direct);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 8);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert!(select("src/stripe_provider.rs", direct).is_empty());
+    for replacement in [
+        direct.replace("post_form", "other_method"),
+        direct.replace(
+            "self.client.post(url).bearer_auth(token).form(form)",
+            "other_request()",
+        ),
+        direct.replace(
+            "        response.json",
+            "        let response = bounded(response);\n        response.json",
+        ),
+        direct.replace(
+            "        response.json",
+            "        inspect(&mut response);\n        response.json",
+        ),
+        direct.replace(
+            "        response.json",
+            "        observe!(response);\n        response.json",
+        ),
+        direct.replace(
+            "response.json::<T>().await.map_err(error)",
+            "read_bounded(response).await",
+        ),
+    ] {
+        assert!(select(stripe, &replacement).is_empty(), "{replacement}");
+    }
+
+    let broker = r#"impl CapabilityBroker for ArtifactHttpCapabilityBroker {
+    async fn invoke(&self) -> SandboxResult<()> {
+        let mut request_builder = self.client.request(method, url).timeout(timeout);
+        let response = request_builder.send().await.map_err(error)?;
+        let status = response.status().as_u16();
+        if response.content_length().is_some_and(|len| len > limit) {
+            let length = response.content_length().unwrap_or_default();
+            return Err(error(length));
+        }
+        for (key, value) in response.headers() { record(key, value); }
+        let bytes = response.bytes().await.map_err(error)?;
+        if bytes.len() > limit { return Err(error()); }
+        Ok(())
+    }
+}"#;
+    assert_eq!(select(artifact, broker).len(), 1);
+    let execute = broker.replace("let response = request_builder.send().await.map_err(error)?;",
+        "let request = request_builder.build().map_err(error)?;\n        let mut response = match client.execute(request).await { Ok(response) => response, Err(_) => return Err(error()) };");
+    assert_eq!(select(artifact, &execute).len(), 1);
+    let chunked = broker.replace("let bytes = response.bytes().await.map_err(error)?;",
+        "let mut bytes = Vec::new();\n        while let Some(chunk) = response.chunk().await? { if bytes.len().saturating_add(chunk.len()) > limit { return Err(error()); } bytes.extend_from_slice(&chunk); }");
+    assert!(select(artifact, &chunked).is_empty());
+    let workflow_source = r#"impl WorkflowStep for HttpStep {
+    async fn execute(&self) -> WorkflowResult<()> {
+        let mut req = match method.as_str() {
+            "GET" => self.client.get(url),
+            "POST" => self.client.post(url),
+            _ => { return Err(error()); }
+        };
+        let resp = req.send().await.map_err(error)?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        Ok(())
+    }
+}"#;
+    assert_eq!(select(workflow, workflow_source).len(), 1);
+    assert!(
+        select(
+            workflow,
+            &workflow_source.replace(
+                "resp.json().await.unwrap_or(Value::Null)",
+                "bounded_json(resp).await?"
+            )
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn auth_credential_work_admission_owner_review_checks_dispatch_and_permit_lifetime() {
+    let host = "apps/server/src/auth.rs";
+    let owner = "crates/modules/rustok-auth/src/credentials.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-CREDENTIAL-WORK-ADMISSION")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"pub async fn hash_password_async(password: String) -> Result<String> {
+    tokio::task::spawn_blocking(move || hash_password(&password)).await.map_err(error)?
+}
+pub async fn verify_password_async(password: String, password_hash: String) -> Result<bool> {
+    tokio::task::spawn_blocking(move || verify_password(&password, &password_hash)).await.map_err(error)?
+}
+pub async fn dummy_password_hash_async() -> Result<String> {
+    if let Some(hash) = DUMMY_PASSWORD_HASH.get() { return Ok(hash.clone()); }
+    tokio::task::spawn_blocking(dummy_password_hash).await.map_err(error)?
+}
+"#;
+    let hits = select(host, old);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [2, 5, 9]);
+    assert!(
+        hits.iter()
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    assert!(select("src/auth.rs", old).is_empty());
+    assert!(
+        select(
+            host,
+            &old.replace("tokio::task::spawn_blocking", "owner::bounded_dispatch")
+        )
+        .is_empty()
+    );
+    let current = r#"impl CredentialWorkBudget {
+    async fn run<T, F>(&self, work: F) -> Result<T> {
+        let permit = self.reserve().await?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work()
+        }).await.map_err(error)?
+    }
+}"#;
+    assert!(select(owner, current).is_empty());
+    for regression in [
+        current.replace("let _permit = permit;", ""),
+        current.replace("let _permit = permit;", "drop(permit);"),
+        current.replace("let _permit = permit;", "let _ = permit;"),
+        current.replace("let _permit = permit;", "let guard = permit; drop(guard);"),
+        current
+            .replace(
+                "        tokio::task::spawn_blocking",
+                "        drop(permit);\n        tokio::task::spawn_blocking",
+            )
+            .replace("let _permit = permit;", ""),
+        current.replace(
+            "move || {\n            let _permit = permit;\n            work()\n        }",
+            "move || work()",
+        ),
+    ] {
+        let hits = select(owner, &regression);
+        assert_eq!(hits.len(), 1, "{regression}");
+        assert!(hits[0].rule_name.contains("Slot Not Retained"));
+    }
+    assert!(select(owner, &current.replace("_permit", "_guard")).is_empty());
+    assert!(
+        select(
+            owner,
+            &current.replace("let _permit = permit;", "let guard = transfer(permit);")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            owner,
+            &current
+                .replace("CredentialWorkBudget", "OtherBudget")
+                .replace("let _permit = permit;", "")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn oci_request_permit_reentry_owner_review_checks_empty_missing_branch() {
+    let path = "crates/modules/rustok-modules/src/oci_transport.rs";
+    let old = r#"struct OciResponse { response: reqwest::Response, _permit: tokio::sync::OwnedSemaphorePermit }
+impl OciRegistryTransport {
+    async fn push_blob(&self) -> Result<()> {
+        let response = self.request(OciRequest { method: Method::HEAD }).await?;
+        match response.response.status() {
+            StatusCode::OK => return Ok(()),
+            StatusCode::NOT_FOUND => {},
+            _ => return Err(status_error(response, "check")),
+        }
+        let response = self.request(OciRequest { method: Method::POST }).await?;
+        Ok(())
+    }
+}"#;
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-OCI-REQUEST-PERMIT-REENTRY")
+            .collect::<Vec<_>>()
+    };
+    let hits = select(path, old);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 7);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(
+        select(path, &old.replace("NOT_FOUND => {}", "NOT_FOUND => ()")).len(),
+        1
+    );
+    for clean in [
+        old.replace("NOT_FOUND => {}", "NOT_FOUND => drop(response)"),
+        old.replace("NOT_FOUND => {}", "NOT_FOUND => release(response)"),
+        old.replace("Method::POST", "Method::GET"),
+        old.replace("_permit: tokio::sync::OwnedSemaphorePermit", "_permit: OtherGuard"),
+        old.replace("push_blob", "other_method"),
+        old.replace("        let response = self.request(OciRequest { method: Method::POST }", "        drop(response);\n        let response = self.request(OciRequest { method: Method::POST }"),
+    ] {
+        assert!(select(path, &clean).is_empty(), "{clean}");
+    }
+    assert!(select("src/oci_transport.rs", old).is_empty());
+}
+
+#[test]
+fn auth_credential_queue_deadline_owner_review_checks_exclusive_observation() {
+    let path = "crates/modules/rustok-auth/src/credentials.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-CREDENTIAL-QUEUE-DEADLINE")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"impl CredentialWorkBudget {
+    async fn reserve(&self) -> Result<OwnedSemaphorePermit> {
+        if let Ok(permit) = self.try_reserve() { return Ok(permit); }
+        let _waiting = self.waiting.try_acquire().map_err(error)?;
+        tokio::time::timeout(self.wait_timeout, Arc::clone(&self.running).acquire_owned())
+            .await.map_err(error)?.map_err(error)
+    }
+}"#;
+    let findings = select(path, old);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 5);
+    assert_eq!(findings[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(findings[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(select("src/credentials.rs", old).is_empty());
+    assert!(select(path, &old.replace("self.running", "other.running")).is_empty());
+    assert!(select(path, &old.replace("CredentialWorkBudget", "OtherBudget")).is_empty());
+    let fixed = r#"impl CredentialWorkBudget {
+    async fn reserve(&self) -> Result<OwnedSemaphorePermit> {
+        if let Ok(permit) = self.try_reserve() { return Ok(permit); }
+        let _waiting = self.waiting.try_acquire().map_err(error)?;
+        let deadline = tokio::time::Instant::now() + self.wait_timeout;
+        let permit = tokio::time::timeout_at(deadline, Arc::clone(&self.running).acquire_owned()).await.map_err(error)?.map_err(error)?;
+        if tokio::time::Instant::now() >= deadline { return Err(AuthError::CredentialWorkUnavailable); }
+        Ok(permit)
+    }
+}"#;
+    assert!(select(path, fixed).is_empty());
+    let missing = fixed.replace("        if tokio::time::Instant::now() >= deadline { return Err(AuthError::CredentialWorkUnavailable); }\n", "");
+    assert_eq!(select(path, &missing).len(), 1);
+    let late = select(
+        path,
+        &fixed.replace("now() >= deadline", "now() > deadline"),
+    );
+    assert_eq!(late.len(), 1);
+    assert!(late[0].rule_name.contains("Exclusive Deadline"));
+    assert_eq!(
+        select(
+            path,
+            &fixed.replace(
+                "tokio::time::Instant::now() >= deadline",
+                "deadline < tokio::time::Instant::now()"
+            )
+        )
+        .len(),
+        1
+    );
+    assert!(
+        select(
+            path,
+            &fixed.replace("now() >= deadline", "owner_rejects(deadline)")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &fixed.replace("timeout_at(deadline", "timeout_at(other_deadline")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn media_image_response_admission_owner_review_checks_backing_bytes() {
+    let path = "crates/modules/rustok-media/src/controllers/mod.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-MEDIA-IMAGE-RESPONSE-ADMISSION")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"pub async fn public_image() -> HttpResult<Response<Body>> {
+    let image = read_public_image().await?;
+    if unchanged { return Response::builder().status(StatusCode::NOT_MODIFIED).body(Body::empty()).map_err(error); }
+    Response::builder().status(StatusCode::OK).header(CONTENT_TYPE, image.mime_type)
+        .body(Body::from(image.bytes)).map_err(error)
+}"#;
+    let findings = select(path, old);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 5);
+    assert_eq!(findings[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(
+        select(path, &old.replace("image.bytes)", "image.bytes.clone())")).len(),
+        1
+    );
+    assert!(
+        select(
+            path,
+            &old.replace(
+                "Body::from(image.bytes)",
+                "Body::from(admitted_image_bytes(image.bytes, permit))"
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("StatusCode::OK", "StatusCode::NOT_MODIFIED")
+        )
+        .is_empty()
+    );
+    assert!(select("src/controllers/mod.rs", old).is_empty());
+    assert!(select(path, &old.replace("public_image", "other_image")).is_empty());
+    let helper = r#"fn admitted_image_bytes(bytes: bytes::Bytes, permit: SemaphorePermit<'static>) -> bytes::Bytes {
+    bytes::Bytes::from_owner(AdmittedImageBytes { bytes, _permit: permit })
+}"#;
+    assert!(select(path, helper).is_empty());
+    for replacement in [
+        "bytes",
+        "bytes.clone()",
+        "drop(permit); bytes",
+        "let _permit = permit; bytes",
+        "let _ = permit; bytes",
+    ] {
+        let regressed = helper.replace(
+            "bytes::Bytes::from_owner(AdmittedImageBytes { bytes, _permit: permit })",
+            replacement,
+        );
+        assert_eq!(select(path, &regressed).len(), 1, "{regressed}");
+    }
+    assert!(
+        select(
+            path,
+            &helper.replace(
+                "bytes::Bytes::from_owner(AdmittedImageBytes { bytes, _permit: permit })",
+                "other_backing_owner(bytes, permit)"
+            )
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn credential_broker_exchange_deadline_owner_review_checks_wait_and_pipe_join() {
+    let path = "crates/utils/rustok-build-publication/src/credentials.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-CREDENTIAL-BROKER-EXCHANGE-DEADLINE")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
+    async fn acquire(&self) -> Result<()> {
+        stdin.write_all(&request).await.map_err(error)?;
+        drop(stdin);
+        let output = tokio::spawn(read_bounded(stdout));
+        let status = timeout(minimum_ttl, child.wait()).await.map_err(error)?.map_err(error)?;
+        let output = output.await.map_err(error)?.map_err(error)?;
+        Ok(())
+    }
+}"#;
+    let hits = select(path, old);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 6);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(select("src/credentials.rs", old).is_empty());
+    for unknown in [
+        old.replace("CommandRegistryCredentialBroker", "OtherBroker"),
+        old.replace("child.wait()", "whole_exchange()"),
+        old.replace("tokio::spawn(read_bounded(stdout))", "owned_reader(stdout)"),
+        old.replace("let output = output.await", "let output = other.await"),
+    ] {
+        assert!(select(path, &unknown).is_empty(), "{unknown}");
+    }
+    let helper = r#"async fn collect_broker_response() -> Result<Vec<u8>> {
+    let write = async move { stdin.write_all(request).await.map_err(error) };
+    let read = async move { read_bounded(stdout).await.map_err(error) };
+    let ((), output, ()) = timeout(execution_timeout, async { tokio::try_join!(write, read, wait) }).await.map_err(error)??;
+    Ok(output)
+}"#;
+    assert!(select(path, helper).is_empty());
+    let unbounded = helper.replace("timeout(execution_timeout, async { tokio::try_join!(write, read, wait) }).await.map_err(error)??", "tokio::try_join!(write, read, wait)?");
+    assert_eq!(select(path, &unbounded).len(), 1);
+    assert!(
+        select(
+            path,
+            &unbounded.replace(
+                "stdin.write_all(request).await",
+                "bounded_write(stdin, request).await"
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &unbounded.replace("write, read, wait", "write, other, wait")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn media_multipart_deadline_owner_review_checks_reads_and_resets() {
+    let path = "crates/modules/rustok-media/src/controllers/mod.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-MEDIA-MULTIPART-READ-DEADLINE")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"pub async fn upload(mut multipart: Multipart) -> Result<()> {
+    while let Some(field) = multipart.next_field().await.map_err(error)? {
+        let bytes = field.bytes().await.map_err(error)?;
+        save(bytes).await?;
+    }
+    Ok(())
+}
+async fn upload_profile_image(mut multipart: Multipart) -> Result<()> {
+    let field = multipart.next_field().await?.ok_or(error)?;
+    let bytes = field.bytes().await?;
+    if multipart.next_field().await?.is_some() { return Err(error()); }
+    Ok(())
+}"#;
+    let hits = select(path, old);
+    assert_eq!(
+        hits.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [2, 3, 9, 10, 11]
+    );
+    assert!(
+        hits.iter()
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+    assert!(select("src/controllers/mod.rs", old).is_empty());
+    let fixed = old
+        .replace(
+            "multipart.next_field().await",
+            "read_multipart_before(deadline, multipart.next_field()).await",
+        )
+        .replace(
+            "field.bytes().await",
+            "read_multipart_before(deadline, field.bytes()).await",
+        );
+    assert!(select(path, &fixed).is_empty());
+    let reset = fixed.replace(
+        "read_multipart_before(deadline",
+        "read_multipart_before(Instant::now() + MULTIPART_READ_TIMEOUT",
+    );
+    let hits = select(path, &reset);
+    assert_eq!(hits.len(), 5);
+    assert!(hits.iter().all(|f| f.rule_name.contains("Restarts")));
+    let old_helper = r#"async fn read_multipart_before<T>(deadline: Instant, read: impl Future<Output=T>) -> Result<T> {
+    tokio::time::timeout(MULTIPART_READ_TIMEOUT, read).await.map_err(error)
+}"#;
+    assert_eq!(select(path, old_helper).len(), 1);
+    assert!(
+        select(
+            path,
+            &old_helper.replace("timeout(MULTIPART_READ_TIMEOUT", "timeout_at(deadline")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("fn upload(", "fn other_upload(")
+                .replace("fn upload_profile_image", "fn other_profile_image")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("multipart.next_field()", "other.next_field()")
+                .replace("field.bytes()", "other.bytes()")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn storage_probe_waiter_cancellation_owner_review_checks_guard_through_cleanup() {
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-STORAGE-PROBE-WAITER-CANCELLATION")
+            .collect::<Vec<_>>()
+    };
+    let inline = r#"pub async fn probe_storage_backend(ctx: &Ctx, storage: &StorageRuntime) -> Result<()> {
+    let state = storage_health_probe_state(ctx);
+    let _operation_guard = state.operation_lock.lock().await;
+    let probe = storage_health_probe_key(&state)?;
+    if storage.objects.put_opts(&probe, data, options).await.is_err() {
+        if storage.objects.delete(&probe).await.is_err() { report(); }
+        return Err(error());
+    }
+    storage.objects.delete(&probe).await.map_err(error)?;
+    Ok(())
+}"#;
+    let hits = select(path, inline);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 3);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(select("src/storage_health_probe.rs", inline).is_empty());
+    assert!(
+        select(
+            path,
+            &inline.replace("operation_lock.lock()", "other_lock.lock()")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &inline.replace(
+                "storage.objects.put_opts(&probe, data, options).await",
+                "owned_write().await"
+            )
+        )
+        .is_empty()
+    );
+    let current = r#"async fn run_owned_storage_probe() -> Result<()> {
+    let guard = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT,
+        await_worker_startup_or_stop(stop, Arc::clone(&state.operation_lock).lock_owned()))
+        .await.map_err(error)?.ok_or_else(error)?;
+    tokio::spawn(async move {
+        let _guard = guard;
+        let result = operation.await;
+        record_backend_health(result.is_ok());
+        result
+    }).await.map_err(error)?
+}"#;
+    assert!(select(path, current).is_empty());
+    for regression in [
+        current.replace("let _guard = guard;", ""),
+        current.replace("let _guard = guard;", "drop(guard);"),
+        current.replace("let _guard = guard;", "let _ = guard;"),
+        current.replace(
+            "let _guard = guard;",
+            "let guard_alias = guard; drop(guard_alias);",
+        ),
+    ] {
+        let hits = select(path, &regression);
+        assert_eq!(hits.len(), 1, "{regression}");
+        assert!(hits[0].rule_name.contains("Does Not Retain"));
+    }
+    let direct = current.replace("tokio::spawn(async move {\n        let _guard = guard;\n        let result = operation.await;\n        record_backend_health(result.is_ok());\n        result\n    }).await.map_err(error)?", "operation.await");
+    assert_eq!(select(path, &direct).len(), 1);
+    assert!(
+        select(
+            path,
+            &current.replace("let _guard = guard;", "let owned = transfer(guard);")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn storage_probe_cleanup_verification_owner_review_checks_absence_confirmation() {
+    let path = "apps/server/src/services/storage_health_probe.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-STORAGE-PROBE-CLEANUP-VERIFICATION")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"async fn probe_storage_io() -> Result<()> {
+    let cleanup = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, storage.objects.delete(probe)).await;
+    if !matches!(cleanup, Ok(Ok(()))) { return Err(error()); }
+    round_trip.map_err(str::to_owned)
+}"#;
+    let hits = select(path, old);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 2);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert!(select("src/storage_health_probe.rs", old).is_empty());
+    assert!(select(path, &old.replace("probe_storage_io", "other_probe")).is_empty());
+    let fixed = r#"async fn probe_storage_io() -> Result<()> {
+    let cleanup = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, async {
+        match storage.objects.delete(probe).await {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        match storage.objects.head(probe).await {
+            Err(object_store::Error::NotFound { .. }) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }).await;
+    if !matches!(cleanup, Ok(Ok(true))) { return Err(error()); }
+    round_trip.map_err(str::to_owned)
+}"#;
+    assert!(select(path, fixed).is_empty());
+    let false_positive = fixed.replace("Ok(_) => Ok(false)", "Ok(_) => Ok(true)");
+    assert_eq!(select(path, &false_positive).len(), 1);
+    assert!(
+        select(
+            path,
+            &false_positive.replace(
+                "matches!(cleanup, Ok(Ok(true)))",
+                "matches!(cleanup, Ok(Ok(false)))"
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("storage.objects.delete(probe)", "verified_delete(probe)")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn rate_limiter_absence_bypass_is_generic_to_graphql_enforcement_extensions() {
+    let rule = "P-RUST-RATE-LIMITER-ABSENCE-BYPASS";
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .collect::<Vec<_>>()
+    };
+    let bypass = r#"use async_graphql::extensions::{Extension, NextExecute};
+impl Extension for SomeModulePolicy {
+    async fn execute(&self, ctx: &ExtensionContext<'_>, operation_name: Option<&str>, next: NextExecute<'_>) -> Response {
+        let Some(limiter) = self.limiter.as_ref() else {
+            return next.run(ctx, operation_name).await;
+        };
+        let Some(policy) = ctx.data_opt::<DocumentPolicy>() else {
+            return next.run(ctx, operation_name).await;
+        };
+        for key in policy.keys() {
+            match limiter.0.check_rate_limit(&key).await { Ok(()) => {}, Err(_) => return denied() }
+        }
+        next.run(ctx, operation_name).await
+    }
+}"#;
+    for path in [
+        "crates/module_a/src/graphql.rs",
+        "crates/module_b/src/graphql/policy.rs",
+        "apps/server/src/api.rs",
+    ] {
+        let hits = selected(path, bypass);
+        assert_eq!(hits.len(), 1, "{path}");
+        assert_eq!(hits[0].line, 4);
+        assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+        assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    }
+    assert_eq!(
+        selected(
+            "src/policy.rs",
+            &bypass.replace("self.limiter.as_ref()", "self.rate_limiter.as_deref()")
+        )
+        .len(),
+        1
+    );
+    let qualified = bypass
+        .replace(
+            "use async_graphql::extensions::{Extension, NextExecute};",
+            "",
+        )
+        .replace(
+            "impl Extension for",
+            "impl async_graphql::extensions::Extension for",
+        )
+        .replace(
+            "next: NextExecute",
+            "next: async_graphql::extensions::NextExecute",
+        );
+    assert_eq!(selected("src/policy.rs", &qualified).len(), 1);
+    let blocked = bypass.replacen(
+        "return next.run(ctx, operation_name).await;",
+        "return unavailable();",
+        1,
+    );
+    assert!(selected("src/policy.rs", &blocked).is_empty());
+    for unknown in [
+        bypass.replace("async_graphql::extensions", "custom::extensions"),
+        bypass.replace("check_rate_limit", "observe"),
+        bypass.replace("self.limiter.as_ref()", "self.policy.as_ref()"),
+        bypass.replace(
+            "        for key",
+            "        let limiter = replacement;\n        for key",
+        ),
+        bypass.replace("let Some(limiter)", "#[cfg(test)] let Some(limiter)"),
+    ] {
+        assert!(selected("src/policy.rs", &unknown).is_empty(), "{unknown}");
+    }
+}
+
+#[test]
+fn validation_success_fallback_covers_equivalent_direct_boolean_adapters() {
+    let source = r#"async fn should_admit(input: Input) -> bool {
+    let positive_a = validate(input).unwrap_or(true);
+    let positive_b = authorize(input).await.unwrap_or_else(|_| true);
+    let positive_c = can_access(input).unwrap_or_else(|| { true });
+    let positive_d = has_permission(input).map_or(true, |decision| decision);
+    let safe = validate(input).unwrap_or_else(|_| false);
+    let safe_map = authorize(input).map_or(false, |decision| decision);
+    let unrelated = parse(input).unwrap_or_else(|_| true);
+    let transformed = validate(input).map_or(true, |decision| !decision);
+    let effect = validate(input).unwrap_or_else(|_| { log(); true });
+    let unknown = config.unwrap_or_else(|| true);
+    positive_a
+}"#;
+    let hits = rustok_doctor::scan_source(Path::new("src/service.rs"), source)
+        .into_iter()
+        .filter(|f| f.pattern_id == "P-RUST-VALIDATION-FAIL-OPEN")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        hits.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [2, 3, 4, 5]
+    );
+}

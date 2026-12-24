@@ -14,8 +14,9 @@ work sequence, current checkpoint and remaining verification. Its
 [ecosystem scope decision](implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
 requires demonstrated gaps in relevant existing tools before native
 extensions. This contract describes shipped behavior only; proposed
-broader data-flow and security capabilities or external integrations
-are not yet active.
+broader data-flow and security-engine capabilities or external integrations
+are not yet active. The security review described below is a filtered
+projection of existing diagnostics, not a new analyzer.
 
 ## Checking catalog coverage
 
@@ -32,6 +33,105 @@ records which source shapes Clippy or rustc already check and links to the
 RusToK replays. Check it and relevant independent tools before adding or
 expanding a native rule. Do not duplicate a finding already owned by
 another tool.
+
+## Security review projection
+
+`doctor security` (standalone or `cargo xtask doctor security`) selects
+the explicit primary security families in the executable rule catalog.
+The current map contains 36 source diagnostics and one optional compiler
+diagnostic. `doctor coverage --security [--json]` lists classified IDs,
+source/compiler ownership, primary family, conservative evidence level,
+static observed-pattern description, review guidance, and whether they
+are contract-review only. All other executable and owner-review entries
+remain outside the initial selection, not certified safe. Library callers
+can use `security_family(pattern_id)` or `security_profile(pattern_id)` on
+existing findings; nothing changes the core scanner or findings returned
+by the library.
+
+Security uses the same file/crate/all-modules/all, staged/changed/diff,
+`--only-new`, threading and selection pipeline. It includes classified
+contract-review observations even without `--include-contract-review`.
+The existing `--rule` and `--ignore-rule` behavior intersects the
+classification; a selected rule outside the security map is rejected.
+Optional compiler evidence can be imported with `--cargo-diagnostics`,
+subject to existing source verification and snapshot restrictions.
+`--rule` remains focused advisory reporting only. The security command
+defaults to the ordinary hygiene target when no selector is supplied.
+
+JSON output has `scope: "security_review"`; its finding metadata, ordering,
+severity/confidence, evidence and baseline multiset comparison retain the
+existing contracts. Baseline matching uses the original evidence before
+redaction. Text, JSON, CSV and Markdown are supported; the security
+projection replaces source snippets and dynamic cause/fix text with a
+fixed omission marker and a static, rule-specific review message. The
+profile's `evidence_level` is a conservative rule-level classification:
+`potential_vulnerability` when the recognized pattern could indicate a
+defect if unresolved context confirms it, and `review_candidate` for
+hazardous operations, ambiguous or potentially intentional contracts.
+It is not a finding-specific proof: a rule can emit multiple variants,
+and the unchanged finding name, location and producer distinguish them.
+No current profile asserts confirmed defect or exploitability. The static
+`observation` and `review` describe the recognized rule and the owner
+verification/remediation to perform, not captured source or an automatic
+fix. Security JSON additionally provides a `security_rules` object keyed
+by the distinct IDs in the final filtered findings (empty when none);
+the values match the profiles in `coverage --security --json`.
+Ordinary hygiene and coverage JSON omit these new fields. Displayed
+paths keep location metadata while escaping control/bidirectional
+characters and spreadsheet formula prefixes; incomplete analysis
+messages are also redacted. Execution failures do not echo potentially
+sensitive scanner details in security mode. No raw source excerpts,
+compiler message strings or patches are emitted by this projection.
+Paths are still location metadata, so protect reports appropriately.
+`--suggest-fixes`, `--patch` and `--github-annotations` are unavailable
+for security review.
+
+By default the projection is advisory, so findings alone return 0. An
+explicit `--strict` or `--fail-on` gates only high-confidence classified
+code-quality findings at the selected threshold (exit 1); contract-review
+findings remain visible but nonblocking. An incomplete gated scan or
+failed imported build returns 2; ordinary operational error semantics
+are preserved. Existing hygiene without security is byte-compatible,
+including the legacy coverage report and its separate contract-review
+gate restrictions. A clean security review does not demonstrate absence
+of vulnerability. Neither security evidence level establishes exploitability,
+regardless of severity or confidence.
+
+The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
+settings/database/JWT, Cache deployment settings, Iggy runtime and connector
+settings, Storage configuration, and Auth GraphQL/bootstrap/REST credential
+types (including historical owner shapes for baseline scans). It detects
+direct Debug derives on recognized raw fields and direct raw forwarding in
+the single-expression formatter builder chain. The connector's opaque
+acknowledgement enum also checks its historical consumer ID/current
+delivery nonce, including direct forwarding from a recognized match arm.
+This is an advisory owner-contract check before any actual log sink, not
+a general diagnostic taint detector. Nested redacting owners are checked
+independently rather than warning on an outer wrapper. Redacting wrappers,
+unrelated types, conditional declarations, aliases, shadowed/multi-statement
+builders and other formatter flows remain outside this narrow source review.
+See the canonical catalog for precise owner contracts and limitations.
+
+The cryptography family includes two advisory Auth owner contracts:
+`P-AUTH-PHC-REHASH-DIMENSIONS` detects the recognized password rehash
+classifier when its canonical cost predicate omits the salt or digest
+strength target. `P-AUTH-REFRESH-RNG-FAILURE` detects the historical
+panic-capable OS RNG operation in the canonical 32-byte refresh-token
+generator. Both recognize narrow supported owner shapes and abstain
+on alternate control/data flow. No general cryptographic safety,
+entropy or password strength proof is claimed; established ecosystem
+scanners continue to run separately.
+
+The filesystem family includes `P-MOUNTED-SECRET-READ-BOUNDARY`, a
+nonblocking review of the canonical mounted-secret owner. It recognizes
+a direct path reopen following the known canonicalization/containment
+sequence, or a direct owner descriptor read without its enforced
+maximum-plus-one boundary (including a cap exactly equal to the accepted
+maximum, which cannot distinguish truncation). It does not prove path
+containment, special-file safety or platform-specific descriptor behavior.
+Alternative flows and the separate non-Unix open fallback remain owner
+review. This complements independent generic path-injection and resource
+analysis.
 
 ## Selecting files
 
@@ -684,10 +784,13 @@ The ranking is advisory and exits with 0 on successful inspection.
 ## Verification
 
 The [Doctor Acceptance workflow](../../../../.github/workflows/doctor-acceptance.yml)
-runs the full locked package tests, selected repository corpus on main, and
-PR-base selector tests independently of the platform CI. Use manual dispatch
+runs scoped format/strict Clippy, full locked package tests, selected
+repository corpus on main, and PR-base selector tests independently of
+platform CI. The job summary identifies the exact revision and catalog
+counts; the coverage JSON is available as an artifact. Use manual dispatch
 on main for release acceptance; ordinary source commits and PRs do not start
-this package suite. Full scheduled CI calls the same workflow.
+this package suite. Full scheduled CI calls the same workflow without repeating
+its workspace formatting and Clippy jobs.
 
 ```text
 cargo test -p rustok-doctor

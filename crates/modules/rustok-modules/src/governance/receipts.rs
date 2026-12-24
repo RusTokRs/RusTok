@@ -34,7 +34,7 @@ pub(crate) async fn release_yank_replay(
                 "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, \
                  CAST(correlation_id AS TEXT) AS correlation_id, \
                  CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, \
-                 reason, reason_code FROM registry_release_yank_operations \
+                 reason, reason_code, resulting_status FROM registry_release_yank_operations \
                  WHERE release_id = {} AND idempotency_key = {}",
                 mark(1),
                 mark(2),
@@ -75,6 +75,20 @@ pub(crate) async fn release_yank_replay(
     {
         return Err(ModuleGovernanceError::ReleaseYankIdempotencyConflict);
     }
+    if required_column::<String>(&existing, "resulting_status")? != "yanked" {
+        return Err(ModuleGovernanceError::Store(
+            "registry release receipt status is invalid".into(),
+        ));
+    }
+    verify_release_receipt_outcome(
+        tx,
+        backend,
+        receipt.release_id,
+        receipt.expected_revision,
+        "yanked",
+        false,
+    )
+    .await?;
     Ok(true)
 }
 
@@ -122,6 +136,20 @@ pub(crate) async fn record_release_yank_receipt(
     ))
     .await
     .map_err(store_error)?;
+    if !release_yank_replay(tx, backend, receipt).await? {
+        return Err(ModuleGovernanceError::Store(
+            "registry release receipt was not recorded".into(),
+        ));
+    }
+    verify_release_receipt_outcome(
+        tx,
+        backend,
+        receipt.release_id,
+        receipt.expected_revision,
+        "yanked",
+        true,
+    )
+    .await?;
     Ok(())
 }
 
@@ -147,7 +175,7 @@ pub(crate) async fn release_unyank_replay(
             format!(
                 "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, \
                  CAST(actor_principal AS TEXT) AS actor_principal, actor_can_manage_modules, \
-                 reason, reason_code FROM registry_release_unyank_operations \
+                 reason, reason_code, resulting_status FROM registry_release_unyank_operations \
                  WHERE release_id = {} AND idempotency_key = {}",
                 mark(1),
                 mark(2),
@@ -188,6 +216,20 @@ pub(crate) async fn release_unyank_replay(
     {
         return Err(ModuleGovernanceError::ReleaseUnyankIdempotencyConflict);
     }
+    if required_column::<String>(&existing, "resulting_status")? != "active" {
+        return Err(ModuleGovernanceError::Store(
+            "registry release receipt status is invalid".into(),
+        ));
+    }
+    verify_release_receipt_outcome(
+        tx,
+        backend,
+        receipt.release_id,
+        receipt.expected_revision,
+        "active",
+        false,
+    )
+    .await?;
     Ok(true)
 }
 
@@ -235,6 +277,51 @@ pub(crate) async fn record_release_unyank_receipt(
     ))
     .await
     .map_err(store_error)?;
+    if !release_unyank_replay(tx, backend, receipt).await? {
+        return Err(ModuleGovernanceError::Store(
+            "registry release receipt was not recorded".into(),
+        ));
+    }
+    verify_release_receipt_outcome(
+        tx,
+        backend,
+        receipt.release_id,
+        receipt.expected_revision,
+        "active",
+        true,
+    )
+    .await?;
+    Ok(())
+}
+
+/// The permanent release witness is monotonic; an exact historical receipt
+/// never substitutes the later release status. At settlement, prove the exact
+/// successor and resulting release state; replay permits later transitions.
+async fn verify_release_receipt_outcome(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    release_id: &str,
+    expected_revision: i64,
+    status: &str,
+    require_current: bool,
+) -> Result<(), ModuleGovernanceError> {
+    let mark = |n| backend.placeholder(n);
+    let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("SELECT r.status, w.revision, (SELECT COUNT(*) FROM registry_release_yank_operations y WHERE y.release_id=r.id AND y.expected_revision={rev}) + (SELECT COUNT(*) FROM registry_release_unyank_operations u WHERE u.release_id=r.id AND u.expected_revision={rev}) AS receipt_count FROM registry_module_releases r JOIN registry_release_authority_revisions w ON w.slug=r.slug AND w.version=r.version WHERE r.id={id}", rev=mark(2), id=mark(1)),
+        [release_id.to_owned().into(), expected_revision.into()])).await.map_err(store_error)?.ok_or(ModuleGovernanceError::ReleaseNotFound)?;
+    let settled = expected_revision.checked_add(1).ok_or_else(|| {
+        ModuleGovernanceError::Store("registry release receipt revision overflow".into())
+    })?;
+    let revision: i64 = required_column(&row, "revision")?;
+    if required_column::<i64>(&row, "receipt_count")? != 1
+        || revision < settled
+        || (require_current && revision != settled)
+        || (revision == settled && required_column::<String>(&row, "status")? != status)
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry release receipt has invalid or ambiguous outcome".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -289,6 +376,18 @@ pub(crate) async fn owner_transfer_replay(
     {
         return Err(ModuleGovernanceError::OwnerTransferIdempotencyConflict);
     }
+    let previous = json("previous_owner_principal")?;
+    if previous == *receipt.new_owner_principal
+        || super::mapping::principal_matches_governance_actor(
+            Some(&previous),
+            receipt.new_owner_principal,
+        )
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry owner receipt has unchanged principal".into(),
+        ));
+    }
+    verify_owner_transfer_receipt_outcome(tx, backend, receipt, false).await?;
     Ok(true)
 }
 
@@ -301,6 +400,40 @@ pub(crate) async fn record_owner_transfer_receipt(
 ) -> Result<(), ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
     tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!("INSERT INTO registry_owner_transfer_operations (operation_id, expected_revision, slug, idempotency_key, actor_id, trace_id, correlation_id, previous_owner_principal, new_owner_principal, actor_principal, actor_can_manage_modules, reason, reason_code, committed_at) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10), mark(11), mark(12), mark(13)), vec![backend.uuid_value(infrastructure.new_id()), receipt.expected_revision.into(), receipt.slug.to_string().into(), backend.uuid_value(receipt.context.idempotency_key), backend.uuid_value(receipt.context.actor_id), receipt.context.trace_id.clone().into(), backend.uuid_value(receipt.context.correlation_id), Value::Json(Some(Box::new(receipt.previous_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.new_owner_principal.clone()))), Value::Json(Some(Box::new(receipt.actor_principal.clone()))), backend.bool_value(receipt.actor_can_manage_modules), receipt.reason.to_string().into(), receipt.reason_code.to_string().into()])).await.map_err(store_error)?;
+    if !owner_transfer_replay(tx, backend, receipt).await? {
+        return Err(ModuleGovernanceError::Store(
+            "registry owner transfer receipt was not recorded".into(),
+        ));
+    }
+    verify_owner_transfer_receipt_outcome(tx, backend, receipt, true).await?;
+    Ok(())
+}
+
+async fn verify_owner_transfer_receipt_outcome(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    receipt: &OwnerTransferReceipt<'_>,
+    require_current: bool,
+) -> Result<(), ModuleGovernanceError> {
+    let mark = |n| backend.placeholder(n);
+    let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("SELECT o.revision, CAST(o.owner_principal AS TEXT) AS owner_principal, CAST(o.bound_by_principal AS TEXT) AS bound_by_principal, (SELECT COUNT(*) FROM registry_owner_transfer_operations x WHERE x.slug=o.slug AND x.expected_revision={rev}) AS receipt_count FROM registry_module_owners o WHERE o.slug={slug}", rev=mark(2), slug=mark(1)),
+        [receipt.slug.to_owned().into(), receipt.expected_revision.into()])).await.map_err(store_error)?.ok_or(ModuleGovernanceError::OwnerBindingNotFound)?;
+    let settled = receipt.expected_revision.checked_add(1).ok_or_else(|| {
+        ModuleGovernanceError::Store("registry owner receipt revision overflow".into())
+    })?;
+    let revision: i64 = required_column(&row, "revision")?;
+    if required_column::<i64>(&row, "receipt_count")? != 1
+        || revision < settled
+        || (require_current && revision != settled)
+        || (revision == settled
+            && (required_json_text(&row, "owner_principal")? != *receipt.new_owner_principal
+                || required_json_text(&row, "bound_by_principal")? != *receipt.actor_principal))
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry owner receipt has invalid or ambiguous outcome".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -916,7 +1049,7 @@ pub(crate) async fn validation_job_enqueue_replay(
     let mark = |n| backend.placeholder(n);
     let Some(row) = tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, CAST(correlation_id AS TEXT) AS correlation_id, CAST(actor_principal AS TEXT) AS actor_principal, allow_rejected_retry, request_status, queued, validation_job_id FROM registry_validation_job_enqueue_operations WHERE request_id = {} AND idempotency_key = {}", mark(1), mark(2)),
+        format!("SELECT o.expected_revision, CAST(o.actor_id AS TEXT) AS actor_id, CAST(o.actor_principal AS TEXT) AS actor_principal, o.allow_rejected_retry, o.request_status, o.queued, o.validation_job_id, o.resulting_request_revision, r.revision AS current_revision, r.status AS current_status, j.request_id AS job_request_id, (SELECT COUNT(*) FROM registry_validation_job_enqueue_operations q WHERE q.queued AND q.validation_job_id=o.validation_job_id) AS job_receipt_count FROM registry_validation_job_enqueue_operations o INNER JOIN registry_publish_requests r ON r.id=o.request_id LEFT JOIN registry_validation_jobs j ON j.id=o.validation_job_id WHERE o.request_id = {} AND o.idempotency_key = {}", mark(1), mark(2)),
         vec![command.request_id.clone().into(), backend.uuid_value(command.context.idempotency_key)],
     )).await.map_err(store_error)? else { return Ok(None); };
     let actor: serde_json::Value = serde_json::from_str(
@@ -938,11 +1071,42 @@ pub(crate) async fn validation_job_enqueue_replay(
     {
         return Err(ModuleGovernanceError::ValidationJobEnqueueIdempotencyConflict);
     }
+    let request_status: String = required_column(&row, "request_status")?;
+    let queued = backend.bool_from_row(&row, "queued").map_err(store_error)?;
+    let validation_job_id: Option<String> = optional_column(&row, "validation_job_id")?;
+    let resulting_request_revision: Option<i64> =
+        optional_column(&row, "resulting_request_revision")?;
+    let current_revision: i64 = required_column(&row, "current_revision")?;
+    let current_status: String = required_column(&row, "current_status")?;
+    let job_request_id: Option<String> = optional_column(&row, "job_request_id")?;
+    if validation_job_id.as_ref().is_none_or(|id| id.is_empty())
+        || job_request_id.as_deref() != Some(command.request_id.as_str())
+        || current_revision < command.expected_revision
+        || (queued
+            && (request_status != "validating"
+                || required_column::<i64>(&row, "job_receipt_count")? != 1))
+        || (!queued
+            && !matches!(
+                request_status.as_str(),
+                "submitted" | "artifact_uploaded" | "validating" | "rejected"
+            ))
+        || (!queued && request_status == "rejected" && !command.allow_rejected_retry)
+        || resulting_request_revision.is_some_and(|revision| {
+            revision != command.expected_revision + if queued { 1 } else { 0 }
+                || current_revision < revision
+                || (current_revision == revision && current_status != request_status)
+        })
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry enqueue receipt has invalid or ambiguous outcome".into(),
+        ));
+    }
     Ok(Some(ModuleValidationJobEnqueueResult {
         request_id: command.request_id.clone(),
-        request_status: row.try_get("", "request_status").map_err(store_error)?,
-        queued: row.try_get("", "queued").map_err(store_error)?,
-        validation_job_id: row.try_get("", "validation_job_id").map_err(store_error)?,
+        request_status,
+        queued,
+        validation_job_id,
+        resulting_request_revision,
     }))
 }
 
@@ -957,9 +1121,38 @@ pub(crate) async fn record_validation_job_enqueue_receipt(
     let mark = |n| backend.placeholder(n);
     tx.execute_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("INSERT INTO registry_validation_job_enqueue_operations (operation_id, request_id, idempotency_key, expected_revision, actor_id, trace_id, correlation_id, actor_principal, allow_rejected_retry, request_status, queued, validation_job_id, committed_at) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10), mark(11), mark(12)),
-        vec![backend.uuid_value(infrastructure.new_id()), command.request_id.clone().into(), backend.uuid_value(command.context.idempotency_key), command.expected_revision.into(), backend.uuid_value(command.context.actor_id), command.context.trace_id.clone().into(), backend.uuid_value(command.context.correlation_id), Value::Json(Some(Box::new(command.actor_principal.clone()))), command.allow_rejected_retry.into(), result.request_status.clone().into(), result.queued.into(), result.validation_job_id.clone().into()],
+        format!("INSERT INTO registry_validation_job_enqueue_operations (operation_id, request_id, idempotency_key, expected_revision, actor_id, trace_id, correlation_id, actor_principal, allow_rejected_retry, request_status, queued, validation_job_id, resulting_request_revision, committed_at) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10), mark(11), mark(12), mark(13)),
+        vec![backend.uuid_value(infrastructure.new_id()), command.request_id.clone().into(), backend.uuid_value(command.context.idempotency_key), command.expected_revision.into(), backend.uuid_value(command.context.actor_id), command.context.trace_id.clone().into(), backend.uuid_value(command.context.correlation_id), Value::Json(Some(Box::new(command.actor_principal.clone()))), command.allow_rejected_retry.into(), result.request_status.clone().into(), result.queued.into(), result.validation_job_id.clone().into(), result.resulting_request_revision.into()],
     )).await.map_err(store_error)?;
+    if result.resulting_request_revision.is_none()
+        || validation_job_enqueue_replay(tx, backend, command)
+            .await?
+            .as_ref()
+            != Some(result)
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry enqueue receipt changed during settlement".into(),
+        ));
+    }
+    let current = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT revision, status FROM registry_publish_requests WHERE id = {}",
+                mark(1)
+            ),
+            [command.request_id.clone().into()],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+    if Some(required_column::<i64>(&current, "revision")?) != result.resulting_request_revision
+        || required_column::<String>(&current, "status")? != result.request_status
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry enqueue effect changed during settlement".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -978,7 +1171,7 @@ pub(crate) async fn validation_stage_report_replay(
     tx: &DatabaseTransaction,
     backend: SupportedBackend,
     receipt: &ValidationStageReportReceipt<'_>,
-) -> Result<bool, ModuleGovernanceError> {
+) -> Result<Option<ModuleValidationStageReportResult>, ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
     let existing = tx
         .query_one_raw(Statement::from_sql_and_values(
@@ -1000,7 +1193,7 @@ pub(crate) async fn validation_stage_report_replay(
         .await
         .map_err(store_error)?;
     let Some(existing) = existing else {
-        return Ok(false);
+        return Ok(None);
     };
     let stored_actor: serde_json::Value = serde_json::from_str(
         &existing
@@ -1035,7 +1228,32 @@ pub(crate) async fn validation_stage_report_replay(
     {
         return Err(ModuleGovernanceError::ValidationStageReportIdempotencyConflict);
     }
-    Ok(true)
+    let revision: i64 = required_column(&existing, "resulting_request_revision")?;
+    let current_revision: i64 = required_column(&existing, "current_revision")?;
+    if receipt.expected_revision.checked_add(1) != Some(revision)
+        || current_revision < revision
+        || required_column::<i64>(&existing, "receipt_count")? != 1
+        || optional_column::<String>(&existing, "stage_request_id")?.as_deref()
+            != Some(receipt.request_id)
+        || optional_column::<String>(&existing, "current_stage_key")?.as_deref()
+            != Some(receipt.stage_key)
+        || (current_revision == revision
+            && optional_column::<String>(&existing, "current_stage_status")?.as_deref()
+                != Some(receipt.status))
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry stage report receipt has invalid or ambiguous outcome".into(),
+        ));
+    }
+    Ok(Some(ModuleValidationStageReportResult {
+        request_id: receipt.request_id.to_owned(),
+        slug: required_column(&existing, "slug")?,
+        version: required_column(&existing, "version")?,
+        stage_id: required_column(&existing, "stage_id")?,
+        stage_key: receipt.stage_key.to_owned(),
+        status: receipt.status.to_owned(),
+        resulting_request_revision: revision,
+    }))
 }
 
 pub(crate) async fn record_validation_stage_report_receipt(
@@ -1046,7 +1264,7 @@ pub(crate) async fn record_validation_stage_report_receipt(
     receipt: &ValidationStageReportReceipt<'_>,
     stage_id: &str,
     resulting_request_revision: i64,
-) -> Result<(), ModuleGovernanceError> {
+) -> Result<ModuleValidationStageReportResult, ModuleGovernanceError> {
     let mark = |n| backend.placeholder(n);
     tx.execute_raw(Statement::from_sql_and_values(
         backend.db_backend(),
@@ -1090,5 +1308,30 @@ pub(crate) async fn record_validation_stage_report_receipt(
     ))
     .await
     .map_err(store_error)?;
-    Ok(())
+    let result = validation_stage_report_replay(tx, backend, receipt)
+        .await?
+        .ok_or_else(|| {
+            ModuleGovernanceError::Store("registry stage report receipt was not recorded".into())
+        })?;
+    let request = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT revision FROM registry_publish_requests WHERE id = {}",
+                mark(1)
+            ),
+            [receipt.request_id.to_owned().into()],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+    if result.stage_id != stage_id
+        || result.resulting_request_revision != resulting_request_revision
+        || required_column::<i64>(&request, "revision")? != resulting_request_revision
+    {
+        return Err(ModuleGovernanceError::Store(
+            "registry stage report changed during settlement".into(),
+        ));
+    }
+    Ok(result)
 }

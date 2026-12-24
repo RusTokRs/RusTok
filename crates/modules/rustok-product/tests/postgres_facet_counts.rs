@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 #[path = "support/postgres.rs"]
 mod postgres;
-use postgres::with_product_postgres_database;
+use postgres::with_product_postgres_databases;
 
 // ── fixed identifiers of the seeded catalog ─────────────────────────────────────────────────────
 
@@ -123,7 +123,9 @@ async fn enumerable_facets_are_truncated_at_the_value_limit() {
 
 /// Publishes the shared facet fixture: two tenants, one category, seven attributes and ten products
 /// whose status, publication date, channel restriction and values cover every counting rule.
-async fn seed_catalog(db: &DatabaseConnection) -> Result<(), Box<dyn std::error::Error>> {
+async fn seed_catalog(
+    db: &DatabaseConnection,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     db.execute_unprepared(&format!(
         r#"
 INSERT INTO tenants (id) VALUES ('{TENANT_A}'), ('{TENANT_B}');
@@ -346,7 +348,7 @@ async fn seed_dictionary_attribute(
     value_prefix: u128,
     option_prefix: u128,
     buckets: u32,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     db.execute_unprepared(&format!(
         "INSERT INTO tenants (id) VALUES ('{TENANT_A}') ON CONFLICT DO NOTHING;
          INSERT INTO product_attributes
@@ -561,7 +563,7 @@ async fn storefront_facets(
     channel: Option<&str>,
     query: &StorefrontProductListQuery,
     codes: &[&str],
-) -> Result<Vec<StorefrontCatalogFacet>, Box<dyn std::error::Error>> {
+) -> Result<Vec<StorefrontCatalogFacet>, Box<dyn std::error::Error + Send + Sync>> {
     let codes = codes
         .iter()
         .map(|code| (*code).to_string())
@@ -576,7 +578,7 @@ async fn admin_facets(
     locale: &str,
     query: &AdminProductListQuery,
     codes: &[&str],
-) -> Result<Vec<StorefrontCatalogFacet>, Box<dyn std::error::Error>> {
+) -> Result<Vec<StorefrontCatalogFacet>, Box<dyn std::error::Error + Send + Sync>> {
     let codes = codes
         .iter()
         .map(|code| (*code).to_string())
@@ -620,8 +622,10 @@ fn admin_query(
 
 // ── checks ──────────────────────────────────────────────────────────────────────────────────────
 
-async fn run_storefront_population_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_facet_storefront", |db| async move {
+async fn run_storefront_population_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+{
+    with_product_postgres_databases(["rustok_product_facet_storefront"], |[fixture]| async move {
+        let db = fixture.connection();
         seed_catalog(&db).await?;
 
         // Published, unrestricted products only: p1..p4 and p9 carry a color, p6 is active but
@@ -680,7 +684,7 @@ async fn run_storefront_population_checks() -> Result<(), Box<dyn std::error::Er
             product(1), product(3), product(5), product(6), product(7), TENANT_B_PRODUCT,
         )).await?;
         let context = PortContext::new(TENANT_A.to_string(), PortActor::service("brand-facet-fixture"),
-            "en-US", Uuid::new_v4().to_string());
+            "en-US", Uuid::new_v4().to_string()).with_deadline(std::time::Duration::from_secs(5));
         let request = StorefrontCatalogFacetsRequest {
             brand_id: Some(brand),
             locale: Some("en-US".into()),
@@ -815,8 +819,9 @@ async fn run_storefront_population_checks() -> Result<(), Box<dyn std::error::Er
     .await
 }
 
-async fn run_admin_population_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_facet_admin", |db| async move {
+async fn run_admin_population_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    with_product_postgres_databases(["rustok_product_facet_admin"], |[fixture]| async move {
+        let db = fixture.connection();
         seed_catalog(&db).await?;
 
         // Admin facets describe the grid population: every lifecycle status, published or not.
@@ -865,128 +870,133 @@ async fn run_admin_population_checks() -> Result<(), Box<dyn std::error::Error>>
     .await
 }
 
-async fn run_drill_down_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_facet_drill_down", |db| async move {
-        seed_catalog(&db).await?;
+async fn run_drill_down_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    with_product_postgres_databases(
+        ["rustok_product_facet_drill_down"],
+        |[fixture]| async move {
+            let db = fixture.connection();
+            seed_catalog(&db).await?;
 
-        // Selecting a boolean bucket removes it from its own facet (the panel must keep showing the
-        // alternative) and narrows every other facet.
-        let boolean_selected = storefront_facets(
-            &db,
-            "en-US",
-            Some("en-US"),
-            None,
-            &storefront_query(None, None, &["waterproof=true"]),
-            &["color", "waterproof", "material"],
-        )
-        .await?;
-        let color = facet(&boolean_selected, "color");
-        assert_eq!(color.total_products, 2, "color under `waterproof=true`");
-        assert_eq!(
-            buckets(color),
-            vec![(RED.to_string(), 1), (BLUE.to_string(), 1)]
-        );
-        let waterproof = facet(&boolean_selected, "waterproof");
-        assert_eq!(
-            waterproof.total_products, 3,
-            "a facet ignores its own selection"
-        );
-        assert_eq!(
-            buckets(waterproof),
-            vec![("true".to_string(), 2), ("false".to_string(), 1)]
-        );
-        assert_eq!(
-            facet(&boolean_selected, "material").total_products,
-            1,
-            "material under `waterproof=true`"
-        );
-
-        // A dictionary selection narrows the other facet and leaves its own buckets untouched.
-        let dictionary_selected = storefront_facets(
-            &db,
-            "en-US",
-            Some("en-US"),
-            None,
-            &storefront_query(None, None, &[&format!("color={RED}")]),
-            &["color", "waterproof"],
-        )
-        .await?;
-        let own = facet(&dictionary_selected, "color");
-        assert_eq!(own.total_products, 5);
-        assert_eq!(
-            buckets(own),
-            vec![
-                (RED.to_string(), 2),
-                (BLUE.to_string(), 2),
-                (GREEN.to_string(), 1),
-            ]
-        );
-        let narrowed = facet(&dictionary_selected, "waterproof");
-        assert_eq!(narrowed.total_products, 2);
-        assert_eq!(
-            buckets(narrowed),
-            vec![("false".to_string(), 1), ("true".to_string(), 1)]
-        );
-
-        // Several values of one attribute are an OR inside that attribute (`PROD-FACET-SELECT-001`):
-        // a shopper ticking a second value widens the selection instead of failing the query, the
-        // facet keeps ignoring its own whole selection and every other facet narrows by the OR.
-        let widened = storefront_facets(
-            &db,
-            "en-US",
-            Some("en-US"),
-            None,
-            &storefront_query(
+            // Selecting a boolean bucket removes it from its own facet (the panel must keep showing the
+            // alternative) and narrows every other facet.
+            let boolean_selected = storefront_facets(
+                &db,
+                "en-US",
+                Some("en-US"),
                 None,
+                &storefront_query(None, None, &["waterproof=true"]),
+                &["color", "waterproof", "material"],
+            )
+            .await?;
+            let color = facet(&boolean_selected, "color");
+            assert_eq!(color.total_products, 2, "color under `waterproof=true`");
+            assert_eq!(
+                buckets(color),
+                vec![(RED.to_string(), 1), (BLUE.to_string(), 1)]
+            );
+            let waterproof = facet(&boolean_selected, "waterproof");
+            assert_eq!(
+                waterproof.total_products, 3,
+                "a facet ignores its own selection"
+            );
+            assert_eq!(
+                buckets(waterproof),
+                vec![("true".to_string(), 2), ("false".to_string(), 1)]
+            );
+            assert_eq!(
+                facet(&boolean_selected, "material").total_products,
+                1,
+                "material under `waterproof=true`"
+            );
+
+            // A dictionary selection narrows the other facet and leaves its own buckets untouched.
+            let dictionary_selected = storefront_facets(
+                &db,
+                "en-US",
+                Some("en-US"),
                 None,
-                &[&format!("color={RED}"), &format!("color={BLUE}")],
-            ),
-            &["color", "material"],
-        )
-        .await?;
-        let widened_own = facet(&widened, "color");
-        assert_eq!(
-            widened_own.total_products, 5,
-            "a facet ignores every value of its own selection"
-        );
-        assert_eq!(
-            buckets(widened_own),
-            vec![
-                (RED.to_string(), 2),
-                (BLUE.to_string(), 2),
-                (GREEN.to_string(), 1),
-            ]
-        );
-        assert_eq!(
-            facet(&widened, "material").total_products,
-            3,
-            "red or blue products with a material"
-        );
+                &storefront_query(None, None, &[&format!("color={RED}")]),
+                &["color", "waterproof"],
+            )
+            .await?;
+            let own = facet(&dictionary_selected, "color");
+            assert_eq!(own.total_products, 5);
+            assert_eq!(
+                buckets(own),
+                vec![
+                    (RED.to_string(), 2),
+                    (BLUE.to_string(), 2),
+                    (GREEN.to_string(), 1),
+                ]
+            );
+            let narrowed = facet(&dictionary_selected, "waterproof");
+            assert_eq!(narrowed.total_products, 2);
+            assert_eq!(
+                buckets(narrowed),
+                vec![("false".to_string(), 1), ("true".to_string(), 1)]
+            );
 
-        // Several attributes stay an AND of their selections: the OR narrows this facet to the
-        // published red or blue products, and the second attribute narrows it further.
-        let and_between_attributes = storefront_facets(
-            &db,
-            "en-US",
-            Some("en-US"),
-            None,
-            &storefront_query(None, None, &[&format!("color={RED}"), "waterproof=true"]),
-            &["material"],
-        )
-        .await?;
-        assert_eq!(
-            facet(&and_between_attributes, "material").total_products,
-            1,
-            "red and waterproof products with a material"
-        );
+            // Several values of one attribute are an OR inside that attribute (`PROD-FACET-SELECT-001`):
+            // a shopper ticking a second value widens the selection instead of failing the query, the
+            // facet keeps ignoring its own whole selection and every other facet narrows by the OR.
+            let widened = storefront_facets(
+                &db,
+                "en-US",
+                Some("en-US"),
+                None,
+                &storefront_query(
+                    None,
+                    None,
+                    &[&format!("color={RED}"), &format!("color={BLUE}")],
+                ),
+                &["color", "material"],
+            )
+            .await?;
+            let widened_own = facet(&widened, "color");
+            assert_eq!(
+                widened_own.total_products, 5,
+                "a facet ignores every value of its own selection"
+            );
+            assert_eq!(
+                buckets(widened_own),
+                vec![
+                    (RED.to_string(), 2),
+                    (BLUE.to_string(), 2),
+                    (GREEN.to_string(), 1),
+                ]
+            );
+            assert_eq!(
+                facet(&widened, "material").total_products,
+                3,
+                "red or blue products with a material"
+            );
 
-        Ok(())
-    })
+            // Several attributes stay an AND of their selections: the OR narrows this facet to the
+            // published red or blue products, and the second attribute narrows it further.
+            let and_between_attributes = storefront_facets(
+                &db,
+                "en-US",
+                Some("en-US"),
+                None,
+                &storefront_query(None, None, &[&format!("color={RED}"), "waterproof=true"]),
+                &["material"],
+            )
+            .await?;
+            assert_eq!(
+                facet(&and_between_attributes, "material").total_products,
+                1,
+                "red and waterproof products with a material"
+            );
+
+            Ok(())
+        },
+    )
     .await
 }
 
-async fn run_locale_chain_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_facet_locale", |db| async move {
+async fn run_locale_chain_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    with_product_postgres_databases(["rustok_product_facet_locale"], |[fixture]| async move {
+        let db = fixture.connection();
         seed_catalog(&db).await?;
 
         // Requested locale first, fallback second, the code last: `de-DE` resolves the attribute
@@ -1040,8 +1050,9 @@ async fn run_locale_chain_checks() -> Result<(), Box<dyn std::error::Error>> {
     .await
 }
 
-async fn run_request_validation_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_facet_requests", |db| async move {
+async fn run_request_validation_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    with_product_postgres_databases(["rustok_product_facet_requests"], |[fixture]| async move {
+        let db = fixture.connection();
         seed_catalog(&db).await?;
 
         // Codes are trimmed and de-duplicated case-insensitively, and the answer follows the order
@@ -1211,64 +1222,68 @@ async fn run_request_validation_checks() -> Result<(), Box<dyn std::error::Error
     .await
 }
 
-async fn run_truncation_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_facet_truncation", |db| async move {
-        // Twenty-one buckets is one more than the panel renders, twenty is exactly the limit.
-        seed_dictionary_attribute(
-            &db,
-            Uuid::from_u128(0x40000000_0000_0000_0000_000000000001),
-            "size",
-            0x40000000_0000_0000_0000_000000001000,
-            0x40000000_0000_0000_0000_000000002000,
-            0x40000000_0000_0000_0000_000000003000,
-            21,
-        )
-        .await?;
-        seed_dictionary_attribute(
-            &db,
-            Uuid::from_u128(0x40000000_0000_0000_0000_000000000002),
-            "finish",
-            0x40000000_0000_0000_0000_000000004000,
-            0x40000000_0000_0000_0000_000000005000,
-            0x40000000_0000_0000_0000_000000006000,
-            20,
-        )
-        .await?;
+async fn run_truncation_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    with_product_postgres_databases(
+        ["rustok_product_facet_truncation"],
+        |[fixture]| async move {
+            let db = fixture.connection();
+            // Twenty-one buckets is one more than the panel renders, twenty is exactly the limit.
+            seed_dictionary_attribute(
+                &db,
+                Uuid::from_u128(0x40000000_0000_0000_0000_000000000001),
+                "size",
+                0x40000000_0000_0000_0000_000000001000,
+                0x40000000_0000_0000_0000_000000002000,
+                0x40000000_0000_0000_0000_000000003000,
+                21,
+            )
+            .await?;
+            seed_dictionary_attribute(
+                &db,
+                Uuid::from_u128(0x40000000_0000_0000_0000_000000000002),
+                "finish",
+                0x40000000_0000_0000_0000_000000004000,
+                0x40000000_0000_0000_0000_000000005000,
+                0x40000000_0000_0000_0000_000000006000,
+                20,
+            )
+            .await?;
 
-        let facets = storefront_facets(
-            &db,
-            "en-US",
-            Some("en-US"),
-            None,
-            &storefront_query(None, None, &[]),
-            &["size", "finish"],
-        )
-        .await?;
+            let facets = storefront_facets(
+                &db,
+                "en-US",
+                Some("en-US"),
+                None,
+                &storefront_query(None, None, &[]),
+                &["size", "finish"],
+            )
+            .await?;
 
-        let size = facet(&facets, "size");
-        assert_eq!(size.total_products, 21);
-        assert_eq!(size.values.len(), 20, "the panel limit is the value limit");
-        assert!(
-            size.is_truncated,
-            "a cut bucket list must report truncation instead of hiding it"
-        );
-        let first = Uuid::from_u128(0x40000000_0000_0000_0000_000000003000).to_string();
-        assert_eq!(
-            size.values.first().map(|value| value.value.as_str()),
-            Some(first.as_str()),
-            "equal counts fall back to the option id order"
-        );
+            let size = facet(&facets, "size");
+            assert_eq!(size.total_products, 21);
+            assert_eq!(size.values.len(), 20, "the panel limit is the value limit");
+            assert!(
+                size.is_truncated,
+                "a cut bucket list must report truncation instead of hiding it"
+            );
+            let first = Uuid::from_u128(0x40000000_0000_0000_0000_000000003000).to_string();
+            assert_eq!(
+                size.values.first().map(|value| value.value.as_str()),
+                Some(first.as_str()),
+                "equal counts fall back to the option id order"
+            );
 
-        let finish = facet(&facets, "finish");
-        assert_eq!(finish.total_products, 20);
-        assert_eq!(finish.values.len(), 20);
-        assert!(
-            !finish.is_truncated,
-            "a list that exactly fills the limit is not truncated"
-        );
+            let finish = facet(&facets, "finish");
+            assert_eq!(finish.total_products, 20);
+            assert_eq!(finish.values.len(), 20);
+            assert!(
+                !finish.is_truncated,
+                "a list that exactly fills the limit is not truncated"
+            );
 
-        Ok(())
-    })
+            Ok(())
+        },
+    )
     .await
 }
 
@@ -1306,7 +1321,8 @@ async fn storefront_category_form_matches_embedded_and_published_hierarchy() {
         }
     }
 
-    with_product_postgres_database("rustok_storefront_category_form", |db| async move {
+    with_product_postgres_databases(["rustok_storefront_category_form"], |[fixture]| async move {
+        let db = fixture.connection();
         seed_catalog(&db).await?;
         db.execute_unprepared(&format!(
             r#"INSERT INTO category_attributes

@@ -121,15 +121,23 @@ impl RegistryGovernanceService {
             .map_err(anyhow::Error::new)
     }
 
-    pub async fn transfer_registry_slug_owner(
+    pub(crate) async fn transfer_registry_slug_owner(
         &self,
         slug: &str,
+        tenant_id: Uuid,
         new_owner: &RegistryPrincipalRef,
         expected_revision: i64,
         reason_input: (&str, &str),
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
     ) -> anyhow::Result<()> {
+        if crate::services::rbac_request_scope::current_direct_user_identity()
+            != Some((tenant_id, context.actor_id))
+        {
+            return Err(forbidden_error(
+                "Registry owner transfer requires the live direct user in the target tenant",
+            ));
+        }
         if !new_owner.is_user() {
             return Err(malformed_error(format!(
                 "Registry owner transfer for slug '{}' requires a valid new owner user principal",
@@ -144,36 +152,111 @@ impl RegistryGovernanceService {
             "Registry owner transfer",
         )?;
 
-        self.release_service()
-            .transfer_owner(ModuleOwnerTransferCommand {
-                slug: slug.to_string(),
-                expected_revision,
-                new_owner_principal: new_owner.to_json_value(),
-                context,
-                actor_principal: authority.principal().to_json_value(),
-                actor_can_manage_modules: authority.can_manage_modules(),
-                reason: normalized_reason,
-                reason_code: normalized_reason_code,
-            })
+        let command = ModuleOwnerTransferCommand {
+            slug: slug.to_string(),
+            expected_revision,
+            new_owner_principal: new_owner.to_json_value(),
+            context,
+            actor_principal: authority.principal().to_json_value(),
+            actor_can_manage_modules: authority.can_manage_modules(),
+            reason: normalized_reason,
+            reason_code: normalized_reason_code,
+        };
+        let owner = self.release_service();
+        let replay = owner
+            .owner_transfer_preflight_replay(&command)
+            .await
+            .map_err(anyhow::Error::new)?;
+        if !replay {
+            self.require_active_owner_transfer_target(tenant_id, new_owner)
+                .await?;
+        }
+        if crate::services::rbac_request_scope::current_direct_user_identity()
+            != Some((tenant_id, command.context.actor_id))
+        {
+            return Err(forbidden_error(
+                "Registry owner transfer requires live direct user authority",
+            ));
+        }
+        // A second owner check under the canonical lock settles both
+        // first execution and exact replay. Preflight never authorizes a write.
+        owner
+            .transfer_owner(command)
             .await
             .map_err(anyhow::Error::new)
+    }
+
+    pub(crate) async fn preview_registry_slug_owner_transfer(
+        &self,
+        slug: &str,
+        tenant_id: Uuid,
+        new_owner: &RegistryPrincipalRef,
+        expected_revision: Option<i64>,
+        authority: &RegistryAuthority,
+    ) -> anyhow::Result<()> {
+        let actor_id = authority.principal().user_id().ok_or_else(|| {
+            forbidden_error("Registry owner transfer preview requires a direct user")
+        })?;
+        if crate::services::rbac_request_scope::current_direct_user_identity()
+            != Some((tenant_id, actor_id))
+        {
+            return Err(forbidden_error(
+                "Registry owner transfer preview requires the live direct user in the target tenant",
+            ));
+        }
+        let actor = ModuleGovernanceActorContext {
+            principal: authority.principal().to_json_value(),
+            can_manage_modules: authority.can_manage_modules(),
+        };
+        self.release_service()
+            .preview_owner_transfer(slug, &actor, &new_owner.to_json_value(), expected_revision)
+            .await
+            .map_err(anyhow::Error::new)?;
+        self.require_active_owner_transfer_target(tenant_id, new_owner)
+            .await
+    }
+
+    async fn require_active_owner_transfer_target(
+        &self,
+        tenant_id: Uuid,
+        new_owner: &RegistryPrincipalRef,
+    ) -> anyhow::Result<()> {
+        use crate::models::users;
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+        let user_id = new_owner.user_id().ok_or_else(|| {
+            malformed_error("Registry owner transfer requires a direct user target")
+        })?;
+        // Do not distinguish inactive, cross-tenant and nonexistent targets.
+        let target = users::Entity::find_by_id(user_id)
+            .filter(users::Column::TenantId.eq(tenant_id))
+            .one(&self.db)
+            .await
+            .map_err(|error| {
+                anyhow::Error::new(RegistryGovernanceError::Internal(anyhow::Error::new(error)))
+            })?;
+        if !target.is_some_and(|target| target.is_active()) {
+            return Err(malformed_error(
+                "Registry owner transfer target is not an active user in the authenticated tenant",
+            ));
+        }
+        Ok(())
     }
 
     /// Loads one exact owner-derived publish status projection without querying
     /// registry persistence, deriving lifecycle policy, or copying it into a
     /// server-local snapshot.
     #[tracing::instrument(skip(self, authority), fields(request_id = %request_id), err)]
-    pub async fn publish_request_status_snapshot_for_authority(
+    pub(crate) async fn publish_request_status_snapshot_for_authority(
         &self,
         request_id: &str,
-        authority: Option<&RegistryAuthority>,
+        authority: &RegistryAuthority,
     ) -> anyhow::Result<Option<ModuleGovernancePublishRequestStatusSnapshot>> {
-        let actor = authority.map(|authority| ModuleGovernanceActorContext {
+        let actor = ModuleGovernanceActorContext {
             principal: authority.principal().to_json_value(),
             can_manage_modules: authority.can_manage_modules(),
-        });
+        };
         self.release_service()
-            .publish_request_status_snapshot(request_id, actor.as_ref())
+            .publish_request_status_snapshot(request_id, Some(&actor))
             .await
             .map_err(anyhow::Error::new)
     }
@@ -204,7 +287,7 @@ impl RegistryGovernanceService {
         action: &str,
     ) -> anyhow::Result<ModuleGovernancePublishRequestStatusSnapshot> {
         let snapshot = self
-            .publish_request_status_snapshot_for_authority(request_id, Some(authority))
+            .publish_request_status_snapshot_for_authority(request_id, authority)
             .await?
             .ok_or_else(|| {
                 not_found_error(format!(
