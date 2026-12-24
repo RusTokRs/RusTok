@@ -903,9 +903,17 @@ worker/traffic pipes, migration rehearsal, and restart of the retained
 artifact. EOF-only processes take stdin without taking the output handles;
 only one take is permitted and bounded output capture remains intact.
 Synthetic regressions cover the single-pipe contract, redirected stdout,
-cancellation of a wait and actual reap. Stock agent/bridge owner settlement
-remains an explicit opaque obligation; direct registration does not imply
-unknown descendants have exited.
+cancellation of a wait and actual reap. All stock CLI calls now use one owner-local registered bounded-output
+adapter; no chained argument configuration can bypass the process registry.
+The existing exact Modules group test exercises chained environment/argument
+configuration, both output streams and a nonzero exit through that adapter.
+Real predecessor and paused/cutover successor agent subprocesses are
+registered with successful-exit completion contracts. Recovery boot uses
+an explicit opaque witness because the controller-loss negative case
+expects an unsuccessful agent exit; it confirms only after the expected
+status, exact booted PID absence and closed listener. Stock agent/bridge
+owner settlement remains an explicit opaque obligation; direct
+registration does not imply unknown descendants have exited.
 
 The real stock binaries, TLS/controller, predecessor version mismatch and
 Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not

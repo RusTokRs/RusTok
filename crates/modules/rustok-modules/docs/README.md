@@ -784,6 +784,10 @@ successor boot and rollback rehearsal now acquire an exclusive group of one,
 two or three independent stores. Direct keyring, baseline, successor,
 wrong-database negative, archive/restore, controller and rehearsal/restart
 processes are registered; EOF and direct PID/exit evidence remain explicit.
+Every stock CLI call uses bounded output on the registered direct process.
+The predecessor and successor agent subprocesses require successful exit
+and explicit owner drain evidence; the recovery fault case separately
+checks the expected failed exit, exact booted PID absence and closed listener.
 An opaque obligation retains the entire group on uncertain native-agent
 settlement. Compatible rehearsal defaults to the Content composition;
 the incompatible Channel journal case defaults to Digital Case. Native

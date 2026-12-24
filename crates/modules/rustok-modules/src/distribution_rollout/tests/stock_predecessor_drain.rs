@@ -116,7 +116,8 @@ pub(in super::super) async fn run_real_predecessor_drain(
     )
     .unwrap();
     let agent = std::env::var_os("RUSTOK_NATIVE_STOCK_PAUSED_AGENT_TEST").unwrap();
-    let mut supervisor = Command::new(std::fs::canonicalize(agent).unwrap())
+    let mut supervisor_command = Command::new(std::fs::canonicalize(agent).unwrap());
+    supervisor_command
         .args([
             "--ignored",
             "--exact",
@@ -147,13 +148,15 @@ pub(in super::super) async fn run_real_predecessor_drain(
             "RUSTOK_ARTIFACT_NODE_AGENT_DRAIN_CONTROLLER_SERVER_DOMAIN",
             "localhost",
         )
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let supervisor = successor
+        .database
+        .spawn_child_with_completion_contract(&mut supervisor_command)
         .unwrap();
     let pid: u32 = tokio::time::timeout(Duration::from_secs(22), async {
         loop {
             assert!(
-                supervisor.try_wait().unwrap().is_none(),
+                supervisor.try_wait().await.unwrap().is_none(),
                 "predecessor fixture exited early"
             );
             if let Ok(bytes) = std::fs::read(&ready) {
@@ -300,7 +303,7 @@ pub(in super::super) async fn run_real_predecessor_drain(
         assert!(!row.try_get::<bool>("", "authorized").unwrap());
         assert!(!receipt.exists());
         assert!(client.get(&url).send().await.unwrap().status().is_success());
-        assert!(supervisor.try_wait().unwrap().is_none());
+        assert!(supervisor.try_wait().await.unwrap().is_none());
         release_migration::verify_account(successor, port).await;
         std::fs::write(&shutdown, b"fixture cleanup").unwrap();
         assert!(
@@ -311,6 +314,8 @@ pub(in super::super) async fn run_real_predecessor_drain(
                 .success()
         );
         assert!(!receipt.exists());
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+        supervisor.confirm_descendant_completion().await.unwrap();
         emit_stock_evidence(format_args!(
             "PASS: incompatible predecessor rejected before maintenance authorization"
         ));
@@ -342,6 +347,7 @@ pub(in super::super) async fn run_real_predecessor_drain(
         row.try_get::<i64>("", "predecessor_pid").unwrap(),
         i64::from(pid)
     );
+    supervisor.confirm_descendant_completion().await.unwrap();
     host.stop_controller().await;
     Some(stopped)
 }

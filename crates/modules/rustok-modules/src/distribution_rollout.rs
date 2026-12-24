@@ -4979,6 +4979,10 @@ mod tests {
                 update,
                 recovery,
                 move |primary, update, recovery| async move {
+                    #[cfg(unix)]
+                    if count == 1 {
+                        stock_activation::assert_registered_stock_cli_contract(&primary).await;
+                    }
                     let mut names = Vec::new();
                     for store in std::iter::once(primary).chain(update).chain(recovery) {
                         let db = store.connection();
