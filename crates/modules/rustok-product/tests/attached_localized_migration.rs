@@ -1,7 +1,6 @@
 use rustok_product::migrations::m20261116_000041_move_product_attached_localized_values::Migration;
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url, postgres_fixture::with_postgres_database, unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DbErr, Statement};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -37,7 +36,9 @@ async fn count(db: &DatabaseConnection, query: &str) -> Result<i64, DbErr> {
         .try_get("", "total")
 }
 
-async fn verify_transfer(db: DatabaseConnection) -> Result<(), Box<dyn std::error::Error>> {
+async fn verify_transfer(
+    db: DatabaseConnection,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if db.get_database_backend() == DatabaseBackend::Sqlite {
         db.execute_unprepared(&SETUP.replace("value JSONB", "value JSONB_TEXT"))
             .await?;
@@ -190,7 +191,7 @@ async fn verify_transfer(db: DatabaseConnection) -> Result<(), Box<dyn std::erro
 
 #[tokio::test]
 async fn sqlite_moves_fences_restores_and_cascades_product_values()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = Database::connect("sqlite::memory:").await?;
     db.execute_unprepared("PRAGMA foreign_keys = ON").await?;
     verify_transfer(db).await
@@ -199,19 +200,13 @@ async fn sqlite_moves_fences_restores_and_cascades_product_values()
 #[tokio::test]
 #[ignore = "requires RUSTOK_MIGRATION_SMOKE_ADMIN_URL for disposable PostgreSQL database creation"]
 async fn postgres_moves_fences_restores_and_cascades_product_values()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
     assert_postgres_url(&admin_url);
-    let admin = connect_postgres(&admin_url).await?;
     let name = unique_postgres_database_name("product_attached_move");
-    create_postgres_database(&admin, &name).await?;
-    let result = async {
-        let db = connect_postgres(&postgres_database_url(&admin_url, &name)).await?;
-        verify_transfer(db).await
-    }
-    .await;
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    result?;
-    cleanup?;
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        verify_transfer(fixture.connection()).await
+    })
+    .await?;
     Ok(())
 }

@@ -473,6 +473,28 @@ The Product read contract already exposes the typed `ProductFulfillmentRequireme
 Product validates physical shipping-profile slugs against the active Shipping Profile owner and returns the selected slug, but it does not yet publish an immutable profile-compatibility snapshot or own digital file/download delivery. The remaining cross-owner work is the Digital Fulfillment owner and an authoritative profile compatibility contract consumed by Cart and Order. This boundary is governed by [`docs/architecture/settings.md`](../../../../docs/architecture/settings.md).
 ## Verification
 
+The attached-localized-value migration and Media reference protocol suites
+cover both SQLite and explicitly disposable PostgreSQL. Their PostgreSQL
+fixtures now use `with_postgres_database` with exclusive creation, supervised
+pool close and error/panic/cancellation cleanup; no pre-drop or localhost
+fallback. The two variant-axis/attribute-definition server scenarios likewise
+register their independent transaction pools and retain synchronized barriers,
+deadlines and existing owner assertions.
+
+The [scoped Product fixture workflow](../../../../.github/workflows/product-owned-fixture-contract.yml) verifies the two module targets in both
+database profiles (five default tests and two explicitly enabled PostgreSQL
+tests). It does not build the server. To run the two heavy axis/definition
+contracts separately, set the explicit disposable
+`RUSTOK_MIGRATION_SMOKE_ADMIN_URL` and use:
+
+```sh
+cargo test --locked -p rustok-product --test attached_localized_migration --test media_reference_protocol
+cargo test --locked -p rustok-product --test attached_localized_migration --test media_reference_protocol -- --ignored --test-threads=1
+cargo test --locked -p rustok-server --test product_variant_axis_policy_postgres -- --ignored --test-threads=1
+```
+
+Same-revision runtime evidence for these migrated fixtures remains pending.
+
 - `npm.cmd run verify:product:runtime-fallback-smoke`
 - `npm.cmd run test:verify:product:runtime-fallback-smoke`
 - `npm.cmd run verify:ecommerce:fba`
