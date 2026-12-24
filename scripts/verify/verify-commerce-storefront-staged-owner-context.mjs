@@ -84,7 +84,7 @@ for (const [content, values, label] of [
     completion,
     [
       'let cart_port_context = cart_context(',
-      'admit_in_process_storefront_checkout_cart(',
+      '.admit_storefront_checkout_cart(runtime.db_clone(), cart_port_context.clone(), cart_id)',
       'cart_port_context.clone(),',
       '&cart_port_context,',
       'STOREFRONT_STAGED_CHECKOUT_CART_OWNER,',
@@ -118,7 +118,7 @@ for (const [content, values, label] of [
     [
       'authenticated_customer_context(tenant_id, request, auth)',
       'read_authenticated_customer(',
-      'runtime.customer_read_port(), context.clone(), tenant_id, auth,',
+      'runtime.customer_read_port(),\n        context.clone(),\n        tenant_id,\n        auth,',
       'Err(error) if crate::storefront_customer::customer_identity_missing(&error) => Ok(None)',
       '&context,',
       'STOREFRONT_STAGED_CHECKOUT_CUSTOMER_OWNER,',

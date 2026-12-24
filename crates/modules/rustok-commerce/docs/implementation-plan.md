@@ -2575,3 +2575,51 @@ with the actually mounted query shim; architecture/table/docs gates passed.
 The broad commerce-domain runtime smoke still reports pre-existing Inventory
 invocation-trace operation drift in unchanged evidence; no execution claim
 for that check. Locked default server/native SSR compilation passed (3m45s).
+
+
+## Tenant owner selection — 2026-12-24
+
+CodeGraph traced the final Tenant root dependencies to StoreContextService's
+implicit tenant read/locale factories and the legacy Shop-route settings
+fallback. Tenant admission and revisioned locale policy now publicize the
+existing DTOs and traits in the pure Tenant ports package. The host selects
+both via TenantStorefrontReadBinding; the default native host supplies one
+service, and an explicit absent storefront slot is authoritative. Mounted,
+detached GraphQL, HTTP, Cart native SSR, staged checkout and the explicit
+legacy checkout select the pair rather than construct Tenant. Journaled
+checkout retains the caller's exact binding. Tenant remains a mandatory
+composition/deployment dependency, not a Commerce production Cargo dependency.
+
+The consumer verifies exact active tenant and policy identities, one enabled
+default, unique canonical locales and a nonnegative revision. The legacy
+empty zero-revision projection is retained. Both calls have a caller-owned
+three-second deadline and typed retry/permanent failure classification.
+Shop-route compatibility only reads settings after affirmative no-Channels
+confirmation; it selects the existing static module settings control-plane
+reader, respecting disabled intent and explicit withdrawal. It cannot read
+tenant_modules locally or substitute default routes on unavailable settings.
+No new transport or UI behavior change is claimed.
+
+Strict Tenant ports layout passed: reviewed inventory is 24/31 strict FBA,
+67 portable links and 51 runtime links. CodeGraph traced 81 symbols across
+eight files. Normal/build Commerce graph excludes Tenant even transitively;
+the Tenant ports graph excludes Core, ORM and runtime. 85 source regression
+cases passed (16 new plus 69 preceding contract cases); Tenant FBA metadata,
+Tenant locale, native Cart context, shared HTTP and staged owner-context source
+guards, full dependency/table and docs gates passed.
+
+Local verification: 737 successful scoped Rust tests: 389 Commerce library,
+11 context, 35 checkout, 89 GraphQL parity, 48 mounted owner failure contracts,
+105 pricing, two Commerce integration, two remote Product consumer, one Brand,
+54 Tenant owner (23 library, 31 integration) and one actual isolated PostgreSQL
+16.13 checkout rollback/retry. The same three previous unrelated broad cases
+fail with unchanged symptoms; two other gated Rust cases remain ignored.
+The selected Tenant withdrawal test denies fresh address/payment work before
+Region/Payment invocation and retains the historical collection. Both selected
+Tenant calls are bounded at three seconds; the context tests retain identity,
+activity and unique canonical locale validation. The selected module settings
+reader never falls back to a locally valid settings row; explicit disable and
+owner-confirmed no row retain their established route semantics. The direct
+legacy context edit validates Tenant before write; planning retains typed
+Tenant failure classification and the existing persisted-plan replay.
+The broad pre-existing CC-07 source guard still expects an obsolete canonical-host validation marker in the untouched tenant resolution source. Locked default server/native SSR and migrated schema smoke target compilation passed (17m29s). The changed migration smoke target was compiled, not executed separately.

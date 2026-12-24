@@ -26,14 +26,13 @@ impl CommerceCartMutation {
     ) -> Result<GqlStoreCart> {
         super::super::require_storefront_cart_enabled(ctx).await?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront cart creation")?;
         let customer_id =
             resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let context = StoreContextService::with_optional_region_read_port(
-            db.clone(),
+        let context = StoreContextService::with_selected_ports(
+            crate::graphql_runtime::selected_tenant_read_port(ctx),
             crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(
@@ -263,8 +262,8 @@ impl CommerceCartMutation {
             async_graphql::MaybeUndefined::Undefined => None,
         };
 
-        let context = StoreContextService::with_optional_region_read_port(
-            db.clone(),
+        let context = StoreContextService::with_selected_ports(
+            crate::graphql_runtime::selected_tenant_read_port(ctx),
             crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(

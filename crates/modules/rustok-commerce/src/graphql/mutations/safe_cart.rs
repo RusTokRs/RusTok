@@ -52,6 +52,14 @@ mod cart_context_boundary {
                     "validation",
                 )
             }
+            StoreContextError::TenantBoundary {
+                retryable: true, ..
+            } => (
+                "Store context is temporarily unavailable",
+                "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
+                true,
+                "tenant_boundary",
+            ),
             StoreContextError::TenantBoundary { .. } => (
                 "Store context could not be resolved safely",
                 "STORE_CONTEXT_RESOLUTION_FAILED",

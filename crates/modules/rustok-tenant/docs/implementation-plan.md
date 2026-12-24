@@ -49,8 +49,11 @@ admission. Mismatches return static public denials while both ids remain only in
 structured diagnostics. Focused source guards and unit regressions exist, but
 same-SHA execution is still required.
 
-Commerce `StoreContextService` consumes `TenantReadPort`,
-`TenantLocalePolicyPort` and canonical `TenantLocale`; it no longer queries
+The portable [Tenant ports package](../ports/README.md) owns
+`TenantReadPort`, `TenantLocalePolicyPort`, their DTOs and the selected
+`TenantStorefrontReadBinding`. The runtime reexports identical types and
+retains native realization. Commerce `StoreContextService` consumes the
+selected pair and canonical `TenantLocale`; it no longer imports the runtime or queries
 owner tables or normalizes locales independently. The active tenant projection
 admits the request; the policy projection independently supplies the default
 and enabled locales, even when a change commits between the two reads. The native storefront module-

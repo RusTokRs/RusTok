@@ -675,7 +675,6 @@ impl CommerceQuery {
                     load_cart_shipping_profile_slugs(db, tenant_id, &cart).await?;
                 (
                     resolve_storefront_context(
-                        db,
                         ctx,
                         tenant_id,
                         cart.region_id,
@@ -690,7 +689,6 @@ impl CommerceQuery {
             } else {
                 (
                     resolve_storefront_context(
-                        db,
                         ctx,
                         tenant_id,
                         filter.region_id,
@@ -3266,7 +3264,6 @@ fn ensure_storefront_cart_access(
 }
 
 async fn resolve_storefront_context(
-    db: &DatabaseConnection,
     ctx: &Context<'_>,
     tenant_id: Uuid,
     region_id: Option<Uuid>,
@@ -3281,41 +3278,48 @@ async fn resolve_storefront_context(
         tenant.default_locale.as_str(),
     ));
     let region = crate::graphql_runtime::selected_region_read_port(ctx);
-    StoreContextService::with_optional_region_read_port(db.clone(), region)
-        .resolve_context(
-            tenant_id,
-            crate::dto::ResolveStoreContextInput {
-                region_id,
-                country_code,
-                locale,
-                currency_code,
+    StoreContextService::with_selected_ports(
+        crate::graphql_runtime::selected_tenant_read_port(ctx),
+        region,
+    )
+    .resolve_context(
+        tenant_id,
+        crate::dto::ResolveStoreContextInput {
+            region_id,
+            country_code,
+            locale,
+            currency_code,
+        },
+    )
+    .await
+    .map_err(|error| {
+        use crate::StoreContextError;
+        match error {
+            StoreContextError::TenantBoundary {
+                retryable: true, ..
+            }
+            | StoreContextError::RegionBoundary {
+                retryable: true, ..
+            }
+            | StoreContextError::Database(_) => BoundaryError::Public {
+                message: "Store context is temporarily unavailable",
+                code: "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
+                retryable: true,
             },
-        )
-        .await
-        .map_err(|error| {
-            use crate::StoreContextError;
-            match error {
-                StoreContextError::RegionBoundary {
-                    retryable: true, ..
-                }
-                | StoreContextError::Database(_) => BoundaryError::Public {
-                    message: "Store context is temporarily unavailable",
-                    code: "STORE_CONTEXT_TEMPORARILY_UNAVAILABLE",
-                    retryable: true,
-                },
-                StoreContextError::Validation(_)
-                | StoreContextError::CurrencyRegionMismatch { .. } => BoundaryError::Public {
+            StoreContextError::Validation(_) | StoreContextError::CurrencyRegionMismatch { .. } => {
+                BoundaryError::Public {
                     message: "Store context request is invalid",
                     code: "STORE_CONTEXT_REQUEST_INVALID",
                     retryable: false,
-                },
-                _ => BoundaryError::Public {
-                    message: "Store context could not be resolved safely",
-                    code: "STORE_CONTEXT_RESOLUTION_FAILED",
-                    retryable: false,
-                },
+                }
             }
-        })
+            _ => BoundaryError::Public {
+                message: "Store context could not be resolved safely",
+                code: "STORE_CONTEXT_RESOLUTION_FAILED",
+                retryable: false,
+            },
+        }
+    })
 }
 
 fn resolve_commerce_graphql_locale(

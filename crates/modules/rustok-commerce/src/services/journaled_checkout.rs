@@ -28,6 +28,7 @@ pub type JournaledCheckoutResult<T> = Result<T, JournaledCheckoutError>;
 pub struct JournaledCheckoutService {
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
+    tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
     region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
     stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     atomic_cart_checkout: Option<AtomicCartCheckoutHandle>,
@@ -48,6 +49,7 @@ impl JournaledCheckoutService {
         Self {
             db,
             events,
+            tenant_read: legacy_checkout.selected_tenant_read_binding(),
             region_read_port: legacy_checkout.selected_region_read_port(),
             stored_channel_admission: legacy_checkout.selected_stored_channel_admission(),
             atomic_cart_checkout: None,
@@ -111,6 +113,7 @@ impl JournaledCheckoutService {
         let cart_port = shipping.checkout_port(self.db.clone());
         let plan_builder = CheckoutPlanBuilder::with_selected_region(
             self.db.clone(),
+            self.tenant_read.clone(),
             self.region_read_port.clone(),
             inventory.availability_port(),
             Arc::new(rustok_product::CatalogService::new(
@@ -170,9 +173,11 @@ mod tests {
             db.clone(),
             events.clone(),
         );
+        let tenant_binding = rustok_tenant::in_process_tenant_storefront_binding(db.clone());
         let checkout = CheckoutService::new(
             db.clone(),
             events.clone(),
+            tenant_binding.clone(),
             region.clone(),
             rustok_cart::CartShippingRuntime::default().checkout_port(db.clone()),
             inventory.availability_port(),
@@ -180,6 +185,9 @@ mod tests {
         )
         .with_stored_channel_admission(Some(channel.clone()));
         let journaled = JournaledCheckoutService::new(checkout, db, events, None, None);
+        let retained = journaled.tenant_read.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&retained.tenant, &tenant_binding.tenant));
+        assert!(Arc::ptr_eq(&retained.locales, &tenant_binding.locales));
         assert!(Arc::ptr_eq(
             journaled.region_read_port.as_ref().unwrap(),
             &region

@@ -1125,12 +1125,41 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         Err(_) => return Err(Error::BadRequest(format!("{CHANNEL_STOCK_ENV} must be UTF-8 JSON"))),
     }
 
-    let tenant_locale_policies: Arc<dyn rustok_tenant::TenantLocalePolicyPort> =
-        Arc::new(rustok_tenant::TenantService::with_event_bus(
-            db.clone(),
-            crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
-        ));
+    // Tenant is a core owner. Publish the exact selected storefront pair;
+    // the same native service supplies both authorities in the default host.
+    type TenantBinding = rustok_tenant::TenantStorefrontReadBinding;
+    type TenantLocales = Arc<dyn rustok_tenant::TenantLocalePolicyPort>;
+    let tenant_native = Arc::new(rustok_tenant::TenantService::with_event_bus(
+        db.clone(),
+        crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
+    ));
+    let selected_tenant = runtime_ctx
+        .shared_get::<Option<TenantBinding>>()
+        .or_else(|| runtime_ctx.shared_get::<TenantBinding>().map(Some))
+        .or_else(|| extensions.get::<Option<TenantBinding>>().cloned())
+        .or_else(|| extensions.get::<TenantBinding>().cloned().map(Some))
+        .unwrap_or_else(|| {
+            let locales = runtime_ctx
+                .shared_get::<TenantLocales>()
+                .or_else(|| extensions.get::<TenantLocales>().cloned())
+                .unwrap_or_else(|| tenant_native.clone());
+            registry
+                .contains("tenant")
+                .then(|| TenantBinding::new(tenant_native.clone(), locales))
+        });
+    // General translation locale authority still exists even when the
+    // storefront-specific pair is explicitly withheld.
+    let tenant_locale_policies: TenantLocales = selected_tenant
+        .as_ref()
+        .map(|binding| binding.locales.clone())
+        .or_else(|| runtime_ctx.shared_get::<TenantLocales>())
+        .or_else(|| extensions.get::<TenantLocales>().cloned())
+        .unwrap_or_else(|| tenant_native.clone());
     extensions.insert(tenant_locale_policies);
+    extensions.insert(selected_tenant.clone());
+    if let Some(binding) = selected_tenant {
+        extensions.insert(binding);
+    }
     // Bind authoritative Social Graph reads before any Profiles reader is
     // captured by a worker or by the serving host. Explicit deployment and
     // registered bindings take precedence over the embedded owner service.
@@ -1232,9 +1261,23 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     let static_settings_reader = std::sync::Arc::new(
         rustok_modules::DatabaseStaticModuleSettingsReader::new(db.clone()),
     );
-    extensions.insert(rustok_api::SharedStaticModuleSettingsReader(
-        static_settings_reader.clone(),
-    ));
+    // Read authority can be selected independently of the native transactional
+    // settings participant. Explicit withdrawal does not revive the local read.
+    type SettingsRead = rustok_api::SharedStaticModuleSettingsReader;
+    let selected_settings = runtime_ctx
+        .shared_get::<Option<SettingsRead>>()
+        .or_else(|| runtime_ctx.shared_get::<SettingsRead>().map(Some))
+        .or_else(|| extensions.get::<Option<SettingsRead>>().cloned())
+        .or_else(|| extensions.get::<SettingsRead>().cloned().map(Some))
+        .unwrap_or_else(|| {
+            Some(rustok_api::SharedStaticModuleSettingsReader(
+                static_settings_reader.clone(),
+            ))
+        });
+    extensions.insert(selected_settings.clone());
+    if let Some(reader) = selected_settings {
+        extensions.insert(reader);
+    }
     extensions.insert(rustok_api::SharedStaticModuleSettingsTransactionReader(
         static_settings_reader,
     ));

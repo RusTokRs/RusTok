@@ -106,6 +106,7 @@ members = [
     "crates/modules/rustok-search/admin",
     "crates/modules/rustok-search/storefront",
     "crates/modules/rustok-tenant/admin",
+    "crates/modules/rustok-tenant/ports",
     "crates/modules/rustok-translation/admin",
     "crates/modules/rustok-auth/admin",
     "crates/modules/rustok-auth/ui",
@@ -537,6 +538,7 @@ rustok-iggy-connector = { path = "crates/modules/rustok-iggy-connector" }
 rustok-forum = { path = "crates/modules/rustok-forum" }
 rustok-groups = { path = "crates/modules/rustok-groups" }
 rustok-tenant = { path = "crates/modules/rustok-tenant" }
+rustok-tenant-ports = { path = "crates/modules/rustok-tenant/ports" }
 rustok-rbac = { path = "crates/modules/rustok-rbac" }
 rustok-rbac-ports = { path = "crates/modules/rustok-rbac/ports" }
 rustok-mcp = { path = "crates/modules/rustok-mcp" }

@@ -190,15 +190,16 @@ impl CommerceCheckoutMutation {
         }
 
         let region_read_port = crate::graphql_runtime::selected_region_read_port(ctx);
-        let store_context = crate::StoreContextService::with_optional_region_read_port(
-            db.clone(),
+        let store_context = crate::StoreContextService::with_selected_ports(
+            crate::graphql_runtime::selected_tenant_read_port(ctx),
             region_read_port,
         )
         .resolve_cart_context(tenant_id, &cart, &request_context.locale)
         .await
         .map_err(|error| {
             let retryable = match error {
-                crate::StoreContextError::RegionBoundary { retryable, .. } => retryable,
+                crate::StoreContextError::TenantBoundary { retryable, .. }
+                | crate::StoreContextError::RegionBoundary { retryable, .. } => retryable,
                 _ => true,
             };
             tracing::error!(
@@ -296,6 +297,7 @@ impl CommerceCheckoutMutation {
             crate::graphql_runtime::selected_product_catalog_read_port(ctx),
         )
         .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx))
+        .with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_port(ctx))
         .with_region_read_port(
             crate::graphql_runtime::selected_region_read_port(ctx),
         )

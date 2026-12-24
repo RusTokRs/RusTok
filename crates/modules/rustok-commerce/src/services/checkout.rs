@@ -84,6 +84,7 @@ impl CheckoutService {
     pub fn new(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
+        tenant_read: rustok_tenant_ports::TenantStorefrontReadBinding,
         region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         cart_checkout_port: Arc<dyn CartCheckoutPort>,
         inventory_reservation_port: Arc<dyn InventoryReservationPort>,
@@ -97,7 +98,7 @@ impl CheckoutService {
             payment_service: PaymentService::new(db.clone()),
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
             fulfillment_service: FulfillmentService::new(db.clone()),
-            context_service: StoreContextService::new(db, region_read_port),
+            context_service: StoreContextService::new(tenant_read, region_read_port),
             stored_channel_admission: None,
         }
     }
@@ -114,6 +115,12 @@ impl CheckoutService {
         &self,
     ) -> Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>> {
         self.stored_channel_admission.clone()
+    }
+
+    pub(crate) fn selected_tenant_read_binding(
+        &self,
+    ) -> Option<rustok_tenant_ports::TenantStorefrontReadBinding> {
+        self.context_service.selected_tenant_read_binding()
     }
 
     pub(crate) fn selected_region_read_port(
@@ -256,6 +263,12 @@ impl CheckoutService {
             .map_err(|error| checkout_port_error("read_checkout_channel", error))?;
         }
         if !context_is_current {
+            // The context write must not precede Tenant admission. Recheck the
+            // locked Cart snapshot before order materialization as usual.
+            self.context_service
+                .load_tenant_default_locale(tenant_id)
+                .await
+                .map_err(|error| checkout_tenant_context_error("resolve_context", error))?;
             let pricing_context = rustok_cart::CartPricingContextGuard::capture(&cart)
                 .map_err(|error| checkout_port_error("capture_cart_context", error))?;
             cart = self
@@ -324,7 +337,7 @@ impl CheckoutService {
             Err(error) => {
                 self.release_cart_checkout_or_log(tenant_id, actor_id, &cart)
                     .await;
-                return Err(stage_error("resolve_context")(error));
+                return Err(checkout_tenant_context_error("resolve_context", error));
             }
         };
         if let Err(error) = self
@@ -941,7 +954,9 @@ impl CheckoutService {
                 .context_service
                 .load_tenant_default_locale(tenant_id)
                 .await
-                .map_err(stage_error("load_tenant_default_locale"))?,
+                .map_err(|error| {
+                    checkout_tenant_context_error("load_tenant_default_locale", error)
+                })?,
         };
         let order = self
             .order_service
@@ -990,7 +1005,7 @@ impl CheckoutService {
                 },
             )
             .await
-            .map_err(stage_error("resolve_context"))?;
+            .map_err(|error| checkout_tenant_context_error("resolve_context", error))?;
 
         Ok(Some(CompleteCheckoutResponse {
             cart,
@@ -1254,6 +1269,24 @@ fn checkout_port_error(stage: &'static str, error: PortError) -> CheckoutError {
         code: error.code,
         message: error.message,
         retryable: error.retryable,
+    }
+}
+
+fn checkout_tenant_context_error(
+    stage: &'static str,
+    error: super::StoreContextError,
+) -> CheckoutError {
+    match error {
+        super::StoreContextError::TenantBoundary {
+            kind, retryable, ..
+        } => CheckoutError::BoundaryFailure {
+            stage,
+            kind,
+            code: "commerce.checkout_tenant_read_failed".into(),
+            message: "Checkout tenant context could not be resolved".into(),
+            retryable,
+        },
+        other => stage_error(stage)(other),
     }
 }
 

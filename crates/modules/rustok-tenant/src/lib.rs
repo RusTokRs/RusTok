@@ -23,8 +23,8 @@ pub use ports::{
     PortActor, PortCallPolicy, PortContext, PortError, PortErrorKind,
     ReplaceTenantLocalePolicyRequest, TenantLocale, TenantLocalePolicyEntry,
     TenantLocalePolicyPort, TenantLocalePolicyProjection, TenantReadFactory, TenantReadPort,
-    TenantReadProjection, TenantReadRequest, TenantReadSelector,
-    in_process_tenant_storefront_ports,
+    TenantReadProjection, TenantReadRequest, TenantReadSelector, TenantStorefrontReadBinding,
+    in_process_tenant_storefront_binding, in_process_tenant_storefront_ports,
 };
 pub use services::{TenantService, TenantStatusProjection};
 

@@ -62,12 +62,14 @@ pub struct CheckoutPlanBuilder {
 impl CheckoutPlanBuilder {
     pub fn new(
         db: DatabaseConnection,
+        tenant_read: rustok_tenant_ports::TenantStorefrontReadBinding,
         region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     ) -> Self {
         Self::with_selected_region(
             db,
+            Some(tenant_read),
             Some(region_read_port),
             inventory_availability_port,
             product_catalog_read_port,
@@ -76,6 +78,7 @@ impl CheckoutPlanBuilder {
 
     pub(crate) fn with_selected_region(
         db: DatabaseConnection,
+        tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
         region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
@@ -89,8 +92,8 @@ impl CheckoutPlanBuilder {
                 db.clone(),
             ),
             shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
-            context_service: StoreContextService::with_optional_region_read_port(
-                db,
+            context_service: StoreContextService::with_selected_ports(
+                tenant_read,
                 region_read_port,
             ),
         }
@@ -161,6 +164,19 @@ impl CheckoutPlanBuilder {
             return Err(CheckoutError::EmptyCart(cart.id));
         }
         super::checkout_catalog::variant_demands(cart)?;
+        if self
+            .context_service
+            .selected_tenant_read_binding()
+            .is_none()
+        {
+            return Err(CheckoutError::BoundaryFailure {
+                stage: "resolve_context",
+                kind: PortErrorKind::Unavailable,
+                code: "commerce.checkout_tenant_read_failed".into(),
+                message: "Checkout tenant context could not be resolved".into(),
+                retryable: true,
+            });
+        }
 
         let marketplace_snapshot_context = marketplace_snapshot_context(
             tenant_id,
@@ -203,6 +219,15 @@ impl CheckoutPlanBuilder {
             )
             .await
             .map_err(|error| match error {
+                super::StoreContextError::TenantBoundary {
+                    kind, retryable, ..
+                } => CheckoutError::BoundaryFailure {
+                    stage: "resolve_context",
+                    kind,
+                    code: "commerce.checkout_tenant_read_failed".into(),
+                    message: "Checkout tenant context could not be resolved".into(),
+                    retryable,
+                },
                 super::StoreContextError::RegionBoundary {
                     kind, retryable, ..
                 } => CheckoutError::BoundaryFailure {

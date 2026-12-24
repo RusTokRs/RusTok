@@ -180,30 +180,27 @@ async fn storefront_cart_create_native(
             .map(uuid::Uuid::parse_str)
             .transpose()
             .map_err(|_| ServerFnError::new("Invalid cart region"))?;
-        let context = rustok_commerce::StoreContextService::with_optional_region_read_port(
-            scope.host.db_clone(),
-            rustok_commerce::graphql_runtime::selected_region_read_from_host(&scope.host),
-        )
-        .resolve_context(
-            scope.tenant.id,
-            rustok_commerce::dto::ResolveStoreContextInput {
-                region_id,
-                country_code: None,
-                locale: request
-                    .locale
-                    .or_else(|| Some(scope.request.locale.clone())),
-                currency_code: Some(request.currency_code),
-            },
-        )
-        .await
-        .map_err(|_| {
-            tracing::warn!(
-                boundary = "cart_storefront_buyer_native",
-                operation = "resolve_create_context",
-                "cart context was refused"
-            );
-            ServerFnError::new("Cart region, currency or locale could not be resolved")
-        })?;
+        let context = rustok_commerce::StoreContextService::from_host(&scope.host)
+            .resolve_context(
+                scope.tenant.id,
+                rustok_commerce::dto::ResolveStoreContextInput {
+                    region_id,
+                    country_code: None,
+                    locale: request
+                        .locale
+                        .or_else(|| Some(scope.request.locale.clone())),
+                    currency_code: Some(request.currency_code),
+                },
+            )
+            .await
+            .map_err(|_| {
+                tracing::warn!(
+                    boundary = "cart_storefront_buyer_native",
+                    operation = "resolve_create_context",
+                    "cart context was refused"
+                );
+                ServerFnError::new("Cart region, currency or locale could not be resolved")
+            })?;
         let currency_code = context
             .currency_code
             .ok_or_else(|| ServerFnError::new("Cart currency is required"))?;

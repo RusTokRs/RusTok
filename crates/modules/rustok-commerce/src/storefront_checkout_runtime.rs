@@ -30,6 +30,7 @@ pub struct StorefrontCheckoutRuntime {
     payment_order_read_port: Option<Arc<dyn PaymentOrderReadPort>>,
     order_read_port: Option<Arc<dyn OrderReadPort>>,
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
+    tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
@@ -67,6 +68,7 @@ impl StorefrontCheckoutRuntime {
             host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
                 .flatten(),
         )
+        .with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
         .with_host_stored_channel_admission(Some(host))
     }
 
@@ -99,6 +101,7 @@ impl StorefrontCheckoutRuntime {
             payment_order_read_port: None,
             order_read_port: None,
             pricing_read_port: None,
+            tenant_read: None,
             region_read_port: None,
             checkout_inventory: None,
             order_compensation_port: None,
@@ -276,6 +279,24 @@ impl StorefrontCheckoutRuntime {
         &self,
     ) -> Option<Arc<dyn CheckoutPaymentCompensationPort>> {
         self.payment_compensation_port.clone()
+    }
+
+    pub(crate) fn selected_tenant_read_binding(
+        &self,
+    ) -> Option<rustok_tenant_ports::TenantStorefrontReadBinding> {
+        self.tenant_read.clone()
+    }
+
+    pub fn with_host_tenant_read_binding(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
+    }
+
+    pub fn with_tenant_read_binding(
+        mut self,
+        tenant: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+    ) -> Self {
+        self.tenant_read = tenant;
+        self
     }
 
     pub(crate) fn selected_region_read_port(&self) -> Option<Arc<dyn RegionReadPort>> {
@@ -616,8 +637,8 @@ pub async fn create_storefront_payment_collection(
         return Ok(existing);
     }
 
-    let context = crate::StoreContextService::with_optional_region_read_port(
-        runtime.db_clone(),
+    let context = crate::StoreContextService::with_selected_ports(
+        runtime.tenant_read.clone(),
         runtime.region_read_port.clone(),
     )
     .resolve_context(
@@ -726,23 +747,26 @@ pub async fn select_storefront_shipping_option(
                         "Storefront Region provider is unavailable",
                     ))
                 })?;
-            let storefront = crate::StoreContextService::new(runtime.db_clone(), region)
-                .resolve_context(
-                    tenant.id,
-                    crate::dto::ResolveStoreContextInput {
-                        region_id: None,
-                        country_code: Some(country.clone()),
-                        locale: cart
-                            .locale_code
-                            .clone()
-                            .or_else(|| Some(request.locale.clone())),
-                        currency_code: Some(cart.currency_code.clone()),
-                    },
-                )
-                .await
-                .map_err(|_| {
-                    StorefrontCheckoutRuntimeError::new("Delivery country could not be applied")
-                })?;
+            let storefront = crate::StoreContextService::with_selected_ports(
+                runtime.tenant_read.clone(),
+                Some(region),
+            )
+            .resolve_context(
+                tenant.id,
+                crate::dto::ResolveStoreContextInput {
+                    region_id: None,
+                    country_code: Some(country.clone()),
+                    locale: cart
+                        .locale_code
+                        .clone()
+                        .or_else(|| Some(request.locale.clone())),
+                    currency_code: Some(cart.currency_code.clone()),
+                },
+            )
+            .await
+            .map_err(|_| {
+                StorefrontCheckoutRuntimeError::new("Delivery country could not be applied")
+            })?;
             (
                 storefront.region.map(|region| region.id),
                 Some(country),
