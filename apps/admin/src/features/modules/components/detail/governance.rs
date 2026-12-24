@@ -59,6 +59,11 @@ pub fn is_registry_review_receipt(
             && outcome_matches
             && (1..i64::MAX).contains(&status.revision)
             && result.resulting_request_revision == status.revision.checked_add(1)
+    } else if action == "validate" && !dry_run {
+        result.resulting_request_revision.is_none_or(|revision| {
+            (1..i64::MAX).contains(&status.revision)
+                && (revision == status.revision || Some(revision) == status.revision.checked_add(1))
+        })
     } else {
         result.resulting_request_revision.is_none()
             && (!dry_run || result.status.as_deref() == Some("dry_run"))

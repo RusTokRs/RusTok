@@ -146,12 +146,7 @@ pub struct RegistryValidationQueueResult {
     pub request_status: String,
     pub queued: bool,
     pub validation_job_id: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct RegistryValidationStageReportResult {
-    pub status: ModuleGovernancePublishRequestStatusSnapshot,
-    pub stage_status: String,
+    pub resulting_request_revision: Option<i64>,
 }
 
 #[derive(Debug, Clone)]

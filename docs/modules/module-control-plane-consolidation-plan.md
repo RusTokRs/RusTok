@@ -3731,7 +3731,14 @@ multi-node reconciliation path consumed by those transports.
   Approval/review now return the original committed status and successor
   revision; native and Next Admin and CLI verify these fields. Migration
   000350 protects request identity, exact original outcome and immutable
-  decision receipts; no historic result is fabricated.
+  decision receipts; no historic result is fabricated. Migration 000351
+  extends settlement to create, yank/unyank, owner transfer, enqueue and
+  stage-report receipts. New validation attempts (including recovery) advance
+  the reviewed request revision; observing existing work does not. Legacy
+  enqueue revisions remain unknown. Stage report returns its original
+  attempt/status and exact successor. SQLite negative receipt/REPLACE tests
+  are authored; stock PostgreSQL migration and cumulative adapter/runtime
+  verification remain pending.
 - [x] Reuse canonical framework-neutral build/release snapshots across
   `SharedBuildControl`, GraphQL, and native admin. `rustok-api` owns the typed
   status/stage/profile contract, `rustok-build` alone maps SeaORM persistence,

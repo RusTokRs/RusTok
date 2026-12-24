@@ -662,7 +662,9 @@ async fn manual_stage_report_checks_current_owner_before_receipt_and_rejects_new
     database.execute_unprepared(
         "CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, artifact_origin TEXT NOT NULL);
          CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL);
-         CREATE TABLE registry_validation_stage_report_operations (request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL, idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL, correlation_id TEXT NOT NULL, actor_principal TEXT NOT NULL, stage_key TEXT NOT NULL, status TEXT NOT NULL, reason_code TEXT NULL, requeue BOOLEAN NOT NULL);
+         CREATE TABLE registry_validation_stage_report_operations (request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL, idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL, correlation_id TEXT NOT NULL, actor_principal TEXT NOT NULL, stage_key TEXT NOT NULL, status TEXT NOT NULL, reason_code TEXT NULL, requeue BOOLEAN NOT NULL, stage_id TEXT NOT NULL, resulting_request_revision INTEGER NOT NULL);
+         CREATE TABLE registry_validation_stages (id TEXT PRIMARY KEY, request_id TEXT NOT NULL, stage_key TEXT NOT NULL, status TEXT NOT NULL);
+         INSERT INTO registry_validation_stages VALUES ('stage-1','request-1','compile_smoke','running');
          INSERT INTO registry_publish_requests VALUES ('request-1', 'sample-module', '1.0.0', 5, 'approved', 'platform_built');"
     ).await.unwrap();
     let actor_id = Uuid::new_v4();
@@ -688,7 +690,7 @@ async fn manual_stage_report_checks_current_owner_before_receipt_and_rejects_new
     };
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-        "INSERT INTO registry_validation_stage_report_operations VALUES ('request-1', 4, ?, ?, 'test:manual-stage', ?, ?, 'compile_smoke', 'running', NULL, false)",
+        "INSERT INTO registry_validation_stage_report_operations VALUES ('request-1', 4, ?, ?, 'test:manual-stage', ?, ?, 'compile_smoke', 'running', NULL, false, 'stage-1', 5)",
         [key.to_string().into(), actor_id.to_string().into(), key.to_string().into(), actor.to_string().into()]
     )).await.unwrap();
     assert_eq!(
@@ -704,10 +706,13 @@ async fn manual_stage_report_checks_current_owner_before_receipt_and_rejects_new
         .await
         .unwrap();
     // Historical exact receipt remains read-only, even though its revision is stale.
-    service
+    let original = service
         .report_validation_stage(command.clone())
         .await
         .unwrap();
+    assert_eq!(original.stage_id, "stage-1");
+    assert_eq!(original.status, "running");
+    assert_eq!(original.resulting_request_revision, 5);
     let mut fresh = command.clone();
     fresh.context.idempotency_key = Uuid::new_v4();
     assert_eq!(

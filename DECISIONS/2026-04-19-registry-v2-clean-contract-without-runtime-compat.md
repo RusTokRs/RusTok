@@ -90,7 +90,16 @@ At the same time, the platform is still at an early stage, so maintaining runtim
    the original status and revision before treating a decision as settled.
    Missing/malformed/ambiguous historic evidence fails closed; later lifecycle
    movement does not rewrite a valid original receipt.
-8. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
+8. **2026-12-24 command receipt clarification:** migration 000351 protects
+   create, yank/unyank, owner transfer, validation enqueue and stage report
+   receipts, including exact effect, uniqueness and immutable history.
+   New validation attempts always advance the request revision; current-job
+   observations retain it. Old enqueue receipts never claim a revision
+   that was not recorded. Live stage reports return their exact original
+   status and successor; both admins validate known enqueue revisions, and
+   the CLI validates stage-report successors. PostgreSQL runtime evidence
+   remains pending.
+9. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
 
 ## Consequences
 

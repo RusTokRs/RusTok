@@ -282,6 +282,15 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   receipt back before commit. Migration 000350 makes decision receipts and
   canonical request identity immutable and prevents duplicate outcomes.
   The caller reads status separately for subsequent commands.
+- Migration 000351 fences creation, yank/unyank, owner transfer, validation
+  enqueue and manual stage-report receipts against their exact durable effect.
+  A newly queued validation attempt always advances the request revision,
+  including recovery of a validating request; observing existing work retains
+  the reviewed revision. Historical enqueue receipts lack a revision and
+  return None, never an inferred successor. Stage reports return
+  `ModuleValidationStageReportResult` with original stage identity, status
+  and resulting request revision. Receipt replays verify identity, uniqueness
+  and monotonic witnesses; affected stage/job identities are retained.
   `SeaOrmModuleGovernanceService::upload_publish_artifact_bytes` is the shared
   upload entrypoint: owner-issued key, create-only unattached slot,
   bounded byte verification and exact attachment receipt on every attempt.

@@ -44,6 +44,10 @@ pub(crate) fn validation_stage_via_registry_live(
     }
 
     if response.request_id.as_deref() != Some(preview.request_id.as_str())
+        || response.action.as_deref() != Some("validation_stage")
+        || response.dry_run != Some(false)
+        || expected_revision.checked_add(1).is_none()
+        || response.resulting_request_revision != expected_revision.checked_add(1)
         || response.status.as_deref() != Some(preview.status.as_str())
     {
         anyhow::bail!(
