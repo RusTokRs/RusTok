@@ -53,7 +53,6 @@ pub struct ChannelAdminBootstrap {
     pub legacy_names: ChannelAdminLegacyNames,
     #[serde(default)]
     pub exact_names: ChannelAdminExactNames,
-    pub available_modules: Vec<AvailableModuleItem>,
     pub oauth_apps: Vec<AvailableOauthAppItem>,
 }
 
@@ -83,7 +82,6 @@ pub enum ChannelNameDisplaySource {
 pub struct ChannelDetail {
     pub channel: ChannelRecord,
     pub targets: Vec<ChannelTargetRecord>,
-    pub module_bindings: Vec<ChannelModuleBindingRecord>,
     pub oauth_apps: Vec<ChannelOauthAppRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name_source: Option<ChannelNameDisplaySource>,
@@ -174,17 +172,6 @@ pub struct ChannelTargetRecord {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-pub struct ChannelModuleBindingRecord {
-    pub id: String,
-    pub channel_id: String,
-    pub module_slug: String,
-    pub is_enabled: bool,
-    pub settings: Value,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ChannelOauthAppRecord {
     pub id: String,
@@ -192,13 +179,6 @@ pub struct ChannelOauthAppRecord {
     pub oauth_app_id: String,
     pub role: Option<String>,
     pub created_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct AvailableModuleItem {
-    pub slug: String,
-    pub name: String,
-    pub kind: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -274,21 +254,6 @@ pub struct TargetWriteExpectation {
 pub enum BindingExpectation<T> {
     Missing,
     Existing { id: uuid::Uuid, value: T },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModuleBindingState {
-    pub is_enabled: bool,
-    pub settings: Value,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-pub struct BindChannelModulePayload {
-    pub module_slug: String,
-    pub is_enabled: bool,
-    pub settings: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected: Option<BindingExpectation<ModuleBindingState>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

@@ -367,8 +367,15 @@ imported diagnostics file. Report destinations named Cargo.toml, Cargo.lock,
 or ending in `.rs` (including aliases resolving to those paths) are refused,
 even if the file does not yet exist or is outside the selected scan. Paths
 within Git metadata are also refused, including the worktree's administrative
-directory, shared Git directory, and the .git pointer file. These conflicts
-return exit code 2 before any report is written.
+directory, shared Git directory, and the .git pointer file. In a Git
+checkout, report destinations and resolved aliases tracked by its current
+index are also refused, including staged additions and missing tracked
+files. This protects non-Rust code, configuration and uncommitted
+documentation changes. Write reports to an untracked destination (existing
+untracked reports can still be updated) or outside the checkout, then
+review and explicitly copy any report intended for version control.
+These conflicts return exit code 2 before any report is written. The
+preflight is not a lock against concurrent filesystem or index changes.
 Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and line breaks in source paths and content, while machine-readable reports retain the original values.
 Markdown includes the diagnostic message separately from its recommendation,
 with prose escaped for literal display. Text reports escape control characters

@@ -25,7 +25,7 @@ Leptos admin UI package for the `rustok-channel` module.
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Mounted by the Leptos admin host under `/modules/channels` through the generic module page route.
-- Uses native Leptos `#[server]` functions through `HostRuntimeContext` for bootstrap, channel lifecycle (create/update/set-active/delete/default), target CRUD, module bindings, OAuth app bindings, and policy-set/rule lifecycle operations (create/activate/update/reorder/delete).
+- Uses native Leptos `#[server]` functions through `HostRuntimeContext` for bootstrap, channel lifecycle (create/update/set-active/delete/default), target CRUD, OAuth app bindings, and policy-set/rule lifecycle operations (create/activate/update/reorder/delete).
 - Has exactly **one** transport per build (`transport::dispatch`): server-side render and hydration call the server functions in-process, a browser build calls `/api/channels/*` on the origin that served the bundle. There is no cross-transport retry, so a rejected mutation is never replayed and no API base URL or loopback default exists.
 - Shows the lifecycle transition from `core::channel_lifecycle_toggle`: the adapter binds the derived command and operator copy, it does not re-derive activation state.
 - Owns no lifecycle write semantics. Rename goes through `core::channel_rename_command` (trim + blank-name rejection + the `UpdateChannelPayload` it becomes + its feedback copy) and delete reports `core::CHANNEL_DELETE_FEEDBACK`; the adapter keeps only view state (which form is open, busy flag) and calls the transport.
@@ -74,7 +74,6 @@ Channel administration connects frontend targets and OAuth applications.
 Module activation belongs to Module Manager; tenant-local admission belongs
 to Tenant. This admin no longer creates, edits or removes module bindings.
 The old REST mutation routes answer 410; old native mutation routes are
-unregistered. The legacy bootstrap field for available modules is an empty
-list for wire compatibility. Existing persisted bindings remain read-only and
-their denials continue to be enforced until the coordinated storage and
-consumer migration; no existing denial is implicitly lifted by this UI change.
+unregistered. Bootstrap and detail responses have no module availability
+fields. The migration preserves neutral historical rows in a read-only archive
+and refuses unresolved legacy denials or settings.

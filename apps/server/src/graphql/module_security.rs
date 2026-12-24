@@ -8,10 +8,12 @@ use async_graphql::parser::types::{ExecutableDocument, OperationType, SelectionS
 use async_graphql::{FieldError, Pos, Request, Response, ServerResult};
 use rustok_api::{Permission, graphql::GraphQLError, has_effective_permission};
 
-use crate::context::AuthContext;
+use crate::context::{AuthContext, TenantContext};
+use crate::services::rbac_service::RbacService;
+use sea_orm::DatabaseConnection;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum ModuleAuthority {
+pub(super) enum ModuleAuthority {
     Read,
     Manage,
 }
@@ -22,109 +24,171 @@ struct ModuleGraphqlField {
     authority: ModuleAuthority,
 }
 
-impl ModuleGraphqlField {
-    fn classify(operation_type: OperationType, field_name: &str) -> Option<Self> {
-        let authority = match (operation_type, field_name) {
-            (
-                OperationType::Query,
-                "moduleEffectivePolicy"
-                | "moduleRegistry"
-                | "tenantModules"
-                | "artifactTenantLifecycle"
-                | "artifactUiContributions"
-                | "artifactUiActionAudit"
-                | "installedModules"
-                | "moduleCompositionSnapshot"
-                | "marketplace"
-                | "marketplaceModule"
-                | "moduleOperationRecoveryPlan"
-                | "failedModuleOperationRecoveryPlans",
-            ) => ModuleAuthority::Read,
-            (
-                OperationType::Query,
-                "marketplaceRegistryFreshness"
-                | "moduleArtifactSecurity"
-                | "moduleDependencyPreview",
-            ) => ModuleAuthority::Manage,
-            (OperationType::Mutation, "executeArtifactUiAction") => ModuleAuthority::Read,
-            (
-                OperationType::Mutation,
-                "installModule"
-                | "uninstallModule"
-                | "upgradeModule"
-                | "toggleModule"
-                | "setArtifactTenantEnabled"
-                | "activateTenantArtifact"
-                | "deactivateTenantArtifact"
-                | "uninstallTenantArtifact"
-                | "rollbackTenantArtifact"
-                | "retryFailedModuleOperationPostHook"
-                | "compensateFailedModuleOperation"
-                | "updateModuleSettings"
-                | "quarantineModuleArtifact"
-                | "clearModuleArtifactQuarantine"
-                | "revokeModuleArtifact",
-            ) => ModuleAuthority::Manage,
-            _ => return None,
-        };
+// This table describes the base Modules permission floor of protected root
+// fields, not stronger host/direct-principal or transaction-bound owner
+// authorization. Public/shell availability projections intentionally remain
+// outside this list. Keep the actual field name and authority together.
+const READ_QUERIES: &[&str] = &[
+    "moduleEffectivePolicy",
+    "moduleRegistry",
+    "tenantModules",
+    "artifactTenantLifecycle",
+    "artifactUiContributions",
+    "artifactUiActionAudit",
+    "previewTenantArtifactSettingsPurge",
+    "previewTenantArtifactDataPurge",
+    "installedModules",
+    "moduleCompositionSnapshot",
+    "marketplace",
+    "marketplaceModule",
+    "moduleOperationRecoveryPlan",
+    "failedModuleOperationRecoveryPlans",
+    "moduleTransitionCheckpoint",
+    "activeModuleTransitions",
+    "moduleRetentionHolds",
+];
+const MANAGE_QUERIES: &[&str] = &[
+    "tenantModuleSettings",
+    "moduleDeployment",
+    "marketplaceRegistryFreshness",
+    "moduleArtifactSecurity",
+    "moduleDependencyPreview",
+];
+const READ_MUTATIONS: &[&str] = &["executeArtifactUiAction"];
+const MANAGE_MUTATIONS: &[&str] = &[
+    "installModule",
+    "uninstallModule",
+    "upgradeModule",
+    "toggleModule",
+    "setArtifactTenantEnabled",
+    "activateTenantArtifact",
+    "deactivateTenantArtifact",
+    "uninstallTenantArtifact",
+    "rollbackTenantArtifact",
+    "rollbackModuleTransition",
+    "startGovernedTenantArtifactTransition",
+    "finalizeModuleTransition",
+    "createTenantArtifactSettingsRecoveryPoint",
+    "purgeTenantArtifactSettings",
+    "restoreTenantArtifactSettings",
+    "purgeTenantArtifactData",
+    "retryFailedModuleOperationPostHook",
+    "compensateFailedModuleOperation",
+    "updateModuleSettings",
+    "compareAndSwapModuleSettings",
+    "quarantineModuleArtifact",
+    "clearModuleArtifactQuarantine",
+    "revokeModuleArtifact",
+];
 
-        Some(Self {
-            name: match field_name {
-                "moduleEffectivePolicy" => "moduleEffectivePolicy",
-                "moduleRegistry" => "moduleRegistry",
-                "tenantModules" => "tenantModules",
-                "artifactTenantLifecycle" => "artifactTenantLifecycle",
-                "artifactUiContributions" => "artifactUiContributions",
-                "artifactUiActionAudit" => "artifactUiActionAudit",
-                "installedModules" => "installedModules",
-                "moduleCompositionSnapshot" => "moduleCompositionSnapshot",
-                "moduleDependencyPreview" => "moduleDependencyPreview",
-                "marketplace" => "marketplace",
-                "marketplaceModule" => "marketplaceModule",
-                "marketplaceRegistryFreshness" => "marketplaceRegistryFreshness",
-                "moduleArtifactSecurity" => "moduleArtifactSecurity",
-                "moduleOperationRecoveryPlan" => "moduleOperationRecoveryPlan",
-                "failedModuleOperationRecoveryPlans" => "failedModuleOperationRecoveryPlans",
-                "executeArtifactUiAction" => "executeArtifactUiAction",
-                "installModule" => "installModule",
-                "uninstallModule" => "uninstallModule",
-                "upgradeModule" => "upgradeModule",
-                "toggleModule" => "toggleModule",
-                "setArtifactTenantEnabled" => "setArtifactTenantEnabled",
-                "activateTenantArtifact" => "activateTenantArtifact",
-                "deactivateTenantArtifact" => "deactivateTenantArtifact",
-                "uninstallTenantArtifact" => "uninstallTenantArtifact",
-                "rollbackTenantArtifact" => "rollbackTenantArtifact",
-                "retryFailedModuleOperationPostHook" => "retryFailedModuleOperationPostHook",
-                "compensateFailedModuleOperation" => "compensateFailedModuleOperation",
-                "updateModuleSettings" => "updateModuleSettings",
-                "quarantineModuleArtifact" => "quarantineModuleArtifact",
-                "clearModuleArtifactQuarantine" => "clearModuleArtifactQuarantine",
-                "revokeModuleArtifact" => "revokeModuleArtifact",
-                _ => return None,
-            },
-            authority,
-        })
-    }
-
-    fn allowed(self, permissions: &[Permission]) -> bool {
-        match self.authority {
-            ModuleAuthority::Read => {
-                has_effective_permission(permissions, &Permission::MODULES_READ)
-                    || has_effective_permission(permissions, &Permission::MODULES_LIST)
-                    || has_effective_permission(permissions, &Permission::MODULES_MANAGE)
-            }
-            ModuleAuthority::Manage => {
-                has_effective_permission(permissions, &Permission::MODULES_MANAGE)
-            }
+impl ModuleAuthority {
+    fn permissions(self) -> &'static [Permission] {
+        match self {
+            Self::Read => &[
+                Permission::MODULES_READ,
+                Permission::MODULES_LIST,
+                Permission::MODULES_MANAGE,
+            ],
+            Self::Manage => &[Permission::MODULES_MANAGE],
         }
     }
 
     fn permission_hint(self) -> &'static str {
-        match self.authority {
-            ModuleAuthority::Read => "modules:read, modules:list, or modules:manage",
-            ModuleAuthority::Manage => "modules:manage",
+        match self {
+            Self::Read => "modules:read, modules:list, or modules:manage",
+            Self::Manage => "modules:manage",
         }
+    }
+
+    fn allowed(self, permissions: &[Permission]) -> bool {
+        self.permissions()
+            .iter()
+            .any(|required| has_effective_permission(permissions, required))
+    }
+}
+
+/// Resolve the same permission floor at the resolver boundary (including
+/// schema embeddings without document middleware). Intersect the original
+/// credential-limited request snapshot with canonical RBAC; a later durable
+/// grant cannot enlarge a narrower admitted OAuth credential.
+pub(super) async fn require_module_authority(
+    ctx: &async_graphql::Context<'_>,
+    authority: ModuleAuthority,
+) -> async_graphql::Result<()> {
+    let auth = ctx
+        .data::<AuthContext>()
+        .map_err(|_| FieldError::unauthenticated())?;
+    let tenant = ctx.data::<TenantContext>()?;
+    let denied = || {
+        FieldError::permission_denied(&format!(
+            "Permission denied: {} required",
+            authority.permission_hint()
+        ))
+    };
+    if auth.user_id.is_nil()
+        || tenant.id.is_nil()
+        || auth.tenant_id != tenant.id
+        || !tenant.is_active
+    {
+        return Err(denied());
+    }
+    let requested = authority
+        .permissions()
+        .iter()
+        .copied()
+        .filter(|required| has_effective_permission(&auth.permissions, required))
+        .collect::<Vec<_>>();
+    if requested.is_empty() {
+        return Err(denied());
+    }
+    let db = ctx.data::<DatabaseConnection>()?;
+    let allowed = RbacService::has_any_permission(db, &tenant.id, &auth.user_id, &requested)
+        .await
+        .map_err(|_| {
+            tracing::warn!(
+                error_code = "module_authorization_unavailable",
+                ?authority,
+                "Module authorization is unavailable"
+            );
+            FieldError::internal_error("Module authorization is unavailable")
+        })?;
+    if !allowed {
+        return Err(denied());
+    }
+    Ok(())
+}
+
+impl ModuleGraphqlField {
+    fn classify(operation_type: OperationType, field_name: &str) -> Option<Self> {
+        let (reads, manages) = match operation_type {
+            OperationType::Query => (READ_QUERIES, MANAGE_QUERIES),
+            OperationType::Mutation => (READ_MUTATIONS, MANAGE_MUTATIONS),
+            OperationType::Subscription => return None,
+        };
+        reads
+            .iter()
+            .find(|name| **name == field_name)
+            .map(|name| Self {
+                name,
+                authority: ModuleAuthority::Read,
+            })
+            .or_else(|| {
+                manages
+                    .iter()
+                    .find(|name| **name == field_name)
+                    .map(|name| Self {
+                        name,
+                        authority: ModuleAuthority::Manage,
+                    })
+            })
+    }
+
+    fn allowed(self, permissions: &[Permission]) -> bool {
+        self.authority.allowed(permissions)
+    }
+
+    fn permission_hint(self) -> &'static str {
+        self.authority.permission_hint()
     }
 }
 
@@ -583,6 +647,295 @@ mod tests {
             "revokeModuleArtifact",
         ] {
             assert!(mutation_policy.0.iter().any(|field| field.name == name));
+        }
+    }
+
+    #[test]
+    fn classifies_previews_transition_recovery_and_reviewed_settings_fields() {
+        use async_graphql::parser::types::OperationType::{Mutation, Query};
+        for name in [
+            "previewTenantArtifactSettingsPurge",
+            "previewTenantArtifactDataPurge",
+            "moduleTransitionCheckpoint",
+            "activeModuleTransitions",
+            "moduleRetentionHolds",
+        ] {
+            assert_eq!(
+                ModuleGraphqlField::classify(Query, name).unwrap().authority,
+                ModuleAuthority::Read
+            );
+        }
+        for name in ["tenantModuleSettings", "moduleDeployment"] {
+            assert_eq!(
+                ModuleGraphqlField::classify(Query, name).unwrap().authority,
+                ModuleAuthority::Manage
+            );
+        }
+        for name in [
+            "compareAndSwapModuleSettings",
+            "rollbackModuleTransition",
+            "startGovernedTenantArtifactTransition",
+            "finalizeModuleTransition",
+            "createTenantArtifactSettingsRecoveryPoint",
+            "purgeTenantArtifactSettings",
+            "restoreTenantArtifactSettings",
+            "purgeTenantArtifactData",
+        ] {
+            assert_eq!(
+                ModuleGraphqlField::classify(Mutation, name)
+                    .unwrap()
+                    .authority,
+                ModuleAuthority::Manage
+            );
+        }
+        for name in [
+            "enabledModules",
+            "storefrontEnabledModules",
+            "moduleNavigation",
+        ] {
+            assert!(ModuleGraphqlField::classify(Query, name).is_none());
+        }
+    }
+
+    fn scoped_auth(
+        tenant_id: uuid::Uuid,
+        permissions: Vec<Permission>,
+    ) -> crate::context::AuthContext {
+        crate::context::AuthContext {
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::nil(),
+            tenant_id,
+            client_id: Some(uuid::Uuid::new_v4()),
+            grant_type: "client_credentials".into(),
+            scopes: permissions.iter().map(ToString::to_string).collect(),
+            permissions,
+        }
+    }
+
+    #[tokio::test]
+    async fn omitted_manage_field_in_mixed_document_cannot_run_earlier_mutation() {
+        use async_graphql::{EmptySubscription, Object, Schema};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        struct QueryRoot;
+        #[Object]
+        impl QueryRoot {
+            async fn ping(&self) -> bool {
+                true
+            }
+        }
+        struct MutationRoot(Arc<AtomicUsize>);
+        #[Object]
+        impl MutationRoot {
+            async fn execute_artifact_ui_action(&self) -> bool {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+            async fn compare_and_swap_module_settings(&self) -> bool {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+        }
+        let executions = Arc::new(AtomicUsize::new(0));
+        let schema = Schema::build(
+            QueryRoot,
+            MutationRoot(executions.clone()),
+            EmptySubscription,
+        )
+        .extension(super::GraphqlModuleSecurityPolicy)
+        .finish();
+        let auth = scoped_auth(uuid::Uuid::new_v4(), vec![Permission::MODULES_READ]);
+        let response = schema.execute(Request::new(
+            "mutation Mixed { allowed: executeArtifactUiAction ...Protected } fragment Protected on MutationRoot { hidden: compareAndSwapModuleSettings }"
+        ).data(auth)).await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+        assert!(
+            response.errors[0]
+                .message
+                .contains("compareAndSwapModuleSettings"),
+            "{response:?}"
+        );
+        assert_eq!(executions.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn real_resolvers_reject_narrow_or_mismatched_context_without_document_extension() {
+        use crate::graphql::{
+            module_rollback::ModuleRollbackMutation,
+            module_settings_cas::ModuleSettingsCasMutation, mutations::RootMutation,
+            queries::RootQuery,
+        };
+        use async_graphql::{EmptySubscription, MergedObject, Schema};
+        #[derive(Default, MergedObject)]
+        struct MutationRoot(
+            RootMutation,
+            ModuleSettingsCasMutation,
+            ModuleRollbackMutation,
+        );
+        let tenant_id = uuid::Uuid::new_v4();
+        let tenant = crate::context::TenantContext {
+            id: tenant_id,
+            name: "Tenant".into(),
+            slug: "tenant".into(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        // No DB in the schema: denied requests must fail at the credential
+        // ceiling or tenant check before consulting live owner state.
+        let schema = Schema::build(RootQuery, MutationRoot::default(), EmptySubscription)
+            .data(tenant)
+            .finish();
+        let id = uuid::Uuid::new_v4();
+        let denied_commands = [
+            format!(
+                "mutation {{ finalizeModuleTransition(operationId: \"{id}\", expectedRevision: 1, idempotencyKey: \"{id}\") {{ revision }} }}"
+            ),
+            format!(
+                "mutation {{ compareAndSwapModuleSettings(moduleSlug: \"blog\", expectedEnabled: true, expectedSettings: \"{{}}\", settings: \"{{}}\", expectedRevision: 1, idempotencyKey: \"{id}\") {{ revision }} }}"
+            ),
+            format!(
+                "mutation {{ rollbackModuleTransition(operationId: \"{id}\", expectedRevision: 1, reason: \"rollback\", idempotencyKey: \"{id}\") {{ operationId }} }}"
+            ),
+        ];
+        for command in denied_commands {
+            let response = schema
+                .execute(
+                    Request::new(command)
+                        .data(scoped_auth(tenant_id, vec![Permission::MODULES_READ])),
+                )
+                .await;
+            assert_eq!(response.errors.len(), 1, "{response:?}");
+            assert_eq!(
+                response.errors[0].message,
+                "Permission denied: modules:manage required"
+            );
+        }
+        let response = schema
+            .execute(
+                Request::new("{ moduleRetentionHolds { holdId } }").data(scoped_auth(
+                    uuid::Uuid::new_v4(),
+                    vec![Permission::MODULES_MANAGE],
+                )),
+            )
+            .await;
+        assert_eq!(response.errors.len(), 1, "{response:?}");
+        assert!(
+            response.errors[0].message.starts_with("Permission denied:"),
+            "{response:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn exact_static_settings_shared_reader_denies_read_only_credential() {
+        use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+        use rustok_api::{PortErrorKind, StaticModuleSettingsAdminReader};
+        let tenant_id = uuid::Uuid::new_v4();
+        let tenant = crate::context::TenantContext {
+            id: tenant_id,
+            name: "Tenant".into(),
+            slug: "tenant".into(),
+            domain: None,
+            settings: serde_json::json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        };
+        let auth = scoped_auth(tenant_id, vec![Permission::MODULES_READ]);
+        let reader = crate::services::static_module_settings_admin::ServerStaticModuleSettingsAdminReader::new(
+            sea_orm::Database::connect("sqlite::memory:").await.unwrap(),
+            rustok_core::ModuleRegistry::new(),
+        );
+        // Even a broader available role/permission resolution cannot elevate
+        // this admitted credential. The empty DB must never reach owner reads.
+        let scope = RbacRequestScope::new(
+            tenant_id,
+            auth.user_id,
+            vec![Permission::MODULES_MANAGE],
+            rustok_core::UserRole::SuperAdmin,
+        );
+        let result =
+            with_rbac_request_scope(Some(scope), reader.read(&tenant, &auth, "blog")).await;
+        assert_eq!(result.unwrap_err().kind, PortErrorKind::Forbidden);
+    }
+
+    #[tokio::test]
+    async fn resolver_permission_is_the_intersection_of_admitted_and_live_scope() {
+        use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
+        use async_graphql::{Context, EmptyMutation, EmptySubscription, Object, Schema};
+        use rustok_core::UserRole;
+        struct QueryRoot;
+        #[Object]
+        impl QueryRoot {
+            async fn read_gate(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
+                super::require_module_authority(ctx, ModuleAuthority::Read).await?;
+                Ok(true)
+            }
+            async fn manage_gate(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
+                super::require_module_authority(ctx, ModuleAuthority::Manage).await?;
+                Ok(true)
+            }
+        }
+        let tenant_id = uuid::Uuid::new_v4();
+        let schema = Schema::build(QueryRoot, EmptyMutation, EmptySubscription)
+            .data(sea_orm::Database::connect("sqlite::memory:").await.unwrap())
+            .data(crate::context::TenantContext {
+                id: tenant_id,
+                name: "Tenant".into(),
+                slug: "tenant".into(),
+                domain: None,
+                settings: serde_json::json!({}),
+                default_locale: "en".into(),
+                is_active: true,
+            })
+            .finish();
+        for (admitted, live, field, allowed) in [
+            (
+                Permission::MODULES_READ,
+                Permission::MODULES_MANAGE,
+                "readGate",
+                true,
+            ),
+            (
+                Permission::MODULES_READ,
+                Permission::MODULES_MANAGE,
+                "manageGate",
+                false,
+            ),
+            (
+                Permission::MODULES_MANAGE,
+                Permission::MODULES_READ,
+                "manageGate",
+                false,
+            ),
+            (
+                Permission::MODULES_READ,
+                Permission::MODULES_LIST,
+                "readGate",
+                false,
+            ),
+            (
+                Permission::MODULES_MANAGE,
+                Permission::MODULES_MANAGE,
+                "manageGate",
+                true,
+            ),
+        ] {
+            let auth = scoped_auth(tenant_id, vec![admitted]);
+            let scope =
+                RbacRequestScope::new(tenant_id, auth.user_id, vec![live], UserRole::SuperAdmin);
+            let response = with_rbac_request_scope(
+                Some(scope),
+                schema.execute(Request::new(format!("{{ {field} }}")).data(auth)),
+            )
+            .await;
+            assert_eq!(
+                response.errors.is_empty(),
+                allowed,
+                "{admitted:?} & {live:?}: {response:?}"
+            );
         }
     }
 

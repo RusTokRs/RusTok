@@ -108,13 +108,6 @@ impl HttpUserAdmission {
         })
     }
 
-    pub(crate) fn current_user(&self) -> Option<&CurrentUser> {
-        match self {
-            Self::Authenticated { user, .. } => Some(user.as_ref()),
-            Self::Anonymous => None,
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn authenticated_for_test(user: CurrentUser) -> Self {
         let tenant_context_id = Some(user.user.tenant_id);

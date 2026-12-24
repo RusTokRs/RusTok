@@ -272,7 +272,6 @@ mod tests {
             module_slug: Some("custom_sidebar"),
             slot: AdminSlot::NavItem,
             order: 10,
-            document: None,
             render: || ().into_any(),
         });
         let is_visible = |enabled: Option<&std::collections::HashSet<String>>| {
@@ -302,7 +301,6 @@ mod tests {
             module_slug: Some("commerce"),
             slot: AdminSlot::DashboardMetric,
             order: 10,
-            document: None,
             render: || ().into_any(),
         });
 
@@ -311,7 +309,6 @@ mod tests {
             module_slug: Some("commerce"),
             slot: AdminSlot::DashboardSection,
             order: 20,
-            document: None,
             render: || ().into_any(),
         });
 
@@ -367,7 +364,6 @@ mod tests {
             module_slug: Some("registry-original-owner"),
             slot: AdminSlot::HeaderActions,
             order: 10,
-            document: None,
             render: || ().into_any(),
         };
         register_component(component.clone());

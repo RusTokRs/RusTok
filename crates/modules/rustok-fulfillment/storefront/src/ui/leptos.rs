@@ -87,10 +87,10 @@ pub fn FulfillmentDeliveryCountry(
                 <button type="button" class="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50"
                     disabled=move || busy.get() || requested.get().is_none()
                     on:click=move |_| {
-                        if !busy.get_untracked() {
-                            if let Some(country) = requested.get_untracked() {
-                                on_change_country.run(country);
-                            }
+                        if !busy.get_untracked()
+                            && let Some(country) = requested.get_untracked()
+                        {
+                            on_change_country.run(country);
                         }
                     }
                 >{action}</button>

@@ -11,7 +11,7 @@ channel context for delivery surfaces and channel-aware runtime resolution.
 
 ## Scope
 
-- storage for `channels`, `channel_targets`, `channel_module_bindings`, `channel_oauth_apps`;
+- storage for `channels`, `channel_targets`, `channel_oauth_apps`;
 - storage for `channel_resolution_policy_sets` and `channel_resolution_policy_rules`;
 - domain-owned resolution layer: `RequestFacts`, `ResolutionDecision`, `ResolutionTraceStep`, `ChannelResolver`;
 - tenant-scoped typed resolution policies and explicit default channel semantics;
@@ -20,7 +20,7 @@ channel context for delivery surfaces and channel-aware runtime resolution.
   `apps/server` imports those contracts and only handles RBAC, tenant checks, OAuth-app lookup and Axum routing;
 - module-owned Leptos admin UI package `rustok-channel-admin` with operator flow for policy authoring/edit/reorder/enable-disable and build-profile-selected native `#[server]` + REST secondary path transport parity;
 - FBA provider boundary `ChannelReadPort` / `channel.read_projection` for channel/default/host-target read projections, where `npm run verify:channel:fba` without compilation locks registry, static matrix and no-compile executable runtime fallback smoke (`embedded_native`, `rest_compatibility`, `unresolved_context`);
-- source-locked proof points for `rustok-pages`, `rustok-blog`, `rustok-commerce` and `rustok-forum`, where `npm run verify:channel:proof-points` holds the usage of resolved host `ChannelContext`, `channel_module_bindings`, metadata `channelSlugs`/`forum_topic_channel_access` visibility, commerce channel snapshot without a second sales-channel domain and forum SEO/read-path channel filtering.
+- source-locked proof points for `rustok-pages`, `rustok-blog`, `rustok-commerce` and `rustok-forum`, where `npm run verify:channel:proof-points` holds the usage of resolved host `ChannelContext`, active Channel identity, metadata `channelSlugs`/`forum_topic_channel_access` visibility, commerce channel snapshot without a second sales-channel domain and forum SEO/read-path channel filtering.
 
 ## Integration
 

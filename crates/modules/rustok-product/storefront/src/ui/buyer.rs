@@ -448,10 +448,9 @@ pub(super) fn ProductBuyerInteraction(
             if let Some(receipt) = receipt
                 && cycle.try_get_untracked() == Some(submitted_cycle)
                 && cart.quote_context_ready_untracked()
+                && added.try_set(Some((submitted_cycle, receipt))).is_none()
             {
-                if added.try_set(Some((submitted_cycle, receipt))).is_none() {
-                    cart.open_confirmed_drawer();
-                }
+                cart.open_confirmed_drawer();
             }
         });
     };

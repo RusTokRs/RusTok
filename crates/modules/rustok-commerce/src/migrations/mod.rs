@@ -49,6 +49,7 @@ mod m20261021_000001_drop_fulfillment_shipping_stock_trigger;
 mod m20261218_000001_scope_checkout_inventory_cancellation_triggers;
 mod m20261218_000002_checkout_inventory_retirement_checkpoint;
 mod m20261218_000003_fence_compensating_inventory_cancellation;
+mod m20261224_000001_enforce_collection_membership_tenant;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -144,6 +145,9 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     ));
     migrations.push(Box::new(
         m20261218_000003_fence_compensating_inventory_cancellation::Migration,
+    ));
+    migrations.push(Box::new(
+        m20261224_000001_enforce_collection_membership_tenant::Migration,
     ));
     migrations
 }
@@ -375,6 +379,13 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             "m20261218_000002_checkout_inventory_retirement_checkpoint",
         ],
     ));
+    dependencies.push(MigrationDependencyDescriptor::new(
+        "m20261224_000001_enforce_collection_membership_tenant",
+        vec![
+            "m20250130_000017_create_commerce_collections",
+            "m20261017_000036_add_sqlite_tenant_identity_keys",
+        ],
+    ));
     dependencies
 }
 
@@ -391,9 +402,9 @@ mod tests {
         assert_eq!(
             names.len(),
             if cfg!(feature = "marketplace-financial-migrations") {
-                41
+                43
             } else {
-                35
+                37
             }
         );
         assert_eq!(
@@ -401,6 +412,12 @@ mod tests {
             cfg!(feature = "marketplace-financial-migrations")
         );
         let dependencies = CommerceMigrationSource.migration_dependencies();
+        assert!(dependencies.iter().any(|edge| {
+            edge.migration == "m20261224_000001_enforce_collection_membership_tenant"
+                && edge
+                    .after
+                    .contains(&"m20261017_000036_add_sqlite_tenant_identity_keys")
+        }));
         assert!(dependencies.iter().any(|edge| {
             edge.migration == "m20260713_000009_create_checkout_operations"
                 && edge.after.contains(&"m20260325_000101_create_order_tables")

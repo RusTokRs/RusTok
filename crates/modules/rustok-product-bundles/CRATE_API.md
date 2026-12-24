@@ -26,11 +26,11 @@
 ## Domain Collaborations
 - **Product**: Selected storage-neutral ProductStructuralReferencePort proves Product and SKU-parent references in the Bundle transaction. No direct Product runtime; native composite FKs and receipt ordering are preserved. Missing/malformed proof refuses nonempty writes, completed replay does not consult Product.
 - **Outbox**: Provides the durable idempotency receipt ledger through `rustok_outbox::idempotency`. Bundle lifecycle events are not currently published.
-- **Commerce**: Ingress points for cart, checkout, and admin bundle management.
+- **Commerce**: host-selected public Bundle reads and receipt-bound commands; no direct owner runtime import or implicit fallback.
 
 ## Minimum Contract Set
 - `BundleService`: Sovereign domain service managing bundle creation, item additions, updates, and removals.
-- `BundlePort`: Inter-module contract for resolving and validating bundle compositions.
+- [`ProductBundlesReadPort` and `ProductBundlesWritePort`](ports/src/lib.rs): published inter-module contracts, canonical DTOs, typed PortError and stable caller key with no ORM/runtime. The owner implements reads and receipt-bound commands; `BundlePort` remains a local compatibility trait.
   On PostgreSQL and SQLite, detail reads by ID, slug, or owning Product
   select the bundle, translations and items in one snapshot.
   `list_bundles` uses that same snapshot policy for its total and page.

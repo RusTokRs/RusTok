@@ -63,9 +63,11 @@ pub(crate) trait JournalScope:
     fn attribute_document_id(&self) -> Option<&str> {
         None
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn product_id(&self) -> Option<&str> {
         None
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn peer_identity(&self, _product_id: &str) -> Option<(String, String)> {
         None
     }
@@ -87,9 +89,11 @@ impl JournalScope for ProductWriteScope {
             ..self.clone()
         }
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn product_id(&self) -> Option<&str> {
         Some(self.product_id.as_str())
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn peer_identity(&self, product_id: &str) -> Option<(String, String)> {
         (self.product_id == product_id && valid_uuid(product_id))
             .then(|| (self.tenant_id.clone(), self.actor_id.clone()))
@@ -142,9 +146,11 @@ pub(crate) trait JournalState: Clone + PartialEq + Serialize + DeserializeOwned 
     }
     /// Same-generation transitions only: ready -> pending -> exact terminal decision.
     fn can_follow(&self, next: &Self) -> bool;
+    #[cfg(any(target_arch = "wasm32", test))]
     fn is_confirmed(&self) -> bool {
         false
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn confirmed_product_ids(&self, scope: &Self::Scope) -> Vec<String> {
         if self.is_confirmed() {
             scope.product_id().map(str::to_owned).into_iter().collect()
@@ -255,5 +261,25 @@ impl<S: JournalState> WriteJournal<S> {
             return Ok(live.clone());
         }
         Err(WriteJournalError::Changed)
+    }
+}
+
+#[cfg(test)]
+mod peer_scope_tests {
+    use super::*;
+    #[test]
+    fn product_scope_only_identifies_the_exact_peer_product() {
+        let scope = ProductWriteScope {
+            tenant_id: Uuid::new_v4().to_string(),
+            actor_id: Uuid::new_v4().to_string(),
+            product_id: Uuid::new_v4().to_string(),
+            locale: "en".into(),
+        };
+        assert_eq!(scope.product_id(), Some(scope.product_id.as_str()));
+        assert_eq!(
+            scope.peer_identity(&scope.product_id),
+            Some((scope.tenant_id.clone(), scope.actor_id.clone()))
+        );
+        assert!(scope.peer_identity(&Uuid::new_v4().to_string()).is_none());
     }
 }

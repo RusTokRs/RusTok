@@ -26,7 +26,7 @@
 use std::{env, error::Error, time::Duration};
 
 use rustok_channel::{
-    BindChannelModuleInput, BindChannelOauthAppInput, ChannelError, ChannelResolutionOrigin,
+    BindChannelOauthAppInput, ChannelError, ChannelResolutionOrigin,
     ChannelResolutionRuleDefinition, ChannelResolver, ChannelRuleFieldEdit, ChannelService,
     CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, ReorderChannelResolutionRulesInput, RequestFacts, ResolutionAction,
@@ -157,12 +157,7 @@ async fn install_owner_schema_through(
     .await?;
 
     let manager = SchemaManager::new(db);
-    for migration in rustok_channel::migrations::migrations()
-        .into_iter()
-        .take_while(|migration| {
-            migration.name() != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
-        })
-    {
+    for migration in rustok_channel::migrations::migrations().into_iter() {
         migration.up(&manager).await?;
         if last_migration == Some(migration.name()) {
             return Ok(());
@@ -496,14 +491,14 @@ async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResul
 
 async fn verify_child_write_after_parent_delete(
     db: &DatabaseConnection,
-    bind_module: bool,
+    bind_oauth: bool,
 ) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(
         db,
         tenant,
-        if bind_module {
-            "module-after-delete"
+        if bind_oauth {
+            "oauth-after-delete"
         } else {
             "target-after-delete"
         },
@@ -517,6 +512,16 @@ async fn verify_child_write_after_parent_delete(
         .ok_or("missing default")?
         .channel
         .id;
+
+    let app_id = Uuid::new_v4();
+    if bind_oauth {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', 'app')",
+            [app_id.into(), tenant.into()],
+        ))
+        .await?;
+    }
 
     let gate = db.begin().await?;
     let gate_pid: i32 = gate
@@ -532,14 +537,13 @@ async fn verify_child_write_after_parent_delete(
     let delete = tokio::spawn(async move { deleter.delete_channel(tenant, channel_id).await });
     let deleter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
     let add = tokio::spawn(async move {
-        if bind_module {
+        if bind_oauth {
             service
-                .bind_module(
+                .bind_oauth_app(
                     channel_id,
-                    BindChannelModuleInput {
-                        module_slug: "blog".into(),
-                        is_enabled: true,
-                        settings: None,
+                    BindChannelOauthAppInput {
+                        oauth_app_id: app_id,
+                        role: None,
                     },
                 )
                 .await
@@ -1141,32 +1145,15 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
         [app_id.into(), tenant.into()],
     ))
     .await?;
-    let settings = serde_json::json!({"key": "value"});
-    let module_input = |is_enabled, settings| BindChannelModuleInput {
-        module_slug: "pages".into(),
-        is_enabled,
-        settings,
-    };
     let oauth_input = |role: Option<&str>| BindChannelOauthAppInput {
         oauth_app_id: app_id,
         role: role.map(str::to_owned),
     };
-    let module = service
-        .bind_module(channel_id, module_input(true, Some(settings.clone())))
-        .await?;
     let oauth = service
         .bind_oauth_app(channel_id, oauth_input(Some("reader")))
         .await?;
     let generation = read_resolution_invalidation_generation(db).await?;
 
-    for replay_settings in [None, Some(settings)] {
-        assert_eq!(
-            service
-                .bind_module(channel_id, module_input(true, replay_settings))
-                .await?,
-            module
-        );
-    }
     assert_eq!(
         service
             .bind_oauth_app(channel_id, oauth_input(Some("reader")))
@@ -1178,29 +1165,12 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
         generation
     );
 
-    use rustok_channel::{BindingExpectation, ModuleBindingState};
-    let module_expected = || BindingExpectation::Existing {
-        id: module.id,
-        value: ModuleBindingState {
-            is_enabled: module.is_enabled,
-            settings: module.settings.clone(),
-        },
-    };
+    use rustok_channel::BindingExpectation;
     let oauth_expected = || BindingExpectation::Existing {
         id: oauth.id,
         value: oauth.role.clone(),
     };
     let generation = read_resolution_invalidation_generation(db).await?;
-    assert!(matches!(
-        service
-            .bind_module_checked(
-                channel_id,
-                module_input(false, None),
-                Some(BindingExpectation::Missing)
-            )
-            .await,
-        Err(ChannelError::Conflict(_))
-    ));
     assert!(matches!(
         service
             .bind_oauth_app_checked(
@@ -1215,35 +1185,14 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
         read_resolution_invalidation_generation(db).await?,
         generation
     );
-    let changed = service
-        .bind_module_checked(
-            channel_id,
-            module_input(false, None),
-            Some(module_expected()),
-        )
-        .await?;
-    assert_eq!(changed.id, module.id);
-    assert!(!changed.is_enabled);
-    assert_eq!(changed.settings, module.settings);
-    let next_generation = read_resolution_invalidation_generation(db).await?;
-    assert!(next_generation > generation);
+    let before_change = generation;
     let changed = service
         .bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected()))
         .await?;
     assert_eq!(changed.id, oauth.id);
     assert!(changed.role.is_none());
     let generation = read_resolution_invalidation_generation(db).await?;
-    assert!(generation > next_generation);
-    assert!(matches!(
-        service
-            .bind_module_checked(
-                channel_id,
-                module_input(true, None),
-                Some(module_expected())
-            )
-            .await,
-        Err(ChannelError::Conflict(_))
-    ));
+    assert!(generation > before_change);
     assert!(matches!(
         service
             .bind_oauth_app_checked(
@@ -1259,10 +1208,6 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
         generation
     );
     assert!(matches!(
-        service.remove_module_binding_checked(channel_id, module.id, Some(module_expected())).await,
-        Err(error) if error.is_stale_binding_edit()
-    ));
-    assert!(matches!(
         service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(oauth_expected())).await,
         Err(error) if error.is_stale_binding_edit()
     ));
@@ -1270,19 +1215,6 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
         read_resolution_invalidation_generation(db).await?,
         generation
     );
-    service
-        .remove_module_binding_checked(
-            channel_id,
-            module.id,
-            Some(BindingExpectation::Existing {
-                id: module.id,
-                value: ModuleBindingState {
-                    is_enabled: false,
-                    settings: module.settings.clone(),
-                },
-            }),
-        )
-        .await?;
     service
         .revoke_oauth_app_binding_checked(
             channel_id,
@@ -1293,13 +1225,6 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
             }),
         )
         .await?;
-    let new_module = service
-        .bind_module_checked(
-            channel_id,
-            module_input(true, Some(module.settings.clone())),
-            Some(BindingExpectation::Missing),
-        )
-        .await?;
     let new_oauth = service
         .bind_oauth_app_checked(
             channel_id,
@@ -1307,19 +1232,8 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
             Some(BindingExpectation::Missing),
         )
         .await?;
-    assert_ne!(new_module.id, module.id);
     assert_ne!(new_oauth.id, oauth.id);
     let generation = read_resolution_invalidation_generation(db).await?;
-    assert!(matches!(
-        service
-            .bind_module_checked(
-                channel_id,
-                module_input(false, None),
-                Some(module_expected())
-            )
-            .await,
-        Err(ChannelError::Conflict(_))
-    ));
     assert!(matches!(
         service
             .bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected()))
@@ -1609,21 +1523,14 @@ async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection)
         .ok_or("missing default channel")?
         .channel
         .id;
-    let binding = service
-        .bind_module(
-            default,
-            BindChannelModuleInput {
-                module_slug: "blog".into(),
-                is_enabled: true,
-                settings: None,
-            },
-        )
+    let target = service
+        .add_target(default, web_target("snapshot.example.test", true))
         .await?;
 
-    // Pause hydration on the bindings table after selection has read the
+    // Pause hydration on the targets table after selection has read the
     // old active default. Publish both changes together while it is paused.
     let gate = db.begin().await?;
-    gate.execute_unprepared("LOCK TABLE channel_module_bindings IN ACCESS EXCLUSIVE MODE")
+    gate.execute_unprepared("LOCK TABLE channel_targets IN ACCESS EXCLUSIVE MODE")
         .await?;
     let gate_pid: i32 = gate
         .query_one_raw(Statement::from_string(
@@ -1651,8 +1558,8 @@ async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection)
     .await?;
     gate.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "UPDATE channel_module_bindings SET is_enabled = FALSE WHERE id = $1",
-        [binding.id.into()],
+        "UPDATE channel_targets SET value = 'changed.example.test' WHERE id = $1",
+        [target.id.into()],
     ))
     .await?;
     gate.commit().await?;
@@ -1662,8 +1569,8 @@ async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection)
     let detail = old.detail.ok_or("in-flight decision lost its snapshot")?;
     assert_eq!(detail.channel.id, default);
     assert!(detail.channel.is_active);
-    assert_eq!(detail.module_bindings.len(), 1);
-    assert!(detail.module_bindings[0].is_enabled);
+    assert_eq!(detail.targets.len(), 1);
+    assert_eq!(detail.targets[0].value, "snapshot.example.test");
     assert!(resolver.resolve(&facts).await?.detail.is_none());
     Ok(())
 }
@@ -1687,19 +1594,12 @@ async fn verify_catalog_reads_one_committed_snapshot(
         .ok_or("missing default channel")?
         .channel
         .id;
-    let binding = service
-        .bind_module(
-            channel_id,
-            BindChannelModuleInput {
-                module_slug: "blog".into(),
-                is_enabled: true,
-                settings: None,
-            },
-        )
+    let target = service
+        .add_target(channel_id, web_target("snapshot.example.test", true))
         .await?;
 
     let gate = db.begin().await?;
-    gate.execute_unprepared("LOCK TABLE channel_module_bindings IN ACCESS EXCLUSIVE MODE")
+    gate.execute_unprepared("LOCK TABLE channel_targets IN ACCESS EXCLUSIVE MODE")
         .await?;
     let gate_pid: i32 = gate
         .query_one_raw(Statement::from_string(
@@ -1731,8 +1631,8 @@ async fn verify_catalog_reads_one_committed_snapshot(
     .await?;
     gate.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "UPDATE channel_module_bindings SET is_enabled = FALSE WHERE id = $1",
-        [binding.id.into()],
+        "UPDATE channel_targets SET value = 'changed.example.test' WHERE id = $1",
+        [target.id.into()],
     ))
     .await?;
     gate.commit().await?;
@@ -1742,8 +1642,8 @@ async fn verify_catalog_reads_one_committed_snapshot(
     assert_eq!(old.len(), 1);
     assert_eq!(old[0].channel.id, channel_id);
     assert!(old[0].channel.is_active);
-    assert_eq!(old[0].module_bindings.len(), 1);
-    assert!(old[0].module_bindings[0].is_enabled);
+    assert_eq!(old[0].targets.len(), 1);
+    assert_eq!(old[0].targets[0].value, "snapshot.example.test");
 
     if admin_catalog {
         let fresh = service
@@ -1752,7 +1652,7 @@ async fn verify_catalog_reads_one_committed_snapshot(
         assert_eq!(fresh.channel_page.total, 1);
         assert_eq!(fresh.channels.len(), 1);
         assert!(!fresh.channels[0].channel.is_active);
-        assert!(!fresh.channels[0].module_bindings[0].is_enabled);
+        assert_eq!(fresh.channels[0].targets[0].value, "changed.example.test");
     } else {
         let (fresh, total) = service
             .list_channel_details_page(tenant, 1, 20, false)

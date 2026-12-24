@@ -77,6 +77,12 @@ type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires a disposable PostgreSQL server and an isolated RUSTOK_INSTANCE_ROOT"]
 async fn full_host_mounts_exact_product_search_over_both_transports() -> TestResult<()> {
+    rustok_telemetry::init(rustok_telemetry::TelemetryConfig {
+        service_name: "product-search-pilot-host-fixture".into(),
+        log_format: rustok_telemetry::LogFormat::Pretty,
+        metrics: false,
+        otel: None,
+    })?;
     let admin_url = std::env::var(ADMIN_URL_ENV)?;
     let fixture_root = std::env::var("RUSTOK_INSTANCE_ROOT")?;
     if !Path::new(&fixture_root).is_absolute() || std::fs::read_dir(&fixture_root)?.next().is_some()
@@ -111,18 +117,6 @@ async fn with_disposable_database(
 async fn run_contract(url: &str) -> TestResult<()> {
     let db = connect_postgres(url).await?;
     Migrator::up(&db, None).await?;
-    // This disposable contract still exercises legacy Channel module denies.
-    // Roll back only their retirement until its assertions migrate to identity
-    // and tenant-module policy; never do this in production.
-    rustok_channel::migrations::migrations()
-        .into_iter()
-        .find(|migration| {
-            migration.name() == rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
-        })
-        .expect("legacy module binding retirement migration")
-        .down(&sea_orm_migration::SchemaManager::new(&db))
-        .await?;
-
     let registry = build_registry();
     let mut manifest = ManifestManager::load()?;
     manifest.modules.retain(|slug, _| registry.contains(slug));
@@ -372,25 +366,27 @@ async fn verify_capacity_quote_transports(
             assert!(serde_json::from_str::<Value>(&body).ok()
                 .is_none_or(|value| value.get("variants").is_none()));
         }
-        eprintln!("capacity HTTP quote parity: 256 exact prices; native partial, substituted and oversized requests refused");
-        let disabled = service.bind_module(channel.id, rustok_channel::BindChannelModuleInput {
-            module_slug: "commerce".into(),
-            is_enabled: false,
-            settings: None,
-        }).await?;
+        tracing::info!("capacity HTTP quote parity: 256 exact prices; native partial, substituted and oversized requests refused");
+        // Explicit tenant override in the disposable fixture. Module Manager owns the effective decision.
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES ($1, $2, 'commerce', FALSE, '{}'::jsonb, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            [Uuid::new_v4().into(), tenant.into()])).await?;
+
         let (status, body) = post("/api/graphql", gql.clone()).await?;
         assert_eq!(status, StatusCode::OK);
         let denial: Value = serde_json::from_str(&body)?;
         assert!(denial["data"]["storefrontPricingProduct"].is_null());
         assert_eq!(denial["errors"][0]["extensions"]["code"], "MODULE_NOT_ENABLED");
         let (status, body) = post(native_path, native(ordered.clone())).await?;
-        assert!(!status.is_success(), "native quote survived Channel denial");
+        assert!(!status.is_success(), "native quote survived module denial");
         assert!(serde_json::from_str::<Value>(&body).ok()
             .is_none_or(|value| value.get("variants").is_none()));
 
-        // Removing only the Channel override restores the deployment default;
-        // no tenant-level module enablement is installed during the test.
-        service.remove_module_binding(channel.id, disabled.id).await?;
+        // Removing the explicit override restores the inherited deployment default.
+        db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "DELETE FROM tenant_modules WHERE tenant_id = $1 AND module_slug = 'commerce'",
+            [tenant.into()])).await?;
+
         let (status, body) = post("/api/graphql", gql).await?;
         assert_eq!(status, StatusCode::OK);
         let restored: Value = serde_json::from_str(&body)?;
@@ -399,7 +395,7 @@ async fn verify_capacity_quote_transports(
         let (status, body) = post(native_path, native(ordered)).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(quote_lines(&serde_json::from_str(&body)?)?, graphql);
-        eprintln!("capacity HTTP channel policy: both routes deny after disable and restore all 256 prices after removal");
+        tracing::info!("capacity HTTP tenant module policy: both routes deny after disable and restore all 256 prices after removal");
         if browser {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
             let origin = format!("http://{}", listener.local_addr()?);

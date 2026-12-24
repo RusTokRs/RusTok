@@ -1022,6 +1022,12 @@ fn validate_outputs(
         sources.insert(output_identity(&root.join(path))?);
     }
     let git_directories = git_output_directories(root)?;
+    let tracked_root = if git_directories.is_empty() {
+        None
+    } else {
+        Some(fs::canonicalize(root).map_err(|error| format!("{}: {error}", root.display()))?)
+    };
+    let mut tracked_candidates = BTreeSet::new();
     let mut outputs = BTreeSet::new();
     for path in [&options.csv, &options.markdown, &options.patch]
         .into_iter()
@@ -1105,9 +1111,49 @@ fn validate_outputs(
                 path.display()
             ));
         }
+        if let Some(tracked_root) = &tracked_root {
+            // Check both the requested entry (including a tracked symlink)
+            // and its resolved target against the current checkout's index.
+            let parent = destination
+                .parent()
+                .ok_or_else(|| format!("invalid output path: {}", path.display()))?;
+            let name = destination
+                .file_name()
+                .ok_or_else(|| format!("invalid output path: {}", path.display()))?;
+            let entry = fs::canonicalize(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?
+                .join(name);
+            for candidate in [&identity, &entry] {
+                if let Ok(relative) = candidate.strip_prefix(tracked_root) {
+                    tracked_candidates.insert(relative.to_owned());
+                }
+            }
+        }
         if sources.contains(&identity) || !outputs.insert(identity) {
             return Err(format!(
                 "output path conflicts with another output, scanned source, or Cargo diagnostics input: {}",
+                path.display()
+            ));
+        }
+    }
+    if !tracked_candidates.is_empty() {
+        // Use one bounded list of literal paths, not an entire index walk
+        // or pathspec matching that treats output names as wildcards.
+        let mut args = vec![
+            "--literal-pathspecs".into(),
+            "ls-files".into(),
+            "-z".into(),
+            "--".into(),
+        ];
+        args.extend(tracked_candidates.into_iter().map(PathBuf::into_os_string));
+        let tracked = discovery::git(root, &args)?;
+        if let Some(record) = tracked
+            .split(|&byte| byte == 0)
+            .find(|record| !record.is_empty())
+        {
+            let path = discovery::path_from_bytes(record)?;
+            return Err(format!(
+                "output path conflicts with a Git-tracked file: {}",
                 path.display()
             ));
         }

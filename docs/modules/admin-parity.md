@@ -89,7 +89,14 @@ independently of embedded or standalone Leptos results.
   deep-links to it).
 - Keep the same GraphQL operations and permission model across clients.
   Add new shared operations to the module's GraphQL first. Never add
-  an admin-private business endpoint. Digital Keys also uses existing
+  an admin-private business endpoint. Protected module-management operations
+  share the GraphQL read/manage preflight plus credential/tenant/RBAC checks;
+  exact static settings reads use the same host adapter in native and GraphQL
+  profiles. Active platform build and build history require host read
+  authority in both native and GraphQL paths; tenant Modules permissions
+  do not grant global build access. This is an authorization contract,
+  not a new UI parity claim.
+  Digital Keys also uses existing
   owner HTTP operations. Its Leptos journal still needs native parity
   before [dual-path acceptance](../UI/module-package-architecture.md).
 - Host shells (`apps/admin`, `apps/next-admin` app routes) only compose module

@@ -127,7 +127,8 @@ const routeOwner = between(
   "Pages route owner",
 );
 ordered(routeOwner, [
-  ".is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+  "pages_module_available_from_host(&runtime_ctx, tenant_id)",
+  ".for_request_or_selected(",
   ".resolve(tenant_id, candidate_locale.as_str(), page_slug.as_str())",
   ".get_with_locale_fallback(",
   "page.status != ContentStatus::Published",
@@ -188,7 +189,7 @@ for (const marker of [
   "fetch_active_menu(StorefrontMenuLocation::Footer",
   "render_canonical_pages_response",
   "fetch_seo_page_context(locale, route_segment, &query_params).await",
-  "render_module_page_with_nonce(",
+  "render_module_page_with_modules(",
   "Some(navigation.clone())",
   "pages_storefront_composition_etag(",
   "html.as_str()",
@@ -210,10 +211,12 @@ const canonicalComposition = between(
 ordered(canonicalComposition, [
   "fetch_seo_page_context(locale, route_segment, &query_params).await",
   "fetch_pages_navigation_snapshot(locale).await",
-  "render_module_page_with_nonce(",
+  "render_module_page_with_modules(",
   "Some(navigation.clone())",
   "pages_storefront_composition_etag(",
   "html.as_str()",
+  "canonical_composition_response(html, etag, if_none_match, csp_nonce.is_some())",
+  "fn canonical_composition_response(",
   "if_none_match_matches(if_none_match, etag)",
   "not_modified_composition_response(etag)",
   "Html(html).into_response()",

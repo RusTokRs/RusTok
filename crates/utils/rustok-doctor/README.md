@@ -25,7 +25,9 @@ the source, compiler evidence, or an established language or library
 contract. Examples include unreachable or duplicated code, ignored errors
 with evidence of an unused result, unnecessary work, and locally provable
 arithmetic or resource-handling mistakes. Doctor explains the evidence;
-it does not edit scanned code.
+it does not edit scanned code. Report exports refuse destinations tracked
+by the current Git index, including non-Rust files and resolved aliases;
+use an untracked report path or a location outside the checkout.
 
 Do not infer what a feature should do from a name, a familiar-looking
 query, or a historical fix. Behavior that depends on a product policy,

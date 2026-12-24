@@ -3722,6 +3722,115 @@ fn report_outputs_cannot_replace_or_create_cargo_lockfiles() {
 }
 
 #[test]
+fn report_outputs_cannot_replace_tracked_non_rust_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    fs::write(root.join("README.md"), "committed documentation\n").unwrap();
+    fs::write(root.join("report1.csv"), "configuration\n").unwrap();
+    fs::write(root.join("missing.md"), "indexed documentation\n").unwrap();
+    git(
+        root,
+        &[
+            "add",
+            "--",
+            "source.rs",
+            "README.md",
+            "report1.csv",
+            "missing.md",
+        ],
+    );
+    let index = fs::read(root.join(".git/index")).unwrap();
+    fs::write(root.join("README.md"), "uncommitted documentation\n").unwrap();
+    fs::remove_file(root.join("missing.md")).unwrap();
+
+    for flag in ["--csv", "--markdown-report", "--patch"] {
+        let output = doctor(root, &["--path", "source.rs", flag, "README.md"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git-tracked file"));
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "uncommitted documentation\n"
+        );
+    }
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "clean.csv",
+            "--markdown-report",
+            "missing.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!root.join("clean.csv").exists());
+    assert!(!root.join("missing.md").exists());
+
+    // Literal names are not glob pathspecs. Untracked report files can
+    // be created and updated without changing the tracked configuration.
+    for _ in 0..2 {
+        let output = doctor(root, &["--path", "source.rs", "--csv", "report[1].csv"]);
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert!(
+        fs::read_to_string(root.join("report[1].csv"))
+            .unwrap()
+            .contains("pattern_id")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report1.csv")).unwrap(),
+        "configuration\n"
+    );
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+}
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_cannot_replace_tracked_files_through_aliases() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let original = "tracked documentation\n";
+    fs::write(root.join("README.md"), original).unwrap();
+    symlink(root.join("README.md"), root.join("alias.csv")).unwrap();
+    let external = dir.path().join("external.csv");
+    fs::write(&external, "external report\n").unwrap();
+    symlink(&external, root.join("tracked-alias.csv")).unwrap();
+    git(&root, &["add", "--", "README.md", "tracked-alias.csv"]);
+    fs::create_dir(root.join("sub")).unwrap();
+    for target in ["alias.csv", "sub/../README.md", "tracked-alias.csv"] {
+        let output = doctor(&root, &["--path", "source.rs", "--csv", target]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git-tracked file"));
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("README.md")).unwrap(),
+        original
+    );
+    assert_eq!(fs::read_to_string(&external).unwrap(), "external report\n");
+
+    // Untracked aliases to an external regular report remain supported.
+    symlink(&external, root.join("untracked-alias.csv")).unwrap();
+    let output = doctor(
+        &root,
+        &["--path", "source.rs", "--csv", "untracked-alias.csv"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        fs::read_to_string(&external)
+            .unwrap()
+            .contains("pattern_id")
+    );
+}
+
+#[test]
 fn report_outputs_cannot_replace_git_metadata() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

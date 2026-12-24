@@ -40,7 +40,9 @@ use rustok_outbox::OutboxRelay;
 #[cfg(test)]
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 
-use crate::common::settings::{EventDeliveryProfile, RustokSettings};
+#[cfg(test)]
+use crate::common::settings::EventDeliveryProfile;
+use crate::common::settings::RustokSettings;
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;

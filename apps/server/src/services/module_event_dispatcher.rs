@@ -325,7 +325,7 @@ pub fn spawn_module_event_dispatcher(
 /// API/Worker deployments still require operator evidence that all hosts use
 /// the same writer, binding and retention policy.
 fn validate_recovery_email_admission_prerequisites(ctx: &ServerRuntimeContext) -> Result<()> {
-    use sea_orm::{ConnectionTrait, DbBackend};
+    use sea_orm::DbBackend;
     if ctx.db().get_database_backend() != DbBackend::Postgres {
         return Err(Error::Message(
             "Auth recovery email runtime selection requires PostgreSQL".into(),
@@ -781,12 +781,12 @@ fn install_selected_product_owner_extensions(
     }
     let declared_command = extensions.get::<ProductCatalogCommandRuntime>().cloned();
     let configured_command = runtime_ctx.shared_get::<ProductCatalogCommandRuntime>();
-    if let (Some(declared), Some(configured)) = (&declared_command, &configured_command) {
-        if declared.profile() != configured.profile() {
-            return Err(Error::Message(
-                "Product command deployment conflicts with the declared runtime".into(),
-            ));
-        }
+    if let (Some(declared), Some(configured)) = (&declared_command, &configured_command)
+        && declared.profile() != configured.profile()
+    {
+        return Err(Error::Message(
+            "Product command deployment conflicts with the declared runtime".into(),
+        ));
     }
     let command = declared_command.or(configured_command).unwrap_or_else(|| {
         ProductCatalogCommandRuntime::in_process(

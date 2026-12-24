@@ -1817,7 +1817,15 @@ lifecycle snapshot as `modules:read` and all tenant lifecycle mutations,
 including enablement, as `modules:manage` before resolver execution. The owner
 facade remains the second authorization boundary. The same guard classifies the
 composition snapshot as read and marketplace registry freshness as manage,
-matching those resolver/owner boundaries. The current `enabledModules` tenant
+matching those resolver/owner boundaries. The document permission table also
+includes purge previews, retention, governed transition reads/writes,
+settings recovery operations, data purge, reviewed settings CAS, exact
+settings reads and module deployment. Resolver admission independently
+intersects the request's effective credential snapshot and live/scoped RBAC
+for the exact active tenant; it does not substitute a new broader grant.
+Stronger platform/direct-session and transactional owner checks remain in force.
+Reviewed settings CAS follows the regular settings cache invalidation path.
+The current `enabledModules` tenant
 availability list, also consumed by storefronts, is not read-gated by that module
 permission guard or its resolver; it is capped at 100 without completeness. Next
 Admin can use the existing complete `moduleEffectivePolicy` read at the cap if

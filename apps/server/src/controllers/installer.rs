@@ -1463,7 +1463,10 @@ mod tests {
             late_id,
             now + chrono::Duration::seconds(1),
             async move {
-                let _ = ran_tx.send(()).await;
+                ran_tx
+                    .send(())
+                    .await
+                    .expect("late executor ran after claim rejection");
             },
         )
         .expect("runtime accepts claim task");

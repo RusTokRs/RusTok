@@ -2,17 +2,15 @@ use async_graphql::{Context, ErrorExtensions, FieldError, Object, Result};
 use sea_orm::DatabaseConnection;
 use std::fmt::Display;
 
-use rustok_api::{Permission, graphql::GraphQLError};
+use rustok_api::graphql::GraphQLError;
 use rustok_core::ModuleRegistry;
 
-use crate::context::{AuthContext, TenantContext};
-use crate::graphql::mutations::module_command_context;
+use crate::graphql::mutations::{ensure_modules_manage_permission, module_command_context};
 use crate::graphql::types::TenantModule;
 use crate::services::module_lifecycle::UpdateModuleSettingsError;
 use crate::services::module_rollout_promotion_settings::{
     ModuleRolloutPromotionSettingsOutcome, ModuleRolloutPromotionSettingsService,
 };
-use crate::services::rbac_service::RbacService;
 
 const MODULE_SETTINGS_SNAPSHOT_CONFLICT: &str = "MODULE_SETTINGS_SNAPSHOT_CONFLICT";
 
@@ -48,26 +46,9 @@ impl ModuleSettingsCasMutation {
         expected_revision: i64,
         idempotency_key: uuid::Uuid,
     ) -> Result<TenantModule> {
-        let auth = ctx
-            .data::<AuthContext>()
-            .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
-        let tenant = ctx.data::<TenantContext>()?;
+        let (auth, tenant) = ensure_modules_manage_permission(ctx).await?;
         let db = ctx.data::<DatabaseConnection>()?;
 
-        let can_manage_modules =
-            RbacService::has_permission(db, &tenant.id, &auth.user_id, &Permission::MODULES_MANAGE)
-                .await
-                .map_err(|error| {
-                    graphql_module_settings_internal_error(
-                        "Unable to resolve module management permission",
-                        error,
-                    )
-                })?;
-        if !can_manage_modules {
-            return Err(<FieldError as GraphQLError>::permission_denied(
-                "Permission denied: modules:manage required",
-            ));
-        }
         if idempotency_key.is_nil() || expected_revision < 0 {
             return Err(<FieldError as GraphQLError>::bad_user_input(
                 "Module settings CAS requires a non-nil idempotency key and non-negative lifecycle revision",
@@ -110,6 +91,13 @@ impl ModuleSettingsCasMutation {
         .map_err(map_settings_error)?
         {
             ModuleRolloutPromotionSettingsOutcome::Updated(module) => {
+                if let Ok(runtime_ctx) =
+                    ctx.data::<crate::services::server_runtime_context::ServerRuntimeContext>()
+                {
+                    runtime_ctx
+                        .effective_policy_cache()
+                        .invalidate_tenant(tenant.id);
+                }
                 TenantModule::try_from(module).map_err(|_| {
                     <FieldError as GraphQLError>::internal_error(
                         "Static module lifecycle revision is outside the GraphQL range",

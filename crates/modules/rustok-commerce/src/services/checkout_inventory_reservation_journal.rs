@@ -117,7 +117,7 @@ impl CheckoutInventoryReservationJournal {
             checkout_operation::Entity::update_many()
                 .col_expr(
                     checkout_operation::Column::UpdatedAt,
-                    Expr::col(checkout_operation::Column::UpdatedAt).into(),
+                    Expr::col(checkout_operation::Column::UpdatedAt),
                 )
                 .filter(checkout_operation::Column::Id.eq(input.checkout_operation_id))
                 .filter(checkout_operation::Column::TenantId.eq(input.tenant_id))

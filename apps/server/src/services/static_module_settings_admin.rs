@@ -5,6 +5,7 @@ use async_trait::async_trait;
 use rustok_api::{
     AuthContext, Permission, PortError, SharedStaticModuleSettingsAdminReader,
     StaticModuleSettingsAdminReader, StaticTenantModuleView, TenantContext,
+    has_effective_permission,
 };
 use rustok_core::ModuleRegistry;
 use rustok_modules::{ModuleControlPlane, ModuleLifecycleDbWriterError};
@@ -59,6 +60,7 @@ impl StaticModuleSettingsAdminReader for ServerStaticModuleSettingsAdminReader {
             || tenant.id.is_nil()
             || auth.user_id.is_nil()
             || auth.tenant_id != tenant.id
+            || !has_effective_permission(&auth.permissions, &Permission::MODULES_MANAGE)
             || !RbacService::has_permission(
                 &self.db,
                 &tenant.id,

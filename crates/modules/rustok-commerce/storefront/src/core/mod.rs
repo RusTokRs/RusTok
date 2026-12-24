@@ -1,12 +1,16 @@
 mod presentation;
 mod requests;
 
+#[cfg(test)]
 pub use presentation::{
-    build_cart_checkout_handoff_labels, build_fulfillment_delivery_groups,
-    build_fulfillment_shipping_selection_labels, build_order_checkout_action_labels,
-    build_order_checkout_result_data, build_order_checkout_result_labels,
-    build_payment_collection_action_labels, build_storefront_context_view_model,
-    build_storefront_shell_view_model, checkout_payment_status, error_with_context,
+    build_cart_checkout_handoff_labels, build_order_checkout_result_data,
+    build_order_checkout_result_labels,
+};
+pub use presentation::{
+    build_fulfillment_delivery_groups, build_fulfillment_shipping_selection_labels,
+    build_order_checkout_action_labels, build_payment_collection_action_labels,
+    build_storefront_context_view_model, build_storefront_shell_view_model,
+    checkout_payment_status, error_with_context,
 };
 pub use requests::{
     CheckoutCompletionCommandRequest, FetchCommerceRequest, PaymentCollectionCommandRequest,

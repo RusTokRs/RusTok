@@ -151,11 +151,31 @@ forum-thread-loadingHistoricalQuote = Loading historical quote…
 forum-thread-historicalQuoteUnavailable = Historical quote unavailable
 
 forum-categories-subcategories = Subcategories
-forum-categories-overviewRootCount = Root categories: { $count }
-forum-categories-overviewTotalCount = All categories: { $count }
-forum-categories-overviewSubcategoryCount = Subcategories: { $count }
-forum-categories-overviewTopicCount = Topics: { $count }
-forum-categories-overviewReplyCount = Replies: { $count }
+forum-categories-overviewRootCount =
+    { $count ->
+        [one] Root category: { $count }
+       *[other] Root categories: { $count }
+    }
+forum-categories-overviewTotalCount =
+    { $count ->
+        [one] Total: { $count } category
+       *[other] All categories: { $count }
+    }
+forum-categories-overviewSubcategoryCount =
+    { $count ->
+        [one] Subcategory: { $count }
+       *[other] Subcategories: { $count }
+    }
+forum-categories-overviewTopicCount =
+    { $count ->
+        [one] Topic: { $count }
+       *[other] Topics: { $count }
+    }
+forum-categories-overviewReplyCount =
+    { $count ->
+        [one] Reply: { $count }
+       *[other] Replies: { $count }
+    }
 forum-categories-overviewLanguage = Language
 forum-categories-overviewFilter = Filter categories or subcategories…
 forum-categories-overviewClear = Clear

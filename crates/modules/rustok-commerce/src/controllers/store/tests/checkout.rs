@@ -1359,6 +1359,12 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         deny: AtomicBool,
         fail_next_reservation: AtomicBool,
         owner: Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>,
+        request_calls: Mutex<
+            Vec<(
+                rustok_api::PortContext,
+                rustok_channel_ports::ChannelSelection,
+            )>,
+        >,
         calls: Mutex<
             Vec<(
                 rustok_api::PortContext,
@@ -1374,6 +1380,16 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
             context: rustok_api::PortContext,
             selector: rustok_channel_ports::ChannelSelection,
         ) -> Result<rustok_channel_ports::ActiveChannelSelection, rustok_api::PortError> {
+            // Since the Channel retirement, HTTP preflight and saved-cart
+            // admission share the selected identity port. The page stays active
+            // while the saved-cart admission is deliberately refused below.
+            if context.channel.is_none() {
+                self.request_calls
+                    .lock()
+                    .unwrap()
+                    .push((context.clone(), selector.clone()));
+                return self.owner.resolve_active_selection(context, selector).await;
+            }
             self.calls
                 .lock()
                 .unwrap()
@@ -1401,6 +1417,7 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         fail_next_reservation: AtomicBool::new(false),
         owner: rustok_channel::ports::in_process_active_selection_port(db.clone()),
         calls: Mutex::new(Vec::new()),
+        request_calls: Mutex::new(Vec::new()),
     });
     let mut runtime = test_app_context(db.clone());
     runtime.stored_channel_admission = Some(selected.clone());
@@ -1427,6 +1444,8 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         .await
         .expect("create cart request should succeed");
     assert_eq!(create_cart_response.status(), StatusCode::CREATED);
+    assert_eq!(selected.request_calls.lock().unwrap().len(), 1);
+    assert!(selected.calls.lock().unwrap().is_empty());
     let create_cart_body = to_bytes(create_cart_response.into_body(), usize::MAX)
         .await
         .expect("create cart body should read");
@@ -1610,6 +1629,18 @@ async fn store_checkout_transport_carries_cart_channel_snapshot_into_order() {
         7,
         "only the failed reservation admission is repeated"
     );
+    let request_calls = selected.request_calls.lock().unwrap();
+    assert_eq!(
+        request_calls.len(),
+        7,
+        "each HTTP request rechecks the current Channel identity"
+    );
+    for (context, selector) in request_calls.iter() {
+        assert_eq!(context.tenant_id, tenant_id.to_string());
+        assert!(matches!(selector,
+            rustok_channel_ports::ChannelSelection::IdAndSlug { id, slug }
+                if *id == channel_id && slug == "marketplace-eu"));
+    }
     for (context, selector) in calls.iter() {
         assert_eq!(context.tenant_id, tenant_id.to_string());
         assert_eq!(context.channel.as_deref(), Some("marketplace-eu"));

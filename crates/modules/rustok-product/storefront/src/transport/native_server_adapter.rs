@@ -963,16 +963,15 @@ pub(super) async fn require_admitted_catalog_brand(
     brand_id: Option<uuid::Uuid>,
     locale: &str,
 ) -> Result<(), ServerFnError> {
-    if let Some(id) = brand_id {
-        if id.is_nil()
+    if let Some(id) = brand_id
+        && (id.is_nil()
             || read_admitted_storefront_brand(scope, id, locale)
                 .await
-                .is_none()
-        {
-            return Err(ServerFnError::new(
-                "Brand is not available in this storefront",
-            ));
-        }
+                .is_none())
+    {
+        return Err(ServerFnError::new(
+            "Brand is not available in this storefront",
+        ));
     }
     Ok(())
 }

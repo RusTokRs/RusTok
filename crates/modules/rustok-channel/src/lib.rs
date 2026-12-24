@@ -27,19 +27,18 @@ pub mod target_type;
 mod contract_tests;
 
 pub use dto::{
-    AvailableChannelModuleItem, AvailableChannelOauthAppItem, BindChannelModuleInput,
-    BindChannelModuleRequest, BindChannelOauthAppInput, BindChannelOauthAppRequest,
+    AvailableChannelOauthAppItem, BindChannelOauthAppInput, BindChannelOauthAppRequest,
     BindingExpectation, ChannelAdminCatalog, ChannelAdminOption, ChannelAdminPage,
     ChannelBootstrapRequest, ChannelBootstrapResponse, ChannelDetailResponse,
-    ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
-    ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
-    ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
-    ChannelRuleFieldEdit, ChannelTargetResponse, CreateChannelInput, CreateChannelRequest,
-    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, CreateChannelTargetRequest, CreateResolutionPolicySetRequest,
-    CreateResolutionRuleRequest, ModuleBindingState, RenameResolutionPolicySetRequest,
-    ReorderChannelResolutionRulesInput, ReorderResolutionRulesRequest, SetChannelActiveRequest,
-    TargetEditState, TargetWriteExpectation, UpdateChannelInput, UpdateChannelRequest,
+    ChannelNameDisplaySource, ChannelNameEdit, ChannelOauthAppResponse,
+    ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
+    ChannelResolutionRuleResponse, ChannelResponse, ChannelRuleFieldEdit, ChannelTargetResponse,
+    CreateChannelInput, CreateChannelRequest, CreateChannelResolutionPolicySetInput,
+    CreateChannelResolutionRuleInput, CreateChannelTargetInput, CreateChannelTargetRequest,
+    CreateResolutionPolicySetRequest, CreateResolutionRuleRequest,
+    RenameResolutionPolicySetRequest, ReorderChannelResolutionRulesInput,
+    ReorderResolutionRulesRequest, SetChannelActiveRequest, TargetEditState,
+    TargetWriteExpectation, UpdateChannelInput, UpdateChannelRequest,
     UpdateChannelResolutionRuleInput, UpdateChannelTargetInput, UpdateChannelTargetRequest,
     UpdateResolutionRuleRequest, create_channel_input, create_resolution_policy_set_input,
     create_resolution_rule_input, update_resolution_rule_input,
@@ -72,7 +71,6 @@ pub use rustok_channel_ports::{
 };
 pub use services::{
     ChannelService, SalesChannelIndexEventWriter, in_process_active_identity_transaction_read_port,
-    in_process_public_module_read_port,
 };
 pub use status::ChannelStatus;
 pub use target_type::ChannelTargetType;

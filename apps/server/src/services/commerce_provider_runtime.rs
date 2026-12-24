@@ -375,12 +375,10 @@ pub fn attach_commerce_provider_registries(
                     .ok_or_else(|| {
                         composition_unavailable("TransactionalEventBus", "CommerceOrderReadRuntime")
                     })?;
-                let runtime =
-                    rustok_commerce::graphql_runtime::CommerceOrderReadRuntime::in_process(
-                        server.db_clone(),
-                        event_bus,
-                    );
-                runtime
+                rustok_commerce::graphql_runtime::CommerceOrderReadRuntime::in_process(
+                    server.db_clone(),
+                    event_bus,
+                )
             }
         };
         server.shared_insert(runtime.clone());

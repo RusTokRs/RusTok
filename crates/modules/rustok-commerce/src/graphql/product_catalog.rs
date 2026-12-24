@@ -210,7 +210,7 @@ async fn admit_storefront_catalog_brand(
                     OPERATION,
                 )
             })?;
-    if active.as_slice() != &[brand_id] {
+    if active.as_slice() != [brand_id] {
         return Err(
             async_graphql::Error::new("Brand is not available in this storefront")
                 .extend_with(|_, ext| ext.set("code", "BRAND_NOT_FOUND")),

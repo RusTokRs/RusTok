@@ -60,15 +60,16 @@ mod tests {
     #[tokio::test]
     async fn invalid_host_lease_ttl_is_refused_before_owner_io() {
         for ttl in [0, u64::MAX] {
-            let error = claim_remote_validation_stage_atomic(
+            let Err(error) = claim_remote_validation_stage_atomic(
                 &DatabaseConnection::default(),
                 "runner",
                 &["compile_smoke".to_owned()],
                 ttl,
             )
             .await
-            .err()
-            .expect("out-of-range TTL must fail");
+            else {
+                panic!("out-of-range TTL must fail");
+            };
             assert!(matches!(
                 error,
                 ModuleGovernanceError::InvalidRemoteValidationLeaseCommand

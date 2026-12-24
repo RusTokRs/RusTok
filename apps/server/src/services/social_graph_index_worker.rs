@@ -400,14 +400,13 @@ async fn social_graph_index_worker_loop(
         // A pause may have committed while the broker poll was outstanding.
         // A delivery admitted by this check may settle to completion; pause
         // is not an assertion that all in-flight work has drained.
-        if matches!(&received, Ok(Some(_))) {
-            if let Err(error) = consumer
+        if matches!(&received, Ok(Some(_)))
+            && let Err(error) = consumer
                 .check_physical_source_admission(&route, admission_generation)
                 .await
-            {
-                record_route_admission_failure(&error);
-                break ConsumerLoopExit::Failed("social_graph_index_route_admission_closed");
-            }
+        {
+            record_route_admission_failure(&error);
+            break ConsumerLoopExit::Failed("social_graph_index_route_admission_closed");
         }
         match received {
             Ok(Some(ContractDelivery::Event(consumed))) => {

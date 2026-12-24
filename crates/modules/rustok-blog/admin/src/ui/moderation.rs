@@ -125,12 +125,12 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         },
     );
     Effect::new(move |_| {
-        if let Some(Ok(Some((key, comments)))) = comments_resource.get() {
-            if key == queue_key.get() {
-                let corrected = key.corrected_page(MODERATION_PAGE_SIZE, comments.total);
-                if corrected != key.page {
-                    set_page.set(corrected);
-                }
+        if let Some(Ok(Some((key, comments)))) = comments_resource.get()
+            && key == queue_key.get()
+        {
+            let corrected = key.corrected_page(MODERATION_PAGE_SIZE, comments.total);
+            if corrected != key.page {
+                set_page.set(corrected);
             }
         }
     });
@@ -302,8 +302,8 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                 </Button>
                             </div>
                         }.into_any())
-                    } else if let Some(outcome) = moderation_rejected.get() {
-                        Some(view! {
+                    } else {
+                        moderation_rejected.get().map(|outcome| view! {
                             <p role="alert" class="mt-4 text-sm text-destructive">
                                 {if outcome == BlogModerationOutcome::StaleRevision {
                                     t(locale.as_deref(), "blog.moderation.staleRevision", "The comment changed after review. Review the refreshed version before making a new decision.")
@@ -312,7 +312,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                 }}
                             </p>
                         }.into_any())
-                    } else { None }
+                    }
                 }
             }
 

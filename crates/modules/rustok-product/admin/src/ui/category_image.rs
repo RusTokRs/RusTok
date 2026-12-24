@@ -257,10 +257,12 @@ pub(super) fn CategoryImageEditor(
                         <Show when=move || picker_allowed.get()>
                             <rustok_media_admin::MediaImagePicker disabled=picker_disabled
                                 on_pick=Callback::new(move |id: String| {
-                                    if !picker_disabled.get_untracked() {
-                                        if let Ok(id) = uuid::Uuid::parse_str(&id) {
-                                            if !id.is_nil() { draft.set(Some(Some(id.to_string()))); saved.set(false); }
-                                        }
+                                    if !picker_disabled.get_untracked()
+                                        && let Ok(id) = uuid::Uuid::parse_str(&id)
+                                        && !id.is_nil()
+                                    {
+                                        draft.set(Some(Some(id.to_string())));
+                                        saved.set(false);
                                     }
                                 }) />
                         </Show>

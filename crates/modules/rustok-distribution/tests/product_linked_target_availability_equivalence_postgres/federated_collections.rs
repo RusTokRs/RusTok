@@ -31,13 +31,22 @@ pub(super) async fn exercise(
         .find(|migration| migration.name() == "m20250130_000017_create_commerce_collections")
         .ok_or("missing Commerce collection migration")?;
     migration.up(&SchemaManager::new(owner)).await?;
+    let migration = rustok_commerce::migrations::migrations()
+        .into_iter()
+        .find(|migration| {
+            migration.name() == "m20261224_000001_enforce_collection_membership_tenant"
+        })
+        .ok_or("missing Collection membership tenant migration")?;
+    let tx = owner.begin().await?;
+    migration.up(&SchemaManager::new(&tx)).await?;
+    tx.commit().await?;
     owner
         .execute_unprepared(&format!(
             "INSERT INTO collections (id, tenant_id, type, conditions) VALUES
            ('{COLLECTION}', '{TENANT_ID}', 'manual', NULL),
            ('{RULES}', '{TENANT_ID}', 'dynamic', '{{}}'::jsonb);
-         INSERT INTO collection_products (collection_id, product_id, position)
-         VALUES ('{COLLECTION}', '{PRODUCT_A_ID}', 1), ('{COLLECTION}', '{PRODUCT_B_ID}', 0)"
+         INSERT INTO collection_products (tenant_id, collection_id, product_id, position)
+         VALUES ('{TENANT_ID}', '{COLLECTION}', '{PRODUCT_A_ID}', 1), ('{TENANT_ID}', '{COLLECTION}', '{PRODUCT_B_ID}', 0)"
         ))
         .await?;
     let manager = SchemaManager::new(&index.query);

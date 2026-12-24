@@ -1563,6 +1563,57 @@ changes or manual full CI. These are six source-level review
 locations; the measured costs are controlled typed replays, not
 runtime-reproduced business defects.
 
+### D09: tracked report destination safety and package evidence — 2026-12-24
+
+Automatic Doctor acceptance of the previous scope has now completed.
+[PR #4928, run 51463321122/job 159043045861](https://github.com/RusTokRs/RusTok/actions/runs/51463321122/job/159043045861)
+checked the exact synthetic merge `ea11481f7d6fd017414e7e2f5f1fa9903b311574`
+of head `0557d065aaf93c8afdd6ebe9a1d9fc2a68a29d58` into
+`19de1133a8b04d02f031f83990fe2ce1a5c8d51e`; its tree has no file
+delta against that head. Locked package tests passed **644 / 0 / 6**
+(349 library, 103 CLI, 162 hygiene, 30 logic); strict review of 11 Rust
+files found zero new findings, one baseline match. The earlier
+[final #4927 Doctor job](https://github.com/RusTokRs/RusTok/actions/runs/51451712136/job/159000115828)
+checked `8cfbed36bdb04118549f8a45b7088fee3991c51d`, the synthetic
+merge of `ad73f928` into `11898715` before integration as `15de809`;
+637 / 0 / 6 package tests passed and the strict gate passed with one
+P2 scalar-mutex advisory subsequently retired by #4928.
+These are version-specific package results, not all-workspace CI.
+
+The report preflight already rejects Rust sources, Cargo inputs, Git
+metadata and hard-link aliases, but could still truncate tracked non-Rust
+content. On an isolated Git checkout using the actual Doctor README and
+main.rs copied from `0557d06`, with an uncommitted documentation addition,
+`hygiene --path source.rs --markdown-report README.md --json` returned
+0 and overwrote the README (its SHA-256 changed). The new binary returns
+2, emits no report/JSON, and preserves its bytes and Git index.
+
+Check requested entries and resolved destinations against the current
+checkout's index with one literal-pathspec Git query for up to six
+relative paths. Tracked staged additions and missing files are refused
+before any report is written. A symlink to a tracked target and a
+tracked symlink to an external report are both refused; an ordinary
+untracked report, including a literal glob-like name, can still be
+created or updated, and an untracked external alias is supported.
+The guard is not a concurrent filesystem/index lock. Explicitly export
+to an untracked path first if a versioned report is desired.
+
+No rule IDs or scanner producers change. Seven focused CLI tests
+passed, including two new regressions, Git snapshot report parity,
+existing Git metadata safeguards and untracked output controls.
+Strict Clippy and formatting passed. Captured main
+`d9416d5d73c34c8c56be1e737fcc341e1472b744` retains identical Doctor,
+catalog, dependency, toolchain, CI and xtask inputs. On 35 refreshed
+non-Product Rust files from the prior selections (14 manifests,
+one Product-named source excluded), old worker-1 and new worker-4
+JSON/CSV/Markdown/patch are byte-identical, with 23 findings and
+zero parse failures; rebuilt xtask matches every format and refuses the
+same tracked README with exit 2. Strict two-file delta exits 0 with
+three matching baseline findings, no new findings or parse failures,
+byte-identical at one/four workers. Remediation and architecture gates
+passed. No owner or Product edits, no manual full CI.
+The newest package run remains automatic after publication.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

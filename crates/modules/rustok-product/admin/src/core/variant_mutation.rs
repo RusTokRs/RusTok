@@ -231,6 +231,7 @@ impl JournalState for VariantMutationPhase {
                 | Self::RejectedDelete { .. }
         )
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn is_confirmed(&self) -> bool {
         matches!(
             self,

@@ -707,9 +707,14 @@ mod tests {
         let mut stopped = stop.subscribe();
         ctx.shared_insert(ModuleWorkSchedulerHandle::new(tokio::spawn(async move {
             if !*stopped.borrow() {
-                let _ = stopped.changed().await;
+                stopped
+                    .changed()
+                    .await
+                    .expect("bootstrap stop signal must remain live");
             }
-            let _ = finished_tx.send(());
+            finished_tx
+                .send(())
+                .expect("bootstrap worker completion receiver must remain live");
         })));
 
         drop(attempt);

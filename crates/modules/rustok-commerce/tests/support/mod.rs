@@ -5,8 +5,8 @@ use rustok_cart::entities::{
     cart_line_item_translation, cart_shipping_selection, cart_tax_line,
 };
 use rustok_channel::entities::{
-    channel, channel_module_binding, channel_oauth_app, channel_resolution_policy_rule,
-    channel_resolution_policy_set, channel_target,
+    channel, channel_oauth_app, channel_resolution_policy_rule, channel_resolution_policy_set,
+    channel_target,
 };
 use rustok_commerce::entities::{
     checkout_inventory_reservation, checkout_operation, checkout_order_plan,
@@ -478,12 +478,7 @@ pub async fn ensure_commerce_schema(db: &DatabaseConnection) {
         schema.create_table_from_entity(channel::Entity),
     )
     .await;
-    create_entity_table(
-        db,
-        &builder,
-        schema.create_table_from_entity(channel_module_binding::Entity),
-    )
-    .await;
+    create_entity_table(db, &builder).await;
     create_entity_table(
         db,
         &builder,

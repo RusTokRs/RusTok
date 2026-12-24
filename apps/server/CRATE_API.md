@@ -26,6 +26,15 @@
   `trace_id` and `correlation_id` are per-attempt observability evidence: they
   are persisted, but a changed trace/correlation value replays the stored
   outcome instead of raising an idempotency conflict.
+- Every protected Modules GraphQL root field is classified by its base read/manage
+  permission before executing the selected document, including settings CAS,
+  recovery, purge previews, retention and governed transition fields. The
+  corresponding resolver guards retain the admitted credential permission
+  ceiling, exact active tenant and current RBAC decision even without the
+  document extension. Host/direct-session and transaction-owner authorization
+  remain additional checks; public/shell availability fields remain separate.
+  Reviewed settings CAS invalidates the local tenant policy cache like the
+  regular settings writer.
 - Module lifecycle writes are tenant-scoped and revision-guarded. An unresolved
   release transition blocks enable/disable toggles in the owner executor, and
   an unresolved rollout blocks settings writes in the owner lifecycle writer;

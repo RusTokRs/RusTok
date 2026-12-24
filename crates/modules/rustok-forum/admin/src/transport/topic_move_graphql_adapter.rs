@@ -177,10 +177,10 @@ pub async fn fetch_candidates(
         if total < 0 || total as usize > FORUM_ADMIN_CURSOR_LOAD_LIMIT {
             return Err("Forum category count exceeds the owner limit".to_string());
         }
-        if let Some(previous) = category_total {
-            if previous != total {
-                return Err("Forum category total changed during pagination".to_string());
-            }
+        if let Some(previous) = category_total
+            && previous != total
+        {
+            return Err("Forum category total changed during pagination".to_string());
         }
         category_total = Some(total);
 

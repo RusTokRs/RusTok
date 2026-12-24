@@ -290,13 +290,12 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
             .nav_order
             .unwrap_or_else(|| default_nav_order(&slug));
         let has_settings = !package_manifest.settings.is_empty();
-        if let Some(path) = admin_ui.protected_document_subpath.as_deref() {
-            if path.is_empty()
+        if let Some(path) = admin_ui.protected_document_subpath.as_deref()
+            && (path.is_empty()
                 || !path.split('/').all(valid_route_segment)
-                || !admin_ui.child_pages.iter().any(|page| page.subpath == path)
-            {
-                return Err(format!("module '{slug}' protected document subpath '{path}' is not an exact declared Admin child page").into());
-            }
+                || !admin_ui.child_pages.iter().any(|page| page.subpath == path))
+        {
+            return Err(format!("module '{slug}' protected document subpath '{path}' is not an exact declared Admin child page").into());
         }
         entries.push(AdminUiEntry {
             component_name: format!("{}Admin", pascal_case(&slug)),

@@ -1382,7 +1382,6 @@ fn channel_rest_control_plane_dto_is_owned_by_channel_crate() {
         "pub struct CreateResolutionRuleRequest",
         "pub struct UpdateResolutionRuleRequest",
         "pub struct ReorderResolutionRulesRequest",
-        "pub struct AvailableChannelModuleItem",
         "pub struct AvailableChannelOauthAppItem",
         "pub fn create_resolution_policy_set_input",
         "pub fn create_resolution_rule_input",

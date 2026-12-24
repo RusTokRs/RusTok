@@ -256,7 +256,9 @@ fn is_production_environment() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{API_CSP, admin_security_headers, richtext_cache_control, select_csp};
+    use super::{
+        API_CSP, PAGE_PREVIEW_CSP, admin_security_headers, richtext_cache_control, select_csp,
+    };
     use axum::{
         Extension, Router,
         body::{Body, to_bytes},

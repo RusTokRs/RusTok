@@ -3974,6 +3974,11 @@ workers, transports, and UI.
   late renewals. Coordinate controller/agent upgrade after draining old
   agents. Physical
   process/traffic proof and lease-loss external fencing remain open.
+  The GraphQL Modules document permission floor now covers recovery,
+  settings CAS, purge previews, retention and governed transitions alongside
+  lifecycle operations. Resolver admission intersects the originally admitted
+  credential with scoped RBAC for the exact tenant; existing stronger owner
+  checks remain in force. Reviewed settings CAS invalidates local policy.
   The server's non-lifecycle artifact executor now consumes the read-only
   `SeaOrmArtifactNodeReadiness` gate before CAS/sandbox execution. It requires
   a configured stable node UUID and compares the selected installation, live

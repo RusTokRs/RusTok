@@ -45,7 +45,7 @@ mod tests {
             mark_route_not_found();
         });
         assert_eq!(
-            response.0.read().status,
+            response.0.read().expect("response options lock").status,
             Some(axum::http::StatusCode::NOT_FOUND)
         );
     }

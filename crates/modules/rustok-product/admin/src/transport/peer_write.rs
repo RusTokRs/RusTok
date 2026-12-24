@@ -7,7 +7,9 @@
 //! Advisory same-origin peer-write fencing shared with the Next.js Product admin.
 //! Product owner revision checks remain authoritative across tabs, devices and clients.
 
+#[cfg(any(target_arch = "wasm32", test))]
 use crate::core::write_journal::valid_uuid;
+#[cfg(any(target_arch = "wasm32", test))]
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_arch = "wasm32")]
@@ -17,6 +19,7 @@ const TAB_ID_PROPERTY: &str = "__rustokProductWriteTabId";
 #[cfg(target_arch = "wasm32")]
 const MAX_MESSAGE_BYTES: usize = 1024;
 
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PeerWriteMessage {
@@ -27,6 +30,7 @@ struct PeerWriteMessage {
     sender_id: String,
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PeerWriteBase {
     tenant_id: String,
@@ -36,6 +40,7 @@ struct PeerWriteBase {
     conflicted: bool,
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 impl PeerWriteBase {
     fn new(
         tenant_id: String,

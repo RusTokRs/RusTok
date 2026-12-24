@@ -152,7 +152,6 @@ pub fn server_error(message: impl Into<String>) -> ServerFnError {
 #[derive(Clone)]
 struct ModulesServerRuntime {
     db: sea_orm::DatabaseConnection,
-    build_control: Option<rustok_build::SharedBuildControl>,
 }
 
 #[cfg(feature = "ssr")]
@@ -164,14 +163,12 @@ async fn modules_server_context() -> Result<
     ),
     ServerFnError,
 > {
-    use leptos::prelude::expect_context;
     use leptos_axum::extract;
     use rustok_api::Permission;
     use rustok_api::{
         AuthContext, HostRuntimeContext, TenantContext, has_any_effective_permission,
     };
 
-    let runtime_ctx = expect_context::<HostRuntimeContext>();
     let auth = extract::<AuthContext>()
         .await
         .map_err(|err| server_error(err.to_string()))?;
@@ -179,6 +176,15 @@ async fn modules_server_context() -> Result<
         .await
         .map_err(|err| server_error(err.to_string()))?;
 
+    if auth.user_id.is_nil()
+        || tenant.id.is_nil()
+        || !tenant.is_active
+        || auth.tenant_id != tenant.id
+    {
+        return Err(server_error(
+            "Authenticated principal is not bound to the active request tenant",
+        ));
+    }
     if !has_any_effective_permission(
         &auth.permissions,
         &[
@@ -192,10 +198,11 @@ async fn modules_server_context() -> Result<
         ));
     }
 
+    let runtime_ctx = use_context::<HostRuntimeContext>()
+        .ok_or_else(|| server_error("module control plane is unavailable"))?;
     Ok((
         ModulesServerRuntime {
             db: runtime_ctx.db_clone(),
-            build_control: runtime_ctx.shared_get(),
         },
         auth,
         tenant,
@@ -958,19 +965,35 @@ pub async fn marketplace_registry_freshness_native()
     }
 }
 
+/// Host-global build data is not tenant module inventory. Both native build
+/// readers require the same typed host read authority as GraphQL.
+#[cfg(feature = "ssr")]
+async fn platform_build_control_native() -> Result<rustok_build::SharedBuildControl, ServerFnError>
+{
+    use rustok_api::{
+        HOST_AUTHORITY_REQUIRED, HostAuthority, HostAuthorityContext, HostRuntimeContext,
+    };
+    let authority = leptos_axum::extract::<HostAuthorityContext>()
+        .await
+        .map_err(|_| server_error(HOST_AUTHORITY_REQUIRED))?;
+    if !authority.allows(HostAuthority::Read) {
+        return Err(server_error(HOST_AUTHORITY_REQUIRED));
+    }
+    use_context::<HostRuntimeContext>()
+        .and_then(|runtime| runtime.shared_get::<rustok_build::SharedBuildControl>())
+        .ok_or_else(|| server_error("Platform build control is unavailable"))
+}
+
 #[server(prefix = "/api/fn", endpoint = "admin/active-build")]
 pub async fn active_build_native() -> Result<Option<BuildJob>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (app_ctx, _auth, _tenant) = modules_server_context().await?;
-        let build_control = app_ctx
-            .build_control
-            .ok_or_else(|| server_error("build control is not configured"))?;
+        let build_control = platform_build_control_native().await?;
         let build = build_control
             .0
             .active_build()
             .await
-            .map_err(|err| server_error(err.to_string()))?;
+            .map_err(|_| server_error("Platform active build is unavailable"))?;
         Ok(build)
     }
     #[cfg(not(feature = "ssr"))]
@@ -985,10 +1008,7 @@ pub async fn active_build_native() -> Result<Option<BuildJob>, ServerFnError> {
 pub async fn build_history_native(limit: i32, offset: i32) -> Result<Vec<BuildJob>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (app_ctx, _auth, _tenant) = modules_server_context().await?;
-        let build_control = app_ctx
-            .build_control
-            .ok_or_else(|| server_error("build control is not configured"))?;
+        let build_control = platform_build_control_native().await?;
         let limit = u64::try_from(limit.clamp(1, 100))
             .map_err(|_| server_error("invalid build history limit"))?;
         let offset = u64::try_from(offset.max(0))
@@ -997,7 +1017,7 @@ pub async fn build_history_native(limit: i32, offset: i32) -> Result<Vec<BuildJo
             .0
             .list_builds_page(limit, offset)
             .await
-            .map_err(|err| server_error(err.to_string()))
+            .map_err(|_| server_error("Platform build history is unavailable"))
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -1356,5 +1376,120 @@ pub async fn unyank_registry_release_native(
         Err(ServerFnError::new(
             "admin/registry-unyank-release requires the `ssr` feature",
         ))
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod authority_tests {
+    use super::*;
+    use rustok_api::{
+        AuthContext, AuthContextExtension, HOST_AUTHORITY_REQUIRED, HostAuthorityContext,
+        Permission, TenantContext, TenantContextExtension,
+    };
+
+    #[tokio::test]
+    async fn native_module_context_rejects_foreign_or_inactive_tenant_before_owner_lookup() {
+        let tenant_id = uuid::Uuid::new_v4();
+        for (auth_tenant, active, expected) in [
+            (
+                uuid::Uuid::new_v4(),
+                true,
+                "Authenticated principal is not bound to the active request tenant",
+            ),
+            (
+                tenant_id,
+                false,
+                "Authenticated principal is not bound to the active request tenant",
+            ),
+            (tenant_id, true, "module control plane is unavailable"),
+        ] {
+            let (mut parts, _) = axum::http::Request::new(()).into_parts();
+            parts.extensions.insert(AuthContextExtension(AuthContext {
+                user_id: uuid::Uuid::new_v4(),
+                session_id: uuid::Uuid::new_v4(),
+                tenant_id: auth_tenant,
+                permissions: vec![Permission::MODULES_READ],
+                client_id: None,
+                scopes: Vec::new(),
+                grant_type: "direct".into(),
+            }));
+            parts
+                .extensions
+                .insert(TenantContextExtension(TenantContext {
+                    id: tenant_id,
+                    name: "Tenant".into(),
+                    slug: "tenant".into(),
+                    domain: None,
+                    settings: serde_json::json!({}),
+                    default_locale: "en".into(),
+                    is_active: active,
+                }));
+            let owner = Owner::new();
+            let future = owner.with(|| {
+                provide_context(parts);
+                ScopedFuture::new(async {
+                    let Err(error) = modules_server_context().await else {
+                        panic!("no runtime is composed");
+                    };
+                    error.to_string()
+                })
+            });
+            let error = future.await;
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn native_build_reads_require_host_authority_even_with_tenant_manage() {
+        let tenant_id = uuid::Uuid::new_v4();
+        for authority in [
+            None,
+            HostAuthorityContext::read(uuid::Uuid::new_v4()),
+            HostAuthorityContext::manage(uuid::Uuid::new_v4()),
+        ] {
+            let (mut parts, _) = axum::http::Request::new(()).into_parts();
+            parts.extensions.insert(AuthContextExtension(AuthContext {
+                user_id: uuid::Uuid::new_v4(),
+                session_id: uuid::Uuid::new_v4(),
+                tenant_id,
+                permissions: vec![Permission::MODULES_MANAGE],
+                client_id: None,
+                scopes: Vec::new(),
+                grant_type: "direct".into(),
+            }));
+            parts
+                .extensions
+                .insert(TenantContextExtension(TenantContext {
+                    id: tenant_id,
+                    name: "Tenant".into(),
+                    slug: "tenant".into(),
+                    domain: None,
+                    settings: serde_json::json!({}),
+                    default_locale: "en".into(),
+                    is_active: true,
+                }));
+            if let Some(authority) = authority {
+                parts.extensions.insert(authority);
+            }
+            let owner = Owner::new();
+            let future = owner.with(|| {
+                provide_context(parts);
+                ScopedFuture::new(async {
+                    let active = active_build_native().await.unwrap_err().to_string();
+                    let history = build_history_native(10, 0).await.unwrap_err().to_string();
+                    (active, history)
+                })
+            });
+            let (active, history) = future.await;
+            // A host operator passes admission and reaches the (uncomposed)
+            // control lookup; tenant-only authority must be denied earlier.
+            let expected = if authority.is_some() {
+                "Platform build control is unavailable"
+            } else {
+                HOST_AUTHORITY_REQUIRED
+            };
+            assert!(active.contains(expected), "{active}");
+            assert!(history.contains(expected), "{history}");
+        }
     }
 }

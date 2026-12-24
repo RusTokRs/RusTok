@@ -232,6 +232,24 @@ WebSocket revalidation and independent REST CurrentUser extraction are unchanged
 Existing durable root admission remains in force; this is not a transaction
 fence. Focused regression sources are unrun.
 
+## Modules GraphQL document and resolver authorization
+
+The selected document's protected Modules root fields (including aliases and
+fragments) are checked against the caller's admitted read/manage permission
+before any resolver runs. Recovery settings/data, exact settings reads,
+reviewed settings CAS, transition and retention operations participate in
+the same base classification. The resolver independently intersects the
+admitted credential-limited permission set with durable/scoped RBAC, checks
+the exact active tenant, and never widens the credential by a later grant.
+Native and GraphQL exact static settings reads share the same request ceiling.
+Platform operators, direct-session operations and transaction-bound owner
+checks still require their stronger authority. The reviewed settings CAS
+invalidates the local effective policy cache after success, including replay;
+durable events and generation fences remain the cross-process contract.
+Public and authenticated shell availability projections are not module
+inventory permission gates. Pre-execution classification is not a guarantee
+that an entire mutation document is transactionally atomic.
+
 ## Canonical network identity and forwarded authority
 
 IPv4-mapped IPv6 peer and forwarding hop addresses normalize to IPv4 before

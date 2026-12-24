@@ -4,15 +4,12 @@ use rustok_pricing_ports::{
 };
 
 async fn storefront_channel(db: &DatabaseConnection, tenant_id: Uuid) -> Uuid {
-    use rustok_channel::entities::{
-        channel, channel_module_binding, channel_oauth_app, channel_target,
-    };
+    use rustok_channel::entities::{channel, channel_oauth_app, channel_target};
     let backend = DatabaseBackend::Sqlite;
     let schema = Schema::new(backend);
     for statement in [
         schema.create_table_from_entity(channel::Entity),
         schema.create_table_from_entity(channel_target::Entity),
-        schema.create_table_from_entity(channel_module_binding::Entity),
         schema.create_table_from_entity(channel_oauth_app::Entity),
     ] {
         db.execute_raw(backend.build(&statement)).await.unwrap();

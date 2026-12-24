@@ -38,7 +38,7 @@ const between = (content, start, end, label) => {
 const host = read('apps/server/src/services/commerce_provider_runtime.rs');
 const httpRuntime = read('crates/modules/rustok-commerce/src/controllers/mod.rs');
 requireText(host, 'shared_get::<Arc<dyn CustomerReadPort>>()', 'preserve host Customer provider');
-requireText(httpRuntime, 'customer_read_port: runtime.shared_get::<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>()', 'bind selected Customer read port');
+requireText(httpRuntime.replace(/\s+/g, ''), 'customer_read_port:runtime.shared_get::<std::sync::Arc<dynrustok_customer_ports::CustomerReadPort>>()', 'bind selected Customer read port');
 forbidText(controller, 'in_process_customer_read_port(', 'storefront must not construct its customer owner');
 
 const contextMapper = between(

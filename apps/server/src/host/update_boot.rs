@@ -88,7 +88,9 @@ pub async fn run_managed_update() -> Result<()> {
                 read_managed_shutdown(input)
             })();
             pipe_permit.send_replace(CoreAdmission::Closed);
-            let _ = finished.send(result);
+            if finished.send(result).is_err() {
+                tracing::debug!("Managed update pipe completion receiver closed");
+            }
         })?;
     let shutdown = async {
         tokio::select! {
@@ -200,7 +202,9 @@ pub async fn run_managed_recovery() -> Result<()> {
                 read_managed_shutdown(input)
             })();
             pipe_permit.send_replace(CoreAdmission::Closed);
-            let _ = finished.send(result);
+            if finished.send(result).is_err() {
+                tracing::debug!("Managed update pipe completion receiver closed");
+            }
         })?;
     let shutdown = async {
         tokio::select! {

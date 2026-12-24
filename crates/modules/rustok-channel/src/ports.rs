@@ -914,10 +914,6 @@ fn ensure_tenant_scope(tenant_id: Uuid, detail: &ChannelDetailResponse) -> Resul
             .targets
             .iter()
             .any(|target| target.channel_id != channel_id || target.id.is_nil())
-        || detail
-            .module_bindings
-            .iter()
-            .any(|binding| binding.channel_id != channel_id || binding.id.is_nil())
         || detail.oauth_apps.iter().any(|binding| {
             binding.channel_id != channel_id || binding.id.is_nil() || binding.oauth_app_id.is_nil()
         })

@@ -3,9 +3,8 @@ use serde_json::json;
 
 use crate::core::{policy_rule_reorder_payload, reorder_policy_rule_ids};
 use crate::model::{
-    AvailableModuleItem, AvailableOauthAppItem, BindChannelModulePayload,
-    BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelAdminOption, ChannelAdminPage,
-    ChannelDetail, ChannelModuleBindingRecord, ChannelOauthAppRecord, ChannelRecord,
+    AvailableOauthAppItem, BindChannelOauthAppPayload, ChannelAdminBootstrap, ChannelAdminOption,
+    ChannelAdminPage, ChannelDetail, ChannelOauthAppRecord, ChannelRecord,
     ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
     ChannelResolutionPolicySetRecord, ChannelResolutionPredicateRecord,
     ChannelResolutionRuleDefinitionRecord, ChannelResolutionRuleRecord, ChannelTargetRecord,
@@ -107,15 +106,6 @@ fn model_dto_serde_roundtrips() {
                 created_at: "2026-01-01T00:00:00Z".to_string(),
                 updated_at: "2026-01-01T00:00:00Z".to_string(),
             }],
-            module_bindings: vec![ChannelModuleBindingRecord {
-                id: "mod-1".to_string(),
-                channel_id: "chan-1".to_string(),
-                module_slug: "commerce".to_string(),
-                is_enabled: true,
-                settings: json!({}),
-                created_at: "2026-01-01T00:00:00Z".to_string(),
-                updated_at: "2026-01-01T00:00:00Z".to_string(),
-            }],
             oauth_apps: vec![ChannelOauthAppRecord {
                 id: "app-1".to_string(),
                 channel_id: "chan-1".to_string(),
@@ -183,11 +173,6 @@ fn model_dto_serde_roundtrips() {
             channels: [("chan-1".to_string(), "Imported channel title".to_string())].into(),
             policy_sets: [("set-1".to_string(), "Imported policy title".to_string())].into(),
         },
-        available_modules: vec![AvailableModuleItem {
-            slug: "commerce".to_string(),
-            name: "Commerce".to_string(),
-            kind: "core".to_string(),
-        }],
         oauth_apps: vec![AvailableOauthAppItem {
             id: "app-1".to_string(),
             name: "Storefront App".to_string(),
@@ -234,16 +219,6 @@ fn payload_dto_serde_roundtrips() {
         json!({"target": null, "primary_id": null})
     );
 
-    let module_payload = BindChannelModulePayload {
-        module_slug: "pricing".to_string(),
-        is_enabled: true,
-        settings: Some(json!({})),
-        expected: Some(crate::model::BindingExpectation::Missing),
-    };
-    let s = serde_json::to_string(&module_payload).unwrap();
-    let d: BindChannelModulePayload = serde_json::from_str(&s).unwrap();
-    assert_eq!(module_payload, d);
-
     let oauth_payload = BindChannelOauthAppPayload {
         oauth_app_id: "550e8400-e29b-41d4-a716-446655440000".to_string(),
         role: Some("admin".to_string()),
@@ -259,11 +234,6 @@ fn payload_dto_serde_roundtrips() {
         serde_json::to_value(&oauth_payload).unwrap()["expected"],
         json!({"kind": "existing", "id": uuid::Uuid::from_u128(1), "value": null})
     );
-    assert_eq!(
-        serde_json::to_value(&module_payload).unwrap()["expected"],
-        json!({"kind": "missing"})
-    );
-
     let policy_set_payload = CreateResolutionPolicySetPayload {
         slug: "mobile-policy".to_string(),
         name: "Mobile Policy".to_string(),

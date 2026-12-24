@@ -563,16 +563,6 @@ fn parse_attribute_value_patch(
 }
 
 #[cfg(feature = "ssr")]
-pub(super) fn product_taxonomy_port_from_context(
-    runtime_ctx: &rustok_api::HostRuntimeContext,
-) -> Result<rustok_product::ports::SharedProductTaxonomyPort, ServerFnError> {
-    let factory = runtime_ctx
-        .shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
-        .ok_or_else(map_product_internal_error)?;
-    Ok((factory.0)(runtime_ctx.db_clone()))
-}
-
-#[cfg(feature = "ssr")]
 pub(super) async fn ensure_product_module_enabled(
     runtime: &rustok_api::HostRuntimeContext,
     tenant_id: uuid::Uuid,
@@ -1866,7 +1856,7 @@ mod filterable_search_option_tests {
 
 #[cfg(all(test, feature = "ssr"))]
 mod taxonomy_factory_tests {
-    use super::{product_taxonomy_port_from_context, schema_read_port, schema_write_port};
+    use super::{schema_read_port, schema_write_port};
     use rustok_product::ports::{
         NoopProductTaxonomyPort, ProductTaxonomyPortFactory, SharedProductTaxonomyPort,
     };
@@ -1884,11 +1874,9 @@ mod taxonomy_factory_tests {
     }
 
     #[test]
-    fn native_admin_requires_and_resolves_the_selected_taxonomy_factory() {
+    fn native_admin_requires_the_selected_product_schema_owner() {
         let host = rustok_api::HostRuntimeContext::new(sea_orm::DatabaseConnection::default());
-        assert!(product_taxonomy_port_from_context(&host).is_err());
-
-        let host = host.with_shared_value(ProductTaxonomyPortFactory(noop_taxonomy_port));
-        assert!(product_taxonomy_port_from_context(&host).is_ok());
+        assert!(schema_read_port(&host).is_err());
+        assert!(schema_write_port(&host).is_err());
     }
 }
