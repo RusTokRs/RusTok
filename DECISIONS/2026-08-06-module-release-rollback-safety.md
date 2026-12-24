@@ -245,8 +245,17 @@ shutdown; an authorized planned stop requires independently acknowledged
 EOF within both the live control window and original stop deadline,
 followed by verified native exit. Unsolicited EOF is not clean-stop evidence.
 The local task deadline does not establish hard real-time enforcement during
-process/host freeze or physical worker quiescence. The equivalent
-Update/Recovery worker-control deadline guard remains outstanding.
+process/host freeze or physical worker quiescence. The same sole-writer
+guard covers stock Update and Recovery: launch and local hold bounds apply
+until an exact boot acknowledgement transfers to the original local hold.
+Update narrows it to temporary traffic and ingress authority; only exact
+Q acknowledgement inside the incumbent window and exact next-generation
+serving renewal can extend it. Recovery may remain diagnostic-only until
+its original non-renewable hold after temporary traffic/ingress expires;
+no Q is permitted. Unacknowledged or partial frames and control loss
+withdraw the writer, never certify clean stop. The Recovery stop of a
+serving Update incumbent requires an acknowledged EOF within both the
+original stop dispatch and current serving windows after ingress join.
 
 Terminal local ingress withdrawal must join all
 forwarding tasks before a planned control-pipe EOF. Recheck the original

@@ -1,4 +1,4 @@
-//! The first-install control writer belongs to an independently scheduled
+//! The native control writer belongs to an independently scheduled
 //! task. Lease expiry or supervisor cancellation drops the sole writer,
 //! requesting ordinary host shutdown even if the supervisor is awaiting IO.
 //! Only an acknowledged, still-authorized explicit EOF can contribute to a
@@ -12,7 +12,7 @@ use tokio::{
 };
 
 enum Command {
-    Byte(u8, oneshot::Sender<Result<(), String>>),
+    Frame(Vec<u8>, oneshot::Sender<Result<(), String>>),
     Eof {
         stop_deadline: Option<Instant>,
         acknowledgement: oneshot::Sender<Result<(), String>>,
@@ -71,13 +71,12 @@ impl ControlPipe {
                     }
                 };
                 match command {
-                    Command::Byte(byte, mut acknowledgement) => {
+                    Command::Frame(frame, mut acknowledgement) => {
                         // If the dispatch waiter vanished, never deliver a
                         // new or partial admission to an unowned process.
                         if acknowledgement.is_closed() || !live(*window.borrow()) {
                             break;
                         }
-                        let frame = [byte];
                         let result = tokio::select! {
                             biased;
                             _ = expired(&mut window) => Err("native control lease expired during admission".into()),
@@ -169,11 +168,15 @@ impl ControlPipe {
     }
 
     pub(super) async fn send_byte(&self, byte: u8) -> Result<(), String> {
+        self.send_frame(vec![byte]).await
+    }
+
+    pub(super) async fn send_frame(&self, frame: Vec<u8>) -> Result<(), String> {
         let until = self.live_deadline()?;
         let (acknowledgement, done) = oneshot::channel();
         let result = timeout_at(until, async {
             self.commands
-                .send(Command::Byte(byte, acknowledgement))
+                .send(Command::Frame(frame, acknowledgement))
                 .await
                 .map_err(|_| "native control watcher stopped before admission".to_string())?;
             done.await
@@ -186,6 +189,15 @@ impl ControlPipe {
             self.withdraw();
         }
         result
+    }
+
+    /// Guard a full frame exchange, including the independent host reply.
+    /// Cancellation or an invalid reply after flush is an uncertain admission.
+    pub(super) fn pending_exchange(&self) -> PendingExchange<'_> {
+        PendingExchange {
+            control: self,
+            confirmed: false,
+        }
     }
 
     /// Request the exact EOF while both the live control lease and optional
@@ -240,6 +252,25 @@ impl ControlPipe {
             Err("native control watcher termination unconfirmed".into())
         } else {
             Ok(())
+        }
+    }
+}
+
+pub(super) struct PendingExchange<'a> {
+    control: &'a ControlPipe,
+    confirmed: bool,
+}
+
+impl PendingExchange<'_> {
+    pub(super) fn confirm(mut self) {
+        self.confirmed = true;
+    }
+}
+
+impl Drop for PendingExchange<'_> {
+    fn drop(&mut self) {
+        if !self.confirmed {
+            self.control.withdraw();
         }
     }
 }
@@ -341,6 +372,62 @@ mod tests {
             pipe.replace_live_deadline(Instant::now() + Duration::from_secs(1))
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn partial_multibyte_frame_expires_without_retry() {
+        let (writer, mut reader) = duplex(4);
+        let mut pipe =
+            ControlPipe::start(writer, Instant::now() + Duration::from_millis(100)).unwrap();
+        assert!(pipe.send_frame(b"U:0123456789\n".to_vec()).await.is_err());
+        let mut received = Vec::new();
+        reader.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, b"U:01");
+        assert!(pipe.send_frame(b"U:0123456789\n".to_vec()).await.is_err());
+        assert!(pipe.request_eof(None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn cancelled_host_reply_after_flush_withdraws_worker_control() {
+        let (writer, mut reader) = duplex(32);
+        let mut pipe =
+            ControlPipe::start(writer, Instant::now() + Duration::from_secs(30)).unwrap();
+        let result = tokio::time::timeout(Duration::from_millis(30), async {
+            let pending = pipe.pending_exchange();
+            pipe.send_frame(b"U:worker\n".to_vec()).await.unwrap();
+            std::future::pending::<()>().await;
+            pending.confirm();
+        })
+        .await;
+        assert!(result.is_err());
+        let mut received = Vec::new();
+        tokio::time::timeout(Duration::from_secs(1), reader.read_to_end(&mut received))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received, b"U:worker\n");
+        assert!(pipe.request_eof(None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn exact_frame_ack_keeps_live_control_until_explicit_eof() {
+        let (writer, mut reader) = duplex(32);
+        let mut pipe = ControlPipe::start(writer, Instant::now() + Duration::from_secs(1)).unwrap();
+        for frame in [
+            b"U:worker\n".to_vec(),
+            b"V:traffic\n".to_vec(),
+            b"Q:lease\n".to_vec(),
+        ] {
+            let pending = pipe.pending_exchange();
+            pipe.send_frame(frame.clone()).await.unwrap();
+            let mut observed = vec![0; frame.len()];
+            reader.read_exact(&mut observed).await.unwrap();
+            assert_eq!(observed, frame);
+            pending.confirm();
+        }
+        assert!(pipe.live_deadline().is_ok());
+        pipe.request_eof(None).await.unwrap();
+        assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
     }
 
     #[tokio::test]

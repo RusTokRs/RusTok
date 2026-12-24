@@ -367,6 +367,10 @@ impl NativeRecoveryDrainPlan {
         }
     }
 
+    pub(super) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
     pub(super) fn is_live(&self) -> bool {
         Instant::now() < self.deadline
     }

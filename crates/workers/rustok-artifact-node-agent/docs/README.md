@@ -163,7 +163,7 @@ The host's existing EOF protocol immediately closes its admission gate
 and requests ordinary worker shutdown, without needing another supervisor
 poll. This is an independent local EOF request, not hard real-time OS
 enforcement or a proof that accepted work has ceased. The stock Update
-and Recovery worker-control sequences still require their equivalent guard.
+and Recovery worker-control sequences use the same independent writer.
 On intentional shutdown it closes ingress, obtains a live explicit EOF
 acknowledgement, drains the exact child, and records the stopped assignment
 under the retained lease. Ingress withdrawal is terminal: the listener is
@@ -292,15 +292,23 @@ handoff and owner dispatch. A missing, stale or mismatched handoff does not
 launch a process. A valid handoff permits one boot attempt under the
 existing exclusive fence;
 uncertain boot does not allow another attempt. This mode retains the exact
-paused child for up to five minutes, until shutdown or a child failure.
+paused child for up to five minutes from before process creation, until
+shutdown or failure. The sole writer task initially expires at the earlier
+launch or hold deadline. Only an exact boot receipt obtained within that
+window transfers the writer to the original local hold, not a new owner
+permission.
 Without `worker_handoff_file`, it never sends worker admission. With that
 optional distinct absolute path, publish the JSON from `install update-workers`
 atomically for this boot. The agent rejects expired or mismatched delivery
 before sending one worker frame. The server still verifies and consumes the
 durable one-use decision. After the exact acknowledgement the supervisor
 probes `/health/ready` for up to 30 seconds within the same five-minute hold,
-checking that the same PID owns the exact loopback listener. The hold ends
-with a clean drain on timeout; an unexpected exit stays fenced. There is
+checking that the same PID owns the exact loopback listener. The writer
+independently expires at the hold deadline, even while awaiting a signer or
+owner RPC. A partial frame or cancelled/mismatched host acknowledgement
+withdraws it immediately. Expiry or uncertain admission requests ordinary
+shutdown and retains the fence; only an explicit live EOF acknowledgement
+and verified clean exit may release it. There is
 no business admission without a separate traffic handoff, no Active
 report, and no automatic crash/restart resumption.
 
@@ -311,7 +319,8 @@ is atomic and refuses to overwrite an existing observation. The signer's
 runner reads this one observation, and delivers the separately authorized
 `install update-traffic` output atomically to the second path. The agent
 rejects substitution of the sample, port or PID and sends at most one V
-frame after the worker acknowledgement. During the exact window it verifies
+frame after the worker acknowledgement. The Update hold narrows to the
+accepted traffic window. During the exact window it verifies
 `/health` and `/health/ready` directly on the same owned listener. Use a private
 backend port without a reverse proxy; the supervisor rejects reusing the
 predecessor's ingress port. Without a separate ingress publication or
@@ -329,8 +338,12 @@ path. The agent claims the exact publication over execution mTLS before
 binding, verifies both health routes through the bridge, and writes the
 owner-acknowledged measurement receipt without replacement. That receipt
 is evidence only. Expiry, withdrawal, lost authority or failed measurement
-closes the port and existing connections. Unless separately configured
-for renewal, the stock path stops at the temporary publication. Neither
+closes the port and existing connections. The sole writer shares the
+accepted temporary ingress deadline in Update, so worker shutdown does not
+wait on supervisor IO. Unless separately configured for renewal, the stock
+path stops at the temporary publication. Recovery retains only its bounded
+diagnostic hold after a temporary traffic/ingress subwindow ends; it cannot
+adopt a renewable serving lease. Neither
 mode marks the rollout Active.
 
 ## Successor serving lease
@@ -343,11 +356,16 @@ signed decision and atomically deliver the JSON handoff while both the
 receipt and publication are still live. By default no renewable handoff
 is read. The same execution mTLS principal reads that grant, and the existing child
 must acknowledge the exact handoff over its private pipe before the
-listener's deadline changes. Reads of the same generation never extend it.
+listener and control writer deadlines change. Both remain bounded by
+the incumbent window until Q acknowledgement. Reads of the same generation
+never extend either window.
 Only a successful next-generation renewal based on fresh `/health` and
 `/health/ready` measurements through the same bridge can extend it. Failure
 to confirm current authority or meet the deadline closes the listener and
-its connections. Production signer provisioning, public routing and
+its connections and withdraws the worker/traffic writer. A planned Recovery
+stop of this Update incumbent first joins ingress, then obtains explicit
+EOF acknowledgement within both the serving and original stop budgets;
+watchdog EOF cannot authorize its receipt. Production signer provisioning, public routing and
 the `Active` transition remain separate.
 
 The Linux test `successor_bridge_retains_listener_and_withdraws_on_serving_lease_loss`

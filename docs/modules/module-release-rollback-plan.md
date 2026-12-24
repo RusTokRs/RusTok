@@ -1926,9 +1926,17 @@ backend preflight.
   closes host admission and requests ordinary shutdown, but only a
   still-authorized explicit EOF acknowledgement followed by proved
   clean exit can produce a planned stop receipt. No claim is made that
-  workers have ceased before that proof, on whole-runtime freeze, or
-  under the Update/Recovery worker-control sequences that still need
-  their independent deadline guard. Successor launch now has a separate
+  workers have ceased before that proof or on whole-runtime freeze.
+  The same sole-writer task now supervises stock Update and Recovery
+  from launch (earlier launch/hold window) through the original bounded
+  diagnostic hold; an exact boot receipt must arrive while live.
+  Update narrows to the temporary traffic and ingress budgets, and can
+  extend only with exact Q acknowledgement in the incumbent window or
+  next-generation owner renewal. Recovery does not adopt serving and
+  retains diagnostic-only operation until its original hold after temporary
+  traffic/ingress closes. Uncertain multi-byte frames or cancelled host
+  replies withdraw the writer instead of retrying. Owner loss or expiry
+  preserves the fence even after ordinary exit. Successor launch now has a separate
   operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only
@@ -2060,8 +2068,9 @@ backend preflight.
   not reinterpreted. Tests changed only a journal timestamp on a disposable
   Content target and verified refusal before initial dispatch and on replay.
   An opted-in successor supervisor now revalidates the dispatch and exact
-  PID/listener before withdrawing local ingress and closing only its owned
-  child's control pipe. It writes a one-use local record only after clean
+  PID/listener before withdrawing local ingress and obtaining an explicit
+  EOF acknowledgement from its sole writer within both the original stop
+  and current serving windows. It writes a one-use local record only after clean
   exit and releases the local fence only after recording that evidence.
   The agent now submits its local exit evidence over the separate
   `RecordRecoveryDrain` mTLS RPC before releasing the local fence. The

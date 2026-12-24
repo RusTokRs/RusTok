@@ -24,6 +24,25 @@ pub use report::{
     NativeRecoveryDrainPlan,
 };
 
+/// A failed handoff cannot keep either independently timed gate open.
+fn publish_local_deadline(
+    ingress: &ingress::LocalIngress,
+    control: &control_pipe::ControlPipe,
+    deadline: tokio::time::Instant,
+) -> Result<(), String> {
+    if let Err(error) = control.replace_live_deadline(deadline) {
+        control.withdraw();
+        ingress.withdraw();
+        return Err(error);
+    }
+    if let Err(error) = ingress.replace_live_deadline(deadline) {
+        control.withdraw();
+        ingress.withdraw();
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Holds the exact serving child and prevents its handle being substituted
 /// between verification, the shutdown request and exit observation.
 pub struct ManagedNativeDrain<'a> {
