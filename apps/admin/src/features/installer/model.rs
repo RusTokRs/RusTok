@@ -60,8 +60,17 @@ pub struct InstallerPresetCatalog {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct InstallerDistributionProfile {
+    pub id: String,
+    pub label: String,
+    pub optional_roots: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct InstallerCompositionCatalog {
     pub catalog: InstallerPresetCatalog,
+    #[serde(default)]
+    pub distribution_profiles: Vec<InstallerDistributionProfile>,
     pub admitted_modules: Vec<String>,
     pub optional_modules: Vec<String>,
 }
@@ -81,6 +90,10 @@ pub struct InstallerCompositionPreview {
     pub build_blocked: bool,
     pub missing_from_admitted_build: Vec<String>,
     pub additional_in_admitted_build: Vec<String>,
+    #[serde(default)]
+    pub candidate_manifest_toml: Option<String>,
+    #[serde(default)]
+    pub candidate_build_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

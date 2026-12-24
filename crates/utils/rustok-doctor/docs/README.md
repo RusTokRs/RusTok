@@ -89,6 +89,16 @@ working directory when Git is unavailable or returns a nonzero status,
 but not when its output capture failed. The Git process's own memory,
 aggregate selection storage and expanded metadata structures are separate
 costs; Git blob reads retain their existing independent framed limits.
+Working-tree `--changed` and `--diff` selections admit up to 32 MiB
+of accounted paths and records across tracked and untracked observations.
+The hygiene comparison also charges initially changed manifest paths,
+baseline current/previous path pairs and additional selected targets
+during manifest expansion. Unique target paths are charged once, and
+the initial pair charges remain through baseline mapping. Both working
+selectors release the first raw response before requesting untracked
+paths; no concatenated Git output is retained. Exhaustion returns exit 2
+before source scanning or report writes. This budget does not yet account
+for every expanded baseline tree/map or staged index structure.
 All Git selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.

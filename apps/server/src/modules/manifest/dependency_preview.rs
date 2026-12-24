@@ -25,6 +25,8 @@ pub(crate) struct ModuleDependencyImpact {
 /// facts, not an admitted release or permission to apply the selection.
 #[derive(Debug)]
 pub struct NativePresetPreview {
+    /// Exact reviewed build input; exporting it never admits an artifact.
+    pub candidate_manifest: ModulesManifest,
     pub modules: BTreeMap<String, ManifestModuleSpec>,
     pub reasons: BTreeMap<String, BTreeSet<ModulePresetReason>>,
     pub versions: BTreeMap<String, semver::Version>,
@@ -258,6 +260,7 @@ impl ManifestManager {
         ))?;
 
         Ok(NativePresetPreview {
+            candidate_manifest: candidate,
             modules,
             reasons,
             versions,
@@ -485,6 +488,11 @@ mod tests {
         selection.exclude.insert("ai".to_owned());
         let core = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
         assert_eq!(core.modules.len(), 13);
+        let exported = toml::to_string_pretty(&core.candidate_manifest).unwrap();
+        let reconstructed: rustok_manifest::ModulesManifest = toml::from_str(&exported).unwrap();
+        rustok_manifest::validate_modules_manifest(&reconstructed).unwrap();
+        assert!(reconstructed.modules.keys().eq(core.modules.keys()));
+        assert!(reconstructed.settings.unwrap().default_enabled.unwrap().is_empty());
         assert!(core.modules.values().all(|spec| spec.required));
 
         selection

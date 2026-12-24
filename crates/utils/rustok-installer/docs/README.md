@@ -332,3 +332,21 @@ Core or Digital builds with no content provider) is explicitly recorded as
 the existing RecoveryRequired state; no successful finalization is fabricated.
 This is not evidence of completed mount/recovery/cleanup or full physical build
 download; the outstanding preset and owner receipt gates remain open.
+
+
+### Named build inputs and the release hand-off
+
+The installer composition catalog exposes Core, Content and Digital Case from the
+checked-in native build inputs. Core membership is mandatory. Content and Digital
+Case may be combined; additional functional presets are independent explicit
+roots. The existing manifest owner resolves their union and validates package
+versions, dependencies, co-requisites and the requested build topology. The
+demo-data checkbox remains independent of every build choice.
+
+The preview provides the exact reviewed candidate manifest as TOML when the
+native build policy accepts it. Save this as a separate manifest and pass it to
+the existing release composition resolver via `RUSTOK_MODULES_MANIFEST`; do not
+overwrite the serving manifest. The setup wizard neither executes a shell nor
+publishes or admits a build. An independently authorized signed release must be
+built and bound to the host before Apply, and the wizard must review the exact
+admitted composition again. See [native build and release hand-off](../../../../docs/architecture/distribution-profiles.md#4-native-builds-and-the-installer-hand-off).

@@ -1182,6 +1182,7 @@ mod tests {
             revision: 9,
             manifest_hash: "base".into(),
             preview: NativePresetPreview {
+                candidate_manifest: Default::default(),
                 modules: Default::default(),
                 reasons: Default::default(),
                 versions: Default::default(),

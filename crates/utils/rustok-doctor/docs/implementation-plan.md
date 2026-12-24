@@ -2346,6 +2346,77 @@ owner/Product scan/change, manual full CI or full package/workspace
 tests. D09 remains open for aggregate Git selection and high-worker
 active costs.
 
+### D09: bound combined working-tree Git selection — 2026-12-24
+
+Input main `798076858abc98a733f61a5354352a9888e5dfd7`. The previous
+32 MiB per-command Git capture budget did not bound combined working
+selection. Hotspots concatenated tracked and untracked byte streams
+before decoding; hygiene retained unique paths and baseline pairs
+without aggregate admission. Reproduce on a local Git worktree with
+8,000 modified tracked and 8,000 untracked small Rust files under a long
+shared directory prefix: tracked name-only output 17,848,000 bytes and
+untracked output 17,864,000 bytes. Disable Git index preload and use
+one index thread in this fixture to isolate Doctor-side allocation
+from Git's threaded lstat resource requirements. The individual
+responses fit, but the old hotspots command aborts under 96/128 MiB.
+
+Reuse the filesystem path-set accounting with a separately instantiated
+32 MiB Git working-selection budget and distinct error label. Charge
+unique selected targets once; both working selectors process separate
+Git responses, releasing the first raw capture before the second.
+Hygiene also charges changed manifest paths and owned current/base
+path-pair slots and bytes before retaining them; keep their charge
+through baseline mapping and charge additional selected targets and
+baseline pairs during manifest expansion. Preserve sorting, dedup,
+rename association, the untracked/removed-index control and stage
+ownership. Reject exhaustion before any source scan or report output.
+This is not yet a bound on all expanded baseline tree/maps, staged
+index metadata, or total RSS. Prior Git capture and filesystem
+selection admission remain independent.
+
+Same-input locked Debug hotspots stress replay (virtual address-space
+limit and wait4 peak KiB):
+
+| Cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 96 MiB | abort / 57,600 | 2 / 58,276 |
+| 128 MiB | abort / 57,600 | 2 / 58,488 |
+| 384 MiB | 0 / 79,240 | 2 / 58,496 |
+
+Candidate emits the same explicit Git selection error and no partial
+stdout at each cap. A Linux CLI regression proves that the tracked-only
+ranking is admitted, combined tracked/untracked selection fails closed
+in both hygiene and hotspots, and the tracked-only baseline pair
+expansion also rejects without changing requested report files.
+Two new focused tests (unit exact deduplicated accounting and actual
+Git CLI stress), changed/diff selector control, 17 manifest related CLI
+controls and filesystem selection unit pass (21 focused tests).
+Locked warnings-denied Doctor Clippy passed. Seven non-Product
+selections on the input main produce byte-identical 1,172/319 reports
+and 257,960 JSON bytes with zero AST failures. Three modified Rust
+files: strict comparison has six old matches, no new findings or
+parse failures and identical requested 1/4-worker JSON.
+
+Verification boundary: current workspace Cargo loading fails on
+duplicate identical `tokio` dependency keys in `rustok-forum` and
+`rustok-navigation` manifests. An isolated local omission of one
+duplicate exposes the next; restore the unmodified owner manifest and
+do not include owner changes. Build and test both Doctor revisions
+in a separate valid pinned workspace at `448e6101938a2ce71f2127746c8ffa9d68929212`,
+with the exact same Doctor inputs and relevant dependency versions
+(the intervening workspace/lock changes add only other owner
+members/dependencies). The candidate Doctor and tests are copied
+there for scoped verification; no main-wide package run or claim is
+made. Main refreshed to `540b974a67a5ee86ad3fb6871121e789890229a9`;
+retained unrelated Modules and Installer changes. Replayed both changed
+owner selections, preserving 435/102 and 12/1 findings respectively,
+and strict delta against the refreshed main. Diff/style/docs checks
+on main and remediation/architecture checks in the valid isolated
+workspace are separate evidence; the exact main Cargo verification
+remains blocked by the unrelated manifests. No new rule, dependency,
+owner/Product scan/change or manual full CI. D09 remains open for
+expanded baseline/staged metadata and high-worker allocation.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
