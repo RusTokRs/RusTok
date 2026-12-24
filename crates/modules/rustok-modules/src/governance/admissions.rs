@@ -5,6 +5,9 @@ use semver::Version;
 
 use super::evidence::*;
 use super::helpers::*;
+use super::receipts::{
+    current_platform_admission_exists_sql, current_publication_stage_exists_sql,
+};
 use super::staging_alloy::*;
 use super::*;
 
@@ -34,9 +37,9 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                  descriptor_digest, CAST(descriptor AS TEXT) AS descriptor, runtime_kind, \
                  signature_reference, signature_digest, provenance_reference, provenance_digest, \
                  sbom_reference, sbom_digest, admission_reference, admission_digest \
-                 FROM registry_publish_platform_admissions \
-                 WHERE request_id = {} LIMIT 1",
-                mark(1),
+                 FROM registry_publish_platform_admissions a \
+                 WHERE a.request_id = {} AND EXISTS (SELECT 1 FROM registry_publication_evidence e WHERE e.request_id = a.request_id AND e.evidence_digest_sha256 = a.admission_digest AND e.stage_revision = a.stage_revision AND e.attachment_revision = a.attachment_revision AND ({current_admission})) LIMIT 1",
+                mark(1), current_admission = current_platform_admission_exists_sql(artifact_origin, "e"),
             ),
             vec![request_id.to_string().into()],
         ))
@@ -89,17 +92,18 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                     format!(
                         "SELECT source_reference, source_digest, \
                                 parent_release_slug, parent_release_version, parent_release_digest \
-                         FROM registry_publish_build_staging \
+                         FROM registry_publish_build_staging stage \
                          WHERE request_id = {} AND component_digest = {} \
                            AND artifact_manifest_digest = {} \
-                           AND staged_at >= ( \
-                               SELECT submitted_at FROM registry_publish_requests \
-                               WHERE id = registry_publish_build_staging.request_id \
-                           ) \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                           AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
                         mark(3),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::PlatformBuilt,
+                            "stage"
+                        ),
                     ),
                     vec![
                         request_id.to_string().into(),
@@ -128,12 +132,16 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                     backend.db_backend(),
                     format!(
                         "SELECT source_reference, source_digest \
-                         FROM registry_publish_external_staging \
+                         FROM registry_publish_external_staging stage \
                          WHERE request_id = {} AND artifact_digest = {} \
-                           AND source_evidence_kind = 'reproducible' \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                           AND source_evidence_kind = 'reproducible' AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                            "stage"
+                        ),
                     ),
                     vec![request_id.to_string().into(), payload_digest.clone().into()],
                 ))
@@ -163,11 +171,15 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
                          source_revision, source_digest, \
                          CAST(descriptor AS TEXT) AS descriptor, descriptor_digest, \
                          parent_release_slug, parent_release_version, parent_release_digest \
-                         FROM registry_publish_alloy_staging \
-                         WHERE request_id = {} AND artifact_digest = {} \
-                         ORDER BY staged_at DESC, id DESC LIMIT 1",
+                         FROM registry_publish_alloy_staging stage \
+                         WHERE request_id = {} AND artifact_digest = {} AND ({current_stage}) \
+                         ORDER BY expected_revision DESC, id DESC LIMIT 1",
                         mark(1),
                         mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::AlloyAuthored,
+                            "stage"
+                        ),
                     ),
                     vec![request_id.to_string().into(), payload_digest.clone().into()],
                 ))
@@ -231,10 +243,13 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
         checksum_sha256,
     )
     .await?;
+    let witness =
+        super::receipts::require_publication_stage_witness(transaction, backend, request_id)
+            .await?;
     let approval = transaction.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT evidence_reference FROM registry_publication_evidence WHERE request_id = {} AND authority = 'marketplace_approval' AND subject_digest_sha256 = {} AND evidence_digest_sha256 = {}", mark(1), mark(2), mark(3)),
-        vec![request_id.to_string().into(), checksum_sha256.to_string().into(), approval_evidence_digest.to_string().into()],
+        format!("SELECT evidence_reference FROM registry_publication_evidence WHERE request_id = {} AND authority = 'marketplace_approval' AND subject_digest_sha256 = {} AND evidence_digest_sha256 = {} AND attachment_revision = {} AND stage_revision = {} AND recorded_request_revision = {}", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6)),
+        vec![request_id.to_string().into(), checksum_sha256.to_string().into(), approval_evidence_digest.to_string().into(), witness.attachment_revision.into(), witness.stage_revision.into(), witness.request_revision.checked_add(1).ok_or(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval)?.into()],
     )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval)?;
     if !is_sha256_hex(approval_evidence_digest) {
         return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);
@@ -430,6 +445,8 @@ pub(crate) async fn persist_platform_admission_contract(
     command: &ModulePlatformAdmissionCommand,
     admission_reference: &str,
     admission_digest: &str,
+    attachment_revision: i64,
+    inserted_evidence: bool,
 ) -> Result<(), ModuleGovernanceError> {
     let descriptor_digest = crate::canonical_artifact_descriptor_digest(&command.descriptor);
     let runtime_kind = match command.descriptor.payload_kind {
@@ -454,7 +471,15 @@ pub(crate) async fn persist_platform_admission_contract(
     let descriptor = serde_json::to_value(&command.descriptor).map_err(store_error)?;
     let mark = |position| backend.placeholder(position);
     let now = backend.now_sql();
-    transaction
+    let exists = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(), format!("SELECT 1 FROM registry_publish_platform_admissions WHERE request_id = {} AND stage_revision = {}", mark(1), mark(2)),
+        vec![command.request_id.clone().into(), command.stage_revision.into()],
+    )).await.map_err(store_error)?.is_some();
+    if !exists {
+        if !inserted_evidence {
+            return Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract);
+        }
+        transaction
         .execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -463,9 +488,8 @@ pub(crate) async fn persist_platform_admission_contract(
                   descriptor_digest, descriptor, runtime_kind, media_type, \
                   signature_reference, signature_digest, provenance_reference, \
                   provenance_digest, sbom_reference, sbom_digest, \
-                  admission_reference, admission_digest, recorded_at) \
-                 VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now}) \
-                 ON CONFLICT (request_id) DO NOTHING",
+                  admission_reference, admission_digest, attachment_revision, stage_revision, recorded_at) \
+                 VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now})",
                 mark(1),
                 mark(2),
                 mark(3),
@@ -483,7 +507,7 @@ pub(crate) async fn persist_platform_admission_contract(
                 mark(15),
                 mark(16),
                 mark(17),
-                mark(18),
+                mark(18), mark(19), mark(20),
             ),
             vec![
                 command.request_id.clone().into(),
@@ -504,10 +528,12 @@ pub(crate) async fn persist_platform_admission_contract(
                 sbom.digest.clone().into(),
                 admission_reference.to_string().into(),
                 admission_digest.to_string().into(),
+                attachment_revision.into(), command.stage_revision.into(),
             ],
         ))
         .await
         .map_err(store_error)?;
+    }
 
     let stored = transaction
         .query_one_raw(Statement::from_sql_and_values(
@@ -517,11 +543,11 @@ pub(crate) async fn persist_platform_admission_contract(
                  descriptor_digest, CAST(descriptor AS TEXT) AS descriptor, runtime_kind, \
                  media_type, signature_reference, signature_digest, provenance_reference, \
                  provenance_digest, sbom_reference, sbom_digest, admission_reference, \
-                 admission_digest \
-                 FROM registry_publish_platform_admissions WHERE request_id = {}",
-                mark(1),
+                 admission_digest, attachment_revision \
+                 FROM registry_publish_platform_admissions WHERE request_id = {} AND stage_revision = {}",
+                mark(1), mark(2),
             ),
-            vec![command.request_id.clone().into()],
+            vec![command.request_id.clone().into(), command.stage_revision.into()],
         ))
         .await
         .map_err(store_error)?
@@ -537,9 +563,13 @@ pub(crate) async fn persist_platform_admission_contract(
     )
     .map_err(store_error)?;
     let matches = stored
-        .try_get::<String>("", "registry_id")
+        .try_get::<Option<i64>>("", "attachment_revision")
         .map_err(store_error)?
-        == command.registry_id
+        == Some(attachment_revision)
+        && stored
+            .try_get::<String>("", "registry_id")
+            .map_err(store_error)?
+            == command.registry_id
         && stored
             .try_get::<String>("", "registry")
             .map_err(store_error)?

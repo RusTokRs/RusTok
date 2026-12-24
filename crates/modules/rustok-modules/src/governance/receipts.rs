@@ -307,6 +307,7 @@ pub(crate) async fn record_owner_transfer_receipt(
 pub(crate) struct AuthorSignatureEvidenceReceipt<'a> {
     pub(crate) command: &'a ModuleAuthorSignatureEvidenceCommand,
     pub(crate) subject_digest_sha256: String,
+    pub(crate) attachment_revision: i64,
 }
 
 pub(crate) async fn author_signature_evidence_replay(
@@ -322,8 +323,13 @@ pub(crate) async fn author_signature_evidence_replay(
                 "SELECT expected_revision, CAST(actor_id AS TEXT) AS actor_id, trace_id, \
                  CAST(correlation_id AS TEXT) AS correlation_id, CAST(actor_principal AS TEXT) AS actor_principal, \
                  subject_digest_sha256, evidence_reference, signature_digest_sha256, signer_identity, \
-                 policy_revision, evidence_id, resulting_revision, recorded \
-                 FROM registry_author_signature_evidence_operations \
+                 policy_revision, evidence_id, resulting_revision, recorded, \
+                 (SELECT e.attachment_revision FROM registry_publication_evidence e
+                    WHERE e.id = operation.evidence_id AND e.request_id = operation.request_id
+                      AND e.authority = 'author_signature' AND e.subject_digest_sha256 = operation.subject_digest_sha256
+                      AND e.evidence_reference = operation.evidence_reference AND e.signature_digest_sha256 = operation.signature_digest_sha256
+                      AND e.issuer_identity = operation.signer_identity AND e.policy_revision = operation.policy_revision) AS attachment_revision \
+                 FROM registry_author_signature_evidence_operations operation \
                  WHERE request_id = {} AND idempotency_key = {}",
                 mark(1),
                 mark(2),
@@ -345,9 +351,13 @@ pub(crate) async fn author_signature_evidence_replay(
     )
     .map_err(store_error)?;
     if existing
-        .try_get::<i64>("", "expected_revision")
+        .try_get::<Option<i64>>("", "attachment_revision")
         .map_err(store_error)?
-        != receipt.command.expected_revision
+        != Some(receipt.attachment_revision)
+        || existing
+            .try_get::<i64>("", "expected_revision")
+            .map_err(store_error)?
+            != receipt.command.expected_revision
         || existing
             .try_get::<String>("", "actor_id")
             .map_err(store_error)?
@@ -381,6 +391,8 @@ pub(crate) async fn author_signature_evidence_replay(
         // A receipt replay never creates another immutable evidence fact,
         // even when the original delivery was the one that recorded it.
         recorded: false,
+        attachment_revision: Some(receipt.attachment_revision),
+        stage_revision: None,
         request_revision: existing
             .try_get("", "resulting_revision")
             .map_err(store_error)?,
@@ -462,6 +474,297 @@ pub(crate) fn current_attachment_revision_sql(request_alias: &str) -> String {
             AND receipt.artifact_size = {request_alias}.artifact_size
             AND receipt.content_type = {request_alias}.artifact_content_type)"
     )
+}
+
+/// Author evidence is valid for the exact current attachment occurrence.
+pub(crate) fn current_author_signature_sql(evidence: &str, request: &str) -> String {
+    format!(
+        "{evidence}.attachment_revision = {} AND {evidence}.request_id = {request}.id AND {evidence}.subject_digest_sha256 = {request}.artifact_checksum_sha256 AND {evidence}.authority = 'author_signature' AND {evidence}.signature_digest_sha256 IS NOT NULL",
+        current_attachment_revision_sql(request)
+    )
+}
+
+pub(crate) fn current_author_signature_exists_sql(evidence: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests request WHERE {})",
+        current_author_signature_sql(evidence, "request")
+    )
+}
+
+/// Build attestation applies to one exact selected stage and its OCI manifest
+/// and signature-manifest subjects, never to a same-digest restage.
+pub(crate) fn current_build_attestation_subject_sql(evidence: &str, request: &str) -> String {
+    let current_stage = current_publication_stage_sql(
+        ModulePublicationArtifactOrigin::PlatformBuilt,
+        "build_stage",
+        request,
+    );
+    format!("{evidence}.authority = 'build_service_attestation'
+        AND {evidence}.request_id = {request}.id
+        AND {evidence}.attachment_revision = {}
+        AND EXISTS (SELECT 1 FROM registry_publish_build_staging build_stage
+            WHERE ({current_stage}) AND {evidence}.stage_revision = build_stage.expected_revision + 1
+            AND ('sha256:' || {evidence}.subject_digest_sha256) = build_stage.artifact_manifest_digest
+            AND substr({evidence}.evidence_reference, length({evidence}.evidence_reference) - 71) = ('@' || build_stage.signature_manifest_digest))",
+        current_attachment_revision_sql(request))
+}
+
+/// A staged evidence fact must also have settled its aggregate revision.
+pub(crate) fn current_build_attestation_sql(evidence: &str, request: &str) -> String {
+    format!(
+        "({}) AND {}",
+        current_build_attestation_subject_sql(evidence, request),
+        settled_stage_evidence_sql(evidence, request)
+    )
+}
+
+fn settled_stage_evidence_sql(evidence: &str, request: &str) -> String {
+    format!(
+        "{evidence}.recorded_request_revision > {evidence}.stage_revision AND {evidence}.recorded_request_revision <= {request}.revision"
+    )
+}
+
+pub(crate) fn current_build_attestation_exists_sql(evidence: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests request WHERE {})",
+        current_build_attestation_sql(evidence, "request")
+    )
+}
+
+/// The admitted contract must be an exact immutable fact of the current stage.
+pub(crate) fn current_platform_admission_sql(
+    origin: ModulePublicationArtifactOrigin,
+    evidence: &str,
+    request: &str,
+) -> String {
+    let table = publication_stage_table(origin);
+    let current_stage = current_publication_stage_sql(origin, "admission_stage", request);
+    let subject_and_payload = match origin {
+        ModulePublicationArtifactOrigin::PlatformBuilt => format!(
+            "contract.manifest_digest = admission_stage.artifact_manifest_digest AND contract.payload_digest = admission_stage.component_digest AND ('sha256:' || {evidence}.subject_digest_sha256) = contract.manifest_digest"
+        ),
+        ModulePublicationArtifactOrigin::ExternalPrebuilt
+        | ModulePublicationArtifactOrigin::AlloyAuthored => format!(
+            "contract.payload_digest = admission_stage.artifact_digest AND {evidence}.subject_digest_sha256 = {request}.artifact_checksum_sha256 AND contract.payload_digest = ('sha256:' || {request}.artifact_checksum_sha256)"
+        ),
+    };
+    format!("{evidence}.authority = 'platform_admission' AND {evidence}.request_id = {request}.id
+        AND ({settled})
+        AND {evidence}.attachment_revision = {}
+        AND EXISTS (SELECT 1 FROM {table} admission_stage
+            JOIN registry_publish_platform_admissions contract ON contract.request_id = admission_stage.request_id
+            WHERE ({current_stage}) AND {evidence}.stage_revision = admission_stage.expected_revision + 1
+            AND contract.stage_revision = {evidence}.stage_revision AND contract.attachment_revision = {evidence}.attachment_revision
+            AND contract.admission_digest = {evidence}.evidence_digest_sha256 AND contract.admission_reference = {evidence}.evidence_reference
+            AND ({subject_and_payload}))", current_attachment_revision_sql(request), settled = settled_stage_evidence_sql(evidence, request))
+}
+
+pub(crate) fn current_platform_admission_exists_sql(
+    origin: ModulePublicationArtifactOrigin,
+    evidence: &str,
+) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests request WHERE {})",
+        current_platform_admission_sql(origin, evidence, "request")
+    )
+}
+
+/// Published contracts pin the admission via the immutable evidence digest,
+/// not the newest admission row. This also selects preserved historical rows.
+pub(crate) fn published_admission_matches_sql(
+    backend: SupportedBackend,
+    artifact: &str,
+    admission: &str,
+) -> String {
+    match backend {
+        SupportedBackend::Postgres => format!(
+            "EXISTS (SELECT 1 FROM jsonb_array_elements({artifact}.artifact->'evidence') e WHERE e->>'kind' = 'platform_admission' AND e->>'digest' = ('sha256:' || {admission}.admission_digest))"
+        ),
+        SupportedBackend::Sqlite => format!(
+            "EXISTS (SELECT 1 FROM json_each({artifact}.artifact, '$.evidence') e WHERE json_extract(e.value, '$.kind') = 'platform_admission' AND json_extract(e.value, '$.digest') = ('sha256:' || {admission}.admission_digest))"
+        ),
+    }
+}
+
+pub(crate) fn publication_stage_table(origin: ModulePublicationArtifactOrigin) -> &'static str {
+    match origin {
+        ModulePublicationArtifactOrigin::PlatformBuilt => "registry_publish_build_staging",
+        ModulePublicationArtifactOrigin::ExternalPrebuilt => "registry_publish_external_staging",
+        ModulePublicationArtifactOrigin::AlloyAuthored => "registry_publish_alloy_staging",
+    }
+}
+
+/// Exact latest committed stage for the current attachment. The existing
+/// stage command revision is its durable ordering witness: an attachment
+/// increments the aggregate first, and a successful stage increments it
+/// again. No timestamp or digest equality can bridge a reupload.
+pub(crate) fn current_publication_stage_sql(
+    origin: ModulePublicationArtifactOrigin,
+    stage: &str,
+    request: &str,
+) -> String {
+    let table = publication_stage_table(origin);
+    let generation = current_attachment_revision_sql(request);
+    format!(
+        "{request}.artifact_origin = '{origin}' AND {stage}.request_id = {request}.id
+         AND {stage}.expected_revision >= {generation}
+         AND {stage}.expected_revision < {request}.revision
+         AND {stage}.expected_revision = (SELECT MAX(latest.expected_revision) FROM {table} latest WHERE latest.request_id = {request}.id)
+         AND (SELECT COUNT(*) FROM {table} same_revision WHERE same_revision.request_id = {request}.id AND same_revision.expected_revision = {stage}.expected_revision) = 1",
+         origin = origin.as_str(),
+    )
+}
+
+/// Where a reader already selects a stage but does not join the aggregate,
+/// correlate it to the exact latest stage using the same owner predicate.
+pub(crate) fn current_publication_stage_exists_sql(
+    origin: ModulePublicationArtifactOrigin,
+    stage: &str,
+) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM registry_publish_requests r WHERE {})",
+        current_publication_stage_sql(origin, stage, "r")
+    )
+}
+
+/// The exact committed stage's successor within its current attachment.
+pub(crate) fn current_publication_stage_revision_sql(
+    origin: ModulePublicationArtifactOrigin,
+    request: &str,
+) -> String {
+    let table = publication_stage_table(origin);
+    let current = current_publication_stage_sql(origin, "witness_stage", request);
+    format!(
+        "(SELECT witness_stage.expected_revision + 1 FROM {table} witness_stage WHERE {current})"
+    )
+}
+
+/// Owner proof read under the request lock. A stage revision is an existing
+/// command successor, not a new counter; absent/ambiguous history fails closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PublicationStageWitness {
+    pub(crate) attachment_revision: i64,
+    pub(crate) stage_revision: i64,
+    pub(crate) request_revision: i64,
+}
+
+pub(crate) async fn require_publication_stage_witness(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    request_id: &str,
+) -> Result<PublicationStageWitness, ModuleGovernanceError> {
+    let mark = backend.placeholder(1);
+    let request = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT artifact_origin FROM registry_publish_requests WHERE id = {mark}"),
+            vec![request_id.to_string().into()],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+    let origin = ModulePublicationArtifactOrigin::parse(&required_column::<String>(
+        &request,
+        "artifact_origin",
+    )?)
+    .ok_or(ModuleGovernanceError::PublishRequestArtifactOriginUnclassified)?;
+    let row = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT r.revision, {} AS attachment_revision, {} AS stage_revision FROM registry_publish_requests r WHERE r.id = {mark}", current_attachment_revision_sql("r"), current_publication_stage_revision_sql(origin,"r")),
+        vec![request_id.to_string().into()],
+    )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+    let attachment_revision = row
+        .try_get::<Option<i64>>("", "attachment_revision")
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestArtifactAttachmentUnproven)?;
+    let stage_revision = row
+        .try_get::<Option<i64>>("", "stage_revision")
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)?;
+    Ok(PublicationStageWitness {
+        attachment_revision,
+        stage_revision,
+        request_revision: required_column(&row, "revision")?,
+    })
+}
+
+/// Avoid INSERT OR REPLACE/ON CONFLICT side effects for an existing stage
+/// receipt. A fresh staging command must use the currently locked revision.
+pub(crate) async fn stage_receipt_already_exists(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    origin: ModulePublicationArtifactOrigin,
+    request_id: &str,
+    idempotency_key: uuid::Uuid,
+    expected_revision: i64,
+    current_revision: i64,
+) -> Result<bool, ModuleGovernanceError> {
+    let table = publication_stage_table(origin);
+    let exists = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT id FROM {table} WHERE request_id = {} AND idempotency_key = {}",
+                backend.placeholder(1),
+                backend.placeholder(2)
+            ),
+            vec![
+                request_id.to_string().into(),
+                backend.uuid_value(idempotency_key),
+            ],
+        ))
+        .await
+        .map_err(store_error)?
+        .is_some();
+    if !exists && expected_revision != current_revision {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: expected_revision,
+            current: current_revision,
+        });
+    }
+    Ok(exists)
+}
+
+/// Fresh staging and a stage retry must both belong to the current
+/// attachment generation, including identical-byte resubmissions.
+pub(crate) fn require_current_attachment_for_stage(
+    request: &sea_orm::QueryResult,
+    expected_revision: i64,
+    current_revision: i64,
+) -> Result<i64, ModuleGovernanceError> {
+    let generation = optional_column::<i64>(request, "attachment_revision")?
+        .ok_or(ModuleGovernanceError::PublishRequestArtifactAttachmentUnproven)?;
+    if expected_revision < generation || expected_revision > current_revision {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: expected_revision,
+            current: current_revision,
+        });
+    }
+    Ok(generation)
+}
+
+pub(crate) async fn require_current_publication_stage(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    origin: ModulePublicationArtifactOrigin,
+    stage_id: &str,
+    expected_revision: i64,
+    current_revision: i64,
+) -> Result<(), ModuleGovernanceError> {
+    let table = publication_stage_table(origin);
+    let predicate = current_publication_stage_sql(origin, "stage", "r");
+    let current = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM {table} stage JOIN registry_publish_requests r ON r.id = stage.request_id WHERE stage.id = {} AND ({predicate})", backend.placeholder(1)),
+        vec![stage_id.to_string().into()],
+    )).await.map_err(store_error)?.is_some();
+    if !current {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: expected_revision,
+            current: current_revision,
+        });
+    }
+    Ok(())
 }
 
 pub(crate) struct PublishArtifactReceipt<'a> {

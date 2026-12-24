@@ -701,6 +701,46 @@ mod tests {
 }
 
 #[test]
+fn reciprocal_field_index_preserves_occurrence_order_and_scope() {
+    let mut source = String::from("fn map(src: Source, other: Source) { let mapped = Target {\n");
+    for index in 0..1_024 {
+        source.push_str(&format!("dest_{index}: src.source_{index},\n"));
+    }
+    source.push_str(
+        r#"
+        a: src.b, // expected
+        a: src.b, // expected
+        b: src.a, // expected
+        a: src.b,
+        c: src.d,
+        d: other.c,
+        e: src.f,
+        #[cfg(feature = "optional")]
+        f: src.e,
+        g: src.h,
+        h: src.h,
+        r#type: src.r#match, // expected
+        r#match: src.r#type,
+        inner: src.nested.outer,
+        outer: src.inner,
+    }; }
+"#,
+    );
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// expected"))
+        .map(|(index, _)| index + 1)
+        .collect();
+    let actual: Vec<_> = scan_source(Path::new("src/service.rs"), &source)
+        .into_iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-RECIPROCAL-FIELD-MAPPING")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn domain_rules_distinguish_bounds_and_conventional_identity_roles() {
     let source = r#"
 fn limits(value: i32) -> Result<(), Error> {

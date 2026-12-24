@@ -76,9 +76,7 @@ impl CheckoutInventoryReservationExecutor {
         reservation_port: Arc<dyn InventoryReservationIdentityPort>,
     ) -> Self {
         Self {
-            stored_channel_admission: Some(
-                rustok_channel::ports::in_process_active_selection_port(db.clone()),
-            ),
+            stored_channel_admission: None,
             reservation_journal: CheckoutInventoryReservationJournal::new(db.clone()),
             operation_journal: CheckoutOperationJournal::new(db, event_bus),
             reservation_port,
@@ -87,7 +85,7 @@ impl CheckoutInventoryReservationExecutor {
         }
     }
 
-    pub(crate) fn with_stored_channel_admission(
+    pub fn with_stored_channel_admission(
         mut self,
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {

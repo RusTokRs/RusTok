@@ -175,23 +175,16 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
             return Ok(None);
         };
         let entry = map_catalog_entry(module, &self.registry, &installed)?;
-        let mut entry = rustok_modules::ModuleControlPlane::new(self.db.clone())
-            .publication()
-            .apply_marketplace_projection(
-                vec![entry],
-                preferred_locale.as_deref(),
-                fallback_locale.as_deref(),
-            )
-            .await
-            .map_err(|_| ModuleMarketplaceError::Unavailable)?
-            .pop()
-            .ok_or(ModuleMarketplaceError::InvalidContract)?;
         if entry.kind != "optional" {
             return Ok(None);
         }
-        entry.registry_lifecycle = rustok_modules::ModuleControlPlane::new(self.db.clone())
+        let entry = rustok_modules::ModuleControlPlane::new(self.db.clone())
             .publication()
-            .lifecycle_snapshot(&entry.slug)
+            .apply_marketplace_detail_projection(
+                entry,
+                preferred_locale.as_deref(),
+                fallback_locale.as_deref(),
+            )
             .await
             .map_err(|_| ModuleMarketplaceError::Unavailable)?;
         map_marketplace_entry(entry).map(Some)
@@ -843,7 +836,7 @@ mod tests {
         for sql in [
             "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY, request_id TEXT, artifact_origin TEXT, slug TEXT, version TEXT, status TEXT, publisher_principal TEXT, checksum_sha256 TEXT, default_locale TEXT, published_at TEXT)",
             "CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, request_id TEXT, artifact TEXT, descriptor TEXT, lineage TEXT)",
-            "CREATE TABLE registry_publish_platform_admissions (request_id TEXT PRIMARY KEY, media_type TEXT, registry_id TEXT, repository TEXT, manifest_digest TEXT, payload_digest TEXT, descriptor_digest TEXT, descriptor TEXT, runtime_kind TEXT)",
+            "CREATE TABLE registry_publish_platform_admissions (request_id TEXT PRIMARY KEY, media_type TEXT, registry_id TEXT, repository TEXT, manifest_digest TEXT, payload_digest TEXT, descriptor_digest TEXT, descriptor TEXT, runtime_kind TEXT, admission_digest TEXT)",
             "CREATE TABLE registry_module_release_translations (release_id TEXT, locale TEXT, name TEXT, description TEXT, PRIMARY KEY (release_id, locale))",
             "INSERT INTO registry_module_release_translations VALUES ('release-1', 'ru', 'Журнал редактора', 'Управление публикациями и черновиками'), ('release-1', 'en', 'Editorial console', 'Published fallback description')",
         ] {
@@ -897,8 +890,8 @@ mod tests {
             DbBackend::Sqlite,
             "INSERT INTO registry_publish_platform_admissions
              (request_id, media_type, registry_id, repository, manifest_digest,
-              payload_digest, descriptor_digest, descriptor, runtime_kind)
-             VALUES ('request-1', ?, ?, ?, ?, ?, ?, ?, 'rhai')",
+              payload_digest, descriptor_digest, descriptor, runtime_kind, admission_digest)
+             VALUES ('request-1', ?, ?, ?, ?, ?, ?, ?, 'rhai', ?)",
             vec![
                 rustok_modules::MODULE_ARTIFACT_RHAI_SOURCE_MEDIA_TYPE.into(),
                 artifact_fact("registry_id").into(),
@@ -907,6 +900,7 @@ mod tests {
                 artifact_fact("payload_digest").into(),
                 artifact_fact("descriptor_digest").into(),
                 descriptor_json.clone().into(),
+                digest.trim_start_matches("sha256:").to_string().into(),
             ],
         ))
         .await

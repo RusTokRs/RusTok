@@ -21,10 +21,7 @@ use rustok_product_ports::grpc::{
     GrpcProductCatalogReadConnectionConfig, GrpcProductCatalogReadProvider,
     ProductCatalogGrpcBearerToken,
 };
-use rustok_test_utils::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
-};
+use rustok_test_utils::postgres_fixture::{PostgresChild, PostgresDatabase};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, DbErr, RuntimeErr, Statement, TransactionTrait,
 };
@@ -32,7 +29,7 @@ use sea_orm_migration::SchemaManager;
 use serde_json::json;
 use tokio::{
     net::{TcpListener, TcpStream},
-    process::{Child, Command},
+    process::Command,
 };
 use uuid::Uuid;
 
@@ -43,55 +40,29 @@ const TOKEN: &str = "test-channel-identity-token";
 const LOCALE_TOKEN: &str = "test-product-locale-replay-token";
 const INITIAL_PRODUCTS: u128 = 10;
 const REPLAY_DESCRIPTION_BYTES: i32 = 512 * 1024;
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and the compiled Channel service binary"]
 async fn standalone_product_resumes_channel_convergence_across_separate_databases() -> TestResult {
     let channel_binary = env::var_os("RUSTOK_PRODUCT_CHANNEL_TEST_CHANNEL_BINARY")
         .ok_or("RUSTOK_PRODUCT_CHANNEL_TEST_CHANNEL_BINARY is required")?;
-    postgres::with_product_postgres_database("remote_channel_product", |db| {
-        run_with_channel_database(db, channel_binary.into())
-    })
+    postgres::with_product_postgres_databases(
+        ["remote_channel_product", "remote_channel_owner"],
+        move |[product, channel]| async move {
+            verify(&product, &channel, Path::new(&channel_binary)).await
+        },
+    )
     .await
 }
 
-async fn run_with_channel_database(
-    product: DatabaseConnection,
-    binary: std::path::PathBuf,
-) -> TestResult {
-    let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
-    let product_name: String = product
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT current_database() AS name",
-        ))
-        .await?
-        .ok_or("missing Product database name")?
-        .try_get("", "name")?;
-    let product_url = postgres_database_url(&admin_url, &product_name);
-    let admin = connect_postgres(&admin_url).await?;
-    let name = unique_postgres_database_name("remote_channel_owner");
-    create_postgres_database(&admin, &name).await?;
-    let result = async {
-        let url = postgres_database_url(&admin_url, &name);
-        let channel = connect_postgres(&url).await?;
-        verify(&product, &product_url, &channel, &url, &binary).await
-    }
-    .await;
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    result?;
-    cleanup?;
-    Ok(())
-}
-
 async fn verify(
-    product: &DatabaseConnection,
-    product_url: &str,
-    channel: &DatabaseConnection,
-    channel_url: &str,
+    product_fixture: &PostgresDatabase,
+    channel_fixture: &PostgresDatabase,
     channel_binary: &Path,
 ) -> TestResult {
+    let product = &product_fixture.connection();
+    let channel = &channel_fixture.connection();
     let tenant = Uuid::new_v4();
     let channel_id = Uuid::new_v4();
     seed(product, channel, tenant, channel_id).await?;
@@ -113,7 +84,7 @@ async fn verify(
 
     let channel_bind = unused_address().await?;
     let endpoint = format!("http://{channel_bind}");
-    let (mut owner, product_bind) = start_product(product_url, &endpoint, tenant).await?;
+    let (owner, product_bind) = start_product(product_fixture, &endpoint, tenant).await?;
     // The Product listener starts while Channel is unavailable.
     assert_eq!(checkpoint(product, tenant).await?.cursor, 0);
     assert_eq!(
@@ -121,16 +92,17 @@ async fn verify(
         0
     );
 
-    let mut channel_process = clean_command(channel_binary)
-        .env("RUSTOK_CHANNEL_DATABASE_URL", channel_url)
+    let mut channel_command = clean_command(channel_binary);
+    channel_command
+        .env("RUSTOK_CHANNEL_DATABASE_URL", channel_fixture.url())
         .env("RUSTOK_CHANNEL_SERVICE_BIND", channel_bind.to_string())
         .env("RUSTOK_CHANNEL_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
         .env("RUSTOK_CHANNEL_INDEX_IDENTITY_TENANTS", tenant.to_string())
-        .env("RUSTOK_CHANNEL_INDEX_IDENTITY_GRPC_BEARER_TOKEN", TOKEN)
-        .spawn()?;
-    wait_for_listener(&mut channel_process, channel_bind).await?;
+        .env("RUSTOK_CHANNEL_INDEX_IDENTITY_GRPC_BEARER_TOKEN", TOKEN);
+    let channel_process = channel_fixture.spawn_child(&mut channel_command)?;
+    wait_for_listener(&channel_process, channel_bind).await?;
 
-    let first_page = wait_for_checkpoint(product, tenant, &mut owner, |state| {
+    let first_page = wait_for_checkpoint(product, tenant, &owner, |state| {
         state.sweep == Some(1) && state.after == Some(Uuid::from_u128(8))
     })
     .await?;
@@ -164,7 +136,7 @@ async fn verify(
         witness_count(product, tenant, 1, json!([channel_id])).await?,
         INITIAL_PRODUCTS as i64
     );
-    owner.kill().await?;
+    owner.terminate().await?;
     assert_eq!(checkpoint(product, tenant).await?, first_page);
 
     let change = channel.begin().await?;
@@ -187,7 +159,7 @@ async fn verify(
     let ClaimOutcome::Claimed(held) = store.claim(tenant, 2, Duration::from_secs(30)).await? else {
         return Err("expected work to hold during the freshness check".into());
     };
-    let (mut owner, product_bind) = start_product(product_url, &endpoint, tenant).await?;
+    let (owner, product_bind) = start_product(product_fixture, &endpoint, tenant).await?;
     let replay = locale_provider(product_bind, LOCALE_TOKEN).await?;
     let error = replay
         .load_locale_replay(replay_context(tenant), vec![first_locale_key()])
@@ -198,7 +170,7 @@ async fn verify(
     store
         .retry(&held, Duration::from_secs(1), "fixture_replay_freshness")
         .await?;
-    wait_for_checkpoint(product, tenant, &mut owner, |state| {
+    wait_for_checkpoint(product, tenant, &owner, |state| {
         state.generation == Some(2) && state.sweep.is_none()
     })
     .await?;
@@ -230,7 +202,7 @@ async fn verify(
             ],
         ))
         .await?;
-    wait_for_checkpoint(product, tenant, &mut owner, |state| {
+    wait_for_checkpoint(product, tenant, &owner, |state| {
         state.cursor > first_page.cursor
     })
     .await?;
@@ -238,7 +210,7 @@ async fn verify(
         witness_count(product, tenant, 2, json!([channel_id])).await?,
         1
     );
-    owner.kill().await?;
+    owner.terminate().await?;
 
     // Reproduce a historical cursor past an unapplied change, then upgrade.
     product
@@ -271,8 +243,8 @@ async fn verify(
     migration.down(&manager).await?;
     migration.up(&manager).await?;
     assert!(checkpoint(product, tenant).await?.sweep_required);
-    let (mut owner, product_bind) = start_product(product_url, &endpoint, tenant).await?;
-    let repaired = wait_for_checkpoint(product, tenant, &mut owner, |state| {
+    let (owner, product_bind) = start_product(product_fixture, &endpoint, tenant).await?;
+    let repaired = wait_for_checkpoint(product, tenant, &owner, |state| {
         state.generation == Some(2) && !state.sweep_required && state.sweep.is_none()
     })
     .await?;
@@ -281,7 +253,7 @@ async fn verify(
         witness_count(product, tenant, 2, json!([channel_id])).await?,
         2
     );
-    channel_process.kill().await?;
+    channel_process.terminate().await?;
     product
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -298,7 +270,7 @@ async fn verify(
         ProductLocaleReplayState::Deleted
     ));
     assert!(deleted[0].product_source_version > current[0].product_source_version);
-    owner.kill().await?;
+    owner.terminate().await?;
     verify_visibility_queue_commit_order(product, tenant).await?;
     Ok(())
 }
@@ -482,7 +454,6 @@ fn clean_command(binary: impl AsRef<Path>) -> Command {
     for (key, _) in env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("RUSTOK_")) {
         command.env_remove(key);
     }
-    command.kill_on_drop(true);
     command
 }
 
@@ -490,10 +461,15 @@ async fn unused_address() -> TestResult<SocketAddr> {
     Ok(TcpListener::bind("127.0.0.1:0").await?.local_addr()?)
 }
 
-async fn start_product(url: &str, endpoint: &str, tenant: Uuid) -> TestResult<(Child, SocketAddr)> {
+async fn start_product(
+    fixture: &PostgresDatabase,
+    endpoint: &str,
+    tenant: Uuid,
+) -> TestResult<(PostgresChild, SocketAddr)> {
     let bind = unused_address().await?;
-    let mut child = clean_command(env!("CARGO_BIN_EXE_rustok-product-catalog-service"))
-        .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", url)
+    let mut command = clean_command(env!("CARGO_BIN_EXE_rustok-product-catalog-service"));
+    command
+        .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", fixture.url())
         .env("RUSTOK_PRODUCT_CATALOG_SERVICE_BIND", bind.to_string())
         .env(
             "RUSTOK_PRODUCT_CATALOG_SERVICE_ALLOW_INSECURE_LOOPBACK",
@@ -518,9 +494,9 @@ async fn start_product(url: &str, endpoint: &str, tenant: Uuid) -> TestResult<(C
         .env(
             "RUSTOK_PRODUCT_CHANNEL_INDEX_ALLOW_INSECURE_LOOPBACK",
             "true",
-        )
-        .spawn()?;
-    wait_for_listener(&mut child, bind).await?;
+        );
+    let child = fixture.spawn_child(&mut command)?;
+    wait_for_listener(&child, bind).await?;
     Ok((child, bind))
 }
 
@@ -554,16 +530,19 @@ fn first_locale_key() -> ProductLocaleReplayKey {
     }
 }
 
-async fn wait_for_listener(child: &mut Child, address: SocketAddr) -> TestResult {
+async fn wait_for_listener(child: &PostgresChild, address: SocketAddr) -> TestResult {
     tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if let Some(exit) = child.try_wait()? {
-                return Err(format!("service exited before listening: {exit}").into());
-            }
-            if TcpStream::connect(address).await.is_ok() {
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_millis(30)).await;
+        tokio::select! {
+            biased;
+            exit = child.wait() => Err(format!("service exited before listening: {}", exit?).into()),
+            readiness = async {
+                loop {
+                    if TcpStream::connect(address).await.is_ok() {
+                        return Ok(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                }
+            } => readiness,
         }
     })
     .await?
@@ -597,19 +576,22 @@ async fn checkpoint(db: &DatabaseConnection, tenant: Uuid) -> TestResult<Checkpo
 async fn wait_for_checkpoint(
     db: &DatabaseConnection,
     tenant: Uuid,
-    owner: &mut Child,
-    ready: impl Fn(Checkpoint) -> bool,
+    owner: &PostgresChild,
+    ready: impl Fn(Checkpoint) -> bool + Send + Sync,
 ) -> TestResult<Checkpoint> {
     tokio::time::timeout(Duration::from_secs(35), async {
-        loop {
-            if let Some(exit) = owner.try_wait()? {
-                return Err(format!("Product exited while waiting for convergence: {exit}").into());
-            }
-            let state = checkpoint(db, tenant).await?;
-            if ready(state) {
-                return Ok(state);
-            }
-            tokio::time::sleep(Duration::from_millis(30)).await;
+        tokio::select! {
+            biased;
+            exit = owner.wait() => Err(format!("Product exited while waiting for convergence: {}", exit?).into()),
+            observation = async {
+                loop {
+                    let state = checkpoint(db, tenant).await?;
+                    if ready(state) {
+                        return Ok(state);
+                    }
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                }
+            } => observation,
         }
     })
     .await?

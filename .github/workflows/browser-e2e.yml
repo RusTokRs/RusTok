@@ -4,12 +4,17 @@ on:
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
+    inputs:
+      demo_only:
+        description: Run only the Next demo home, Blog and Forum production smoke
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}-${{ inputs.demo_only && 'demo' || 'all' }}
   cancel-in-progress: true
 
 env:
@@ -20,6 +25,7 @@ env:
 
 jobs:
   playwright-smoke:
+    if: github.event_name != 'workflow_dispatch' || !inputs.demo_only
     name: Playwright Smoke (${{ matrix.app }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -50,9 +56,6 @@ jobs:
         run: npx --no-install playwright test --config=playwright.page-builder-accessibility.config.ts --list
       - name: Run Playwright smoke tests
         run: npm run test:e2e
-      - name: Verify assigned Page Builder site root (Next production host)
-        if: ${{ matrix.app == 'apps/next-frontend' && !cancelled() }}
-        run: npm run test:e2e:fly-host -- --grep "assigned site root"
       - name: Verify Fly GrapesJS browser captures
         if: matrix.app == 'apps/next-admin'
         run: node ../../scripts/verify/verify-fly-grapesjs-roundtrip.mjs
@@ -64,5 +67,38 @@ jobs:
           path: |
             ${{ matrix.app }}/playwright-report
             ${{ matrix.app }}/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  next-demo-home:
+    name: Next demo home, Blog and Forum (fixture API)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/next-frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/next-frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck the storefront before starting Playwright
+        run: npm run typecheck
+      - name: Install Chromium
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Verify published home and owner section navigation
+        run: npm run test:e2e:fly-host -- --grep "assigned site root|Blog composes|shared demo links|Forum heading fallback"
+      - name: Upload demo smoke diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: playwright-next-demo-home-${{ github.run_attempt }}
+          path: apps/next-frontend/test-results
           if-no-files-found: ignore
           retention-days: 14

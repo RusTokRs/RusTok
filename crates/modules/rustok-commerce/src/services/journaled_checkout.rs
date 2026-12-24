@@ -24,11 +24,17 @@ pub enum JournaledCheckoutError {
 pub type JournaledCheckoutResult<T> = Result<T, JournaledCheckoutError>;
 
 /// Explicit embedded composition of the staged checkout and compensation pipeline.
-/// Callers supply their Order and Payment compensation capabilities.
+/// Callers supply the distinct Inventory identity and Order/Payment compensation capabilities.
 pub struct JournaledCheckoutService {
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
+    tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
     region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
+    product_catalog_read_port: Arc<dyn rustok_product_ports::ProductCatalogReadPort>,
+    inventory_reservation_port: Arc<dyn rustok_inventory_ports::InventoryReservationPort>,
+    inventory_reservation_identity_port:
+        Arc<dyn rustok_inventory_ports::InventoryReservationIdentityPort>,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     atomic_cart_checkout: Option<AtomicCartCheckoutHandle>,
     order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
@@ -41,13 +47,21 @@ impl JournaledCheckoutService {
         legacy_checkout: CheckoutService,
         db: sea_orm::DatabaseConnection,
         events: TransactionalEventBus,
+        inventory_reservation_identity_port: Arc<
+            dyn rustok_inventory_ports::InventoryReservationIdentityPort,
+        >,
         order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
         payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
     ) -> Self {
         Self {
             db,
             events,
+            tenant_read: legacy_checkout.selected_tenant_read_binding(),
             region_read_port: legacy_checkout.selected_region_read_port(),
+            product_catalog_read_port: legacy_checkout.selected_product_catalog_read_port(),
+            inventory_reservation_port: legacy_checkout.selected_inventory_reservation_port(),
+            inventory_reservation_identity_port,
+            stored_channel_admission: legacy_checkout.selected_stored_channel_admission(),
             atomic_cart_checkout: None,
             order_compensation_port,
             payment_compensation_port,
@@ -99,30 +113,26 @@ impl JournaledCheckoutService {
         }
 
         let event_bus = self.events.clone();
-        let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
-            crate::services::context::embedded_inventory_product_reference(&self.db.clone()),
-            self.db.clone(),
-            event_bus.clone(),
-        );
-        let reservation_port = inventory.reservation_port();
+        let reservation_port = self.inventory_reservation_identity_port.clone();
         let shipping = atomic_cart_checkout.shipping_runtime();
         let cart_port = shipping.checkout_port(self.db.clone());
         let plan_builder = CheckoutPlanBuilder::with_selected_region(
             self.db.clone(),
+            self.tenant_read.clone(),
             self.region_read_port.clone(),
-            inventory.availability_port(),
-            Arc::new(rustok_product::CatalogService::new(
-                self.db.clone(),
-                event_bus.clone(),
-            )),
+            self.inventory_reservation_port.clone(),
+            self.product_catalog_read_port.clone(),
         );
-        let plan_builder = plan_builder.with_shipping_option_read_port(shipping.reader());
+        let plan_builder = plan_builder
+            .with_shipping_option_read_port(shipping.reader())
+            .with_stored_channel_admission(self.stored_channel_admission.clone());
         let pipeline = CheckoutStagePipeline::new(
             self.db.clone(),
             event_bus.clone(),
             reservation_port.clone(),
             cart_port.clone(),
         )
+        .with_stored_channel_admission(self.stored_channel_admission.clone())
         .with_payment_provider_registry(self.payment_provider_registry.clone());
         let staged = StagedCheckoutService::new(
             plan_builder,
@@ -155,7 +165,8 @@ mod tests {
     async fn journaled_checkout_retains_the_legacy_selected_region_owner() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let foreign_db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let region = rustok_region::in_process_region_read_port(foreign_db);
+        let region = rustok_region::in_process_region_read_port(foreign_db.clone());
+        let channel = rustok_channel::ports::in_process_active_selection_port(foreign_db);
         let events = rustok_test_utils::mock_transactional_event_bus();
         let product =
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
@@ -164,18 +175,44 @@ mod tests {
             db.clone(),
             events.clone(),
         );
+        let tenant_binding = rustok_tenant::in_process_tenant_storefront_binding(db.clone());
+        let product_read = product.read_port();
+        let reservation = inventory.availability_port();
         let checkout = CheckoutService::new(
             db.clone(),
             events.clone(),
+            tenant_binding.clone(),
             region.clone(),
             rustok_cart::CartShippingRuntime::default().checkout_port(db.clone()),
-            inventory.availability_port(),
-            product.read_port(),
-        );
-        let journaled = JournaledCheckoutService::new(checkout, db, events, None, None);
+            reservation.clone(),
+            product_read.clone(),
+        )
+        .with_stored_channel_admission(Some(channel.clone()));
+        let identity = inventory.reservation_port();
+        let journaled =
+            JournaledCheckoutService::new(checkout, db, events, identity.clone(), None, None);
+        assert!(Arc::ptr_eq(
+            &journaled.inventory_reservation_identity_port,
+            &identity
+        ));
+        assert!(Arc::ptr_eq(
+            &journaled.inventory_reservation_port,
+            &reservation
+        ));
+        assert!(Arc::ptr_eq(
+            &journaled.product_catalog_read_port,
+            &product_read
+        ));
+        let retained = journaled.tenant_read.as_ref().unwrap();
+        assert!(Arc::ptr_eq(&retained.tenant, &tenant_binding.tenant));
+        assert!(Arc::ptr_eq(&retained.locales, &tenant_binding.locales));
         assert!(Arc::ptr_eq(
             journaled.region_read_port.as_ref().unwrap(),
             &region
+        ));
+        assert!(Arc::ptr_eq(
+            journaled.stored_channel_admission.as_ref().unwrap(),
+            &channel
         ));
     }
 }

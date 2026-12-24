@@ -103,6 +103,75 @@ jobs:
           -p rustok-admin
           -- --check
 
+  published-layout:
+    name: Published Forum, Blog and Shop layout contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: fly-published-layout
+      - name: Verify released Forum slot discovery and validation
+        run: cargo test --locked -p rustok-page-builder --features forum-layout-analysis --lib forum_workspace
+      - name: Verify server-rendered Blog and Shop slot discovery
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p rustok-page-builder-storefront --no-default-features --features ssr --lib blog_editorial
+          cargo test --locked -p rustok-page-builder-storefront --no-default-features --features ssr --lib shop_catalog
+      - name: Verify Forum route assignment and republished artifact
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p rustok-pages --lib forum_assignment_tests
+          cargo test --locked -p rustok-pages --test selected_immutable_published_artifact_sqlite forum_assignment_revalidates_republished_artifact_without_changing_binding -- --exact
+      - name: Verify Pages SEO and owner API contracts
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p rustok-pages --lib seo_target_tests
+          cargo test --locked -p rustok-pages --lib contract_tests
+      - name: Verify static publication of route-specific Forum starter templates
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-pages --lib forum_starter_layouts_publish_only_their_route_bound_markers
+
+  admin-page-forms:
+    name: Admin page navigation and selection contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: fly-admin-page-forms
+      - name: Verify page forms and typed browser envelopes
+        run: cargo test --locked -p rustok-page-builder-admin --lib ssr_page_forms_browser_tests
+      - name: Reject stale browser selections outside the active page
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-page-builder-admin --lib stale_selection_hints_are_optional_only_for_non_component_intents
+      - name: Verify empty history preserves the in-flight preview
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-page-builder-admin --lib no_op_undo_preserves_an_in_flight_preview
+      - name: Verify draft token locks and network status accessibility
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p rustok-page-builder-admin --lib token_lock_
+          cargo test --locked -p rustok-page-builder-admin --lib editor_ssr_renders_localized_network_status_alongside_document_status
+      - name: Verify Pages SSR endpoint follows the opened page
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-pages-admin --lib open_page_follows_the_page_a_form_opens_or_creates
+
   verify:
     name: Focused tests and source guards
     runs-on: ubuntu-latest
@@ -173,17 +242,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test -p rustok-page-builder-admin --lib
 
-      - name: Check Forum layout slot contract
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p rustok-page-builder --features forum-layout-analysis --lib forum_workspace
-
       - name: Run Pages domain unit tests
         if: ${{ !cancelled() }}
         run: cargo test -p rustok-pages --lib
-
-      - name: Verify assigned Forum layouts after republish
-        if: ${{ !cancelled() }}
-        run: cargo test --locked -p rustok-pages --test selected_immutable_published_artifact_sqlite forum_assignment_revalidates_republished_artifact_without_changing_binding -- --exact
 
       - name: Run Pages integration unit tests
         if: ${{ !cancelled() }}

@@ -218,7 +218,11 @@ async fn forum_assignment_revalidates_republished_artifact_without_changing_bind
         let mut project: serde_json::Value = serde_json::from_str(&body.content)?;
         let mut node = json!(slot.component());
         node["id"] = json!(format!("forum-{}", slot.marker()));
-        project["pages"][0]["component"]["components"] = json!([node]);
+        // Preserve the authored H1: this tests route compatibility of an
+        // otherwise publishable layout, not the independent landing SEO gate.
+        let heading = project["pages"][0]["component"]["components"][0].clone();
+        assert_eq!(heading["tagName"], "h1");
+        project["pages"][0]["component"]["components"] = json!([heading, node]);
         let saved = service
             .save_document(
                 tenant_id,
@@ -515,6 +519,16 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
         )"
         .to_string(),
     ))
+    .await?;
+
+    // Channel's OAuth binding migrations inspect the Auth-owned tenant key.
+    db.execute_unprepared(
+        "CREATE TABLE oauth_apps (
+            id TEXT PRIMARY KEY NOT NULL,
+            tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            UNIQUE (tenant_id, id)
+        )",
+    )
     .await?;
 
     let manager = SchemaManager::new(&db);

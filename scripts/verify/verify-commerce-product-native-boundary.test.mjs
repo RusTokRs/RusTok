@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readSources,verifyCommerceProductNativeBoundary} from "./verify-commerce-product-native-boundary.mjs";
+const sources=readSources();
+test("actual native transaction boundary",()=>assert.deepEqual(verifyCommerceProductNativeBoundary(sources),[]));
+for(const [key,marker,wrong] of [
+  ["manifest","dep:rustok-product-ports","dep:rustok-product"],
+  ["compensation","&self.inventory_reference,","&embedded_inventory_transaction_reference(),"],
+  ["compensation","!items.is_empty() && !inventory_reference.has_native_reference()","false"],
+  ["cancellation","inventory_reference: &self.inventory_reference","inventory_reference: &local_reference()"],
+  ["returns","in_process_return_restock_port(inventory_reference, db.clone(), events)","in_process_return_restock_port(local_reference(), db.clone(), events)"],
+  ["returnCore","if restock_plan.requires_variant_reference() && !self.native_restock_available","if false"],
+  ["shipment","InventoryShipmentRuntime::in_process(inventory_reference, db, events)","InventoryShipmentRuntime::in_process(local_reference(), db, events)"],
+  ["graphql","host.shared_get::<Option<Reference>>()","host.shared_get::<Reference>()"],
+  ["graphql","return data.inventory_reference.clone()","return local_reference()"],
+  ["http","selected_inventory_reference_from_host(runtime)","local_reference(runtime)"],
+  ["host","Arc::ptr_eq(&reader, &runtime.read_port())","true"],
+  ["host","host.with_shared_value(selected).with_shared_value(legacy)","host.with_shared_value(legacy)"],
+  ["host","let host = host.with_shared_value(port.clone());","server.shared_insert(port.clone()); let host = host.with_shared_value(port.clone());"],
+]){
+  test("rejects "+key+": "+marker,()=>{
+    assert.ok(sources[key].includes(marker),"mutation must change source");
+    assert.notDeepEqual(verifyCommerceProductNativeBoundary({...sources,[key]:sources[key].replaceAll(marker,wrong)}),[]);
+  });
+}

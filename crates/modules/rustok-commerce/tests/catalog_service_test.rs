@@ -68,7 +68,7 @@ async fn setup() -> (DatabaseConnection, CatalogService) {
     let owner_events = support::outbox_event_bus(&db);
     let service = CatalogService::new(db.clone(), event_bus)
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             owner_events.clone(),
         ))
@@ -3584,3 +3584,6 @@ async fn nullable_variant_text_limits_are_checked_before_shipping_or_variant_loo
     }
     assert_eq!(policy.calls.load(Ordering::SeqCst), 0);
 }
+
+#[path = "support/product_reference.rs"]
+pub mod product_reference;

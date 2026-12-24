@@ -379,6 +379,19 @@ fn forum_slot_node(slot: rustok_page_builder::forum_workspace_slot::ForumWorkspa
     node
 }
 
+// A released layout is also an independently readable static page. Keep an
+// authored H1 for that case, and let the Forum route hide only its matching
+// fallback after the owner-provided category/topic heading is rendered.
+fn forum_fallback_heading(title: &str, kind: &str) -> Value {
+    json!({
+        "id": "forum-fallback-heading",
+        "type": "heading",
+        "tagName": "h1",
+        "content": title,
+        "attributes": {"data-rustok-forum-heading-fallback": kind}
+    })
+}
+
 fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
     use rustok_page_builder::forum_workspace_slot::ForumWorkspaceSlot as Slot;
 
@@ -386,6 +399,7 @@ fn build_forum_home_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
         title,
         vec![
             forum_slot_node(Slot::Breadcrumbs),
+            forum_fallback_heading(title, "home-v1"),
             forum_slot_node(Slot::ListingHeader),
             forum_slot_node(Slot::NewTopic),
             forum_slot_node(Slot::FeedFilters),
@@ -419,6 +433,7 @@ fn build_forum_category_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
         title,
         vec![
             forum_slot_node(Slot::Breadcrumbs),
+            forum_fallback_heading(title, "category-v1"),
             forum_slot_node(Slot::ListingHeader),
             forum_slot_node(Slot::NewTopic),
             forum_slot_node(Slot::FeedFilters),
@@ -435,6 +450,7 @@ fn build_forum_topic_doc(title: &str) -> fly::FlyResult<ProjectDocument> {
         title,
         vec![
             forum_slot_node(Slot::Breadcrumbs),
+            forum_fallback_heading(title, "topic-v1"),
             forum_slot_node(Slot::Actions),
             forum_slot_node(Slot::Workspace),
             json!({
@@ -972,6 +988,20 @@ mod tests {
             let project = instantiate_starter_preset(key, "Forum").unwrap();
             let artifact = publish_starter_fixture(project);
             let html = &artifact.pages[0].body_html;
+            let heading_kind = match key {
+                "forum_home" => "home-v1",
+                "forum_category" => "category-v1",
+                "forum_topic" => "topic-v1",
+                _ => unreachable!(),
+            };
+            assert_eq!(html.matches("<h1").count(), 1, "{html}");
+            assert!(html.contains(">Forum</h1>"), "{html}");
+            assert!(
+                html.contains(&format!(
+                    r#"data-rustok-forum-heading-fallback="{heading_kind}""#
+                )),
+                "{html}"
+            );
             let mut previous = 0;
             for slot in expected {
                 let marker = format!(r#"{FORUM_WORKSPACE_ATTRIBUTE}="{}""#, slot.marker());

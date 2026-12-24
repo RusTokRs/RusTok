@@ -46,9 +46,10 @@ impl SeaOrmModuleGovernanceService {
                  admission.media_type AS payload_media_type, release.published_at \
                  FROM registry_module_releases AS release \
                  LEFT JOIN registry_module_release_artifacts AS artifact ON release.id = artifact.release_id \
-                 LEFT JOIN registry_publish_platform_admissions AS admission ON admission.request_id = artifact.request_id \
+                 LEFT JOIN registry_publish_platform_admissions AS admission ON admission.request_id = artifact.request_id AND ({published_admission}) \
                  WHERE release.status = 'active'{predicate} \
-                 ORDER BY release.slug, release.version, release.id"
+                 ORDER BY release.slug, release.version, release.id",
+                published_admission = super::receipts::published_admission_matches_sql(backend, "artifact", "admission"),
             ), values,
         )).await.map_err(store_error)?;
         rows.into_iter()
@@ -223,12 +224,12 @@ impl SeaOrmModuleGovernanceService {
         })
     }
 
-    pub(crate) async fn marketplace_release_projections(
-        &self,
+    pub(crate) async fn marketplace_release_projections<C: ConnectionTrait>(
+        connection: &C,
     ) -> Result<Vec<RegistryMarketplaceReleaseProjection>, ModuleGovernanceError> {
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
-        let rows = self
-            .db
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
+        let rows = connection
             .query_all_raw(Statement::from_string(
                 backend.db_backend(),
                 "SELECT id, slug, version, status, \
@@ -262,16 +263,16 @@ impl SeaOrmModuleGovernanceService {
             .collect()
     }
 
-    pub(crate) async fn marketplace_release_metadata(
-        &self,
+    pub(crate) async fn marketplace_release_metadata<C: ConnectionTrait>(
+        connection: &C,
         release_id: &str,
         preferred_locale: Option<&str>,
         fallback_locale: Option<&str>,
     ) -> Result<RegistryMarketplaceTranslationProjection, ModuleGovernanceError> {
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
         let mark = |position| backend.placeholder(position);
-        let rows = self
-            .db
+        let rows = connection
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(

@@ -9,7 +9,7 @@ use rustok_api::{
 };
 use rustok_cart::CartStorefrontReadRequest;
 use rustok_fulfillment_ports::ListShippingOptionProjectionsRequest;
-use rustok_product::{
+use rustok_product_ports::{
     LegacyStorefrontHttpProductsRequest, StorefrontProductProjectionRequest,
     StorefrontProductProjectionSubject,
 };
@@ -690,7 +690,7 @@ pub async fn list_shipping_options(
                     })?;
             (
                 super::resolve_context_with_region(
-                    runtime.db(),
+                    runtime.tenant_read.clone(),
                     runtime.region_read_port.clone(),
                     tenant.id,
                     &request_context,
@@ -708,7 +708,7 @@ pub async fn list_shipping_options(
         } else {
             (
                 super::resolve_context_with_region(
-                    runtime.db(),
+                    runtime.tenant_read.clone(),
                     runtime.region_read_port.clone(),
                     tenant.id,
                     &request_context,

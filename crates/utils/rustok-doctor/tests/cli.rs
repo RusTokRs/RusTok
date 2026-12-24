@@ -2413,6 +2413,120 @@ fn git_snapshot_reports_keep_rule_batches_and_baselines_in_sync() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn baseline_tree_selection_avoids_version_only_expansion_and_bounds_unshielded_sources() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "core.preloadindex", "false"]);
+    git(root, &["config", "index.threads", "1"]);
+    let commit = |message| {
+        git(root, &["add", "--all"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    let nested = root.join(vec!["d".repeat(245); 9].join("/"));
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='root'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(
+        nested.join("Cargo.toml"),
+        "[package]\nname='nested'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    for i in 0..15_000 {
+        fs::write(nested.join(format!("file_{i:05}.rs")), "fn clean() {}\n").unwrap();
+    }
+    commit("wide manifest tree");
+    // A full ls-tree response would exceed the per-command capture limit.
+    // A version-only manifest edit does not require that listing.
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='root'\nversion='0.2.0'\n",
+    )
+    .unwrap();
+    for args in [
+        &["--changed", "--json"][..],
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"][..],
+    ] {
+        let result = doctor(root, args);
+        assert!(result.status.success(), "{result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 0);
+    }
+
+    // Shrink the committed tree so the full Git response fits. Actual
+    // dependency-context changes must enumerate it, but the unchanged
+    // nested manifest shields every source from the enclosing edit.
+    for i in 8000..15_000 {
+        fs::remove_file(nested.join(format!("file_{i:05}.rs"))).unwrap();
+    }
+    commit("bounded manifest tree");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='root'\nversion='0.2.0'\n[dev-dependencies]\ntempfile='3'\n",
+    )
+    .unwrap();
+    for args in [
+        &["--changed", "--json"][..],
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"][..],
+    ] {
+        let shielded = doctor(root, args);
+        assert!(shielded.status.success(), "{shielded:?}");
+        let report: Value = serde_json::from_slice(&shielded.stdout).unwrap();
+        assert_eq!(report["scanned_files"], 0);
+    }
+
+    fs::remove_file(nested.join("Cargo.toml")).unwrap();
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    // Once unshielded, retaining both current and previous records would
+    // exceed the aggregate selection budget despite bounded raw Git output.
+    let result = doctor(
+        root,
+        &[
+            "--diff",
+            "HEAD",
+            "--only-new",
+            "--strict",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(result.stdout.is_empty(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("Git selection exceeds 33554432 byte budget"),
+        "{result:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+    let ranked = doctor(root, &["hotspots", "--changed", "--json"]);
+    assert!(ranked.status.success(), "{ranked:?}");
+    let report: Value = serde_json::from_slice(&ranked.stdout).unwrap();
+    assert_eq!(report["selected_files"], 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn working_git_selection_budget_is_shared_by_tracked_untracked_and_baseline_paths() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -2486,6 +2600,142 @@ fn working_git_selection_budget_is_shared_by_tracked_untracked_and_baseline_path
         "previous report\n"
     );
     assert!(!root.join("report.md").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn staged_selection_budget_covers_index_targets_and_manifest_expansion() {
+    use std::io::{BufWriter, Write};
+    use std::process::Stdio;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "core.preloadindex", "false"]);
+    git(root, &["config", "index.threads", "1"]);
+    let commit = |message| {
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    commit("baseline");
+    fs::write(root.join("blob"), "fn clean() {}\n").unwrap();
+    let oid = command(root, "git", &["hash-object", "-w", "blob"]);
+    assert!(oid.status.success(), "{oid:?}");
+    let oid = std::str::from_utf8(&oid.stdout).unwrap().trim();
+    let prefix = vec!["d".repeat(245); 9].join("/");
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    // An individual raw response fits under the Git capture cap. A
+    // single-path selection admits these sources without twice owning paths.
+    for i in 0..8000 {
+        write!(input, "100644 {oid}\t{prefix}/file_{i:05}.rs\0").unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let assert_rejected = |args: &[&str]| {
+        let result = doctor(root, args);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(result.stdout.is_empty(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("Git staged selection exceeds 33554432 byte budget"),
+            "{result:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("report.csv")).unwrap(),
+            "previous report\n"
+        );
+        assert!(!root.join("report.md").exists());
+    };
+    let direct = doctor(root, &["hotspots", "--staged", "--top", "1", "--json"]);
+    assert!(direct.status.success(), "{direct:?}");
+    let report: Value = serde_json::from_slice(&direct.stdout).unwrap();
+    assert_eq!(report["selected_files"], 8000);
+
+    // Grow the index so the ls-files response fits the per-command cap
+    // but eventual Target record slots and blobs exceed the selection cap.
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    for i in 8000..14600 {
+        write!(input, "100644 {oid}\t{prefix}/file_{i:05}.rs\0").unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+
+    // Commit the indexed sources below a nested Cargo.toml; the root
+    // manifest change must not collect the shielded sources at all.
+    let nested_manifest = format!("{prefix}/Cargo.toml");
+    fs::write(
+        root.join("manifest"),
+        "[package]\nname='nested'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let manifest_oid = command(root, "git", &["hash-object", "-w", "manifest"]);
+    assert!(manifest_oid.status.success(), "{manifest_oid:?}");
+    let manifest_oid = std::str::from_utf8(&manifest_oid.stdout).unwrap().trim();
+    git(
+        root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "100644",
+            manifest_oid,
+            &nested_manifest,
+        ],
+    );
+    commit("nested indexed sources");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\ntempfile='3'\n",
+    )
+    .unwrap();
+    git(root, &["add", "Cargo.toml"]);
+    let shielded = doctor(root, &["--staged", "--json"]);
+    assert!(shielded.status.success(), "{shielded:?}");
+    let report: Value = serde_json::from_slice(&shielded.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 0);
+
+    // Removing the shielding manifest expands the selection to all
+    // sources; staged hotspots still ignores manifest-only changes.
+    git(root, &["update-index", "--force-remove", &nested_manifest]);
+    let hotspots = doctor(root, &["hotspots", "--staged", "--json"]);
+    assert!(hotspots.status.success(), "{hotspots:?}");
+    let report: Value = serde_json::from_slice(&hotspots.stdout).unwrap();
+    assert_eq!(report["selected_files"], 0);
+    assert_rejected(&[
+        "--staged",
+        "--summary-only",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+    ]);
 }
 
 #[cfg(target_os = "linux")]
@@ -3715,6 +3965,7 @@ fn weighted_admission_preserves_heavy_index_and_baseline_reports() {
         };
         let serial = run("1");
         assert_eq!(serial, run("4"));
+        assert_eq!(serial, run("32"));
         let report: Value = serde_json::from_slice(&serial).unwrap();
         assert_eq!(report["scanned_files"], 28);
         assert_eq!(report["ast_parse_failures"], serde_json::json!([]));
@@ -5459,6 +5710,138 @@ fn recursive_expression_token_failure_preserves_lexical_findings_and_parallel_re
 }
 
 #[test]
+fn flat_recursive_types_and_patterns_fail_closed_in_every_snapshot() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let cases = [
+        (
+            "arrow.rs",
+            format!("type Deep = {}u8;", "fn() -> ".repeat(1024)),
+            "punctuation exceeds",
+        ),
+        (
+            "binding.rs",
+            format!(
+                "fn inspect(x: u8) {{ match x {{ {}_ => (), }} }}",
+                "binding @ ".repeat(4096)
+            ),
+            "punctuation exceeds",
+        ),
+        (
+            "box.rs",
+            format!(
+                "fn inspect(x: u8) {{ match x {{ {}_ => (), }} }}",
+                "box ".repeat(4096)
+            ),
+            "expression tokens exceed",
+        ),
+        (
+            "become.rs",
+            format!("fn f() {{ {}0; }}", "become ".repeat(1024)),
+            "expression tokens exceed",
+        ),
+    ];
+    for (name, source, _) in &cases {
+        fs::write(
+            root.join(name),
+            format!("include!(\"local.rs\");\n{source}\n"),
+        )
+        .unwrap();
+    }
+    for index in 0..24 {
+        fs::write(root.join(format!("clean_{index:02}.rs")), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "--all"]);
+    let verify = |output: &Output, baseline| {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let failures = report["ast_parse_failures"].as_array().unwrap();
+        assert_eq!(failures.len(), cases.len());
+        for (name, _, kind) in &cases {
+            let failure = failures
+                .iter()
+                .find(|value| value["file"] == *name)
+                .unwrap();
+            assert_eq!(failure["baseline"], baseline);
+            assert!(failure["lexical_skipped"].is_null());
+            assert_eq!(
+                failure["message"],
+                format!("line 2: AST recursive {kind} safety limit 128")
+            );
+        }
+        assert_eq!(
+            report["total_findings"],
+            if baseline { 0 } else { cases.len() }
+        );
+        assert_eq!(report["scanned_files"], 28);
+        if !baseline {
+            assert!(
+                report["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|finding| finding["pattern_id"] == "P-ZERO-INCLUDE")
+            );
+        }
+    };
+    let staged = doctor(root, &["--staged", "--strict", "--json", "--threads", "1"]);
+    let parallel = doctor(root, &["--staged", "--strict", "--json", "--threads", "4"]);
+    verify(&staged, false);
+    verify(&parallel, false);
+    assert_eq!(staged.stdout, parallel.stdout);
+    let working = doctor(
+        root,
+        &["--path", ".", "--strict", "--json", "--threads", "4"],
+    );
+    verify(&working, false);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for (name, _, _) in &cases {
+        fs::write(root.join(name), "fn clean() {}\n").unwrap();
+    }
+    // Include enough changed clean files to exercise the parallel baseline
+    // path as well as the serial one.
+    for index in 0..24 {
+        fs::write(
+            root.join(format!("clean_{index:02}.rs")),
+            "fn clean() {}\n\n",
+        )
+        .unwrap();
+    }
+    let mut previous = None;
+    for workers in ["1", "4"] {
+        let delta = doctor(
+            root,
+            &[
+                "--diff",
+                "HEAD",
+                "--only-new",
+                "--strict",
+                "--json",
+                "--threads",
+                workers,
+            ],
+        );
+        verify(&delta, true);
+        if let Some(expected) = previous {
+            assert_eq!(delta.stdout, expected);
+        }
+        previous = Some(delta.stdout);
+    }
+}
+
+#[test]
 fn pagination_review_rejects_flat_recursive_source_and_dto() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -5779,6 +6162,104 @@ fn oversized_inputs_preserve_other_findings_and_mark_lexical_skip() {
     assert_eq!(report["total_findings"], 1);
     assert_eq!(report["findings"][0]["file"], "c-small.rs");
     assert_eq!(fs::read_to_string(root.join("a-large.rs")).unwrap(), huge);
+}
+
+#[test]
+fn packed_git_delta_reads_preserve_snapshot_and_hotspots_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "core.deltaBaseCacheLimit", "96m"]);
+    let mut seed = 1u64;
+    let body: String = (0..1024)
+        .map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            format!("// {seed:016x}\n")
+        })
+        .collect();
+    let source = |index| format!("// variant {index}\n{body}include!(\"existing.rs\");\n");
+    let commit = |message| {
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    for index in 0..24 {
+        fs::write(root.join(format!("source_{index:02}.rs")), source(index)).unwrap();
+    }
+    git(root, &["add", "--all"]);
+    commit("baseline");
+    for index in 0..24 {
+        fs::write(
+            root.join(format!("source_{index:02}.rs")),
+            format!("{}include!(\"added.rs\");\n", source(index)),
+        )
+        .unwrap();
+    }
+    git(root, &["add", "--all"]);
+    let cases: &[&[&str]] = &[
+        &["--staged", "--json", "--threads", "1"],
+        &["--staged", "--json", "--threads", "4"],
+        &["--diff", "HEAD", "--only-new", "--json", "--threads", "1"],
+        &["--diff", "HEAD", "--only-new", "--json", "--threads", "4"],
+        &["hotspots", "--staged", "--json"],
+    ];
+    let loose: Vec<_> = cases
+        .iter()
+        .map(|args| {
+            let output = doctor(root, args);
+            assert!(output.status.success(), "{output:?}");
+            output.stdout
+        })
+        .collect();
+    assert_eq!(loose[0], loose[1]);
+    assert_eq!(loose[2], loose[3]);
+    let delta: Value = serde_json::from_slice(&loose[2]).unwrap();
+    assert_eq!(delta["scanned_files"], 24);
+    assert_eq!(delta["baseline"]["existing_findings"], 24);
+    assert_eq!(delta["total_findings"], 24);
+
+    // Both versions must be reachable while packing. A soft reset then
+    // restores the exact staged/working comparison to the first commit.
+    commit("current");
+    git(root, &["repack", "-adf", "--window=24", "--depth=20"]);
+    let has_delta = fs::read_dir(root.join(".git/objects/pack"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "idx"))
+        .any(|path| {
+            let verified = command(root, "git", &["verify-pack", "-v", path.to_str().unwrap()]);
+            assert!(verified.status.success(), "{verified:?}");
+            String::from_utf8(verified.stdout)
+                .unwrap()
+                .lines()
+                .any(|line| {
+                    let fields: Vec<_> = line.split_ascii_whitespace().collect();
+                    fields.len() == 7 && fields[1] == "blob"
+                })
+        });
+    assert!(has_delta, "fixture must exercise packed delta objects");
+    git(root, &["reset", "--soft", "HEAD^"]);
+    for (args, expected) in cases.iter().zip(loose) {
+        let output = doctor(root, args);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected, "{args:?}");
+    }
+    let config = command(
+        root,
+        "git",
+        &["config", "--get", "core.deltaBaseCacheLimit"],
+    );
+    assert!(config.status.success(), "{config:?}");
+    assert_eq!(String::from_utf8(config.stdout).unwrap().trim(), "96m");
 }
 
 #[test]

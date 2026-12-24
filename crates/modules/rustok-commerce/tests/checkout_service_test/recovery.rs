@@ -1006,11 +1006,14 @@ async fn expired_lease_executor_is_fenced_from_order_creation_without_ghost_orde
         db.clone(),
         event_bus.clone(),
         rustok_inventory::in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             event_bus,
         ),
-    );
+    )
+    .with_stored_channel_admission(Some(
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
+    ));
 
     let create_input = rustok_order::CreateOrderInput {
         customer_id: None,

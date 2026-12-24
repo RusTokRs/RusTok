@@ -28,6 +28,12 @@ const LANDING_CONTAINMENT_CSS =
 const LANDING_CAPABILITY_CSS =
   ".fly-page-body [data-fly-host-product-disabled],.fly-page-body [data-fly-host-cart-disabled]{display:none!important}";
 
+// Only the matching live category/topic H1 can suppress its static fallback.
+// On ordinary Pages, Forum index, or before the live heading arrives, keep it.
+const FORUM_HEADING_CSS =
+  "[data-rustok-forum-layout-host]:has(h1[data-rustok-forum-live-heading=category-v1]) > div > .fly-page-container > [data-fly-page-body] h1[data-rustok-forum-heading-fallback=category-v1]," +
+  "[data-rustok-forum-layout-host]:has(h1[data-rustok-forum-live-heading=topic-v1]) > div > .fly-page-container > [data-fly-page-body] h1[data-rustok-forum-heading-fallback=topic-v1]{display:none!important}";
+
 export interface PageBuilderContentProps {
   html: string;
   css: string;
@@ -54,7 +60,7 @@ export function PageBuilderContent({
   // published page, where client hooks are unavailable. It is cheap enough to
   // compute once per request and stays deterministic across SSR and hydration.
   const scopedCss = scopeLandingCss(css, ".fly-page-container");
-  const landingCss = `${LANDING_CONTAINMENT_CSS}\n${scopedCss}\n${LANDING_CAPABILITY_CSS}`;
+  const landingCss = `${LANDING_CONTAINMENT_CSS}\n${scopedCss}\n${LANDING_CAPABILITY_CSS}\n${FORUM_HEADING_CSS}`;
 
   return (
     <div className={`fly-page-container ${className}`}>

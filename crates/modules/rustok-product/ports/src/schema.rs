@@ -362,6 +362,54 @@ impl CatalogCategoryListRecord {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorefrontCategoryOption {
+    pub(crate) image_media_id: Option<Uuid>,
+    pub value: String,
+    pub label: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+}
+
+/// Preserve owner ordering and only publish parent links to selectable categories.
+pub fn storefront_category_options(
+    categories: impl IntoIterator<Item = CatalogCategoryListRecord>,
+) -> Vec<StorefrontCategoryOption> {
+    let mut ids = std::collections::HashSet::new();
+    let entries: Vec<_> = categories
+        .into_iter()
+        .filter_map(|category| {
+            let id = category.id;
+            let parent_id = category.parent_id;
+            let name = category.name.clone();
+            let image_media_id = category.image_media_id;
+            let (value, label) = category.into_search_filter_option()?;
+            ids.insert(id);
+            let name = if name.trim().is_empty() {
+                label.clone()
+            } else {
+                name
+            };
+            Some((id, parent_id, value, label, name, image_media_id))
+        })
+        .collect();
+
+    entries
+        .into_iter()
+        .map(
+            |(id, parent_id, value, label, name, image_media_id)| StorefrontCategoryOption {
+                image_media_id,
+                value,
+                label,
+                name,
+                parent_id: parent_id
+                    .filter(|parent| *parent != id && ids.contains(parent))
+                    .map(|parent| parent.to_string()),
+            },
+        )
+        .collect()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SchemaTranslationInput {
     pub locale: String,

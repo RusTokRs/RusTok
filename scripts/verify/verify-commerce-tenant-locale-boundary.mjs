@@ -22,10 +22,11 @@ const evidence = read('crates/modules/rustok-commerce/docs/tenant-locale-owner-c
 
 const serverFeatures = cargo.match(/^server\s*=\s*\[([^\]]*)\]/m)?.[1] ?? '';
 if (
-  !/^rustok-tenant\s*=\s*\{[^}]*\bworkspace\s*=\s*true\b[^}]*\}/m.test(cargo) ||
-  !serverFeatures.includes('"dep:rustok-tenant"')
+  !/^rustok-tenant-ports\s*=\s*\{[^}]*\bworkspace\s*=\s*true\b[^}]*\}/m.test(cargo) ||
+  !serverFeatures.includes('"dep:rustok-tenant-ports"') ||
+  serverFeatures.includes('"dep:rustok-tenant"')
 ) {
-  fail('commerce server must enable its workspace dependency on the tenant owner module');
+  fail('commerce server must enable portable tenant owner contracts, not the runtime');
 }
 if (!manifest.includes('tenant = { version_req = ">=0.1.0" }')) {
   fail('commerce module manifest must declare the tenant owner dependency');
@@ -42,9 +43,10 @@ if (!exampleManifest.includes(rootDependency)) {
 }
 
 for (const marker of [
-  'tenant_read_port: Arc<dyn TenantReadPort>',
-  'tenant_locale_policy_port: Arc<dyn TenantLocalePolicyPort>',
-  'in_process_tenant_storefront_ports(db)',
+  'tenant_read: Option<TenantStorefrontReadBinding>',
+  'binding.tenant.read_tenant(',
+  'binding.locales.read_locale_policy(',
+  'bounded_tenant_read(',
   'TenantReadSelector::Id(tenant_id)',
   'include_inactive: false',
   '.read_locale_policy(',
@@ -62,6 +64,8 @@ for (const marker of [
 }
 
 for (const forbidden of [
+  'in_process_tenant_storefront_ports(',
+  'TenantService::new(',
   'tenant.default_locale',
   'tenant.locale_policy_default_mismatch',
   'SELECT default_locale FROM tenants',
@@ -94,7 +98,7 @@ for (const marker of [
 }
 
 for (const marker of [
-  'Status: `source_ready_unvalidated`',
+  'Status: `runtime_verified`',
   'Severity: `P1`',
   '`TenantReadPort`',
   '`TenantLocalePolicyPort`',

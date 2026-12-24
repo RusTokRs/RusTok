@@ -30,6 +30,7 @@ pub struct StorefrontCheckoutRuntime {
     payment_order_read_port: Option<Arc<dyn PaymentOrderReadPort>>,
     order_read_port: Option<Arc<dyn OrderReadPort>>,
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
+    tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     order_compensation_port: Option<Arc<dyn CheckoutOrderCompensationPort>>,
@@ -43,15 +44,13 @@ pub struct StorefrontCheckoutRuntime {
 
 impl StorefrontCheckoutRuntime {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        let port =
-            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone())
-                .read_port();
+        // Shipping compatibility grants no Product authority. An embedded caller
+        // selects its Product catalog port explicitly before fresh checkout.
         Self::with_shipping_option_read_port(
             db.clone(),
             event_bus,
             rustok_fulfillment::in_process_shipping_option_read_port(db),
         )
-        .with_product_catalog_read_port(Some(port))
     }
 
     pub fn from_host_shipping_option_reader(
@@ -63,10 +62,11 @@ impl StorefrontCheckoutRuntime {
             event_bus,
             crate::graphql_runtime::cart_shipping_runtime_from_host(host),
         )
-        .with_product_catalog_read_port(
-            host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
-                .flatten(),
-        )
+        .with_product_catalog_read_port(crate::graphql_runtime::selected_product_read_from_host(
+            host,
+        ))
+        .with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
+        .with_host_stored_channel_admission(Some(host))
     }
 
     pub(crate) fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
@@ -98,14 +98,13 @@ impl StorefrontCheckoutRuntime {
             payment_order_read_port: None,
             order_read_port: None,
             pricing_read_port: None,
+            tenant_read: None,
             region_read_port: None,
             checkout_inventory: None,
             order_compensation_port: None,
             payment_compensation_port: None,
             payment_collection_port: None,
-            stored_channel_admission: Some(
-                rustok_channel::ports::in_process_active_selection_port(db.clone()),
-            ),
+            stored_channel_admission: None,
             db,
             event_bus,
             cart_shipping_runtime: cart,
@@ -238,7 +237,7 @@ impl StorefrontCheckoutRuntime {
     /// Checkout recovery uses the host-selected Order command, not a local write adapter.
     pub fn with_host_order_compensation_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
         self.with_order_compensation_port(
-            host.shared_get::<Arc<dyn CheckoutOrderCompensationPort>>(),
+            crate::graphql_runtime::selected_order_compensation_from_host(host),
         )
     }
 
@@ -277,6 +276,24 @@ impl StorefrontCheckoutRuntime {
         &self,
     ) -> Option<Arc<dyn CheckoutPaymentCompensationPort>> {
         self.payment_compensation_port.clone()
+    }
+
+    pub(crate) fn selected_tenant_read_binding(
+        &self,
+    ) -> Option<rustok_tenant_ports::TenantStorefrontReadBinding> {
+        self.tenant_read.clone()
+    }
+
+    pub fn with_host_tenant_read_binding(self, host: &rustok_api::HostRuntimeContext) -> Self {
+        self.with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
+    }
+
+    pub fn with_tenant_read_binding(
+        mut self,
+        tenant: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+    ) -> Self {
+        self.tenant_read = tenant;
+        self
     }
 
     pub(crate) fn selected_region_read_port(&self) -> Option<Arc<dyn RegionReadPort>> {
@@ -318,11 +335,11 @@ impl StorefrontCheckoutRuntime {
         host: Option<&rustok_api::HostRuntimeContext>,
     ) -> Self {
         self.with_stored_channel_admission(
-            host.and_then(|host| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()),
+            host.and_then(crate::storefront_channel::selected_channel_admission_from_host),
         )
     }
 
-    pub(crate) fn with_stored_channel_admission(
+    pub fn with_stored_channel_admission(
         mut self,
         owner: Option<Arc<dyn ActiveChannelSelectionPort>>,
     ) -> Self {
@@ -617,8 +634,8 @@ pub async fn create_storefront_payment_collection(
         return Ok(existing);
     }
 
-    let context = crate::StoreContextService::with_optional_region_read_port(
-        runtime.db_clone(),
+    let context = crate::StoreContextService::with_selected_ports(
+        runtime.tenant_read.clone(),
         runtime.region_read_port.clone(),
     )
     .resolve_context(
@@ -727,23 +744,26 @@ pub async fn select_storefront_shipping_option(
                         "Storefront Region provider is unavailable",
                     ))
                 })?;
-            let storefront = crate::StoreContextService::new(runtime.db_clone(), region)
-                .resolve_context(
-                    tenant.id,
-                    crate::dto::ResolveStoreContextInput {
-                        region_id: None,
-                        country_code: Some(country.clone()),
-                        locale: cart
-                            .locale_code
-                            .clone()
-                            .or_else(|| Some(request.locale.clone())),
-                        currency_code: Some(cart.currency_code.clone()),
-                    },
-                )
-                .await
-                .map_err(|_| {
-                    StorefrontCheckoutRuntimeError::new("Delivery country could not be applied")
-                })?;
+            let storefront = crate::StoreContextService::with_selected_ports(
+                runtime.tenant_read.clone(),
+                Some(region),
+            )
+            .resolve_context(
+                tenant.id,
+                crate::dto::ResolveStoreContextInput {
+                    region_id: None,
+                    country_code: Some(country.clone()),
+                    locale: cart
+                        .locale_code
+                        .clone()
+                        .or_else(|| Some(request.locale.clone())),
+                    currency_code: Some(cart.currency_code.clone()),
+                },
+            )
+            .await
+            .map_err(|_| {
+                StorefrontCheckoutRuntimeError::new("Delivery country could not be applied")
+            })?;
             (
                 storefront.region.map(|region| region.id),
                 Some(country),

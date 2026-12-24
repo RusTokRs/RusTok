@@ -93,7 +93,6 @@ mod tests {
             "suggestedPassReasonCode": "local_runner_passed",
             "suggestedFailureReasonCode": "build_failure",
             "suggestedBlockedReasonCode": "manual_override",
-            "artifactDownloadUrl": "/v2/catalog/requests/rpr_request/artifact",
             "artifactChecksumSha256": "a".repeat(64),
             "crateName": "sample_module"
         }))

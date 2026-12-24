@@ -19,12 +19,12 @@ workspace = true
 default = []
 hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
 ssr = [
+    "dep:tokio",
     "leptos/ssr",
     "rustok-auth-ui/ssr",
     "dep:leptos_axum",
     "dep:rustok-core",
     "dep:rustok-forum",
-    "dep:tokio",
     "rustok-api/server",
 ]
 

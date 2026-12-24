@@ -125,6 +125,13 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
     }
     let content = profile == "content";
     let digital_case = profile == "digital_case";
+    let demo_mode = match std::env::var("RUSTOK_STOCK_INSTALL_DEMO_MODE") {
+        Ok(value) if content && stock_cli.is_some() && value == "on" => Some(true),
+        Ok(value) if content && stock_cli.is_some() && value == "off" => Some(false),
+        Ok(_) => return Err("demo mode requires stock Content with on or off".into()),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
     let stock = if stock_cli.is_some() {
         let core = PathBuf::from(
             std::env::var_os("RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY")
@@ -312,6 +319,18 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 reference: rustok_installer::SecretRef::parse_cli_value("env:RUSTOK_PILOT_ADMIN_PASSWORD")?,
             };
         }
+        // Both demo cases explicitly select the same installed content owners and
+        // their dependencies. Include the intent in the independently signed plan.
+        if let Some(import_demo) = demo_mode {
+            plan.modules.enable = [
+                "blog", "content", "forum", "media", "navigation", "page_builder", "pages",
+                "taxonomy",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            plan.import_demo_data = import_demo;
+        }
         let request = InstallDistributionPreparationRequest {
             session_id: Uuid::new_v4(),
             placement: plan.placement.clone(),
@@ -387,6 +406,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             let password = format!("Pilot-Aa1!{}", Uuid::new_v4());
             let root = layout.root().to_owned();
             let fixture_db = target_db.clone();
+            let selected_modules = plan.modules.enable.join(",");
             let apply_command = |instance_root: &std::path::Path,
                                  signed_receipt: &std::path::Path,
                                  signer_key: &str| {
@@ -410,6 +430,14 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                     .arg(instance_root)
                     .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
                     .kill_on_drop(true);
+                if let Some(import_demo) = demo_mode {
+                    command.args([
+                        "--enable-modules",
+                        selected_modules.as_str(),
+                        "--import-demo-data",
+                        if import_demo { "true" } else { "false" },
+                    ]);
+                }
                 command
             };
 
@@ -514,6 +542,30 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 assert_eq!(stored.diagnostics["rollout_id"], serde_json::to_value(deployment.rollout_id)?);
                 assert_eq!(stored.diagnostics["observations"], serde_json::to_value(&deployment.observations)?);
                 writeln!(std::io::stdout().lock(), "PASS: {profile} deployment receipt matches the signed bundle and Active role")?;
+
+                if let Some(import_demo) = demo_mode {
+                    let demo_receipts: Vec<_> = receipts.iter().filter(|receipt| receipt.step == "demo").collect();
+                    if import_demo {
+                        let [demo] = demo_receipts.as_slice() else {
+                            return Err("expected exactly one durable demo receipt".into());
+                        };
+                        assert_eq!(result.demo_receipt_id, Some(demo.id));
+                        assert_eq!(result.demo_receipt_checksum.as_deref(), Some(demo.input_checksum.as_str()));
+                        assert_eq!(demo.outcome, "success");
+                        assert_eq!(demo.diagnostics["tenant_id"], serde_json::to_value(result.tenant_id)?);
+                        assert_eq!(demo.diagnostics["status"], "applied");
+                        assert_eq!(demo.diagnostics["eligible_modules"], serde_json::json!(["pages", "blog", "forum", "navigation"]));
+                        for (key, count) in [("pages_created", 1), ("blog_posts_created", 5), ("forum_topics_created", 4)] {
+                            assert_eq!(demo.diagnostics["report"][key].as_u64(), Some(count), "{key}");
+                        }
+                    } else {
+                        assert!(demo_receipts.is_empty());
+                        assert!(result.demo_receipt_id.is_none());
+                        assert!(result.demo_receipt_checksum.is_none());
+                    }
+                    native_handoff::Fixture::verify_installed_content_demo(ingress, import_demo).await?;
+                    writeln!(std::io::stdout().lock(), "PASS: Content demo {} verified through anonymous public homepage, Blog and Forum", if import_demo { "on" } else { "off" })?;
+                }
 
                 let snapshot = || async {
                     let row = fixture_db.query_one_raw(Statement::from_string(

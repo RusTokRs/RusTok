@@ -1,0 +1,12 @@
+# rustok-tenant-ports
+
+Portable Tenant read selectors, tenant projection, and revisioned locale-policy
+read DTOs and traits. The Tenant owner continues to implement and authorize
+these operations; this package has no SeaORM, Core, runtime or database factory.
+
+`TenantStorefrontReadBinding` selects tenant admission and locale policy together.
+A host publishes its selected binding; a consumer checks the exact tenant,
+activity and locale policy, bounds the call and never constructs a local owner.
+The runtime retains reexports and its native owner factory for existing hosts.
+Static module settings are a separate control-plane authority exposed by the
+existing `rustok_api::StaticModuleSettingsReader`, not a Tenant locale contract.

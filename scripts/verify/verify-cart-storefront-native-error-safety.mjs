@@ -206,7 +206,7 @@ if (!(shippingRead >= 0 && shippingRead < physicalWrite)) {
 const selectedShipping =
   commerceShipping.split("async fn read_native_cart_shipping_options(")[1]
     ?.split("async fn enrich_cart_delivery_groups_typed(")[0] ?? "";
-for (const marker of ["shared_get::<Arc<dyn ActiveChannelSelectionPort>>()", "resolve_cart_channel_with_port(",
+for (const marker of ["selected_channel_admission_from_host(host)", "resolve_cart_channel_with_port(",
   "CommerceShippingOptionReadRuntime", "context.channel = channel.clone()", ".list_shipping_option_projections("]) {
   require(selectedShipping, marker, "host-selected Cart shipping observation");
 }

@@ -500,7 +500,7 @@ async fn complete_checkout_rejects_channel_hidden_inventory_on_deny_policy() {
 
     // Give the variant enough inventory from the commerce InventoryService side
     let inventory = InventoryService::new(
-        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        crate::product_reference::availability(&db.clone()),
         db.clone(),
         mock_transactional_event_bus(),
     );
@@ -843,7 +843,7 @@ async fn complete_checkout_accepts_variant_when_stock_location_visible_for_cart_
 
     // Give sufficient inventory
     let inventory = InventoryService::new(
-        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        crate::product_reference::availability(&db.clone()),
         db.clone(),
         mock_transactional_event_bus(),
     );
@@ -904,22 +904,36 @@ async fn complete_checkout_accepts_variant_when_stock_location_visible_for_cart_
         .await
         .unwrap();
 
-    // Checkout must succeed: stock location visible for cart channel, sufficient stock
+    let input = CompleteCheckoutInput {
+        cart_id: cart.id,
+        shipping_option_id: None,
+        shipping_selections: None,
+        region_id: None,
+        country_code: None,
+        locale: None,
+        create_fulfillment: true,
+        metadata: serde_json::json!({ "flow": "channel-visible-inventory-test" }),
+    };
+    // The valid local Channel row cannot revive an explicitly absent provider.
+    let checkout = checkout.with_stored_channel_admission(None);
+    let error = checkout
+        .complete_checkout(tenant_id, actor_id, input.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, rustok_commerce::services::CheckoutError::BoundaryFailure {
+        code, retryable: true, ..
+    } if code == "commerce.checkout_channel_provider_unavailable")
+    );
+    let after = cart_service.get_cart(tenant_id, cart.id).await.unwrap();
+    assert_eq!(after.status, "active");
+    assert_eq!(after.line_items.len(), cart.line_items.len());
+    assert_eq!(after.total_amount, cart.total_amount);
+    let checkout = checkout.with_stored_channel_admission(Some(
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
+    ));
     let completed = checkout
-        .complete_checkout(
-            tenant_id,
-            actor_id,
-            CompleteCheckoutInput {
-                cart_id: cart.id,
-                shipping_option_id: None,
-                shipping_selections: None,
-                region_id: None,
-                country_code: None,
-                locale: None,
-                create_fulfillment: true,
-                metadata: serde_json::json!({ "flow": "channel-visible-inventory-test" }),
-            },
-        )
+        .complete_checkout(tenant_id, actor_id, input)
         .await
         .expect("checkout must succeed when stock location is visible for the cart channel");
 

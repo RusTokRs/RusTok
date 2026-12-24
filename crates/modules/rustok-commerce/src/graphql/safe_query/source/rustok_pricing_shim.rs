@@ -1,14 +1,12 @@
 use std::sync::Arc;
 
 use ::rustok_api::{PortContext, PortError, PortErrorKind};
-use ::rustok_core::events::TransactionalEventBus;
 use ::rustok_pricing_ports::PricingReadPort as OwnerPricingReadPort;
 pub(crate) use ::rustok_pricing_ports::{
     ActivePriceListProjectionRequest, AdminProductPricingProjectionRequest, PriceResolutionContext,
     ResolveProductPricesRequest, StorefrontProductPricingListRequest,
     StorefrontProductPricingProjectionRequest,
 };
-use ::sea_orm::DatabaseConnection;
 
 use super::super::query_error_boundary::{BoundaryError, QueryGraphqlMessage};
 
@@ -227,20 +225,16 @@ pub(crate) struct PricingQueryReadPort {
 
 pub(crate) fn selected_pricing_query_port(
     ctx: &::async_graphql::Context<'_>,
-    db: DatabaseConnection,
-    event_bus: TransactionalEventBus,
 ) -> Result<Arc<dyn PricingReadPort>, BoundaryError> {
-    let inner = crate::graphql_runtime::selected_pricing_read_port(ctx, db, event_bus).ok_or_else(
-        || {
-            PricingGraphqlMessage {
-                error: PortError::unavailable(
-                    "commerce.pricing_provider_missing",
-                    "Pricing provider is unavailable",
-                ),
-            }
-            .into_query_boundary()
-        },
-    )?;
+    let inner = crate::graphql_runtime::selected_pricing_read_port(ctx).ok_or_else(|| {
+        PricingGraphqlMessage {
+            error: PortError::unavailable(
+                "commerce.pricing_provider_missing",
+                "Pricing provider is unavailable",
+            ),
+        }
+        .into_query_boundary()
+    })?;
     Ok(Arc::new(PricingQueryReadPort { inner }))
 }
 

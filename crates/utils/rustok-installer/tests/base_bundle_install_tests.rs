@@ -659,7 +659,10 @@ async fn demo_import_is_explicit_and_runs_after_verified_identity() {
     let ports = TestPorts::default();
     let mut plan = sample_plan(&temp);
     plan.import_demo_data = true;
-    assert_eq!(plan.environment, rustok_installer::InstallEnvironment::Production);
+    assert_eq!(
+        plan.environment,
+        rustok_installer::InstallEnvironment::Production
+    );
     assert_eq!(plan.seed_profile, rustok_installer::SeedProfile::Minimal);
     let output = execute_install_apply(&ports, plan, InstallApplyOptions::default())
         .await

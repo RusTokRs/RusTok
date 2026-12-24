@@ -14,6 +14,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+presentation = ["dep:rustok-media-ports", "dep:tokio", "dep:tracing"]
 grpc-client = [
     "dep:bytes",
     "dep:prost",
@@ -40,6 +41,10 @@ hex.workspace = true
 rust_decimal.workspace = true
 rustok-api.workspace = true
 rustok-taxonomy-ports.workspace = true
+rustok-search-ports.workspace = true
+rustok-media-ports = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

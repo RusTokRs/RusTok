@@ -327,10 +327,13 @@ recreates the deferred closure trigger. The CAT-33 cycle-only assertion remains 
 a subsequent rollback of CAT-33 is the step that restores closure parity as a commit
 authority. This preserves truthful CAT-34 → CAT-33 → CAT-32 rollback sequencing.
 
-Non-PostgreSQL backends keep their existing `catalog_category_closure` table, create
-writes and effective-form ancestry reads unchanged. CAT-34 is therefore physical
-PostgreSQL storage retirement only; it does not remove the compatibility seam from
-SQLite/MySQL or change Product navigation projections.
+At the historical CAT-34 migration boundary, non-PostgreSQL backends kept their
+existing `catalog_category_closure` table, create writes and effective-form ancestry
+reads unchanged. CAT-34 itself therefore retires only physical PostgreSQL storage.
+The later Same-ID cutover (Migration 32, below) retires the runtime closure
+write/read compatibility pair on every backend, even where the old table remains.
+The CAT-34 source verifier enforces this current, stronger owner boundary, while
+the isolated migration rehearsal and its SQL assertions remain pinned to CAT-34.
 
 ### CAT-34 disposable test fixture
 

@@ -86,10 +86,10 @@ fn identifier_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 128
 }
 
-// These token shapes can build recursive expressions without increasing
-// physical nesting or the existing punctuation count. A raw identifier is
-// not a keyword; compound assignment punctuation is already budgeted.
-fn recursive_expression_token(bytes: &[u8], offset: usize) -> bool {
+// These token shapes can build recursive expressions or patterns without
+// increasing physical nesting or the punctuation count. A raw identifier
+// is not a keyword; compound assignment punctuation is already budgeted.
+fn recursive_syntax_token(bytes: &[u8], offset: usize) -> bool {
     let keyword: &[u8] = match bytes[offset] {
         b'=' => {
             return !matches!(bytes.get(offset + 1), Some(b'=' | b'>'))
@@ -111,6 +111,8 @@ fn recursive_expression_token(bytes: &[u8], offset: usize) -> bool {
                 );
         }
         b'a' => b"as",
+        b'b' if bytes[offset..].starts_with(b"become") => b"become",
+        b'b' if bytes[offset..].starts_with(b"box") => b"box",
         b'b' => b"break",
         b'i' => b"if",
         b'r' => b"return",
@@ -254,7 +256,9 @@ impl SourceViews<'_> {
                     frames[depth].operators = 0;
                     frames[depth].recursive_tokens = 0;
                 }
-                b'-' if bytes.get(offset + 1) == Some(&b'>') => {}
+                // A flat chain of function-pointer return types recursively
+                // parses its output type after every arrow. Count the arrow
+                // once (at '-'); match-arm arrows remain uncharged.
                 b'>' if offset > 0 && matches!(bytes[offset - 1], b'-' | b'=') => {}
                 b'<' => {
                     // Angle brackets have ambiguous token roles before Rust
@@ -267,12 +271,12 @@ impl SourceViews<'_> {
                     total -= 1;
                 }
                 b'.' | b'!' | b'?' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^'
-                | b'>' => {
+                | b'>' | b'@' => {
                     frames[depth].operators += 1;
                     total += 1;
                 }
                 b'=' | b'a' | b'b' | b'i' | b'r' | b'y'
-                    if recursive_expression_token(bytes, offset) =>
+                    if recursive_syntax_token(bytes, offset) =>
                 {
                     frames[depth].recursive_tokens += 1;
                     recursive_tokens += 1;
@@ -641,6 +645,60 @@ mod tests {
             lex(&nested).parse_rust(),
             Err(RustParseError::RecursiveTokens { .. })
         ));
+    }
+
+    #[test]
+    fn ast_budget_bounds_flat_return_types_and_recursive_patterns() {
+        use super::MAX_AST_RECURSIVE_TOKENS;
+        let arrow = |count| format!("type Deep = {}u8;", "fn() -> ".repeat(count));
+        let binding = |count| {
+            let nested = (0..count)
+                .map(|index| format!("binding_{index} @ "))
+                .collect::<String>();
+            format!("fn inspect(x: u8) {{ match x {{ {nested}_ => (), }} }}")
+        };
+        let boxed = |count| {
+            format!(
+                "fn inspect(x: u8) {{ match x {{ {}_ => (), }} }}",
+                "box ".repeat(count)
+            )
+        };
+        let tail = |count| format!("fn f() {{ {}0; }}", "become ".repeat(count));
+        for source in [
+            arrow(MAX_AST_RECURSIVE_PUNCTUATION),
+            binding(MAX_AST_RECURSIVE_PUNCTUATION),
+            boxed(MAX_AST_RECURSIVE_TOKENS),
+            tail(MAX_AST_RECURSIVE_TOKENS),
+        ] {
+            assert!(lex(&source).parse_rust().is_ok());
+        }
+        for source in [arrow(129), binding(129)] {
+            assert!(matches!(
+                lex(&source).parse_rust(),
+                Err(RustParseError::RecursivePunctuation { line: 1 })
+            ));
+        }
+        for source in [boxed(129), tail(129)] {
+            assert!(matches!(
+                lex(&source).parse_rust(),
+                Err(RustParseError::RecursiveTokens { line: 1 })
+            ));
+        }
+
+        let siblings = format!(
+            "fn inspect(x: u8) {{ match x {{ {} }} }}",
+            "binding @ 0 => (),".repeat(256)
+        );
+        assert!(lex(&siblings).parse_rust().is_ok());
+        let callbacks = format!("type Callbacks = ({});", "fn() -> u8,".repeat(256));
+        assert!(lex(&callbacks).parse_rust().is_ok());
+        let masked = format!(
+            "fn f() {{ opaque! {{ {} }}; call({}); let _ = \"{}\"; }}",
+            "fn() -> a @ box become ".repeat(256),
+            "r#box,r#become,boxcar,becoming,".repeat(256),
+            "fn() -> a @ box become ".repeat(256),
+        );
+        assert!(lex(&masked).parse_rust().is_ok());
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use rustok_api::AuthPrincipalKind;
 use rustok_migrations::Migrator;
 use rustok_server::services::comments_provider_runtime::{
@@ -27,8 +28,9 @@ use rustok_server::services::comments_provider_runtime::{
     SharedCommentsTcpDelegationScheduleTriggerAuthorizer,
 };
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    connect_postgres,
+    postgres_fixture::{PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
@@ -38,8 +40,6 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     process::Command,
-    sync::oneshot,
-    task::JoinHandle,
 };
 use url::Url;
 use uuid::Uuid;
@@ -59,7 +59,6 @@ const PROPAGATION_BUDGET_MS: u64 = 1_000;
 const MAX_TTL_MS: u64 = 5_000;
 const SUCCESSOR_DELAY_MS: u64 = 120_000;
 const CHILD_TIMEOUT: Duration = Duration::from_secs(30);
-const PROXY_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 const WORKER_SETTLE_DELAY: Duration = Duration::from_millis(200);
 const MAX_POSTGRES_PACKET_BYTES: usize = 1024 * 1024;
 const POSTGRES_SSL_REQUEST_CODE: u32 = 80_877_103;
@@ -129,17 +128,18 @@ struct ProxyShared {
     upstream_port: u16,
     mode: CommitAckFaultMode,
     fault_consumed: AtomicBool,
+    fault_applied: AtomicBool,
     mutation_db: DatabaseConnection,
 }
 
 struct CommitAckProxy {
     address: std::net::SocketAddr,
-    shutdown: Option<oneshot::Sender<()>>,
-    task: JoinHandle<io::Result<()>>,
+    listener: TcpListener,
+    shared: Arc<ProxyShared>,
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access and subprocess execution"]
+#[ignore = "requires explicit disposable PostgreSQL admin URL and subprocess execution"]
 async fn commit_ack_loss_exact_pair_reconciles_successfully() {
     run_fault_scenario(CommitAckFaultMode::ExactPair)
         .await
@@ -149,7 +149,7 @@ async fn commit_ack_loss_exact_pair_reconciles_successfully() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access and subprocess execution"]
+#[ignore = "requires explicit disposable PostgreSQL admin URL and subprocess execution"]
 async fn commit_ack_loss_third_state_fail_stops() {
     run_fault_scenario(CommitAckFaultMode::ThirdState)
         .await
@@ -159,7 +159,7 @@ async fn commit_ack_loss_third_state_fail_stops() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access and subprocess execution"]
+#[ignore = "requires explicit disposable PostgreSQL admin URL and subprocess execution"]
 async fn commit_ack_loss_unreadable_reconciliation_fail_stops() {
     run_fault_scenario(CommitAckFaultMode::UnreadableReconciliation)
         .await
@@ -171,52 +171,61 @@ async fn commit_ack_loss_unreadable_reconciliation_fail_stops() {
 #[test]
 #[ignore = "subprocess entry point for audited PostgreSQL fault harness"]
 fn blog_comments_schedule_audit_fault_child() {
-    if std::env::var(CHILD_ROLE_ENV).as_deref() != Ok("replace") {
-        return;
-    }
+    let role = match std::env::var(CHILD_ROLE_ENV).as_deref() {
+        Ok("bootstrap") => "bootstrap",
+        Ok("replace") => "replace",
+        _ => return,
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .expect("build Comments audited fault child runtime");
     runtime
-        .block_on(run_fault_child())
+        .block_on(run_fault_child(role))
         .unwrap_or_else(|error| panic!("Comments audited fault child failed: {error}"));
 }
 
 async fn run_fault_scenario(mode: CommitAckFaultMode) -> TestResult<()> {
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
-    assert_postgres_url(&admin_url);
-
+    let admin_url = required_env(ADMIN_URL_ENV)?;
     let database_name = unique_postgres_database_name(mode.database_prefix());
-    let target_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url)
-        .await
-        .map_err(|error| format!("PostgreSQL admin database must be reachable: {error}"))?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let scenario_result = async {
-        let database = connect_postgres(&target_url).await?;
+    with_postgres_database(&admin_url, &database_name, move |fixture| async move {
+        let database = fixture.connection();
         Migrator::up(&database, None).await?;
 
         let anchor = schedule_anchor()?;
-        bootstrap_generation_one(database.clone(), anchor)?;
-        tokio::time::sleep(WORKER_SETTLE_DELAY).await;
+        // The production synchronous persistence store owns a worker thread
+        // without a join handle. Bootstrap in an owned subprocess too, so
+        // its process exit guarantees no worker survives fixture cleanup.
+        let mut bootstrap = fault_child_command("bootstrap", fixture.url(), anchor)?;
+        let bootstrap_output = wait_fault_child(&fixture, &mut bootstrap).await?;
+        require_child_success(&bootstrap_output, "bootstrap")?;
 
         let request_id = Uuid::new_v4();
         let actor_id = Uuid::new_v4();
-        let proxy = CommitAckProxy::start(&target_url, mode, database.clone()).await?;
-        let proxy_url = proxy_database_url(&target_url, proxy.address)?;
+        let proxy = CommitAckProxy::bind(fixture.url(), mode, database.clone()).await?;
+        let proxy_url = proxy_database_url(fixture.url(), proxy.address)?;
+        let fault = Arc::clone(&proxy.shared);
 
-        let child_result = spawn_fault_child(&proxy_url, request_id, actor_id, anchor).await;
-        let proxy_stop_result = proxy.stop().await;
-        proxy_stop_result?;
-        let output = child_result?;
+        // The listener, connection futures and both relay halves live inside
+        // this block. Either child completion/failure or cancellation drops
+        // them synchronously; no spawned proxy tasks outlive the worker.
+        let output = {
+            tokio::select! {
+                biased;
+                result = proxy.run() => {
+                    result?;
+                    return Err("PostgreSQL fault proxy stopped before child completion".into());
+                }
+                output = spawn_fault_child(&fixture, &proxy_url, request_id, actor_id, anchor) => output?,
+            }
+        };
+        if !fault.fault_applied.load(Ordering::Acquire) {
+            return Err("PostgreSQL fault proxy did not apply the commit acknowledgement fault".into());
+        }
 
         if mode.expects_success() {
-            require_child_success(&output)?;
+            require_child_success(&output, "exact-pair")?;
         } else {
             require_child_abort(&output)?;
         }
@@ -254,26 +263,26 @@ async fn run_fault_scenario(mode: CommitAckFaultMode) -> TestResult<()> {
             }
         }
 
-        tokio::time::sleep(WORKER_SETTLE_DELAY).await;
-        database.close().await?;
-        Ok(())
-    }
-    .await;
-
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    scenario_result
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await?;
+    Ok(())
 }
 
-async fn run_fault_child() -> TestResult<()> {
+async fn run_fault_child(role: &str) -> TestResult<()> {
     let database_url = required_env(CHILD_DATABASE_URL_ENV)?;
-    let request_id = Uuid::parse_str(&required_env(CHILD_REQUEST_ID_ENV)?)?;
-    let actor_id = Uuid::parse_str(&required_env(CHILD_ACTOR_ID_ENV)?)?;
     let anchor = ScheduleAnchor {
         primary_activation_ms: required_env(CHILD_PRIMARY_ACTIVATION_ENV)?.parse()?,
         successor_activation_ms: required_env(CHILD_SUCCESSOR_ACTIVATION_ENV)?.parse()?,
         primary_retirement_ms: required_env(CHILD_PRIMARY_RETIREMENT_ENV)?.parse()?,
     };
+
+    if role == "bootstrap" {
+        let database = connect_postgres(&database_url).await?;
+        bootstrap_generation_one(database.clone(), anchor)?;
+        database.close().await?;
+        return Ok(());
+    }
 
     let mut options = ConnectOptions::new(database_url);
     options
@@ -284,6 +293,8 @@ async fn run_fault_child() -> TestResult<()> {
         .sqlx_logging(false);
     let database = Database::connect(options).await?;
 
+    let request_id = Uuid::parse_str(&required_env(CHILD_REQUEST_ID_ENV)?)?;
+    let actor_id = Uuid::parse_str(&required_env(CHILD_ACTOR_ID_ENV)?)?;
     let initial = schedule_document(1, anchor, false)?;
     let replacement = schedule_document(2, anchor, true)?;
     let trigger = audited_trigger(
@@ -406,7 +417,7 @@ fn schedule_document(
 }
 
 impl CommitAckProxy {
-    async fn start(
+    async fn bind(
         target_url: &str,
         mode: CommitAckFaultMode,
         mutation_db: DatabaseConnection,
@@ -426,37 +437,27 @@ impl CommitAckProxy {
             upstream_port,
             mode,
             fault_consumed: AtomicBool::new(false),
+            fault_applied: AtomicBool::new(false),
             mutation_db,
         });
-        let (shutdown_sender, shutdown_receiver) = oneshot::channel();
-        let task = tokio::spawn(run_proxy(listener, shared, shutdown_receiver));
         Ok(Self {
             address,
-            shutdown: Some(shutdown_sender),
-            task,
+            listener,
+            shared,
         })
     }
 
-    async fn stop(mut self) -> TestResult<()> {
-        if let Some(shutdown) = self.shutdown.take()
-            && shutdown.send(()).is_err()
-        {}
-        let proxy_result = tokio::time::timeout(PROXY_STOP_TIMEOUT, &mut self.task)
-            .await
-            .map_err(|_| "PostgreSQL fault proxy did not stop")??;
-        proxy_result?;
-        Ok(())
+    async fn run(self) -> io::Result<()> {
+        run_proxy(self.listener, self.shared).await
     }
 }
 
-async fn run_proxy(
-    listener: TcpListener,
-    shared: Arc<ProxyShared>,
-    mut shutdown: oneshot::Receiver<()>,
-) -> io::Result<()> {
+async fn run_proxy(listener: TcpListener, shared: Arc<ProxyShared>) -> io::Result<()> {
+    // FuturesUnordered owns the connection futures rather than task handles.
+    // Dropping the listener loop also drops every in-progress relay.
+    let mut connections = FuturesUnordered::new();
     loop {
         tokio::select! {
-            _ = &mut shutdown => return Ok(()),
             accepted = listener.accept() => {
                 let (client, _) = accepted?;
                 if shared.mode
@@ -466,13 +467,138 @@ async fn run_proxy(
                     drop(client);
                     continue;
                 }
-                let connection_shared = Arc::clone(&shared);
-                tokio::spawn(async move {
-                    drop(proxy_connection(client, connection_shared).await);
-                });
+                connections.push(proxy_connection(client, Arc::clone(&shared)));
+            }
+            completed = connections.next(), if !connections.is_empty() => {
+                if let Some(Err(error)) = completed {
+                    // Socket closure is expected after a deliberate fault;
+                    // protocol errors and third-state mutation failures are not.
+                    if !shared.fault_consumed.load(Ordering::Acquire)
+                        || !expected_fault_disconnect(error.kind())
+                    {
+                        return Err(error);
+                    }
+                }
             }
         }
     }
+}
+
+fn expected_fault_disconnect(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::NotConnected
+    )
+}
+
+// These small proxy regressions exercise only the proxy lifecycle, not
+// the production store or the three real PostgreSQL fault scenarios. The
+// disconnected sentinel cannot execute SQL; neither test requests a mutation.
+async fn socket_test_proxy() -> TestResult<(TcpListener, CommitAckProxy)> {
+    let upstream = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let url = format!(
+        "postgres://127.0.0.1:{}/unused",
+        upstream.local_addr()?.port()
+    );
+    let proxy = CommitAckProxy::bind(
+        &url,
+        CommitAckFaultMode::ExactPair,
+        DatabaseConnection::default(),
+    )
+    .await?;
+    Ok((upstream, proxy))
+}
+
+#[tokio::test]
+async fn proxy_cancellation_closes_both_halves_of_all_active_relays() -> TestResult<()> {
+    let (upstream, proxy) = socket_test_proxy().await?;
+    let address = proxy.address;
+    let establish_relays = async {
+        let mut peers = Vec::new();
+        for _ in 0..2 {
+            let mut client = TcpStream::connect(address).await?;
+            const STARTUP: &[u8] = &[0, 0, 0, 9, 0, 3, 0, 0, 0];
+            client.write_all(STARTUP).await?;
+            let (mut server, _) = upstream.accept().await?;
+            let mut startup = [0; 9];
+            server.read_exact(&mut startup).await?;
+            assert_eq!(startup.as_slice(), STARTUP);
+
+            // Prove both directions were active before dropping the proxy.
+            const READY: &[u8] = b"Z\0\0\0\x05I";
+            server.write_all(READY).await?;
+            let mut ready = [0; 6];
+            client.read_exact(&mut ready).await?;
+            assert_eq!(ready.as_slice(), READY);
+            const QUERY: &[u8] = b"Q\0\0\0\x0dSELECT 1\0";
+            client.write_all(QUERY).await?;
+            let mut query = [0; 14];
+            server.read_exact(&mut query).await?;
+            assert_eq!(query.as_slice(), QUERY);
+            peers.extend([client, server]);
+        }
+        Ok::<_, io::Error>(peers)
+    };
+
+    let peers = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            result = proxy.run() => Err(result.err().unwrap_or_else(|| io::Error::other("proxy stopped prematurely"))),
+            peers = establish_relays => peers,
+        }
+    })
+    .await??;
+
+    // The losing proxy future, all its connection futures, and both socket
+    // halves have been dropped, despite both remote peers still being open.
+    for mut peer in peers {
+        let mut byte = [0];
+        let result = tokio::time::timeout(Duration::from_secs(3), peer.read(&mut byte)).await?;
+        match result {
+            Ok(0) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+                ) => {}
+            other => return Err(format!("cancelled relay did not close: {other:?}").into()),
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn proxy_invalid_startup_packet_fails_instead_of_being_swallowed() -> TestResult<()> {
+    let (_upstream, proxy) = socket_test_proxy().await?;
+    let address = proxy.address;
+    let (proxy_result, client_result) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(proxy.run(), async {
+            let mut client = TcpStream::connect(address).await?;
+            client.write_all(&4u32.to_be_bytes()).await
+        })
+    })
+    .await?;
+    client_result?;
+    assert_eq!(proxy_result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    Ok(())
+}
+
+#[tokio::test]
+async fn proxy_truncated_protocol_header_is_not_a_clean_eof() -> TestResult<()> {
+    let (mut sender, mut receiver) = tokio::io::duplex(16);
+    sender.write_all(b"Q\0").await?;
+    sender.shutdown().await?;
+    assert_eq!(
+        read_protocol_message(&mut receiver)
+            .await
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::UnexpectedEof,
+    );
+    Ok(())
 }
 
 async fn proxy_connection(mut client: TcpStream, shared: Arc<ProxyShared>) -> io::Result<()> {
@@ -483,38 +609,21 @@ async fn proxy_connection(mut client: TcpStream, shared: Arc<ProxyShared>) -> io
     let (client_reader, client_writer) = client.into_split();
     let (upstream_reader, upstream_writer) = upstream.into_split();
     let intercept_commit = Arc::new(AtomicBool::new(false));
-    let mut frontend = tokio::spawn(relay_frontend(
-        client_reader,
-        upstream_writer,
-        Arc::clone(&intercept_commit),
-        Arc::clone(&shared),
-    ));
-    let mut backend = tokio::spawn(relay_backend(
-        upstream_reader,
-        client_writer,
-        intercept_commit,
-        shared,
-    ));
-
+    // Select owns both futures: the losing half is dropped with its sockets,
+    // even on error or cancellation. There is no detached relay task.
     tokio::select! {
-        result = &mut frontend => {
-            backend.abort();
-            flatten_proxy_task(result)
-        }
-        result = &mut backend => {
-            frontend.abort();
-            flatten_proxy_task(result)
-        }
-    }
-}
-
-fn flatten_proxy_task(result: Result<io::Result<()>, tokio::task::JoinError>) -> io::Result<()> {
-    match result {
-        Ok(result) => result,
-        Err(error) if error.is_cancelled() => Ok(()),
-        Err(error) => Err(io::Error::other(format!(
-            "PostgreSQL proxy relay task failed: {error}"
-        ))),
+        result = relay_frontend(
+            client_reader,
+            upstream_writer,
+            Arc::clone(&intercept_commit),
+            Arc::clone(&shared),
+        ) => result,
+        result = relay_backend(
+            upstream_reader,
+            client_writer,
+            intercept_commit,
+            shared,
+        ) => result,
     }
 }
 
@@ -604,7 +713,10 @@ async fn relay_backend(
                             io::Error::other(format!("third-state injection failed: {error}"))
                         })?;
                 }
-                drop(client.shutdown().await);
+                client.shutdown().await?;
+                if claimed {
+                    shared.fault_applied.store(true, Ordering::Release);
+                }
                 return Ok(());
             }
             continue;
@@ -620,13 +732,12 @@ where
     R: tokio::io::AsyncRead + Unpin,
 {
     let mut header = [0u8; 5];
-    match reader.read_exact(&mut header).await {
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
+    // An EOF at a message boundary is a normal disconnect. A truncated
+    // header is a protocol failure, not a successfully completed relay.
+    if reader.read(&mut header[..1]).await? == 0 {
+        return Ok(None);
     }
+    reader.read_exact(&mut header[1..]).await?;
     let length = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
     if !(4..=MAX_POSTGRES_PACKET_BYTES).contains(&length) {
         return Err(io::Error::new(
@@ -689,12 +800,11 @@ async fn inject_third_state(database: &DatabaseConnection) -> TestResult<()> {
     Ok(())
 }
 
-async fn spawn_fault_child(
+fn fault_child_command(
+    role: &str,
     database_url: &str,
-    request_id: Uuid,
-    actor_id: Uuid,
     anchor: ScheduleAnchor,
-) -> TestResult<Output> {
+) -> TestResult<Command> {
     let executable = std::env::current_exe()?;
     let mut command = Command::new(executable);
     command
@@ -703,10 +813,8 @@ async fn spawn_fault_child(
         .arg("--ignored")
         .arg("--nocapture")
         .arg("--test-threads=1")
-        .env(CHILD_ROLE_ENV, "replace")
+        .env(CHILD_ROLE_ENV, role)
         .env(CHILD_DATABASE_URL_ENV, database_url)
-        .env(CHILD_REQUEST_ID_ENV, request_id.to_string())
-        .env(CHILD_ACTOR_ID_ENV, actor_id.to_string())
         .env(
             CHILD_PRIMARY_ACTIVATION_ENV,
             anchor.primary_activation_ms.to_string(),
@@ -720,19 +828,38 @@ async fn spawn_fault_child(
             anchor.primary_retirement_ms.to_string(),
         )
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let child = command.spawn()?;
+        .stderr(Stdio::piped());
+    Ok(command)
+}
+
+async fn spawn_fault_child(
+    fixture: &PostgresDatabase,
+    database_url: &str,
+    request_id: Uuid,
+    actor_id: Uuid,
+    anchor: ScheduleAnchor,
+) -> TestResult<Output> {
+    let mut command = fault_child_command("replace", database_url, anchor)?;
+    command
+        .env(CHILD_REQUEST_ID_ENV, request_id.to_string())
+        .env(CHILD_ACTOR_ID_ENV, actor_id.to_string());
+    wait_fault_child(fixture, &mut command).await
+}
+
+async fn wait_fault_child(fixture: &PostgresDatabase, command: &mut Command) -> TestResult<Output> {
+    // The registry retains the child if this consuming output wait times out
+    // or the parent is cancelled. The supervisor reaps it before database drop.
+    let child = fixture.spawn_child(command)?;
     let output = tokio::time::timeout(CHILD_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| "audited PostgreSQL fault child timed out")??;
     Ok(output)
 }
 
-fn require_child_success(output: &Output) -> TestResult<()> {
+fn require_child_success(output: &Output, stage: &str) -> TestResult<()> {
     if !output.status.success() {
         return Err(format!(
-            "exact-pair child failed: status={:?}, stdout={}, stderr={}",
+            "{stage} child failed: status={:?}, stdout={}, stderr={}",
             output.status,
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr),

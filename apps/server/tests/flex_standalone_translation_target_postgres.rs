@@ -28,8 +28,9 @@ use rustok_server::{
 };
 use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url, connect_postgres,
+    postgres_fixture::{FixtureFailure, PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
@@ -37,7 +38,9 @@ use rustok_translation_targets::{
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
     translation_target_registry,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, DbErr, RuntimeErr, Statement, TransactionTrait,
+};
 use sea_orm_migration::{MigratorTrait, SchemaManager};
 use serde_json::json;
 use uuid::Uuid;
@@ -49,33 +52,198 @@ const RESOURCE_KIND: &str = "standalone_localized_value";
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL admin access and logical WAL"]
+#[ignore = "requires explicit disposable PostgreSQL admin access and logical WAL"]
 async fn flex_schema_writes_use_the_selected_journal_without_outbox() -> TestResult<()> {
     let admin_url = std::env::var(ADMIN_URL_ENV)?;
     assert_postgres_url(&admin_url);
     let database_name = unique_postgres_database_name("rustok_flex_selected_journal");
     let slot = format!("flex_events_{}", Uuid::new_v4().simple());
-    let admin = connect_postgres(&admin_url).await?;
-    create_postgres_database(&admin, &database_name).await?;
-    let result =
-        check_selected_journal(&postgres_database_url(&admin_url, &database_name), &slot).await;
-    let slot_cleanup = admin
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots
-         WHERE database::text = $1 AND slot_name::text = $2",
-            [database_name.as_str().into(), slot.into()],
-        ))
-        .await;
-    let database_cleanup = drop_postgres_database_if_exists(&admin, &database_name).await;
-    admin.close().await?;
-    result?;
-    slot_cleanup?;
-    database_cleanup?;
+    let owned_slot = slot.clone();
+    with_postgres_database(&admin_url, &database_name, move |fixture| async move {
+        check_selected_journal(fixture.connection(), &owned_slot).await
+    })
+    .await?;
+    // PostgreSQL drops inactive database-specific logical slots under the
+    // exclusive database lock. Never drop a cluster-global slot by name.
+    assert_slot_removed(&admin_url, &database_name, &slot).await
+}
+
+async fn create_logical_slot(db: &DatabaseConnection, slot: &str) -> Result<(), DbErr> {
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_create_logical_replication_slot($1::text::name, 'pgoutput')",
+        [slot.into()],
+    ))
+    .await?;
     Ok(())
 }
 
-async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
+async fn logical_slot_database(
+    db: &DatabaseConnection,
+    slot: &str,
+) -> Result<Option<String>, DbErr> {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT database::text AS database_name FROM pg_catalog.pg_replication_slots
+         WHERE slot_name::text = $1",
+        [slot.into()],
+    ))
+    .await?
+    .map(|row| row.try_get("", "database_name"))
+    .transpose()
+}
+
+async fn database_exists(db: &DatabaseConnection, name: &str) -> Result<bool, DbErr> {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_database WHERE datname = $1) AS present",
+        [name.into()],
+    ))
+    .await?
+    .ok_or_else(|| DbErr::Custom("database existence query returned no row".into()))?
+    .try_get("", "present")
+}
+
+async fn assert_slot_removed(admin_url: &str, name: &str, slot: &str) -> TestResult<()> {
+    let observer = connect_postgres(admin_url).await?;
+    let observation = async {
+        Ok::<_, DbErr>((
+            database_exists(&observer, name).await?,
+            logical_slot_database(&observer, slot).await?,
+        ))
+    }
+    .await;
+    let close = observer.close().await;
+    let (database_present, slot_location) = observation?;
+    close?;
+    assert!(!database_present, "owned database remained after cleanup");
+    assert!(
+        slot_location.is_none(),
+        "owned logical slot remained after cleanup"
+    );
+    Ok(())
+}
+
+async fn assert_slot_database(
+    db: &DatabaseConnection,
+    slot: &str,
+    name: &str,
+) -> Result<(), DbErr> {
+    assert_eq!(
+        logical_slot_database(db, slot).await?.as_deref(),
+        Some(name)
+    );
+    Ok(())
+}
+
+fn is_duplicate_slot(error: &DbErr) -> bool {
+    let driver = match error {
+        DbErr::Exec(RuntimeErr::SqlxError(driver))
+        | DbErr::Query(RuntimeErr::SqlxError(driver)) => driver,
+        _ => return false,
+    };
+    driver
+        .as_database_error()
+        .and_then(|database| database.code())
+        .as_deref()
+        == Some("42710")
+}
+
+#[tokio::test]
+#[ignore = "requires explicit disposable PostgreSQL admin access and logical WAL"]
+async fn flex_logical_slot_collision_and_cancellation_preserve_the_other_database() -> TestResult<()>
+{
+    let admin_url = std::env::var(ADMIN_URL_ENV)?;
+    assert_postgres_url(&admin_url);
+    let sentinel_name = unique_postgres_database_name("rustok_flex_slot_sentinel");
+    let sentinel_slot = format!("flex_events_{}", Uuid::new_v4().simple());
+    let nested_admin = admin_url.clone();
+    let witness_name = sentinel_name.clone();
+    let witness_slot = sentinel_slot.clone();
+    with_postgres_database(&admin_url, &sentinel_name, move |sentinel| async move {
+        let witness = sentinel.connection();
+        create_logical_slot(&witness, &witness_slot).await?;
+        assert_slot_database(&witness, &witness_slot, &witness_name).await?;
+        verify_slot_collision(&nested_admin, &witness, &witness_slot).await?;
+        assert_slot_database(&witness, &witness_slot, &witness_name).await?;
+        verify_slot_cancellation(&nested_admin, &witness).await?;
+        assert_slot_database(&witness, &witness_slot, &witness_name).await?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(())
+    })
+    .await?;
+    assert_slot_removed(&admin_url, &sentinel_name, &sentinel_slot).await
+}
+
+async fn verify_slot_collision(
+    admin_url: &str,
+    witness: &DatabaseConnection,
+    slot: &str,
+) -> TestResult<()> {
+    // A slot is cluster-global by name, but owned by a specific database.
+    // Failure to create it in another owned database must not delete it.
+    let collision_name = unique_postgres_database_name("rustok_flex_slot_collision");
+    let duplicate_slot = slot.to_owned();
+    let duplicate = with_postgres_database(admin_url, &collision_name, move |fixture| async move {
+        create_logical_slot(&fixture.connection(), &duplicate_slot).await
+    })
+    .await
+    .expect_err("a duplicate slot must fail exclusive creation");
+    assert!(
+        matches!(&duplicate.primary, Some(FixtureFailure::Work(error)) if is_duplicate_slot(error))
+    );
+    assert!(duplicate.cleanup.is_empty());
+    assert!(!database_exists(witness, &collision_name).await?);
+    Ok(())
+}
+
+async fn verify_slot_cancellation(admin_url: &str, witness: &DatabaseConnection) -> TestResult<()> {
+    // Register the primary pool and wait for an actual slot to exist.
+    // Dropping this caller cancels its worker; the supervisor still owns
+    // the database and its inactive slot. The caller future is not spawned.
+    let cancelled_name = unique_postgres_database_name("rustok_flex_slot_cancel");
+    let cancelled_slot = format!("flex_events_{}", Uuid::new_v4().simple());
+    let created_slot = cancelled_slot.clone();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let mut caller = Box::pin(with_postgres_database(
+        admin_url,
+        &cancelled_name,
+        move |fixture| async move {
+            create_logical_slot(&fixture.connection(), &created_slot).await?;
+            started
+                .send(())
+                .map_err(|_| DbErr::Custom("slot readiness receiver closed".into()))?;
+            std::future::pending::<Result<(), DbErr>>().await
+        },
+    ));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::select! {
+            result = &mut caller => {
+                result?;
+                return Err(test_error("slot fixture returned before cancellation").into());
+            }
+            signal = ready => signal?,
+        }
+        Ok::<_, Box<dyn Error + Send + Sync>>(())
+    })
+    .await??;
+    assert_slot_database(witness, &cancelled_slot, &cancelled_name).await?;
+    drop(caller);
+
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while database_exists(witness, &cancelled_name).await?
+            || logical_slot_database(witness, &cancelled_slot)
+                .await?
+                .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, DbErr>(())
+    })
+    .await??;
+    Ok(())
+}
+
+async fn check_selected_journal(db: DatabaseConnection, slot: &str) -> TestResult<()> {
     use rustok_core::events::{EventTransport, MemoryTransport};
     use rustok_iggy::{
         migrations::journal_migrations,
@@ -86,7 +254,6 @@ async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
         event_bus::transactional_event_bus_from_context, event_transport_factory::EventRuntime,
     };
 
-    let db = connect_postgres(url).await?;
     let manager = SchemaManager::new(&db);
     let required = [
         "m20250101_000001_create_tenants",
@@ -144,12 +311,7 @@ async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
     };
     assert!(service.create_schema(tenant, None, input()).await.is_err());
     assert!(service.list_schemas(tenant).await?.is_empty());
-    db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT pg_create_logical_replication_slot($1::text::name, 'pgoutput')",
-        [slot.into()],
-    ))
-    .await?;
+    create_logical_slot(&db, slot).await?;
     db.execute_unprepared(&format!("CREATE PUBLICATION {slot}"))
         .await?;
     transport.initialize_checkpoint(slot).await?;
@@ -178,37 +340,29 @@ async fn check_selected_journal(url: &str, slot: &str) -> TestResult<()> {
         .is_some()
     );
     assert!(!manager.has_table("sys_events").await?);
-    db.close().await?;
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn flex_standalone_registered_translation_provider_multi_replica_evidence_postgres()
 -> TestResult<()> {
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
+    let admin_url = std::env::var(ADMIN_URL_ENV).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("set {ADMIN_URL_ENV} explicitly to a disposable PostgreSQL admin URL"),
+        )
+    })?;
     assert_postgres_url(&admin_url);
 
     let database_name =
         unique_postgres_database_name("rustok_flex_standalone_translation_evidence");
-    let database_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url).await.map_err(|error| {
-        test_error(format!(
-            "PostgreSQL admin database must be reachable: {error}"
-        ))
-    })?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let result = run_contract(&database_url).await;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    result
+    with_postgres_database(&admin_url, &database_name, run_contract).await?;
+    Ok(())
 }
 
-async fn run_contract(database_url: &str) -> TestResult<()> {
-    let seed_connection = connect_postgres(database_url).await?;
+async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
+    let seed_connection = database.connection();
     Migrator::up(&seed_connection, None).await?;
 
     let tenant_id = Uuid::new_v4();
@@ -335,8 +489,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .ok_or_else(|| test_error("source Flex standalone change cursor is missing"))?;
     drop(seed_provider);
 
-    let first_connection = connect_postgres(database_url).await?;
-    let second_connection = connect_postgres(database_url).await?;
+    let first_connection = database.connect().await?;
+    let second_connection = database.connect().await?;
     let first_provider = registered_provider(first_connection.clone(), auth_config.clone())?;
     let second_provider = registered_provider(second_connection.clone(), auth_config.clone())?;
     let read_request = ReadTranslationResourceRequest {
@@ -418,7 +572,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     first_connection.close().await?;
     second_connection.close().await?;
 
-    let observer_connection = connect_postgres(database_url).await?;
+    let observer_connection = database.connect().await?;
     let observer_provider = registered_provider(observer_connection.clone(), auth_config.clone())?;
     let applied = observer_provider
         .read_resource(
@@ -469,7 +623,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     drop(observer_provider);
     observer_connection.close().await?;
 
-    let recovery_connection = connect_postgres(database_url).await?;
+    let recovery_connection = database.connect().await?;
     let recovery_provider = registered_provider(recovery_connection.clone(), auth_config.clone())?;
     let replay = recovery_provider
         .apply_patch(
@@ -660,7 +814,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     drop(recovery_provider);
     recovery_connection.close().await?;
 
-    let deletion_connection = connect_postgres(database_url).await?;
+    let deletion_connection = database.connect().await?;
     let deletion_provider = registered_provider(deletion_connection.clone(), auth_config.clone())?;
     let deletion_changes = deletion_provider
         .read_changes(
@@ -747,9 +901,6 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     verify_progress_uses_one_snapshot(&seed_connection).await?;
 
     drop(deletion_provider);
-    deletion_connection.close().await?;
-    seed_connection.close().await?;
-    tokio::time::sleep(Duration::from_millis(200)).await;
     Ok(())
 }
 

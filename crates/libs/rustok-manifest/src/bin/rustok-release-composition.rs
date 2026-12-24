@@ -108,14 +108,20 @@ fn installer_cli_features(
                 || spec.runtime != owner.runtime
                 || spec.git.is_some()
                 || spec.rev.is_some()
-                || spec.features.as_ref().is_some_and(|features| !features.is_empty())
+                || spec
+                    .features
+                    .as_ref()
+                    .is_some_and(|features| !features.is_empty())
             {
                 return Err(format!("Installer build owner mismatch for {slug}").into());
             }
         }
         return Ok(features);
     }
-    Err("No exact stock installer CLI for this composition; use the reviewed custom provider flow".into())
+    Err(
+        "No exact stock installer CLI for this composition; use the reviewed custom provider flow"
+            .into(),
+    )
 }
 
 fn installer_plan(
@@ -124,10 +130,22 @@ fn installer_plan(
 ) -> Result<serde_json::Value, Box<dyn Error>> {
     validate_modules_manifest(manifest)?;
     let cli = installer_cli_features(manifest)?;
-    let build = manifest.build.as_ref().ok_or("Installer build topology is missing")?;
-    let target = build.target.as_deref().ok_or("Installer target is missing")?;
-    let profile = build.profile.as_deref().ok_or("Installer build profile is missing")?;
-    let server = build.server.as_ref().ok_or("Installer server topology is missing")?;
+    let build = manifest
+        .build
+        .as_ref()
+        .ok_or("Installer build topology is missing")?;
+    let target = build
+        .target
+        .as_deref()
+        .ok_or("Installer target is missing")?;
+    let profile = build
+        .profile
+        .as_deref()
+        .ok_or("Installer build profile is missing")?;
+    let server = build
+        .server
+        .as_ref()
+        .ok_or("Installer server topology is missing")?;
     let embed_admin = server.embed_admin.unwrap_or(false);
     let embed_storefront = server.embed_storefront.unwrap_or(false);
     let features = reviewed_server_profile_features(
@@ -219,11 +237,20 @@ mod tests {
         assert_eq!(installer_cli_features(&digital).unwrap(), ["digital-case"]);
         let mut combined = content.clone();
         combined.modules.extend(digital.modules.clone());
-        assert_eq!(installer_cli_features(&combined).unwrap(), ["content", "digital-case"]);
+        assert_eq!(
+            installer_cli_features(&combined).unwrap(),
+            ["content", "digital-case"]
+        );
         let server_cargo = include_str!("../../../../../apps/server/Cargo.toml");
         let plan = installer_plan(&combined, server_cargo).unwrap();
-        assert_eq!(plan["installer_cli_features"], serde_json::json!(["content", "digital-case"]));
-        assert_eq!(plan["modules"].as_array().unwrap().len(), combined.modules.len());
+        assert_eq!(
+            plan["installer_cli_features"],
+            serde_json::json!(["content", "digital-case"])
+        );
+        assert_eq!(
+            plan["modules"].as_array().unwrap().len(),
+            combined.modules.len()
+        );
         combined.modules.remove("forum");
         assert!(installer_cli_features(&combined).is_err());
         let mut foreign = content;

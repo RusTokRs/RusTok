@@ -68,6 +68,7 @@ pub struct ReturnCompletionOperationResponse {
 pub struct ReturnCompletionOrchestrationService {
     db: DatabaseConnection,
     return_restock_port: std::sync::Arc<dyn InventoryReturnRestockPort>,
+    native_restock_available: bool,
     order_read_port: std::sync::Arc<dyn OrderReadPort>,
     order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
     payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
@@ -82,17 +83,17 @@ impl ReturnCompletionOrchestrationService {
         order_post_order_command_port: std::sync::Arc<dyn rustok_order::OrderPostOrderCommandPort>,
         payment_admin_read_port: std::sync::Arc<dyn PaymentAdminReadPort>,
         payment_admin_refund_command_port: std::sync::Arc<dyn PaymentAdminRefundCommandPort>,
+        inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
     ) -> Self {
         // Restock and native shipment share the embedded Inventory ledger.
         // Do not let recovery choose a different owner mid-operation.
-        let return_restock_port = in_process_return_restock_port(
-            crate::services::context::embedded_inventory_transaction_reference(),
-            db.clone(),
-            events,
-        );
+        let native_restock_available = inventory_reference.has_native_reference();
+        let return_restock_port =
+            in_process_return_restock_port(inventory_reference, db.clone(), events);
         Self {
             db,
             return_restock_port,
+            native_restock_available,
             order_read_port,
             order_post_order_command_port,
             payment_admin_read_port,
@@ -331,6 +332,7 @@ impl ReturnCompletionOrchestrationService {
             self.order_post_order_command_port.clone(),
             self.payment_admin_read_port.clone(),
             self.payment_admin_refund_command_port.clone(),
+            self.native_restock_available,
         )
     }
 

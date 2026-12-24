@@ -33,12 +33,15 @@ use crate::search_consistency::{
 };
 use crate::{
     CatalogService, ProductCatalogReadRuntime, ProductSearchAttributeValue,
-    ProductSearchDocumentFacts, ProductSearchVariantCommerceFacts, product_attribute_boolean_term,
-    product_attribute_date_term, product_attribute_datetime_term, product_attribute_decimal_term,
+    ProductSearchDocumentFacts, product_attribute_boolean_term, product_attribute_date_term,
+    product_attribute_datetime_term, product_attribute_decimal_term,
     product_attribute_integer_term, product_attribute_option_term, product_attribute_text_term,
 };
 
 pub(crate) const COMMERCE_SEARCH_SOURCE_MODULE: &str = "commerce";
+#[cfg(test)]
+use crate::ProductSearchVariantCommerceFacts;
+
 const PRODUCT_SEARCH_PROJECTION_PAGE_SIZE: usize = 16;
 
 pub(crate) const SEARCH_PROJECTION_PROFILE_TARGET: &str =
@@ -381,40 +384,7 @@ pub struct ProductChannelSearchAdmission<'tx> {
     locale: String,
 }
 
-/// A named-channel Product copy, not admitted to the ordinary Search corpus.
-/// The stable identity includes tenant, Product, Channel UUID, and exact locale.
-/// Slug is evidence about the current Channel, not a second identity.
-#[derive(Clone, Debug)]
-pub struct ProductChannelSearchCopy {
-    channel_id: Uuid,
-    channel_slug: String,
-    document: SearchProjectionDocument,
-    variant_commerce: Vec<ProductSearchVariantCommerceFacts>,
-}
-
-impl ProductChannelSearchCopy {
-    pub fn channel_id(&self) -> Uuid {
-        self.channel_id
-    }
-
-    pub fn channel_slug(&self) -> &str {
-        &self.channel_slug
-    }
-
-    pub fn document(&self) -> &SearchProjectionDocument {
-        &self.document
-    }
-
-    /// The same typed owner facts serialized into this copy. A composing
-    /// filter need not decode the stored wire representation to use them.
-    pub fn variant_commerce(&self) -> &[ProductSearchVariantCommerceFacts] {
-        &self.variant_commerce
-    }
-
-    pub fn into_document(self) -> SearchProjectionDocument {
-        self.document
-    }
-}
+pub use rustok_product_ports::ProductChannelSearchCopy;
 
 impl CatalogService {
     /// Seek published Products in one exact locale. For ranked reads the host
@@ -605,12 +575,12 @@ impl CatalogService {
                 )?;
                 Ok((
                     product_id,
-                    ProductChannelSearchCopy {
-                        channel_id: admission.channel_id,
-                        channel_slug: admission.channel_slug.clone(),
+                    ProductChannelSearchCopy::new(
+                        admission.channel_id,
+                        admission.channel_slug.clone(),
                         document,
-                        variant_commerce: facts.variant_commerce,
-                    },
+                        facts.variant_commerce,
+                    ),
                 ))
             })
             .collect::<Result<_>>()?;
@@ -620,6 +590,137 @@ impl CatalogService {
                 "Named Product copy construction");
         }
         Ok(copies)
+    }
+}
+
+/// Native specialization of the portable Product named-search contract.
+pub type NativeProductNamedSearchReadPort = dyn rustok_product_ports::ProductNamedSearchReadPort<
+        Transaction = DatabaseTransaction,
+        ChannelOwner = dyn ChannelActiveIdentityTransactionReadPort,
+        StorageError = Error,
+    >;
+
+struct BoundProductNamedSearchAdmission<'tx> {
+    catalog: &'tx CatalogService,
+    admission: ProductChannelSearchAdmission<'tx>,
+}
+
+#[async_trait]
+impl rustok_product_ports::ProductNamedSearchAdmissionPort
+    for BoundProductNamedSearchAdmission<'_>
+{
+    type StorageError = Error;
+
+    async fn resolve_axis_admission(
+        &self,
+        scope: &rustok_search_ports::ProductAxisReadScope,
+        selection: &rustok_product_ports::ProductVariantAxisSelection,
+        facet_axes: &[Uuid],
+    ) -> Result<rustok_search_ports::ProductAxisReadAdmission> {
+        if scope.tenant_id != self.admission.tenant_id || scope.locale != self.admission.locale {
+            return Err(invalid_named_copy_scope());
+        }
+        self.catalog
+            .resolve_scoped_search_axis_admission_in(
+                self.admission.transaction,
+                scope,
+                selection,
+                facet_axes,
+                Some(&self.admission.channel_slug),
+            )
+            .await
+            .map_err(|err| {
+                Error::External(format!("Named Product Search axis admission failed: {err}"))
+            })
+    }
+
+    async fn project_copies(
+        &self,
+        product_ids: &[Uuid],
+    ) -> Result<BTreeMap<Uuid, ProductChannelSearchCopy>> {
+        self.catalog
+            .project_admitted_channel_search_copies(&self.admission, product_ids)
+            .await
+    }
+}
+
+#[async_trait]
+impl rustok_product_ports::ProductNamedSearchReadPort for CatalogService {
+    type Transaction = DatabaseTransaction;
+    type ChannelOwner = dyn ChannelActiveIdentityTransactionReadPort;
+    type StorageError = Error;
+
+    async fn page_named_search_candidates_in(
+        &self,
+        transaction: &Self::Transaction,
+        tenant_id: Uuid,
+        locale: &str,
+        channel_slug: Option<&str>,
+        after: Option<Uuid>,
+        page_size: usize,
+    ) -> Result<Vec<Uuid>> {
+        CatalogService::page_named_search_candidates_in(
+            self,
+            transaction,
+            tenant_id,
+            locale,
+            channel_slug,
+            after,
+            page_size,
+        )
+        .await
+    }
+
+    async fn project_channel_search_copy_in(
+        &self,
+        transaction: &Self::Transaction,
+        channel_owner: &Self::ChannelOwner,
+        context: PortContext,
+        product_id: Uuid,
+        channel_id: Uuid,
+    ) -> Result<Option<ProductChannelSearchCopy>> {
+        CatalogService::project_channel_search_copy_in(
+            self,
+            transaction,
+            channel_owner,
+            context,
+            product_id,
+            channel_id,
+        )
+        .await
+    }
+
+    async fn admit_channel_search_in<'tx>(
+        &'tx self,
+        transaction: &'tx Self::Transaction,
+        channel_owner: &Self::ChannelOwner,
+        context: PortContext,
+        channel_id: Uuid,
+    ) -> Result<
+        Option<
+            Box<
+                dyn rustok_product_ports::ProductNamedSearchAdmissionPort<StorageError = Error>
+                    + 'tx,
+            >,
+        >,
+    > {
+        let admission = CatalogService::admit_channel_search_in(
+            transaction,
+            channel_owner,
+            context,
+            channel_id,
+        )
+        .await?;
+        Ok(admission.map(|admission| {
+            Box::new(BoundProductNamedSearchAdmission {
+                catalog: self,
+                admission,
+            })
+                as Box<
+                    dyn rustok_product_ports::ProductNamedSearchAdmissionPort<StorageError = Error>
+                        + 'tx,
+                >
+        }))
     }
 }
 
@@ -936,6 +1037,52 @@ mod tests {
     };
     use chrono::Utc;
     use rust_decimal::Decimal;
+
+    #[tokio::test]
+    async fn named_search_admission_cannot_be_reused_for_another_tenant_or_locale() {
+        use rustok_product_ports::ProductNamedSearchAdmissionPort;
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tx = db.begin().await.unwrap();
+        let catalog = CatalogService::new(
+            db.clone(),
+            rustok_test_utils::mock_transactional_event_bus(),
+        );
+        // Model a previously admitted Channel witness; mismatched scope must be
+        // rejected before touching any owner tables, even on an empty DB.
+        let selected = BoundProductNamedSearchAdmission {
+            catalog: &catalog,
+            admission: ProductChannelSearchAdmission {
+                transaction: &tx,
+                tenant_id: Uuid::from_u128(1),
+                channel_id: Uuid::from_u128(2),
+                channel_slug: "alpha".into(),
+                locale: "en".into(),
+            },
+        };
+        for scope in [
+            rustok_search_ports::ProductAxisReadScope {
+                tenant_id: Uuid::from_u128(3),
+                locale: "en".into(),
+                products: vec![],
+            },
+            rustok_search_ports::ProductAxisReadScope {
+                tenant_id: Uuid::from_u128(1),
+                locale: "fr".into(),
+                products: vec![],
+            },
+        ] {
+            let result = selected
+                .resolve_axis_admission(
+                    &scope,
+                    &rustok_product_ports::ProductVariantAxisSelection::default(),
+                    &[],
+                )
+                .await;
+            assert!(matches!(result, Err(Error::Validation(_))));
+        }
+        drop(selected);
+        tx.rollback().await.unwrap();
+    }
 
     #[tokio::test]
     async fn unavailable_catalog_is_not_an_empty_projection() {

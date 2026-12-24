@@ -1911,6 +1911,60 @@ try {
       "registry publish-status and mutation responses must preserve the owner-issued complete validation-stage snapshot through one strict rustok-api browser contract, without server/Admin-local DTOs or response-version fallbacks",
     );
   }
+  const privateDownloadStart = registryPublishStatusControllerSource.indexOf("async fn download_publish_artifact(");
+  const privateDownloadEnd = registryPublishStatusControllerSource.indexOf("/// POST /v2/catalog/publish/{request_id}/validate", privateDownloadStart);
+  const privateDownloadSource = registryPublishStatusControllerSource.slice(privateDownloadStart, privateDownloadEnd);
+  const registryArtifactMiddlewareSource = read("apps/server/src/middleware/registry_artifact_access.rs");
+  const downloadMiddlewareStart = registryArtifactMiddlewareSource.indexOf("RegistryOperation::ArtifactDownload => {");
+  const downloadMiddlewareEnd = registryArtifactMiddlewareSource.indexOf("RegistryOperation::ManageMutation => {", downloadMiddlewareStart);
+  const downloadMiddlewareSource = registryArtifactMiddlewareSource.slice(downloadMiddlewareStart, downloadMiddlewareEnd);
+  const registryOwnerProjectionSource = read("crates/modules/rustok-modules/src/governance/projections.rs");
+  const ownerDownloadStart = registryOwnerProjectionSource.indexOf("pub async fn publish_artifact_download_snapshot(");
+  const ownerDownloadEnd = registryOwnerProjectionSource.indexOf("pub async fn publish_request_status_snapshot(", ownerDownloadStart);
+  const ownerDownloadSource = registryOwnerProjectionSource.slice(ownerDownloadStart, ownerDownloadEnd);
+  if (
+    !privateDownloadSource.includes("authority_from_auth(") ||
+    (privateDownloadSource.match(/publish_artifact_download_snapshot\(&request_id, &authority\)/g) ?? []).length !== 2 ||
+    !privateDownloadSource.includes("read_verified_publish_artifact(") ||
+    !privateDownloadSource.includes("if current != artifact") ||
+    !privateDownloadSource.includes("ensure_scope_authority(") ||
+    !privateDownloadSource.includes("CONTENT_DISPOSITION") ||
+    /signed_download_url|require_remote_executor_access|VerifiedRegistryRunnerAccess/.test(privateDownloadSource) ||
+    !downloadMiddlewareSource.includes("is_registry_session") ||
+    /runner_token_valid|VerifiedRegistryRunnerAccess/.test(downloadMiddlewareSource) ||
+    !ownerDownloadSource.includes("current_attachment_revision_sql") ||
+    !ownerDownloadSource.includes("governance_actor_can_manage_request_principals") ||
+    !ownerDownloadSource.includes("LEFT JOIN registry_module_owners") ||
+    registryPublishStatusCatalogSource.includes("artifactDownloadUrl")
+  ) {
+    fail("private registry downloads must bind current direct-user authority and exact upload receipt before and after verified storage IO, never a generic runner secret or signed redirect");
+  }
+  const statusHandlerStart = registryPublishStatusControllerSource.indexOf("async fn publish_status(");
+  const statusHandlerEnd = registryPublishStatusControllerSource.indexOf("/// PUT /v2/catalog/publish/", statusHandlerStart);
+  const statusHandler = registryPublishStatusControllerSource.slice(statusHandlerStart, statusHandlerEnd);
+  const catalogAdapterSource = read("apps/server/src/services/marketplace_catalog_adapter.rs");
+  const statusProjectionStart = registryOwnerProjectionSource.indexOf("pub async fn publish_request_status_snapshot(");
+  const statusProjection = registryOwnerProjectionSource.slice(statusProjectionStart);
+  const lifecycleProjectionStart = registryOwnerProjectionSource.indexOf("pub async fn lifecycle_snapshot(");
+  const lifecycleProjectionEnd = registryOwnerProjectionSource.indexOf("pub async fn owner_binding_snapshot(", lifecycleProjectionStart);
+  const lifecycleProjection = registryOwnerProjectionSource.slice(lifecycleProjectionStart, lifecycleProjectionEnd);
+  if (
+    !statusHandler.includes("authority_from_auth(") ||
+    !statusHandler.includes("require_registry_read_scope(") ||
+    !statusHandler.includes("authorized_publish_request_status_snapshot(") ||
+    !statusHandler.includes("RegistryPublishRequestPermission::Manage") ||
+    !statusHandler.includes("private, no-store") ||
+    /optional_authority_from_auth|publish_request_status_snapshot_for_authority/.test(statusHandler) ||
+    !statusProjection.includes("begin_snapshot_transaction(") ||
+    !statusProjection.includes("rejected_request_retry_allowed(connection,") ||
+    !lifecycleProjection.includes("begin_snapshot_transaction(") ||
+    !registryOwnerProjectionSource.includes("Self::published_artifact_contracts_for(connection, None)") ||
+    !registryOwnerProjectionSource.includes("Self::lifecycle_snapshot_on(&tx, &entry.slug)") ||
+    !catalogAdapterSource.includes(".apply_marketplace_detail_projection(") ||
+    catalogAdapterSource.includes(".lifecycle_snapshot(")
+  ) {
+    fail("registry status and catalog detail must use a coherent owner snapshot; private status requires live direct user and exact management authority");
+  }
   if (
     !registryGovernanceOwnerSource.includes(
       "pub struct ModuleGovernanceAutomatedCheck",
@@ -2306,9 +2360,32 @@ try {
     );
   }
   if (
+    !alloyOwnerSource.includes("current_publication_stage_sql") ||
+    !alloyOwnerSource.includes("require_current_attachment_for_stage") ||
+    !alloyOwnerSource.includes("require_current_publication_stage") ||
+    alloyOwnerSource.includes("stage.staged_at >= request.submitted_at") ||
+    !/RegistryExternalPrebuiltStageInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController) ||
+    !/RegistryPlatformBuildStageInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController)
+  ) {
+    fail("registry publication staging must use the latest stage of the exact attachment generation and the caller-reviewed revision");
+  }
+  if (
     !alloyOwnerSource.includes("ModuleAuthorSignatureEvidenceCommand") ||
     !alloyOwnerSource.includes("record_author_signature_evidence") ||
     !alloyOwnerSource.includes("author_signature_evidence_replay") ||
+    !alloyOwnerSource.includes("current_author_signature_sql") ||
+    !alloyOwnerSource.includes("current_build_attestation_sql") ||
+    !alloyOwnerSource.includes("current_publication_stage_revision_sql") ||
+    !alloyOwnerSource.includes("require_publication_stage_witness") ||
+    !alloyOwnerSource.includes("stage_receipt_already_exists") ||
+    !alloyOwnerSource.includes("require_marketplace_approval_replay") ||
+    !alloyOwnerSource.includes("current_platform_admission_sql") ||
+    !alloyOwnerSource.includes("published_admission_matches_sql") ||
+    alloyOwnerSource.includes("admission.created_at >= request.submitted_at") ||
+    alloyOwnerSource.includes("build.created_at >=") ||
+    alloyOwnerSource.includes("platform.created_at >=") ||
+    alloyOwnerSource.includes("author.created_at >= request.submitted_at") ||
+    !/RegistryAuthorSignatureEvidenceInput\s*\{\s*expected_revision:\s*required_registry_expected_revision\(\s*request\.expected_request_revision,?\s*\)\?/s.test(registryHttpController) ||
     !alloyOwnerSource.includes("record_author_signature_evidence_receipt") ||
     !alloyOwnerSource.includes("PublishRequestAuthorSignatureUnauthorized") ||
     !alloyOwnerSource.includes("author_signature.actor_can_manage_modules") ||

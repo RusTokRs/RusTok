@@ -23,7 +23,6 @@ use rustok_customer_ports::CustomerResponse;
 
 use rustok_pricing_ports::{PriceResolutionContext, PricingReadPort};
 use rustok_web::{HttpError, HttpResult, port_error_to_http_error};
-use sea_orm::DatabaseConnection;
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -53,6 +52,14 @@ fn map_storefront_context_error(error: StoreContextError, tenant_id: Uuid) -> Ht
             "commerce_store_context_invalid",
             "Store context request is invalid".to_string(),
             "validation",
+        ),
+        StoreContextError::TenantBoundary {
+            retryable: true, ..
+        } => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "commerce_store_context_unavailable",
+            "Store context is temporarily unavailable".to_string(),
+            "tenant_boundary",
         ),
         StoreContextError::TenantBoundary { .. } => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -252,7 +259,7 @@ pub fn axum_router() -> axum::Router<super::CommerceHttpRuntime> {
 }
 
 async fn resolve_context_with_region(
-    db: &DatabaseConnection,
+    tenant: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
     region: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
@@ -261,7 +268,7 @@ async fn resolve_context_with_region(
     if input.locale.is_none() {
         input.locale = Some(request_context.locale.clone());
     }
-    StoreContextService::with_optional_region_read_port(db.clone(), region)
+    StoreContextService::with_selected_ports(tenant, region)
         .resolve_context(tenant_id, input)
         .await
         .map_err(|error| map_storefront_context_error(error, tenant_id))
@@ -638,7 +645,7 @@ pub(crate) fn current_shipping_selections(
 
 #[cfg(test)]
 pub(crate) struct StoreLineItemResolution<'a> {
-    pub(crate) product_catalog_read_port: &'a dyn rustok_product::ProductCatalogReadPort,
+    pub(crate) product_catalog_read_port: &'a dyn rustok_product_ports::ProductCatalogReadPort,
     pub(crate) pricing_read_port: &'a dyn PricingReadPort,
     pub(crate) pricing_context: &'a PriceResolutionContext,
     pub(crate) locale: &'a str,

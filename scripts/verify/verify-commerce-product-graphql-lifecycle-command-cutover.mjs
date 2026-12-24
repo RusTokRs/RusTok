@@ -75,14 +75,12 @@ for (const required of [
   "ProductCatalogCommandRuntime",
   "selected_product_command_from_host(",
   "selected_product_command_port(",
-  "ProductCatalogCommandRuntime::in_process_with_collaborators(",
-  "rustok_pricing::in_process_product_pricing_port(",
-  "Some(rustok_product::in_process_product_variant_pricing_reference_port())",
+  "ctx.data_opt::<Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()",
   "product_catalog_command_port: Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>",
   "return data.product_catalog_command_port.clone()",
-  ".shared_get::<ProductCatalogCommandRuntime>()",
+  "host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()",
   "CommerceGraphqlRuntimeError::MissingHostDependency(",
-  '"ProductCatalogCommandRuntime"',
+  '"ProductCatalogCommandPort"',
 ]) {
   requireText(graphqlRuntime, required, "scoped GraphQL Product command runtime");
 }

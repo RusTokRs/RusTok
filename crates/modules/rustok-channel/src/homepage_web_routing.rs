@@ -5,7 +5,6 @@ use rustok_api::{ChannelContext, TenantLocale};
 use rustok_channel_ports::{
     ChannelShopLocaleRoute, ChannelShopRoutes, DEFAULT_BLOG_SEGMENT, DEFAULT_FORUM_SEGMENT,
 };
-use rustok_core::tenant_validation::TenantIdentifierValidator;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -15,62 +14,11 @@ use crate::homepage_assignments::ChannelHomepages;
 use crate::services::channel_service::normalize_target_value;
 use crate::{ChannelError, ChannelResult, ChannelService, ChannelTargetType};
 
-pub const DEFAULT_SHOP_SEGMENT: &str = "shop";
-pub const LEGACY_SHOP_URLS_SETTING: &str = "storefront_shop_urls";
-pub const MAX_ROUTE_LOCALES: usize = 128;
+pub use rustok_channel_ports::{
+    DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING, MAX_ROUTE_LOCALES, normalize_section_segment,
+    normalize_shop_segment,
+};
 const MAX_TARGET_ROUTING_OVERRIDES: usize = 128;
-
-const RESERVED_SEGMENTS: &[&str] = &[
-    "account",
-    "admin",
-    "api",
-    "assets",
-    "blog",
-    "brands",
-    "cart",
-    "checkout",
-    "forum",
-    "forms",
-    "graphql",
-    "messages",
-    "modules",
-    "notifications",
-    "orders",
-    "pages",
-    "pricing",
-    "products",
-    "profiles",
-    "richtext",
-    "search",
-];
-
-/// Single safe relative segment. Its locale prefix and origin are host-owned.
-pub fn normalize_shop_segment(value: &str, site_locales: &[String]) -> Option<String> {
-    normalize_section_segment(value, site_locales, DEFAULT_SHOP_SEGMENT)
-}
-
-/// A section may explicitly select its own built-in address to stop inheritance.
-pub fn normalize_section_segment(
-    value: &str,
-    site_locales: &[String],
-    default_segment: &str,
-) -> Option<String> {
-    let trimmed = value.trim();
-    let candidate = trimmed.strip_prefix('/').unwrap_or(trimmed);
-    let segment = TenantIdentifierValidator::validate_slug(candidate).ok()?;
-    if !candidate.eq_ignore_ascii_case(&segment)
-        || segment.ends_with('-')
-        || segment.contains("--")
-        || (segment != default_segment
-            && (RESERVED_SEGMENTS.contains(&segment.as_str()) || segment == DEFAULT_SHOP_SEGMENT))
-        || site_locales
-            .iter()
-            .any(|locale| locale.eq_ignore_ascii_case(&segment))
-    {
-        return None;
-    }
-    Some(segment)
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

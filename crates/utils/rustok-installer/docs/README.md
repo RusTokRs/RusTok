@@ -319,8 +319,12 @@ for ownership and rollout.
 
 The installer allows explicit demo opt-in independently of admitted module
 selection and seed profile: the setup checkbox and CLI `--import-demo-data true`
-set the explicit `InstallPlan.import_demo_data` flag. It defaults to false in
-all environments. A production installer may explicitly opt in under Minimal
+set the explicit `InstallPlan.import_demo_data` flag. The wire/CLI default is
+false in all environments. A fresh first-run browser wizard suggests the Demo
+environment, Content composition and a checked import box; the operator can
+clear it for an empty installation. The build must be reviewed before apply;
+changing presets does not change the demo choice, and entering Production
+clears the checkbox. A production installer may explicitly opt in under Minimal
 without weakening its secret, deployment, or administrator requirements. The
 legacy Dev seed profile is still rejected in production; older non-production
 Dev plans continue to request sample content. The redacted plan checksum

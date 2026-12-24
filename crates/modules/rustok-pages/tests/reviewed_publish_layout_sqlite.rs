@@ -62,6 +62,16 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
     ))
     .await?;
 
+    // Channel's OAuth binding migrations inspect the Auth-owned tenant key.
+    db.execute_unprepared(
+        "CREATE TABLE oauth_apps (
+            id TEXT PRIMARY KEY NOT NULL,
+            tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            UNIQUE (tenant_id, id)
+        )",
+    )
+    .await?;
+
     let manager = SchemaManager::new(&db);
     SysEventsMigration.up(&manager).await?;
     for migration in ChannelModule.migrations() {

@@ -64,7 +64,8 @@ pub use section_routes::{
 };
 pub use shop_routes::{
     CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopLocaleRoute, ChannelShopRoutes,
-    ChannelShopRoutesReadPort,
+    ChannelShopRoutesReadPort, DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING, MAX_ROUTE_LOCALES,
+    normalize_section_segment, normalize_shop_segment,
 };
 pub use write_reference::ChannelIdentity;
 #[cfg(feature = "embedded-write")]

@@ -17,7 +17,8 @@ use rustok_core::events::{
     HandlerResult,
 };
 use rustok_core::{Error, Result};
-use rustok_product::{CatalogService, ProductSearchVariantCommerceFacts};
+use rustok_product::{NativeProductNamedSearchReadPort, NativeProductVariantPricingReferencePort};
+use rustok_product_ports::{ProductChannelSearchCopy, ProductSearchVariantCommerceFacts};
 use rustok_product_ports::{ProductVariantAxisSelection, VariantAxisValueInput};
 use rustok_search::product_channel_projection::{
     MAX_PRODUCT_CHANNEL_REFRESH_BATCH, NamedProductSearchEventListener,
@@ -59,8 +60,35 @@ fn scope_from(context: &PortContext, channel_id: Uuid) -> Result<ProductChannelP
     })
 }
 
+fn verify_copy_channel(
+    copy: &ProductChannelSearchCopy,
+    channel_id: Uuid,
+    channel_slug: &str,
+) -> Result<()> {
+    if copy.channel_id() != channel_id || copy.channel_slug() != channel_slug {
+        return Err(Error::External(
+            "Named Product Search owner returned an inconsistent Channel copy".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn verify_copy_commerce_facts(copy: &ProductChannelSearchCopy) -> Result<()> {
+    // A selected port may be a different adapter. Do not filter by typed
+    // facts that contradict the exact document Search will freshness-check.
+    if serde_json::to_value(copy.variant_commerce()).ok().as_ref()
+        != copy.document().payload.get("variant_commerce")
+        || copy.document().payload.get("variant_commerce").is_none()
+    {
+        return Err(Error::External(
+            "Named Product Search owner returned inconsistent commerce facts".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn projector(
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     context: PortContext,
     channel_id: Uuid,
@@ -70,10 +98,18 @@ fn projector(
         let channel = channel.clone();
         let context = context.clone();
         Box::pin(async move {
-            Ok(catalog
+            let slug = context
+                .channel
+                .clone()
+                .ok_or_else(|| Error::Validation("Missing named Product Search scope".into()))?;
+            let copy = catalog
                 .project_channel_search_copy_in(tx, &*channel, context, product_id, channel_id)
-                .await?
-                .map(|copy| copy.into_document()))
+                .await?;
+            copy.map(|copy| {
+                verify_copy_channel(&copy, channel_id, &slug)?;
+                Ok(copy.into_document())
+            })
+            .transpose()
         })
     }
 }
@@ -81,7 +117,7 @@ fn projector(
 /// Refresh exactly the already-admitted Product cohort.
 pub async fn reindex_named_product_search_batch(
     db: &DatabaseConnection,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     context: PortContext,
     channel_id: Uuid,
@@ -101,7 +137,7 @@ pub async fn reindex_named_product_search_batch(
 /// rebuilding the complete scope, not just a caller's individual Product IDs.
 pub async fn rebuild_named_product_search_scope(
     db: &DatabaseConnection,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     context: PortContext,
     channel_id: Uuid,
@@ -243,20 +279,55 @@ impl NamedProductCommerceFilter {
     }
 }
 
+/// Explicitly selected Product capabilities needed by ranked Search. Effective
+/// price filtering needs a separate same-snapshot Pricing identity proof;
+/// catalog-only ranking never manufactures it from a local Product owner.
+#[derive(Clone)]
+pub struct NamedProductSearchBinding {
+    catalog: Arc<NativeProductNamedSearchReadPort>,
+    pricing_reference: Option<Arc<NativeProductVariantPricingReferencePort>>,
+}
+
+impl NamedProductSearchBinding {
+    pub fn new(
+        catalog: Arc<NativeProductNamedSearchReadPort>,
+        pricing_reference: Option<Arc<NativeProductVariantPricingReferencePort>>,
+    ) -> Self {
+        Self {
+            catalog,
+            pricing_reference,
+        }
+    }
+}
+
 /// Internal ranking only. The host supplies the trusted Channel and either
 /// authorizes the whole scope or provides an exact authorized Product cohort.
 /// A cohort never represents the entire catalog. No public serving is enabled.
 pub async fn search_named_product_catalog(
     engine: &PgSearchEngine,
-    catalog: Arc<CatalogService>,
+    binding: NamedProductSearchBinding,
     channel: ChannelPort,
     context: PortContext,
     channel_id: Uuid,
     input: NamedProductSearchInput,
     mut commerce: NamedProductCommerceFilter,
 ) -> std::result::Result<SearchResult, NamedProductSearchError> {
+    let NamedProductSearchBinding {
+        catalog,
+        pricing_reference: _pricing_reference,
+    } = binding;
     let scope = scope_from(&context, channel_id)?;
     commerce.validate()?;
+    #[cfg(feature = "mod-pricing")]
+    if matches!(
+        &commerce.price,
+        Some(NamedProductPriceFilter::Effective { .. })
+    ) && _pricing_reference.is_none()
+    {
+        return Err(
+            Error::External("Named Product Pricing reference is unavailable".into()).into(),
+        );
+    }
     let selection = ProductVariantAxisSelection::try_from(
         input
             .axis_pairs
@@ -269,7 +340,6 @@ pub async fn search_named_product_catalog(
     )
     .map_err(|err| Error::Validation(err.to_string()))?;
     let facets = input.facet_axes.clone();
-    let slug = scope.channel_slug.clone();
     let page = candidate_pages(
         catalog.clone(),
         channel.clone(),
@@ -282,17 +352,17 @@ pub async fn search_named_product_catalog(
         .filter(|ms| *ms > 0)
         .ok_or_else(|| Error::Validation("Named Product Search requires a read deadline".into()))?;
     let read = engine.search_admitted_named_products(&scope, input, page, move |tx, read_scope| {
-        let (catalog, channel, context, slug, selection, facets, commerce) = (
-            catalog.clone(), channel.clone(), context.clone(), slug.clone(),
+        let (catalog, channel, context, selection, facets, commerce) = (
+            catalog.clone(), channel.clone(), context.clone(),
             selection.clone(), facets.clone(), commerce.clone(),
         );
+        #[cfg(feature = "mod-pricing")]
+        let pricing_reference = _pricing_reference.clone();
         Box::pin(async move {
-            let admission = CatalogService::admit_channel_search_in(
+            let admission = catalog.admit_channel_search_in(
                 tx, &*channel, context.clone(), channel_id,
             ).await?.ok_or_else(|| Error::Validation("Named Product Search channel is not admitted".into()))?;
-            let axes = catalog.resolve_scoped_search_axis_admission_in(
-                tx, read_scope, &selection, &facets, Some(&slug),
-            ).await.map_err(|err| Error::External(format!("Named Product Search axis admission failed: {err}")))?;
+            let axes = admission.resolve_axis_admission(read_scope, &selection, &facets).await?;
             if axes.products.values().map(|entry| entry.variants.len()).sum::<usize>()
                 > MAX_NAMED_PRODUCT_SEARCH_VARIANTS
             {
@@ -312,7 +382,7 @@ pub async fn search_named_product_catalog(
                         region_id: *region_id,
                         price_list_id: *price_list_id,
                         channel_id: Some(channel_id),
-                        channel_slug: Some(slug.clone()),
+                        channel_slug: context.channel.clone(),
                         quantity: Some(*quantity),
                     };
                     let mut prices = BTreeMap::new();
@@ -322,10 +392,12 @@ pub async fn search_named_product_catalog(
                     let region_currency: Option<rustok_pricing::PricingRegionCurrencyTransactionRead> = Some(rustok_region::read_region_currency_projection_in_tx);
                     #[cfg(not(feature = "mod-region"))]
                     let region_currency = None;
-                    let product_reference = rustok_product::in_process_product_variant_pricing_reference_port();
+                    let product_reference = pricing_reference.as_deref().ok_or_else(|| {
+                        Error::External("Named Product Pricing reference is unavailable".into())
+                    })?;
                     for batch in batches {
                         let mut resolved = rustok_pricing::PricingService::resolve_admitted_catalog_prices_in(
-                            tx, &context, batch.to_vec(), quote_context.clone(), Some(product_reference.as_ref()), region_currency,
+                            tx, &context, batch.to_vec(), quote_context.clone(), Some(product_reference), region_currency,
                         ).await.map_err(|err| Error::External(format!("Named Product Pricing quote failed: {}", err.code)))?;
                         prices.append(&mut resolved);
                     }
@@ -352,7 +424,7 @@ pub async fn search_named_product_catalog(
             let invalid = || Error::External("Named Product Search owner returned inconsistent facts".into());
             let product_ids: Vec<_> = axes.products.keys().copied().collect();
             let projection_started = profile_enabled.then(std::time::Instant::now);
-            let copies = catalog.project_admitted_channel_search_copies(&admission, &product_ids).await?;
+            let copies = admission.project_copies(&product_ids).await?;
             if let (Some(quote_us), Some(started)) = (quote_us, projection_started) {
                 tracing::debug!(target: "rustok_search::named_product_profile",
                     quote_us, projection_us = started.elapsed().as_micros() as u64,
@@ -363,7 +435,9 @@ pub async fn search_named_product_catalog(
             }
             for (id, copy) in copies {
                 let witness = axes.products.get(&id).ok_or_else(invalid)?;
+                verify_copy_channel(&copy, channel_id, context.channel.as_deref().ok_or_else(invalid)?)?;
                 if let Some(eligible) = &mut eligible_skus {
+                    verify_copy_commerce_facts(&copy)?;
                     let facts = copy.variant_commerce();
                     let ids: BTreeSet<_> = facts.iter().map(|sku| sku.variant_id).collect();
                     if facts.len() != ids.len() || !ids.iter().eq(witness.variants.keys()) {
@@ -395,7 +469,7 @@ enum CandidateRead {
 }
 
 fn candidate_pages(
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     context: PortContext,
     scope: ProductChannelProjectionScope,
@@ -461,7 +535,7 @@ fn candidate_pages(
 /// never subscribes a deployment to the private projection.
 pub fn named_product_search_event_listener(
     db: DatabaseConnection,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
 ) -> NamedProductSearchEventListener {
     NamedProductSearchEventListener(Arc::new(NamedProductSearchListener {
@@ -474,7 +548,7 @@ pub fn named_product_search_event_listener(
 
 fn scoped_named_product_search_event_listener(
     db: DatabaseConnection,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     scope: ProductChannelProjectionScope,
 ) -> NamedProductSearchEventListener {
@@ -488,7 +562,7 @@ fn scoped_named_product_search_event_listener(
 
 struct NamedProductSearchListener {
     db: DatabaseConnection,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     pilot_scope: Option<ProductChannelProjectionScope>,
 }
@@ -648,7 +722,7 @@ fn owner_context(scope: &ProductChannelProjectionScope, event_id: Uuid) -> PortC
 }
 
 fn managed_projector(
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     event_id: Uuid,
 ) -> impl for<'tx> FnMut(
@@ -659,7 +733,7 @@ fn managed_projector(
     move |tx, scope, product_id| {
         let (catalog, channel) = (catalog.clone(), channel.clone());
         Box::pin(async move {
-            Ok(catalog
+            let copy = catalog
                 .project_channel_search_copy_in(
                     tx,
                     &*channel,
@@ -667,8 +741,12 @@ fn managed_projector(
                     product_id,
                     scope.channel_id,
                 )
-                .await?
-                .map(|copy| copy.into_document()))
+                .await?;
+            copy.map(|copy| {
+                verify_copy_channel(&copy, scope.channel_id, &scope.channel_slug)?;
+                Ok(copy.into_document())
+            })
+            .transpose()
         })
     }
 }
@@ -691,5 +769,60 @@ fn event_product_id(event: &DomainEvent) -> Option<Uuid> {
         | DomainEvent::InventoryLow { product_id, .. }
         | DomainEvent::PriceUpdated { product_id, .. } => Some(*product_id),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod named_product_port_tests {
+    use super::*;
+
+    #[test]
+    fn selected_product_copy_cannot_supply_a_foreign_channel_or_different_commerce_facts() {
+        let id = Uuid::from_u128(9);
+        let channel_id = Uuid::from_u128(8);
+        let now = chrono::Utc::now();
+        let facts = vec![ProductSearchVariantCommerceFacts {
+            variant_id: Uuid::from_u128(7),
+            channel_base_prices: vec![],
+            channel_stock_proven: true,
+            has_channel_stock: false,
+            allows_backorder: false,
+            available_to_order: false,
+        }];
+        let document = rustok_search_ports::SearchProjectionDocument {
+            document_key: "test".into(),
+            tenant_id: Uuid::from_u128(6),
+            document_id: id,
+            source_module: "commerce".into(),
+            entity_type: "product".into(),
+            locale: "en".into(),
+            status: "active".into(),
+            is_public: false,
+            title: "test".into(),
+            subtitle: None,
+            slug: None,
+            handle: None,
+            body: String::new(),
+            keywords_text: String::new(),
+            facets: serde_json::json!({}),
+            payload: serde_json::json!({"variant_commerce": facts}),
+            published_at: Some(now),
+            created_at: now,
+            updated_at: now,
+        };
+        let good = ProductChannelSearchCopy::new(
+            channel_id,
+            "alpha".into(),
+            document.clone(),
+            facts.clone(),
+        );
+        assert!(verify_copy_channel(&good, channel_id, "alpha").is_ok());
+        assert!(verify_copy_commerce_facts(&good).is_ok());
+        assert!(verify_copy_channel(&good, Uuid::from_u128(10), "alpha").is_err());
+        assert!(verify_copy_channel(&good, channel_id, "beta").is_err());
+        let mut false_facts = facts;
+        false_facts[0].has_channel_stock = true;
+        let bad = ProductChannelSearchCopy::new(channel_id, "alpha".into(), document, false_facts);
+        assert!(verify_copy_commerce_facts(&bad).is_err());
     }
 }

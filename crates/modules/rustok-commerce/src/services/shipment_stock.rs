@@ -248,13 +248,10 @@ pub fn inventory_shipment_stock_port(
     db: DatabaseConnection,
     events: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
+    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
 ) -> Arc<dyn ShipmentStockPort> {
     Arc::new(InventoryShipmentStockPort {
-        inventory: InventoryShipmentRuntime::in_process(
-            crate::services::context::embedded_inventory_transaction_reference(),
-            db,
-            events,
-        ),
+        inventory: InventoryShipmentRuntime::in_process(inventory_reference, db, events),
         order_reads,
     })
 }
@@ -262,11 +259,13 @@ pub fn fulfillment_service(
     db: DatabaseConnection,
     events: TransactionalEventBus,
     order_reads: Arc<dyn OrderReadPort>,
+    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
 ) -> FulfillmentService {
     FulfillmentService::new(db.clone()).with_shipment_stock_port(inventory_shipment_stock_port(
         db,
         events,
         order_reads,
+        inventory_reference,
     ))
 }
 pub fn fulfillment_admin_command_runtime(
@@ -274,11 +273,12 @@ pub fn fulfillment_admin_command_runtime(
     events: TransactionalEventBus,
     provider_registry: FulfillmentProviderRegistry,
     order_reads: Arc<dyn OrderReadPort>,
+    inventory_reference: rustok_inventory::InventoryProductAvailabilityRuntime,
 ) -> FulfillmentAdminCommandRuntime {
     FulfillmentAdminCommandRuntime::in_process_with_shipment_stock(
         db.clone(),
         provider_registry,
-        inventory_shipment_stock_port(db, events, order_reads),
+        inventory_shipment_stock_port(db, events, order_reads, inventory_reference),
     )
 }
 

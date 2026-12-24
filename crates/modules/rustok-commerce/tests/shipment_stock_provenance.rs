@@ -27,6 +27,7 @@ impl Fixture {
             db.clone(),
             support::outbox_event_bus(&db),
             rustok_order::in_process_order_read_port(db.clone(), mock_transactional_event_bus()),
+            crate::product_reference::transaction(),
         );
         let (tenant, variant, fulfillment) =
             paid_order_with_pending_fulfillment(&db, &catalog, &inventory, &orders, &service).await;
@@ -147,6 +148,36 @@ struct ProofState {
     updated: chrono::DateTime<chrono::FixedOffset>,
 }
 
+#[tokio::test]
+async fn shipment_without_selected_transaction_proof_does_not_move_stock() {
+    let f = Fixture::new().await;
+    let original = f.allocation().await;
+    let stock = f.stock().await;
+    let service = rustok_commerce::fulfillment_service(
+        f.db.clone(),
+        support::outbox_event_bus(&f.db),
+        rustok_order::in_process_order_read_port(f.db.clone(), mock_transactional_event_bus()),
+        rustok_inventory::InventoryProductAvailabilityRuntime::default(),
+    );
+    let result = service
+        .ship_fulfillment(
+            support::shipment_context(f.tenant),
+            f.fulfillment.id,
+            f.ship_input(1),
+        )
+        .await;
+    assert!(
+        result.is_err(),
+        "missing selected transaction reference must fail closed"
+    );
+    assert_eq!(f.stock().await, stock);
+    assert_eq!(f.allocation().await, original);
+    assert!(f.proof().await.is_none());
+    assert_eq!(f.current().await.status, f.fulfillment.status);
+    f.ship(1)
+        .await
+        .expect("the explicitly selected native reference still works");
+}
 #[tokio::test]
 async fn shipment_partial_delivery_cancel_reopen_preserves_the_original_allocation_and_delivered_units()
  {
@@ -420,7 +451,7 @@ async fn shipment_return_restock_fact_blocks_cancellation_without_double_credit(
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .expect("return delivered unit");
@@ -466,7 +497,7 @@ async fn shipment_outstanding_restoration_blocks_fresh_return_restock_without_a_
     let event_count = stock_events::stock_events(&f).await.len();
     let line = f.returned_line();
     let port = in_process_return_restock_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -616,7 +647,7 @@ async fn shipment_existing_return_receipt_replay_does_not_depend_on_shipment_pro
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .expect("restock");
@@ -638,7 +669,7 @@ async fn shipment_existing_return_receipt_replay_does_not_depend_on_shipment_pro
         &support::outbox_event_bus(&f.db),
         return_restock_context(f.tenant, line.return_id),
         &[line],
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .expect("receipt-only return replay");
@@ -671,6 +702,7 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
         support::outbox_event_bus(&f.db),
         FulfillmentProviderRegistry::with_manual_provider(),
         selected_order(),
+        crate::product_reference::transaction(),
     )
     .command_port();
     let key = format!(
@@ -713,6 +745,7 @@ async fn shipment_provider_success_local_failure_and_owner_recovery_commit_stock
         support::outbox_event_bus(&f.db),
         FulfillmentProviderRegistry::new(),
         selected_order(),
+        crate::product_reference::transaction(),
     )
     .command_port();
     let mut current_operator = support::shipment_context(f.tenant);

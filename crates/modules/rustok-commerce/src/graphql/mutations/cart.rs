@@ -1,5 +1,5 @@
 use async_graphql::{Context, Object, Result};
-use rustok_api::{AuthContext, RequestContext, TenantContext, graphql::GraphqlRuntimeInputs};
+use rustok_api::{AuthContext, RequestContext, TenantContext};
 use uuid::Uuid;
 
 use crate::StoreContextService;
@@ -7,9 +7,7 @@ use rustok_cart::{
     CartStorefrontCreateRequest, CartStorefrontReadRequest, CartStorefrontRemoveLineItemRequest,
     contextual_cart_storefront_port,
 };
-use rustok_channel_ports::ActiveChannelSelectionPort;
 use rustok_pricing::contextual_pricing_read_port as selected_pricing_context;
-use std::sync::Arc;
 
 use super::super::{current_tenant_scope, types::*};
 use super::helpers::*;
@@ -28,14 +26,13 @@ impl CommerceCartMutation {
     ) -> Result<GqlStoreCart> {
         super::super::require_storefront_cart_enabled(ctx).await?;
 
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let request_context = ctx.data::<RequestContext>()?;
         let tenant_id = current_tenant_scope(ctx, tenant_id, "Storefront cart creation")?;
         let customer_id =
             resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let context = StoreContextService::with_optional_region_read_port(
-            db.clone(),
+        let context = StoreContextService::with_selected_ports(
+            crate::graphql_runtime::selected_tenant_read_port(ctx),
             crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(
@@ -114,7 +111,6 @@ impl CommerceCartMutation {
         let customer_id =
             resolve_optional_storefront_customer_id(ctx, tenant_id, ctx.data_opt::<AuthContext>())
                 .await?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let product_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
             .ok_or_else(|| {
                 cart_port_error(rustok_api::PortError::unavailable(
@@ -123,13 +119,12 @@ impl CommerceCartMutation {
                 ))
             })?;
         let pricing = selected_pricing_context(
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    cart_port_error(rustok_api::PortError::unavailable(
-                        "commerce.storefront_pricing_provider_missing",
-                        "Storefront Pricing provider is unavailable",
-                    ))
-                })?,
+            crate::graphql_runtime::selected_pricing_read_port(ctx).ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_pricing_provider_missing",
+                    "Storefront Pricing provider is unavailable",
+                ))
+            })?,
         );
         let inventory = crate::graphql_runtime::selected_inventory_availability_port(ctx)
             .ok_or_else(|| {
@@ -235,7 +230,6 @@ impl CommerceCartMutation {
             .await
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
 
         let region_was_explicit = !input.region_id.is_undefined();
         let email = maybe_undefined_or_existing(input.email, cart.email.clone());
@@ -268,8 +262,8 @@ impl CommerceCartMutation {
             async_graphql::MaybeUndefined::Undefined => None,
         };
 
-        let context = StoreContextService::with_optional_region_read_port(
-            db.clone(),
+        let context = StoreContextService::with_selected_ports(
+            crate::graphql_runtime::selected_tenant_read_port(ctx),
             crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(
@@ -304,9 +298,7 @@ impl CommerceCartMutation {
             "update-context",
             true,
         );
-        let channel_admission = ctx
-            .data_opt::<GraphqlRuntimeInputs>()
-            .and_then(|inputs| inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>());
+        let channel_admission = crate::graphql_runtime::selected_channel_admission_port(ctx);
         let public_channel_slug = crate::storefront_channel::resolve_cart_channel_with_port(
             channel_admission.as_deref(),
             &write_context,
@@ -327,8 +319,7 @@ impl CommerceCartMutation {
         )
         .await?;
         let pricing =
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
-                .map(selected_pricing_context);
+            crate::graphql_runtime::selected_pricing_read_port(ctx).map(selected_pricing_context);
         let command = crate::storefront_checkout_pricing::prepare_storefront_cart_context_with_selected_pricing(
             pricing.as_deref(),
             write_context.clone(),
@@ -404,7 +395,6 @@ impl CommerceCartMutation {
             .await
             .map_err(cart_port_error)?;
         ensure_storefront_cart_access(&cart, customer_id)?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let product_port = crate::graphql_runtime::selected_product_catalog_read_port(ctx)
             .ok_or_else(|| {
                 cart_port_error(rustok_api::PortError::unavailable(
@@ -413,13 +403,12 @@ impl CommerceCartMutation {
                 ))
             })?;
         let pricing = selected_pricing_context(
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    cart_port_error(rustok_api::PortError::unavailable(
-                        "commerce.storefront_pricing_provider_missing",
-                        "Storefront Pricing provider is unavailable",
-                    ))
-                })?,
+            crate::graphql_runtime::selected_pricing_read_port(ctx).ok_or_else(|| {
+                cart_port_error(rustok_api::PortError::unavailable(
+                    "commerce.storefront_pricing_provider_missing",
+                    "Storefront Pricing provider is unavailable",
+                ))
+            })?,
         );
         let inventory = crate::graphql_runtime::selected_inventory_availability_port(ctx)
             .ok_or_else(|| {

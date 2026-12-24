@@ -296,8 +296,6 @@ impl CommercePricingMutation {
 
         let tenant_id =
             current_tenant_scope(ctx, Some(tenant_id), "update_admin_pricing_variant_price")?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let currency_code = parse_pricing_currency_code(&input.currency_code)?;
         let amount = parse_decimal(&input.amount)?;
         let compare_at_amount = parse_optional_decimal(input.compare_at_amount.as_deref())?;
@@ -314,18 +312,16 @@ impl CommercePricingMutation {
         )?;
         let error_context = port_context.clone();
 
-        let writer =
-            crate::graphql_runtime::selected_pricing_write_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    pricing_port_graphql_error(
-                        &error_context,
-                        "upsert_variant_price",
-                        PortError::unavailable(
-                            "commerce.pricing_write_provider_missing",
-                            "Pricing write provider is unavailable",
-                        ),
-                    )
-                })?;
+        let writer = crate::graphql_runtime::selected_pricing_write_port(ctx).ok_or_else(|| {
+            pricing_port_graphql_error(
+                &error_context,
+                "upsert_variant_price",
+                PortError::unavailable(
+                    "commerce.pricing_write_provider_missing",
+                    "Pricing write provider is unavailable",
+                ),
+            )
+        })?;
         let price = pricing_write_graphql_call(
             &error_context,
             "upsert_variant_price",
@@ -370,8 +366,6 @@ impl CommercePricingMutation {
             Some(tenant_id),
             "preview_admin_pricing_variant_discount",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let currency_code = parse_pricing_currency_code(&input.currency_code)?;
         let discount_percent = parse_decimal(&input.discount_percent)?;
         let channel_slug = normalize_pricing_channel_slug(input.channel_slug.as_deref());
@@ -383,33 +377,32 @@ impl CommercePricingMutation {
         );
         let error_context = port_context.clone();
 
-        let preview =
-            crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    pricing_port_graphql_error(
-                        &error_context,
-                        "preview_variant_discount",
-                        PortError::unavailable(
-                            "commerce.pricing_provider_missing",
-                            "Pricing provider is unavailable",
-                        ),
-                    )
-                })?
-                .preview_variant_discount(
-                    port_context,
-                    PreviewVariantDiscountRequest {
-                        variant_id,
-                        price_list_id: input.price_list_id,
-                        currency_code,
-                        discount_percent,
-                        channel_id: input.channel_id,
-                        channel_slug,
-                    },
+        let preview = crate::graphql_runtime::selected_pricing_read_port(ctx)
+            .ok_or_else(|| {
+                pricing_port_graphql_error(
+                    &error_context,
+                    "preview_variant_discount",
+                    PortError::unavailable(
+                        "commerce.pricing_provider_missing",
+                        "Pricing provider is unavailable",
+                    ),
                 )
-                .await
-                .map_err(|error| {
-                    pricing_port_graphql_error(&error_context, "preview_variant_discount", error)
-                })?;
+            })?
+            .preview_variant_discount(
+                port_context,
+                PreviewVariantDiscountRequest {
+                    variant_id,
+                    price_list_id: input.price_list_id,
+                    currency_code,
+                    discount_percent,
+                    channel_id: input.channel_id,
+                    channel_slug,
+                },
+            )
+            .await
+            .map_err(|error| {
+                pricing_port_graphql_error(&error_context, "preview_variant_discount", error)
+            })?;
 
         Ok(preview.into())
     }
@@ -431,8 +424,6 @@ impl CommercePricingMutation {
 
         let tenant_id =
             current_tenant_scope(ctx, Some(tenant_id), "apply_admin_pricing_variant_discount")?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let currency_code = parse_pricing_currency_code(&input.currency_code)?;
         let discount_percent = parse_decimal(&input.discount_percent)?;
         let channel_slug = normalize_pricing_channel_slug(input.channel_slug.as_deref());
@@ -448,18 +439,16 @@ impl CommercePricingMutation {
         )?;
         let error_context = port_context.clone();
 
-        let writer =
-            crate::graphql_runtime::selected_pricing_write_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    pricing_port_graphql_error(
-                        &error_context,
-                        "apply_variant_discount",
-                        PortError::unavailable(
-                            "commerce.pricing_write_provider_missing",
-                            "Pricing write provider is unavailable",
-                        ),
-                    )
-                })?;
+        let writer = crate::graphql_runtime::selected_pricing_write_port(ctx).ok_or_else(|| {
+            pricing_port_graphql_error(
+                &error_context,
+                "apply_variant_discount",
+                PortError::unavailable(
+                    "commerce.pricing_write_provider_missing",
+                    "Pricing write provider is unavailable",
+                ),
+            )
+        })?;
         let preview = pricing_write_graphql_call(
             &error_context,
             "apply_variant_discount",
@@ -499,10 +488,8 @@ impl CommercePricingMutation {
 
         let tenant_id =
             current_tenant_scope(ctx, Some(tenant_id), "update_admin_pricing_price_list_rule")?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = resolve_commerce_graphql_locale(ctx, None, tenant.default_locale.as_str());
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let adjustment_percent = parse_optional_decimal(input.adjustment_percent.as_deref())?;
         let replayable = idempotency_key.is_some();
         let port_context = pricing_write_port_context(
@@ -515,18 +502,16 @@ impl CommercePricingMutation {
             idempotency_key,
         )?;
         let error_context = port_context.clone();
-        let writer =
-            crate::graphql_runtime::selected_pricing_write_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    pricing_port_graphql_error(
-                        &error_context,
-                        "set_price_list_percentage_rule",
-                        PortError::unavailable(
-                            "commerce.pricing_write_provider_missing",
-                            "Pricing write provider is unavailable",
-                        ),
-                    )
-                })?;
+        let writer = crate::graphql_runtime::selected_pricing_write_port(ctx).ok_or_else(|| {
+            pricing_port_graphql_error(
+                &error_context,
+                "set_price_list_percentage_rule",
+                PortError::unavailable(
+                    "commerce.pricing_write_provider_missing",
+                    "Pricing write provider is unavailable",
+                ),
+            )
+        })?;
         let option = pricing_write_graphql_call(
             &error_context,
             "set_price_list_percentage_rule",
@@ -566,8 +551,6 @@ impl CommercePricingMutation {
             Some(tenant_id),
             "update_admin_pricing_price_list_scope",
         )?;
-        let db = ctx.data::<sea_orm::DatabaseConnection>()?;
-        let event_bus = ctx.data::<rustok_core::events::TransactionalEventBus>()?;
         let replayable = idempotency_key.is_some();
         let port_context = pricing_write_port_context(
             ctx,
@@ -579,18 +562,16 @@ impl CommercePricingMutation {
             idempotency_key,
         )?;
         let error_context = port_context.clone();
-        let writer =
-            crate::graphql_runtime::selected_pricing_write_port(ctx, db.clone(), event_bus.clone())
-                .ok_or_else(|| {
-                    pricing_port_graphql_error(
-                        &error_context,
-                        "set_price_list_scope",
-                        PortError::unavailable(
-                            "commerce.pricing_write_provider_missing",
-                            "Pricing write provider is unavailable",
-                        ),
-                    )
-                })?;
+        let writer = crate::graphql_runtime::selected_pricing_write_port(ctx).ok_or_else(|| {
+            pricing_port_graphql_error(
+                &error_context,
+                "set_price_list_scope",
+                PortError::unavailable(
+                    "commerce.pricing_write_provider_missing",
+                    "Pricing write provider is unavailable",
+                ),
+            )
+        })?;
         let option = pricing_write_graphql_call(
             &error_context,
             "set_price_list_scope",

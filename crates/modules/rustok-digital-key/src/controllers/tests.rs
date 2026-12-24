@@ -10,11 +10,11 @@ use rustok_api::{
     },
     module_policy::{ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError},
 };
-use sea_orm::{ConnectionTrait, Database, Statement};
 use rustok_test_utils::{
     calls::{CallRecorder, ExpectedCalls},
     response::axum::collect,
 };
+use sea_orm::{ConnectionTrait, Database, Statement};
 use sea_orm_migration::SchemaManager;
 use tower::ServiceExt;
 
@@ -113,7 +113,11 @@ impl TestBridge {
     }
 }
 
-type AccountingCall = (rustok_api::PortContext, rustok_accounting_ports::PostingRuleRequest, Option<Uuid>);
+type AccountingCall = (
+    rustok_api::PortContext,
+    rustok_accounting_ports::PostingRuleRequest,
+    Option<Uuid>,
+);
 
 struct ExpectedAccounting {
     calls: CallRecorder<AccountingCall, Result<Uuid, rustok_api::PortError>>,
@@ -127,8 +131,11 @@ impl rustok_accounting_ports::AccountingDocumentPostingPort for ExpectedAccounti
         request: rustok_accounting_ports::PostingRuleRequest,
         initiated_by: Option<Uuid>,
     ) -> Result<Uuid, rustok_api::PortError> {
-        self.calls.take(&(context, request, initiated_by))
-            .map_err(|error| rustok_api::PortError::validation("test.unexpected_call", error.to_string()))?
+        self.calls
+            .take(&(context, request, initiated_by))
+            .map_err(|error| {
+                rustok_api::PortError::validation("test.unexpected_call", error.to_string())
+            })?
     }
 
     async fn post_linked_refund(
@@ -137,7 +144,10 @@ impl rustok_accounting_ports::AccountingDocumentPostingPort for ExpectedAccounti
         _: rustok_accounting_ports::LinkedRefundRequest,
         _: Option<Uuid>,
     ) -> Result<Uuid, rustok_api::PortError> {
-        Err(rustok_api::PortError::validation("test.unexpected_call", self.calls.reject().to_string()))
+        Err(rustok_api::PortError::validation(
+            "test.unexpected_call",
+            self.calls.reject().to_string(),
+        ))
     }
 
     async fn post_linked_chargeback(
@@ -146,7 +156,10 @@ impl rustok_accounting_ports::AccountingDocumentPostingPort for ExpectedAccounti
         _: rustok_accounting_ports::LinkedChargebackRequest,
         _: Option<Uuid>,
     ) -> Result<Uuid, rustok_api::PortError> {
-        Err(rustok_api::PortError::validation("test.unexpected_call", self.calls.reject().to_string()))
+        Err(rustok_api::PortError::validation(
+            "test.unexpected_call",
+            self.calls.reject().to_string(),
+        ))
     }
 
     async fn post_linked_settlement(
@@ -155,13 +168,24 @@ impl rustok_accounting_ports::AccountingDocumentPostingPort for ExpectedAccounti
         _: rustok_accounting_ports::LinkedSettlementRequest,
         _: Option<Uuid>,
     ) -> Result<Uuid, rustok_api::PortError> {
-        Err(rustok_api::PortError::validation("test.unexpected_call", self.calls.reject().to_string()))
+        Err(rustok_api::PortError::validation(
+            "test.unexpected_call",
+            self.calls.reject().to_string(),
+        ))
     }
 }
 
-async fn json_response(operation: &'static str, response: Response<Body>, limit: usize) -> serde_json::Value {
+async fn json_response(
+    operation: &'static str,
+    response: Response<Body>,
+    limit: usize,
+) -> serde_json::Value {
     collect(operation, StatusCode::OK, response, limit)
-        .await.unwrap().check().json().unwrap()
+        .await
+        .unwrap()
+        .check()
+        .json()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -187,7 +211,9 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         db.get_database_backend(),
         "INSERT INTO tenants (id) VALUES ($1)",
         [other_tenant.into()],
-    )).await.unwrap();
+    ))
+    .await
+    .unwrap();
     for migration in DigitalKeyModule.migrations() {
         migration.up(&SchemaManager::new(&db)).await.unwrap();
     }
@@ -239,8 +265,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     let invoice = bridge.request(bridge.client, "/api/digital-keys/invoices",
         r#"{"store_id":"1","invoice_id":"financial","invoice_number":"F100","order_id":"O-F","paid_at":1000,"lines":[{"line_id":"A","pool":"POOL","quantity":1}]}"#).await;
     assert_eq!(invoice.status(), StatusCode::OK);
-    let invoice: serde_json::Value =
-        json_response("digital keys response", invoice, 1024).await;
+    let invoice: serde_json::Value = json_response("digital keys response", invoice, 1024).await;
     let path = format!(
         "/api/digital-keys/invoices/{}/financial-facts",
         invoice["id"].as_str().unwrap()
@@ -264,8 +289,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         .request_with_financial_scope(bridge.client, &path, capture, true, true)
         .await;
     assert_eq!(accepted.status(), StatusCode::OK);
-    let fact: serde_json::Value =
-        json_response("digital keys response", accepted, 1024).await;
+    let fact: serde_json::Value = json_response("digital keys response", accepted, 1024).await;
     // The Accounting provider is injected only at the actual published port.
     // Retry after an ambiguous provider timeout must retain the exact operation
     // identity and payload. This proves call shape, not a committed journal.
@@ -275,8 +299,13 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     let journal_id = Uuid::new_v4();
     let operation_key = format!("digital_key_financial:capture:{fact_id}");
     let context = rustok_api::PortContext::new(
-        tenant.to_string(), rustok_api::PortActor::service("digital_key"), "en", &operation_key,
-    ).with_idempotency_key(operation_key).with_deadline(std::time::Duration::from_secs(5));
+        tenant.to_string(),
+        rustok_api::PortActor::service("digital_key"),
+        "en",
+        &operation_key,
+    )
+    .with_idempotency_key(operation_key)
+    .with_deadline(std::time::Duration::from_secs(5));
     let request = rustok_accounting_ports::PostingRuleRequest {
         document_type: "digital_key_financial".into(),
         operation_type: "capture".into(),
@@ -291,18 +320,31 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         }],
     };
     let input = (context, request, Some(actor));
-    let expected = ExpectedCalls::new("Digital Keys Accounting capture", [
-        (input.clone(), Err(rustok_api::PortError::timeout("test.timeout", "synthetic timeout"))),
-        (input, Ok(journal_id)),
-    ]);
-    let accounting = ExpectedAccounting { calls: expected.recorder() };
-    let first = vault.post_financial_fact_to_accounting(
-        &accounting, tenant, invoice_id, fact_id, actor, "en"
-    ).await;
-    assert!(matches!(first, Err(AccountingPostingError::Owner(error)) if error.kind == rustok_api::PortErrorKind::Timeout));
-    let replay = vault.post_financial_fact_to_accounting(
-        &accounting, tenant, invoice_id, fact_id, actor, "en"
-    ).await;
+    let expected = ExpectedCalls::new(
+        "Digital Keys Accounting capture",
+        [
+            (
+                input.clone(),
+                Err(rustok_api::PortError::timeout(
+                    "test.timeout",
+                    "synthetic timeout",
+                )),
+            ),
+            (input, Ok(journal_id)),
+        ],
+    );
+    let accounting = ExpectedAccounting {
+        calls: expected.recorder(),
+    };
+    let first = vault
+        .post_financial_fact_to_accounting(&accounting, tenant, invoice_id, fact_id, actor, "en")
+        .await;
+    assert!(
+        matches!(first, Err(AccountingPostingError::Owner(error)) if error.kind == rustok_api::PortErrorKind::Timeout)
+    );
+    let replay = vault
+        .post_financial_fact_to_accounting(&accounting, tenant, invoice_id, fact_id, actor, "en")
+        .await;
     assert!(matches!(replay, Ok(id) if id == journal_id));
     expected.finish().unwrap();
 
@@ -376,8 +418,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         .request_with_financial_scope(bridge.client, &recoveries_path, recovery, true, true)
         .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let recovery: serde_json::Value =
-        json_response("digital keys response", response, 2048).await;
+    let recovery: serde_json::Value = json_response("digital keys response", response, 2048).await;
     let recovery_path = format!("{recoveries_path}/{}", recovery["id"].as_str().unwrap());
     for (path, field, value, permissions, expected) in [
         (
@@ -494,8 +535,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     ] {
         let response = bridge.request(app, availability, request).await;
         assert_eq!(response.status(), StatusCode::OK);
-        let body: serde_json::Value =
-            json_response("digital keys response", response, 1024).await;
+        let body: serde_json::Value = json_response("digital keys response", response, 1024).await;
         assert_eq!(body, expected);
     }
     for request in [r#"{"pools":["OTHER"]}"#, r#"{"pools":[]}"#] {
@@ -505,19 +545,26 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         );
     }
     let submission = r#"{"store_id":"1","invoice_id":"100","invoice_number":"100","order_id":"O1","lines":[{"line_id":"A","pool":"POOL","quantity":1}]}"#;
-    let submit = bridge.request(bridge.client, "/api/digital-keys/invoices", submission).await;
-    let submitted = collect("submit invoice", StatusCode::OK, submit, 1024).await.unwrap();
+    let submit = bridge
+        .request(bridge.client, "/api/digital-keys/invoices", submission)
+        .await;
+    let submitted = collect("submit invoice", StatusCode::OK, submit, 1024)
+        .await
+        .unwrap();
     let receipt = submitted.check().json_at::<Uuid>("/id").unwrap();
-    let replay = bridge.request(bridge.client, "/api/digital-keys/invoices", submission).await;
-    let replay = collect("replay invoice", StatusCode::OK, replay, 1024).await.unwrap();
+    let replay = bridge
+        .request(bridge.client, "/api/digital-keys/invoices", submission)
+        .await;
+    let replay = collect("replay invoice", StatusCode::OK, replay, 1024)
+        .await
+        .unwrap();
     assert_eq!(replay.check().json_at::<Uuid>("/id").unwrap(), receipt);
     let receipt = receipt.to_string();
     let lookup = "/api/digital-keys/invoices/lookup";
     let external_id = r#"{"invoice_id":"100"}"#;
     let resolved = bridge.request(bridge.client, lookup, external_id).await;
     assert_eq!(resolved.status(), StatusCode::OK);
-    let resolved: serde_json::Value =
-        json_response("digital keys response", resolved, 1024).await;
+    let resolved: serde_json::Value = json_response("digital keys response", resolved, 1024).await;
     assert_eq!(resolved["id"], receipt);
     assert_eq!(resolved["issued"], false);
     assert_eq!(
@@ -536,7 +583,14 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     };
     for (target, body) in [(lookup, external_id), (path.as_str(), "{}")] {
         let denied = isolated.request(bridge.client, target, body).await;
-        let denied = collect("cross-tenant invoice access", StatusCode::NOT_FOUND, denied, 1024).await.unwrap();
+        let denied = collect(
+            "cross-tenant invoice access",
+            StatusCode::NOT_FOUND,
+            denied,
+            1024,
+        )
+        .await
+        .unwrap();
         denied.check().json::<rustok_web::ErrorBody>().unwrap();
         denied.check().json_missing("/id").unwrap();
         denied.check().json_missing("/product_key").unwrap();
@@ -544,15 +598,26 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     let wrong = bridge.request(bridge.other_client, &path, "{}").await;
     assert_eq!(wrong.status(), StatusCode::NOT_FOUND);
     let owner = bridge.request(bridge.client, &path, "{}").await;
-    let delivered = collect("invoice delivery", StatusCode::OK, owner, 1024).await.unwrap();
+    let delivered = collect("invoice delivery", StatusCode::OK, owner, 1024)
+        .await
+        .unwrap();
     delivered.header(header::CACHE_CONTROL, "no-store").unwrap();
-    let key = delivered.check().json_at::<String>("/0/product_key").unwrap();
+    let key = delivered
+        .check()
+        .json_at::<String>("/0/product_key")
+        .unwrap();
     assert!(key == "DEMO-KEY-001", "unexpected fixture delivery key");
-    assert_eq!(delivered.check().json::<Vec<serde_json::Value>>().unwrap().len(), 1);
+    assert_eq!(
+        delivered
+            .check()
+            .json::<Vec<serde_json::Value>>()
+            .unwrap()
+            .len(),
+        1
+    );
     let resolved = bridge.request(bridge.client, lookup, external_id).await;
     assert_eq!(resolved.status(), StatusCode::OK);
-    let resolved: serde_json::Value =
-        json_response("digital keys response", resolved, 1024).await;
+    let resolved: serde_json::Value = json_response("digital keys response", resolved, 1024).await;
     assert_eq!(resolved["issued"], true);
     let ack_path = format!("/api/digital-keys/invoices/{receipt}/delivered");
     for (store, pool) in [("1", "EMPTY"), ("2", "POOL")] {
@@ -579,21 +644,37 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         );
     }
     let replay = bridge.request(client, &path, "{}").await;
-    let replay = collect("replay delivery", StatusCode::OK, replay, 1024).await.unwrap();
+    let replay = collect("replay delivery", StatusCode::OK, replay, 1024)
+        .await
+        .unwrap();
     replay.header(header::CACHE_CONTROL, "no-store").unwrap();
-    assert!(replay.check().json_at::<String>("/0/product_key").unwrap() == key, "delivery replay changed the key");
-    assert_eq!(replay.check().json::<Vec<serde_json::Value>>().unwrap().len(), 1);
+    assert!(
+        replay.check().json_at::<String>("/0/product_key").unwrap() == key,
+        "delivery replay changed the key"
+    );
+    assert_eq!(
+        replay
+            .check()
+            .json::<Vec<serde_json::Value>>()
+            .unwrap()
+            .len(),
+        1
+    );
     let acknowledged = bridge.request(bridge.client, &ack_path, "{}").await;
-    let acknowledged = collect("acknowledge delivery", StatusCode::OK, acknowledged, 1024).await.unwrap();
-    assert_eq!(acknowledged.check().json_at::<String>("/id").unwrap(), receipt);
+    let acknowledged = collect("acknowledge delivery", StatusCode::OK, acknowledged, 1024)
+        .await
+        .unwrap();
+    assert_eq!(
+        acknowledged.check().json_at::<String>("/id").unwrap(),
+        receipt
+    );
     assert_eq!(
         bridge.request(bridge.client, &path, "{}").await.status(),
         StatusCode::CONFLICT
     );
     let response = bridge.request(client, availability, "{}").await;
     assert_eq!(response.status(), StatusCode::OK);
-    let body: serde_json::Value =
-        json_response("digital keys response", response, 1024).await;
+    let body: serde_json::Value = json_response("digital keys response", response, 1024).await;
     assert_eq!(body, serde_json::json!({"POOL": 0, "EMPTY": 0}));
 
     let report = "/api/digital-keys/pool-report";
@@ -604,8 +685,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     ] {
         let response = bridge.request(app, report, request).await;
         assert_eq!(response.status(), StatusCode::OK);
-        let body: serde_json::Value =
-            json_response("digital keys response", response, 4096).await;
+        let body: serde_json::Value = json_response("digital keys response", response, 4096).await;
         let rows = body.as_array().unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 5));

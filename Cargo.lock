@@ -14065,6 +14065,7 @@ dependencies = [
  "rustok-marketplace-balance",
  "rustok-marketplace-commission",
  "rustok-media-ports",
+ "rustok-modules",
  "rustok-order",
  "rustok-outbox",
  "rustok-outbox-storage",
@@ -14082,6 +14083,7 @@ dependencies = [
  "rustok-taxonomy",
  "rustok-telemetry",
  "rustok-tenant",
+ "rustok-tenant-ports",
  "rustok-test-utils",
  "rustok-translation-targets",
  "rustok-web",
@@ -16987,6 +16989,8 @@ dependencies = [
  "protoc-bin-vendored",
  "rust_decimal",
  "rustok-api",
+ "rustok-media-ports",
+ "rustok-search-ports",
  "rustok-taxonomy-ports",
  "serde",
  "serde_json",
@@ -16998,6 +17002,7 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "tracing",
  "url",
  "utoipa",
  "uuid",
@@ -18299,6 +18304,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-outbox",
+ "rustok-tenant-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -18325,6 +18331,17 @@ dependencies = [
  "rustok-ui-leptos",
  "serde",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-tenant-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-api",
+ "serde",
+ "serde_json",
  "uuid",
 ]
 

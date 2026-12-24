@@ -64,7 +64,7 @@ export function PublishedForumWorkspacePortal({
 
   useLayoutEffect(() => () => { rootRef.current?.remove(); }, []);
 
-  return <>
+  return <div data-rustok-forum-layout-host="true" className="contents">
     <div ref={landingRef} className="contents">{landing}</div>
     <div ref={fallbackRef}>
       <ForumLayoutRevision.Provider value={placement?.revision ?? null}>
@@ -73,5 +73,5 @@ export function PublishedForumWorkspacePortal({
         </ForumLayoutSlots.Provider>
       </ForumLayoutRevision.Provider>
     </div>
-  </>;
+  </div>;
 }

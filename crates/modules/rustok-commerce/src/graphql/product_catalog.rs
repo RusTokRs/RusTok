@@ -5,10 +5,10 @@ use rustok_api::{
     Permission, PortActor, PortContext, PortError, PortErrorKind, RequestContext, TenantContext,
     graphql::require_module_enabled,
 };
-use rustok_product::{
-    AdminProductListQuery, AdminProductListQueryExt, StorefrontCatalogFacet,
+use rustok_product_ports::{
+    AdminProductListQuery, AdminProductListQueryInputExt, StorefrontCatalogFacet,
     StorefrontCatalogFacetValue, StorefrontCatalogFacetsRequest, StorefrontPriceFilter,
-    StorefrontProductListQuery, StorefrontProductListQueryExt,
+    StorefrontProductListQuery, StorefrontProductListQueryInputExt,
 };
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ use super::{
     GqlProduct, GqlProductList, GqlProductListItem, GqlProductRelation, GqlProductStatus,
     GqlRelationType, GqlStorefrontPrimaryBrand, PRODUCT_MODULE_SLUG,
     catalog_channel::{catalog_channel_identity_available, require_catalog_channel_enabled},
-    map_product_service_error, product_query_tenant, require_commerce_permission,
+    map_product_query_input_error, product_query_tenant, require_commerce_permission,
 };
 
 fn product_catalog_correlation_id(request_context: Option<&RequestContext>) -> String {
@@ -363,7 +363,7 @@ async fn read_product_brand_links(
     tenant: &TenantContext,
     product_id: Uuid,
     locale: Option<&str>,
-) -> Result<Vec<rustok_product::dto::ProductBrandResponse>> {
+) -> Result<Vec<rustok_product_ports::dto::ProductBrandResponse>> {
     let request_context = ctx.data_opt::<RequestContext>();
     let mut port_context = PortContext::new(
         tenant.id.to_string(),
@@ -394,7 +394,7 @@ async fn read_product_brand_links(
     match port
         .read_product_projection(
             port_context.clone(),
-            rustok_product::ProductProjectionRequest {
+            rustok_product_ports::ProductProjectionRequest {
                 product_id,
                 locale: None,
                 fallback_locale: Some(tenant.default_locale.clone()),
@@ -1095,16 +1095,17 @@ impl ProductCatalogQuery {
             filter.sort_direction,
             filter.attribute_filters,
         )
-        .map_err(|error| map_product_service_error(error, "storefront_product_catalog_input"))?
+        .map_err(|error| map_product_query_input_error(error, "storefront_product_catalog_input"))?
         .with_tag_id(filter.tag_id)
         .with_pagination(page, per_page)
         .with_price_filter(price_filter)
         .with_price_filter_probe(probe_price_filter)
         .with_currency_code(filter.currency_code)
-        .map_err(|error| map_product_service_error(error, "storefront_product_catalog_input"))?;
+        .map_err(|error| {
+            map_product_query_input_error(error, "storefront_product_catalog_input")
+        })?;
 
-        let list_runtime = ctx.data_opt::<crate::graphql_runtime::CommerceGraphqlRuntimeData>()
-            .and_then(crate::graphql_runtime::CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime)
+        let list_runtime = crate::graphql_runtime::selected_product_storefront_list_port(ctx)
             .ok_or_else(|| {
                 product_catalog_port_error(
                     &port_context,
@@ -1122,7 +1123,7 @@ impl ProductCatalogQuery {
             deadline,
             list_runtime.list_filtered_published_products(
                 owner_context,
-                rustok_product::FilteredPublishedProductsRequest {
+                rustok_product_ports::FilteredPublishedProductsRequest {
                     brand_id,
                     locale: Some(requested_locale),
                     fallback_locale: Some(tenant.default_locale.clone()),
@@ -1210,7 +1211,7 @@ impl ProductCatalogQuery {
             filter.attribute_filters,
         )
         .map_err(|error| {
-            map_product_service_error(error, "storefront_product_catalog_facets_input")
+            map_product_query_input_error(error, "storefront_product_catalog_facets_input")
         })?
         .with_tag_id(filter.tag_id);
 
@@ -1252,7 +1253,7 @@ impl ProductCatalogQuery {
             list_query = list_query
                 .with_currency_code(filter.currency_code)
                 .map_err(|error| {
-                    map_product_service_error(error, "storefront_product_catalog_facets_input")
+                    map_product_query_input_error(error, "storefront_product_catalog_facets_input")
                 })?
                 .with_price_filter(price_filter.clone());
         }
@@ -1358,7 +1359,9 @@ impl ProductCatalogQuery {
             filter.sort_direction,
             filter.attribute_filters,
         )
-        .map_err(|error| map_product_service_error(error, "admin_product_catalog_facets_input"))?;
+        .map_err(|error| {
+            map_product_query_input_error(error, "admin_product_catalog_facets_input")
+        })?;
 
         let port_context = PortContext::new(
             tenant_id.to_string(),
@@ -1386,7 +1389,7 @@ impl ProductCatalogQuery {
         let facets = product_read_port
             .load_admin_catalog_facets(
                 port_context.clone(),
-                rustok_product::AdminCatalogFacetsRequest {
+                rustok_product_ports::AdminCatalogFacetsRequest {
                     locale: Some(requested_locale),
                     fallback_locale: Some(tenant.default_locale.clone()),
                     query: list_query,
@@ -1432,8 +1435,8 @@ impl ProductCatalogQuery {
         let page = filter.page.unwrap_or(1);
         let per_page = filter.per_page.unwrap_or(24);
         if page == 0 || per_page == 0 || per_page > 100 {
-            return Err(map_product_service_error(
-                rustok_product::CommerceError::Validation(
+            return Err(map_product_query_input_error(
+                rustok_product_ports::ProductQueryInputError(
                     "page must be at least 1 and per_page must be between 1 and 100".to_string(),
                 ),
                 "admin_product_catalog",
@@ -1447,7 +1450,7 @@ impl ProductCatalogQuery {
             filter.sort_direction,
             filter.attribute_filters,
         )
-        .map_err(|error| map_product_service_error(error, "admin_product_catalog_input"))?;
+        .map_err(|error| map_product_query_input_error(error, "admin_product_catalog_input"))?;
 
         let port_context = PortContext::new(
             tenant_id.to_string(),
@@ -1475,7 +1478,7 @@ impl ProductCatalogQuery {
         let products = product_read_port
             .list_admin_products(
                 port_context.clone(),
-                rustok_product::AdminProductsRequest {
+                rustok_product_ports::AdminProductsRequest {
                     locale: Some(requested_locale),
                     fallback_locale: Some(tenant.default_locale.clone()),
                     query: list_query,

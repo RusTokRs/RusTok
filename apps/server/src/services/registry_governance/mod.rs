@@ -96,6 +96,7 @@ pub struct RegistryArtifactUpload {
 /// authenticated authority rather than accepting them from the payload.
 #[derive(Debug, Clone)]
 pub struct RegistryExternalPrebuiltStageInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub artifact_digest: String,
     pub source_evidence: rustok_modules::ModuleExternalSourceEvidence,
@@ -112,6 +113,7 @@ pub struct RegistryExternalPrebuiltStageInput {
 /// this cross-owner promotion point.
 #[derive(Debug, Clone)]
 pub struct RegistryPlatformBuildStageInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub build_request_id: Uuid,
 }
@@ -121,6 +123,7 @@ pub struct RegistryPlatformBuildStageInput {
 /// derives it under the publish-request lock before creating immutable evidence.
 #[derive(Debug, Clone)]
 pub struct RegistryAuthorSignatureEvidenceInput {
+    pub expected_revision: i64,
     pub context: rustok_modules::ModuleCommandContext,
     pub evidence_reference: String,
     pub signature_digest_sha256: String,
@@ -162,7 +165,6 @@ pub struct RegistryRemoteValidationClaim {
     pub suggested_pass_reason_code: Option<String>,
     pub suggested_failure_reason_code: Option<String>,
     pub suggested_blocked_reason_code: Option<String>,
-    pub artifact_download_url: String,
     pub artifact_checksum_sha256: String,
     pub crate_name: String,
 }

@@ -24,8 +24,31 @@ At the same time, the platform is still at an early stage, so maintaining runtim
    - runtime/admin do not maintain fallback for legacy `*_actor` and `stage/gate` keys.
 2. Historical registry audit rows are normalized by **migration**, not by a runtime compatibility layer.
 3. Principal-based naming (`owner`, `owner_principal`, `publisher`) is considered canonical for live code, read-side, and docs.
-4. Registry artifacts live on a storage-backed contract (`artifact_storage_key`, `artifact_download_url`) without exposing the local filesystem path to clients.
-5. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
+4. Registry artifacts live on a storage-backed contract without exposing the
+   local filesystem path or the private object key to clients. **2026-12-24
+   clarification:** the bounded private publish-bundle download uses only a
+   live direct-user session and exact current owner/attachment evidence,
+   verified through the host immediately before disclosure. Private source
+   material is returned as a verified attachment, not a transferable storage
+   bearer URL. The shared remote-runner credential authenticates runner
+   control operations only; all current follow-up gates use owner evidence,
+   so there is no generic runner download capability or download URL hint.
+   Independent validation workers receive the exact owner-issued work item
+   and read the corresponding verified storage object. A future remote gate
+   must define a separately reviewed claim-bound delivery authority before
+   exposing any download capability. This does not change generic storage
+   signing for other owner-approved use cases.
+5. **2026-12-24 read clarification:** exact publish-request status is private
+   management data, not anonymous catalog metadata. GET and HEAD require a
+   live direct-user session and management authority derived from the same
+   owner snapshot as request revision, attachment, stage evidence and actions.
+   Return private, non-cacheable status. Internal owner projections may be
+   used without a browser actor but do not grant transport access. Registry
+   catalog release, artifact, translation and detail lifecycle facts are read
+   from one committed database snapshot per projection (PostgreSQL read-only
+   repeatable read; SQLite transaction). This is read-point consistency, not
+   a write fence; all mutations still require current owner CAS/authority.
+6. Remaining `artifact_url` / `artifact_path` outside registry governance are allowed only as part of the build/release subsystem and are not considered registry compatibility obligations.
 
 ## Consequences
 

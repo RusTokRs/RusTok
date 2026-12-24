@@ -12,6 +12,7 @@ use super::commands::valid_command_context_actor;
 use super::helpers::*;
 use super::mapping::*;
 use super::receipts::*;
+use super::receipts_reviews::lock_publish_request;
 use super::validation_evidence::*;
 use super::*;
 use crate::marketplace_content::ModuleMarketplaceContentProjection;
@@ -349,14 +350,13 @@ async fn locked_publish_artifact_request(
     backend: SupportedBackend,
     command: &ModulePublishArtifactAttachCommand,
 ) -> Result<QueryResult, ModuleGovernanceError> {
-    let lock = if backend == SupportedBackend::Postgres {
-        " FOR UPDATE"
-    } else {
-        ""
-    };
+    // Lock before the statement that reads the correlated attachment proof,
+    // so a lock wait cannot combine the new request row with an older
+    // receipt snapshot on PostgreSQL READ COMMITTED.
+    lock_publish_request(tx, backend, &command.request_id).await?;
     let request = tx.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT r.slug, r.version, r.revision, r.status, r.artifact_storage_key, r.artifact_checksum_sha256, r.artifact_size, r.artifact_content_type, CAST(r.validation_warnings AS TEXT) AS validation_warnings, CAST(r.requested_by_principal AS TEXT) AS requested_by_principal, CAST(r.publisher_principal AS TEXT) AS publisher_principal, {proof} AS attachment_revision FROM registry_publish_requests r WHERE r.id = {}{lock}", backend.placeholder(1), proof = current_attachment_revision_sql("r")),
+        format!("SELECT r.slug, r.version, r.revision, r.status, r.artifact_storage_key, r.artifact_checksum_sha256, r.artifact_size, r.artifact_content_type, CAST(r.validation_warnings AS TEXT) AS validation_warnings, CAST(r.requested_by_principal AS TEXT) AS requested_by_principal, CAST(r.publisher_principal AS TEXT) AS publisher_principal, {proof} AS attachment_revision FROM registry_publish_requests r WHERE r.id = {}", backend.placeholder(1), proof = current_attachment_revision_sql("r")),
         vec![command.request_id.clone().into()],
     )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
     let slug: String = required_column(&request, "slug")?;
@@ -454,7 +454,13 @@ pub async fn read_verified_publish_artifact(
     checksum_sha256: &str,
 ) -> Result<Vec<u8>, ModuleGovernanceError> {
     let integrity = || ModuleGovernanceError::PublishRequestArtifactReplayConflict;
-    if expected_size > crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64 {
+    if expected_size == 0
+        || expected_size > crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64
+        || registry_publish_artifact_storage_key(checksum_sha256)
+            .ok()
+            .as_deref()
+            != Some(storage_key)
+    {
         return Err(integrity());
     }
     let result = storage
@@ -566,6 +572,25 @@ mod storage_tests {
             .await,
             Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
         ));
+        let foreign = "other-owner/objects/private";
+        storage
+            .objects
+            .put(
+                &Path::from(foreign),
+                bytes::Bytes::from_static(b"good").into(),
+            )
+            .await
+            .unwrap();
+        for (locator, size, digest) in [
+            (foreign, 4, checksum.as_str()),
+            (key.as_str(), 0, checksum.as_str()),
+            (key.as_str(), 4, "not-a-digest"),
+        ] {
+            assert_eq!(
+                read_verified_publish_artifact(&storage, locator, size, digest).await,
+                Err(ModuleGovernanceError::PublishRequestArtifactReplayConflict)
+            );
+        }
         assert_eq!(
             read_verified_publish_artifact(&storage, &key, 4, &checksum)
                 .await

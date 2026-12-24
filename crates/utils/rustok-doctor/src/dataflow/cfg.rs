@@ -1968,6 +1968,39 @@ mod tests {
     }
 
     #[test]
+    fn large_branch_and_loop_graphs_obey_production_limits() {
+        let region = "#[cfg(feature = \"optional\")] if flag { while condition { if quit { break; } step; } } else { alternate; } ";
+        let source = block(&format!("{{ {} after; }}", region.repeat(128)));
+        let graph = Lower::block(&source, Limits::default()).expect("admitted dense graph");
+        let reached = reachable_from(&graph, graph.entry);
+        assert!(reached[evaluation(&graph, "after").0]);
+        assert!(reached[graph.exit.0]);
+        let cfg_nodes = graph
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.kind, NodeKind::Cfg))
+            .count();
+        let backedges = graph
+            .nodes
+            .iter()
+            .flat_map(|node| &node.successors)
+            .filter(|edge| edge.kind == EdgeKind::Backedge)
+            .count();
+        assert_eq!(cfg_nodes, 128);
+        assert_eq!(backedges, 128);
+        assert!(graph.nodes.len() > 1_000);
+        assert!(graph.edge_count > graph.nodes.len());
+
+        // Exercise the real configured ceiling, not a tiny artificial test
+        // limit. No partially lowered graph is returned for the oversized root.
+        let oversized = block(&format!("{{ {} after; }}", region.repeat(1024)));
+        assert!(matches!(
+            Lower::block(&oversized, Limits::default()),
+            Err(GraphError::Nodes)
+        ));
+    }
+
+    #[test]
     fn graph_limits_and_endpoint_validation_fail_explicitly() {
         let block = block("{ let a = 1; a }");
         assert!(matches!(

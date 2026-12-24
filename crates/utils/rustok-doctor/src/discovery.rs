@@ -383,68 +383,127 @@ fn select_working(
         }
     }
 
-    // With only unrelated changes or known additions, there is nothing to
-    // read from the base. Current files still get their working manifests.
-    let mut tree = if previous_paths.is_empty() && manifests.is_empty() {
-        BTreeMap::new()
+    // Inspect exact changed manifests and old source/ancestor paths before
+    // deciding that a wider tree is needed. A version-only manifest edit
+    // must not make an unrelated large tree part of comparison admission.
+    let mut paths = baseline_tree_paths(
+        previous_paths
+            .iter()
+            .map(|(_, path)| path.as_path())
+            .chain(manifests.iter().map(PathBuf::as_path)),
+    );
+    let mut tree = if paths.as_ref().is_some_and(BTreeSet::is_empty) {
+        Vec::new()
     } else {
-        let paths = if manifests.is_empty() {
-            baseline_tree_paths(previous_paths.iter().map(|(_, path)| path.as_path()))
-        } else {
-            None
-        };
-        source_and_manifests_at(root, &commit, paths.as_ref())?
+        tree_at(root, &commit, paths.as_ref())?
     };
-    let mut previous = BTreeMap::new();
-    for (current, base_path) in previous_paths {
-        if let Some(base_file) = tree.remove(&base_path) {
-            previous.insert(current, base_file);
+    let mut baseline_manifests = tree_manifests(&tree, paths.as_ref(), &mut selected.budget)?;
+    let affected = changed_manifest_dirs(
+        root,
+        &baseline_manifests,
+        manifests,
+        compare_findings,
+        &mut selected.budget,
+    )?;
+    if !affected.is_empty() && paths.is_some() {
+        // Discard the narrow response and its accounted manifest records
+        // before requesting the wider listing; never retain both captures.
+        for (path, target) in &baseline_manifests {
+            selected.budget.release(SelectionBudget::target_entry_bytes(
+                path,
+                target.blob.as_ref().map_or(0, String::len),
+            ));
+        }
+        drop(baseline_manifests);
+        drop(tree);
+        paths = None;
+        tree = tree_at(root, &commit, None)?;
+        baseline_manifests = tree_manifests(&tree, None, &mut selected.budget)?;
+    }
+
+    // Only old paths explicitly needed for comparison enter the blob map.
+    // Borrow pair paths until expansion completes, then consume them in
+    // their original order to preserve rename/reintroduced-path association.
+    let mut requested = BTreeSet::new();
+    for (_, path) in &previous_paths {
+        if !requested.contains(path.as_path()) {
+            selected.reserve(std::mem::size_of::<&Path>())?;
+            requested.insert(path.as_path());
         }
     }
 
-    let affected = changed_manifest_dirs(root, &tree, manifests, compare_findings)?;
+    // Real nested manifests shield sources when unchanged in both snapshots.
+    // Borrow their directory names rather than cloning every ancestor.
+    let mut boundaries = BTreeSet::new();
     if !affected.is_empty() {
-        // The scanner uses the nearest manifest in each snapshot. A nested
-        // manifest present in both snapshots with an unchanged dependency
-        // context shields its sources from changes to the enclosing crate.
-        let mut boundaries = BTreeSet::new();
-        for path in tree.keys().filter(|path| path.ends_with("Cargo.toml")) {
+        for path in baseline_manifests.keys() {
             if let Some(dir) = path.parent()
                 && !affected.contains(dir)
                 && affected.iter().any(|parent| dir.starts_with(parent))
                 && is_working_file(root, path)?
+                && !boundaries.contains(dir)
             {
+                selected.reserve(std::mem::size_of::<&Path>())?;
                 boundaries.insert(dir);
-            }
-        }
-        for (path, target) in &tree {
-            if is_rust_file(path)
-                && !selected.paths.contains(path)
-                && path
-                    .ancestors()
-                    .skip(1)
-                    .find(|dir| affected.contains(*dir) || boundaries.contains(dir))
-                    .is_some_and(|dir| affected.contains(dir))
-                && is_working_file(root, path)?
-            {
-                selected.insert(path)?;
-                if compare_findings {
-                    selected.reserve_pair(path, &target.path)?;
-                    selected.reserve(target.blob.as_ref().map_or(0, String::len))?;
-                    previous.insert(path.clone(), target.clone());
-                }
             }
         }
     }
 
+    let mut old_sources = BTreeMap::new();
+    let mut previous = BTreeMap::new();
+    for record in nul_records(&tree) {
+        let Some((path, blob)) = regular_tree_entry(record, paths.as_ref())? else {
+            continue;
+        };
+        if !is_rust_file(&path) {
+            continue;
+        }
+        if requested.contains(path.as_path()) {
+            selected.budget.reserve_target(&path, blob.len())?;
+            old_sources.insert(path, blob.to_owned());
+            continue;
+        }
+        if !affected.is_empty()
+            && !selected.paths.contains(&path)
+            && path
+                .ancestors()
+                .skip(1)
+                .find(|dir| affected.contains(*dir) || boundaries.contains(dir))
+                .is_some_and(|dir| affected.contains(dir))
+            && is_working_file(root, &path)?
+        {
+            selected.insert(&path)?;
+            if compare_findings {
+                selected.budget.reserve_target_entry(&path, blob)?;
+                previous.insert(
+                    path.clone(),
+                    Target {
+                        path,
+                        blob: Some(blob.to_owned()),
+                    },
+                );
+            }
+        }
+    }
+    drop(tree);
+    drop(requested);
+    drop(boundaries);
+    for (current, base_path) in previous_paths {
+        if let Some(blob) = old_sources.remove(&base_path) {
+            previous.insert(
+                current,
+                Target {
+                    path: base_path,
+                    blob: Some(blob),
+                },
+            );
+        }
+    }
     Ok(Baseline {
         commit,
         current: selected.into_targets(),
         previous,
-        manifests: tree
-            .into_iter()
-            .filter(|(path, _)| path.ends_with("Cargo.toml"))
-            .collect(),
+        manifests: baseline_manifests,
     })
 }
 
@@ -453,6 +512,7 @@ fn changed_manifest_dirs(
     tree: &BTreeMap<PathBuf, Target>,
     manifests: BTreeSet<PathBuf>,
     compare_findings: bool,
+    budget: &mut SelectionBudget,
 ) -> Result<BTreeSet<PathBuf>, String> {
     let mut reader = SourceReader::new(root);
     let mut changed = BTreeSet::new();
@@ -474,7 +534,7 @@ fn changed_manifest_dirs(
             None => current.is_some(),
         };
         if differs && let Some(parent) = path.parent() {
-            changed.insert(parent.to_path_buf());
+            budget.insert_path(&mut changed, parent)?;
         }
     }
     reader.finish()?;
@@ -533,12 +593,12 @@ fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BT
     Some(paths)
 }
 
-fn source_and_manifests_at(
+fn tree_at(
     root: &Path,
     commit: &str,
     paths: Option<&BTreeSet<PathBuf>>,
-) -> Result<BTreeMap<PathBuf, Target>, String> {
-    let tree = if let Some(paths) = paths {
+) -> Result<Vec<u8>, String> {
+    if let Some(paths) = paths {
         let mut args = [
             "--literal-pathspecs",
             "ls-tree",
@@ -557,41 +617,58 @@ fn source_and_manifests_at(
                 path.as_os_str().to_os_string()
             }
         }));
-        git(root, &args)?
+        git(root, &args)
     } else {
-        git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?
+        git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])
+    }
+}
+
+fn regular_tree_entry<'a>(
+    record: &'a [u8],
+    paths: Option<&BTreeSet<PathBuf>>,
+) -> Result<Option<(PathBuf, &'a str)>, String> {
+    let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
+        return Err("invalid Git tree record".to_owned());
     };
-    let mut entries = BTreeMap::new();
-    for record in nul_records(&tree) {
-        let Some(separator) = record.iter().position(|byte| *byte == b'\t') else {
-            return Err("invalid Git tree record".to_owned());
-        };
-        let path = path_from_bytes(&record[separator + 1..])?;
-        // A path that used to be a directory can match descendants in
-        // ls-tree. Only the exact requested paths are relevant here.
-        if paths.is_some_and(|paths| !paths.contains(&path))
-            || (!is_rust_file(&path) && !path.ends_with("Cargo.toml"))
+    let path = path_from_bytes(&record[separator + 1..])?;
+    // A requested path may have been a directory in the base. Only exact
+    // requested paths are relevant to a narrow tree query.
+    if paths.is_some_and(|paths| !paths.contains(&path))
+        || (!is_rust_file(&path) && !path.ends_with("Cargo.toml"))
+    {
+        return Ok(None);
+    }
+    let metadata = std::str::from_utf8(&record[..separator])
+        .map_err(|error| format!("invalid UTF-8 in Git tree metadata: {error}"))?;
+    let mut fields = metadata.split_ascii_whitespace();
+    match (fields.next(), fields.next(), fields.next(), fields.next()) {
+        (Some("100644" | "100755"), Some("blob"), Some(blob), None) => Ok(Some((path, blob))),
+        (Some("120000"), Some("blob"), Some(_), None) => Ok(None),
+        _ => Err(format!("unexpected Git tree record for {}", path.display())),
+    }
+}
+
+fn tree_manifests(
+    tree: &[u8],
+    paths: Option<&BTreeSet<PathBuf>>,
+    budget: &mut SelectionBudget,
+) -> Result<BTreeMap<PathBuf, Target>, String> {
+    let mut manifests = BTreeMap::new();
+    for record in nul_records(tree) {
+        if let Some((path, blob)) = regular_tree_entry(record, paths)?
+            && path.ends_with("Cargo.toml")
         {
-            continue;
-        }
-        let metadata =
-            std::str::from_utf8(&record[..separator]).map_err(|error| error.to_string())?;
-        let mut fields = metadata.split_ascii_whitespace();
-        match (fields.next(), fields.next(), fields.next(), fields.next()) {
-            (Some("100644" | "100755"), Some("blob"), Some(blob), None) => {
-                entries.insert(
-                    path.clone(),
-                    Target {
-                        path,
-                        blob: Some(blob.to_owned()),
-                    },
-                );
-            }
-            (Some("120000"), Some("blob"), Some(_), None) => {}
-            _ => return Err(format!("unexpected Git tree record for {}", path.display())),
+            budget.reserve_target_entry(&path, blob)?;
+            manifests.insert(
+                path.clone(),
+                Target {
+                    path,
+                    blob: Some(blob.to_owned()),
+                },
+            );
         }
     }
-    Ok(entries)
+    Ok(manifests)
 }
 
 fn nul_records(data: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -624,11 +701,73 @@ fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
 // retained path payloads even when every eventual source is tiny or empty.
 const MAX_PATH_SELECTION_BYTES: usize = 32 * 1024 * 1024;
 
-pub(crate) struct PathSelection {
-    paths: BTreeSet<PathBuf>,
+struct SelectionBudget {
     kind: &'static str,
     limit: usize,
     remaining: usize,
+}
+
+impl SelectionBudget {
+    fn new(limit: usize, kind: &'static str) -> Self {
+        Self {
+            kind,
+            limit,
+            remaining: limit,
+        }
+    }
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), String> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| format!("{} selection exceeds {} byte budget", self.kind, self.limit))?;
+        Ok(())
+    }
+
+    fn release(&mut self, bytes: usize) {
+        self.remaining += bytes;
+    }
+
+    // A manifest map retains both its path key and the target path, as well
+    // as the owned blob identity and the record slots. Charge before cloning.
+    fn reserve_target_entry(&mut self, path: &Path, blob: &str) -> Result<(), String> {
+        self.reserve(Self::target_entry_bytes(path, blob.len()))
+    }
+
+    fn target_entry_bytes(path: &Path, blob_bytes: usize) -> usize {
+        std::mem::size_of::<(PathBuf, Target)>()
+            .saturating_add(path.as_os_str().len().saturating_mul(2))
+            .saturating_add(blob_bytes)
+    }
+
+    fn reserve_target(&mut self, path: &Path, blob_bytes: usize) -> Result<(), String> {
+        // Charge the final Target slot even while a single-path map is live.
+        let bytes = std::mem::size_of::<Target>()
+            .saturating_add(path.as_os_str().len())
+            .saturating_add(blob_bytes);
+        self.reserve(bytes)
+    }
+
+    fn reserve_retained_target(&mut self, target: &Target) -> Result<(), String> {
+        self.reserve_target(&target.path, target.blob.as_ref().map_or(0, String::len))
+    }
+
+    fn insert_path(&mut self, paths: &mut BTreeSet<PathBuf>, path: &Path) -> Result<(), String> {
+        if !paths.contains(path) {
+            self.reserve(Self::path_bytes(path))?;
+            paths.insert(path.to_path_buf());
+        }
+        Ok(())
+    }
+
+    fn path_bytes(path: &Path) -> usize {
+        std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len())
+    }
+}
+
+pub(crate) struct PathSelection {
+    paths: BTreeSet<PathBuf>,
+    budget: SelectionBudget,
 }
 
 impl Default for PathSelection {
@@ -641,9 +780,7 @@ impl PathSelection {
     fn new(limit: usize, kind: &'static str) -> Self {
         Self {
             paths: BTreeSet::new(),
-            kind,
-            limit,
-            remaining: limit,
+            budget: SelectionBudget::new(limit, kind),
         }
     }
 
@@ -652,11 +789,7 @@ impl PathSelection {
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), String> {
-        self.remaining = self
-            .remaining
-            .checked_sub(bytes)
-            .ok_or_else(|| format!("{} selection exceeds {} byte budget", self.kind, self.limit))?;
-        Ok(())
+        self.budget.reserve(bytes)
     }
 
     fn insert(&mut self, path: &Path) -> Result<bool, String> {
@@ -680,11 +813,7 @@ impl PathSelection {
         paths: &mut BTreeSet<PathBuf>,
         path: &Path,
     ) -> Result<(), String> {
-        if !paths.contains(path) {
-            self.reserve(Self::pending_bytes(path))?;
-            paths.insert(path.to_path_buf());
-        }
-        Ok(())
+        self.budget.insert_path(paths, path)
     }
 
     // Initial baseline pairs own both paths in addition to the selected
@@ -694,7 +823,7 @@ impl PathSelection {
     }
 
     fn pending_bytes(path: &Path) -> usize {
-        std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len())
+        SelectionBudget::path_bytes(path)
     }
 
     pub(crate) fn into_targets(self) -> Vec<Target> {
@@ -739,7 +868,9 @@ pub(crate) fn walk(root: &Path, path: &Path, selection: &mut PathSelection) -> R
         }
         // The current directory is still retained while its children are
         // enumerated; release its reservation only after enumeration ends.
-        selection.remaining += PathSelection::pending_bytes(&directory);
+        selection
+            .budget
+            .release(PathSelection::pending_bytes(&directory));
     }
     Ok(())
 }
@@ -1034,7 +1165,11 @@ impl GitBlobBatch {
     fn start(root: &Path) -> Result<Self, String> {
         let mut child = Command::new("git")
             .current_dir(root)
-            .args(["cat-file", "--batch"])
+            // Each lazy reader has its own Git pack delta-base cache.
+            // Keep a small reusable cache without multiplying Git's
+            // default allowance by the number of scanner workers.
+            // This applies to this child only, not repository/user config.
+            .args(["-c", "core.deltaBaseCacheLimit=8m", "cat-file", "--batch"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1171,6 +1306,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn baseline_manifest_map_accounts_only_retained_entries_and_supports_release() {
+        let manifest = Path::new("nested/Cargo.toml");
+        let blob = "0123456789abcdef";
+        let tree = format!(
+            "100644 blob {blob}\tnested/Cargo.toml\0100644 blob {blob}\tnested/source.rs\0120000 blob {blob}\tsymlink/Cargo.toml\0"
+        );
+        let bytes = SelectionBudget::target_entry_bytes(manifest, blob.len());
+        let mut budget = SelectionBudget::new(bytes, "Git");
+        let manifests = tree_manifests(tree.as_bytes(), None, &mut budget).unwrap();
+        assert_eq!(manifests.len(), 1);
+        assert_eq!(manifests[manifest].blob.as_deref(), Some(blob));
+        assert_eq!(budget.remaining, 0);
+        budget.release(bytes);
+        let exact = BTreeSet::from([PathBuf::from("nested/source.rs")]);
+        let manifests = tree_manifests(tree.as_bytes(), Some(&exact), &mut budget).unwrap();
+        assert!(manifests.is_empty());
+        assert_eq!(budget.remaining, bytes);
+
+        let mut insufficient = SelectionBudget::new(bytes - 1, "Git");
+        assert!(
+            tree_manifests(tree.as_bytes(), None, &mut insufficient)
+                .err()
+                .unwrap()
+                .contains("Git selection exceeds")
+        );
+    }
+
+    #[test]
     fn git_path_selection_shares_current_targets_and_initial_metadata() {
         let path = Path::new("a.rs");
         let other = Path::new("b.rs");
@@ -1189,7 +1352,7 @@ mod tests {
         selection
             .insert_metadata_path(&mut manifests, manifest)
             .unwrap();
-        assert_eq!(selection.remaining, 0);
+        assert_eq!(selection.budget.remaining, 0);
         assert!(
             selection
                 .insert(other)
@@ -1208,9 +1371,9 @@ mod tests {
         let directory_bytes = PathSelection::pending_bytes(root);
         let mut exact = PathSelection::new(target_bytes + directory_bytes, "filesystem");
         walk(root, root, &mut exact).unwrap();
-        assert_eq!(exact.remaining, directory_bytes);
+        assert_eq!(exact.budget.remaining, directory_bytes);
         walk(root, &file, &mut exact).unwrap();
-        assert_eq!(exact.remaining, directory_bytes);
+        assert_eq!(exact.budget.remaining, directory_bytes);
         assert_eq!(exact.into_targets()[0].path, Path::new("a.rs"));
 
         let mut insufficient = PathSelection::new(target_bytes + directory_bytes - 1, "filesystem");

@@ -1582,12 +1582,102 @@ mod tests {
         assert_eq!(profiles.len(), 3);
         assert!(profiles[0].optional_roots.is_empty());
         assert_eq!(profiles[1].optional_roots.len(), 17);
-        assert!(profiles[1].optional_roots.iter().any(|slug| slug == "page_builder"));
+        assert!(
+            profiles[1]
+                .optional_roots
+                .iter()
+                .any(|slug| slug == "page_builder")
+        );
         assert!(profiles[1].optional_roots.iter().any(|slug| slug == "blog"));
-        assert!(profiles[1].optional_roots.iter().any(|slug| slug == "forum"));
+        assert!(
+            profiles[1]
+                .optional_roots
+                .iter()
+                .any(|slug| slug == "forum")
+        );
         assert_eq!(profiles[2].optional_roots.len(), 5);
-        assert!(profiles[2].optional_roots.iter().any(|slug| slug == "digital_key"));
+        assert!(
+            profiles[2]
+                .optional_roots
+                .iter()
+                .any(|slug| slug == "digital_key")
+        );
         assert!(!profiles[2].optional_roots.iter().any(|slug| slug == "blog"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn named_install_profiles_preview_exact_combined_membership() {
+        use crate::modules::manifest::{ManifestManager, ModulesManifest};
+        use rustok_modules::ModulePresetSelection;
+        use std::collections::BTreeSet;
+
+        let profiles = installer_distribution_profiles().unwrap();
+        let template: ModulesManifest = toml::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../modules.content.toml"
+        )))
+        .unwrap();
+        let required = template
+            .modules
+            .iter()
+            .filter(|(_, spec)| spec.required)
+            .map(|(slug, _)| slug.clone())
+            .collect::<BTreeSet<_>>();
+        for (indices, expected_count) in [
+            (&[0][..], 13),
+            (&[0, 1][..], 30),
+            (&[0, 2][..], 18),
+            (&[0, 1, 2][..], 33),
+        ] {
+            let include = indices
+                .iter()
+                .flat_map(|&index| profiles[index].optional_roots.iter().cloned())
+                .collect::<BTreeSet<_>>();
+            let expected = required.union(&include).cloned().collect::<BTreeSet<_>>();
+            assert_eq!(expected.len(), expected_count);
+            let selection = ModulePresetSelection {
+                presets: BTreeSet::new(),
+                include,
+                exclude: BTreeSet::new(),
+                version_pins: Default::default(),
+            };
+            let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
+            assert_eq!(
+                preview.modules.keys().cloned().collect::<BTreeSet<_>>(),
+                expected
+            );
+            assert!(
+                preview.build_blocker.is_none(),
+                "named composition {indices:?} must be buildable: {:?}",
+                preview.build_blocker
+            );
+            assert!(
+                preview
+                    .candidate_manifest
+                    .settings
+                    .default_enabled
+                    .is_empty()
+            );
+            let exported = toml::to_string_pretty(&preview.candidate_manifest).unwrap();
+            let exported: rustok_manifest::ModulesManifest = toml::from_str(&exported).unwrap();
+            rustok_manifest::validate_modules_manifest(&exported).unwrap();
+            assert!(exported.modules.keys().eq(expected.iter()));
+            assert!(!preview.modules.contains_key("ai"));
+            assert!(!preview.modules.contains_key("automation"));
+            if indices.contains(&2) {
+                assert_eq!(
+                    preview.modules["digiseller_connector"].trust_level,
+                    "private"
+                );
+                assert!(
+                    preview.modules["digiseller_connector"]
+                        .depends_on
+                        .iter()
+                        .any(|slug| slug == "digital_key")
+                );
+            }
+        }
     }
 
     #[tokio::test]

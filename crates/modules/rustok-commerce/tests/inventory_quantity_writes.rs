@@ -118,7 +118,7 @@ async fn fixture(db: &DatabaseConnection, catalog: &CatalogService) -> Fixture {
 
 fn service(db: &DatabaseConnection) -> InventoryService {
     InventoryService::new(
-        rustok_commerce::services::context::embedded_inventory_product_reference(&db.clone()),
+        crate::product_reference::availability(&db.clone()),
         db.clone(),
         super::support::outbox_event_bus(db),
     )
@@ -664,7 +664,7 @@ async fn quantity_later_product_publication_failure_rolls_back_stock_price_and_v
             )),
         ))
         .with_inventory_port(rustok_inventory::in_process_product_inventory_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             db.clone(),
             events,
         ));
@@ -699,7 +699,7 @@ async fn quantity_bootstrap_hook_never_commits_independently_of_caller_rollback(
     let before = snapshot(&db).await;
     let txn = db.begin().await.unwrap();
     let port = rustok_inventory::in_process_product_inventory_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         db.clone(),
         super::support::outbox_event_bus(&db),
     );
@@ -851,7 +851,7 @@ async fn initial_inventory_refuses_foreign_or_archived_location_snapshots() {
                 sku: sku.clone(),
                 available_quantity: 1,
             },
-            &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            &crate::product_reference::transaction(),
         )
         .await
         .unwrap_err();
@@ -874,7 +874,7 @@ async fn initial_inventory_refuses_foreign_or_archived_location_snapshots() {
             sku: sku.clone(),
             available_quantity: 1,
         },
-        &rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        &crate::product_reference::transaction(),
     )
     .await
     .unwrap_err();
@@ -894,7 +894,7 @@ async fn product_inventory_bootstrap_refuses_foreign_sku_before_creating_locatio
     let before = snapshot(&db).await;
     let txn = db.begin().await.unwrap();
     let port = rustok_inventory::in_process_product_inventory_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         db.clone(),
         super::support::outbox_event_bus(&db),
     );

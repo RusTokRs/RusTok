@@ -16,7 +16,8 @@ pub(super) async fn identity_available(
     deadline: Instant,
 ) -> Result<bool, PortError> {
     check_identity(
-        host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()
+        host.shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+            .unwrap_or_else(|| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
             .as_deref(),
         tenant_id,
         request,

@@ -407,7 +407,8 @@ impl PublicReader {
             return Ok(false);
         }
         let channel = host
-            .shared_get::<Arc<dyn ActiveChannelSelectionPort>>()
+            .shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+            .unwrap_or_else(|| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
             .ok_or_else(unavailable)?;
         let context = PortContext::new(
             scope.tenant_id.to_string(),

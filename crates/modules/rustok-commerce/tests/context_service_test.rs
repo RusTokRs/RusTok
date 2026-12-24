@@ -21,7 +21,7 @@ async fn setup() -> (DatabaseConnection, StoreContextService, RegionService) {
     (
         db.clone(),
         StoreContextService::new(
-            db.clone(),
+            rustok_tenant::in_process_tenant_storefront_binding(db.clone()),
             std::sync::Arc::new(RegionService::new(db.clone())),
         ),
         RegionService::new(db),
@@ -201,6 +201,103 @@ async fn resolve_context_uses_current_policy_after_a_tenant_default_switch() {
 }
 
 #[tokio::test]
+async fn host_selected_tenant_binding_cannot_be_recreated_from_local_storage() {
+    use rustok_tenant_ports::TenantStorefrontReadBinding;
+    use std::sync::Arc;
+
+    let (db, _, _) = setup().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant_context(&db, tenant).await;
+    let local = rustok_tenant::in_process_tenant_storefront_binding(db.clone());
+    let selected = TenantStorefrontReadBinding::new(
+        Arc::new(admitted_tenant(tenant, true)),
+        Arc::new(CurrentLocalePolicy(french_locale_policy(tenant))),
+    );
+    let host = rustok_api::HostRuntimeContext::new(db.clone()).with_shared_value(local);
+    let withdrawn = host
+        .clone()
+        .with_shared_value::<Option<TenantStorefrontReadBinding>>(None);
+    for host in [rustok_api::HostRuntimeContext::new(db), withdrawn] {
+        let error = StoreContextService::from_host(&host)
+            .resolve_context(tenant, english_store_context_request())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, rustok_commerce::StoreContextError::TenantBoundary {
+            code, retryable: true, ..
+        } if code == "commerce.storefront_tenant_provider_missing")
+        );
+    }
+    let remote = host.with_shared_value(Some(selected));
+    let actual = StoreContextService::from_host(&remote)
+        .resolve_context(tenant, english_store_context_request())
+        .await
+        .unwrap();
+    assert_eq!(actual.default_locale, "fr");
+    assert_eq!(actual.locale, "fr");
+}
+
+struct PendingTenant;
+#[async_trait::async_trait]
+impl TenantReadPort for PendingTenant {
+    async fn read_tenant(
+        &self,
+        _: PortContext,
+        _: TenantReadRequest,
+    ) -> Result<TenantReadProjection, PortError> {
+        std::future::pending().await
+    }
+    async fn read_default_active_tenant(
+        &self,
+        _: PortContext,
+    ) -> Result<TenantReadProjection, PortError> {
+        panic!("no default tenant fallback")
+    }
+}
+struct PendingLocales;
+#[async_trait::async_trait]
+impl TenantLocalePolicyPort for PendingLocales {
+    async fn read_locale_policy(
+        &self,
+        _: PortContext,
+    ) -> Result<TenantLocalePolicyProjection, PortError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn selected_tenant_admission_and_locale_reads_have_caller_deadlines() {
+    use rustok_tenant_ports::TenantStorefrontReadBinding;
+    use std::sync::Arc;
+
+    let tenant = Uuid::new_v4();
+    for binding in [
+        TenantStorefrontReadBinding::new(
+            Arc::new(PendingTenant),
+            Arc::new(CurrentLocalePolicy(french_locale_policy(tenant))),
+        ),
+        TenantStorefrontReadBinding::new(
+            Arc::new(admitted_tenant(tenant, true)),
+            Arc::new(PendingLocales),
+        ),
+    ] {
+        let service = StoreContextService::with_selected_ports(Some(binding), None);
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            service.resolve_context(tenant, english_store_context_request()),
+        )
+        .await
+        .expect("Commerce must enforce the three-second caller deadline")
+        .unwrap_err();
+        assert!(
+            matches!(error, rustok_commerce::StoreContextError::TenantBoundary {
+            code, kind: rustok_api::PortErrorKind::Timeout, retryable: true, ..
+        } if code == "commerce.tenant_read_deadline_exceeded")
+        );
+    }
+}
+
+#[tokio::test]
 async fn resolve_context_preserves_default_for_the_legacy_empty_locale_policy() {
     let (_, _, regions) = setup().await;
     let tenant_id = Uuid::new_v4();
@@ -228,7 +325,10 @@ async fn resolve_context_rejects_foreign_or_invalid_locale_policy() {
     let mut disabled_default = french_locale_policy(tenant_id);
     disabled_default.locales[0].is_enabled = false;
 
+    let mut duplicate = french_locale_policy(tenant_id);
+    duplicate.locales.push(duplicate.locales[0].clone());
     for (policy, expected_code) in [
+        (duplicate, "tenant.locale_policy_duplicate_locale"),
         (
             french_locale_policy(Uuid::new_v4()),
             "tenant.locale_policy_identity_mismatch",
@@ -523,7 +623,10 @@ async fn external_region_deadline_is_enforced_by_commerce() {
     let (db, _, _) = setup().await;
     let tenant = Uuid::new_v4();
     seed_tenant_context(&db, tenant).await;
-    let service = StoreContextService::new(db, std::sync::Arc::new(PendingRegion));
+    let service = StoreContextService::new(
+        rustok_tenant::in_process_tenant_storefront_binding(db),
+        std::sync::Arc::new(PendingRegion),
+    );
     let unscoped = service
         .resolve_context(
             tenant,

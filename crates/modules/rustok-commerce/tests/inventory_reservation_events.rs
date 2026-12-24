@@ -149,7 +149,7 @@ async fn negative_backorder_identity_reserve_persists_one_quantity_free_current_
     let f = fixture().await;
     let request = request(&f);
     let result = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     )
@@ -171,7 +171,7 @@ async fn identity_release_uses_current_releasing_actor_and_exact_replays_emit_no
     let f = fixture().await;
     let request = request(&f);
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -213,7 +213,7 @@ async fn identity_release_refuses_changed_allocation_and_unproven_replay() {
     let f = fixture().await;
     let request = request(&f);
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -313,7 +313,7 @@ async fn reserve_replay_has_no_new_outbox_dependency() {
     let f = fixture().await;
     let request = request(&f);
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -335,7 +335,7 @@ async fn released_replay_and_zero_quantity_need_no_outbox() {
     let f = fixture().await;
     let request = request(&f);
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -375,7 +375,7 @@ async fn missing_outbox_rolls_back_new_identity_allocation() {
     sql(&f, "DROP TABLE sys_events").await;
     assert!(
         in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             f.db.clone(),
             support::outbox_event_bus(&f.db)
         )
@@ -398,7 +398,7 @@ async fn missing_outbox_rolls_back_identity_release_and_preserves_terminal_metad
     let f = fixture().await;
     let request = request(&f);
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -462,7 +462,7 @@ async fn suppressed_identity_receipt_insert_cannot_publish_or_acknowledge_a_rese
     sql(&f, "CREATE TRIGGER suppress_identity_insert BEFORE INSERT ON reservation_items BEGIN SELECT RAISE(IGNORE); END").await;
     assert!(
         in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             f.db.clone(),
             support::outbox_event_bus(&f.db)
         )
@@ -486,7 +486,7 @@ async fn suppressed_identity_receipt_release_rolls_back_counter_and_emits_no_new
     let f = fixture().await;
     let request = request(&f);
     let port = in_process_inventory_reservation_identity_port(
-        rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+        crate::product_reference::transaction(),
         f.db.clone(),
         support::outbox_event_bus(&f.db),
     );
@@ -514,7 +514,7 @@ async fn invalid_current_human_actor_refuses_fresh_movement_without_using_saved_
     let invalid = context(&f, Uuid::nil());
     assert!(
         in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             f.db.clone(),
             support::outbox_event_bus(&f.db)
         )
@@ -553,7 +553,7 @@ async fn checked_identity_reservation_overflow_refuses_without_a_new_fact() {
     let before = level(&f).await;
     assert!(
         in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             f.db.clone(),
             support::outbox_event_bus(&f.db)
         )
@@ -578,7 +578,7 @@ async fn suppressed_canonical_contract_insert_rolls_back_all_local_reservation_e
     );
     assert!(
         in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             f.db.clone(),
             support::outbox_event_bus(&f.db)
         )
@@ -609,7 +609,7 @@ async fn identity_result_cannot_clamp_unrepresentable_negative_availability_into
     request.quantity = 1;
     assert!(
         in_process_inventory_reservation_identity_port(
-            rustok_commerce::services::context::embedded_inventory_transaction_reference(),
+            crate::product_reference::transaction(),
             f.db.clone(),
             support::outbox_event_bus(&f.db)
         )

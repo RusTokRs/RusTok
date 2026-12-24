@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["server"]
 migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
+    "dep:tokio",
     "migrations",
     "dep:async-graphql",
     "dep:axum",
@@ -29,7 +30,6 @@ server = [
     "dep:rustok-web",
     "dep:serde",
     "dep:thiserror",
-    "dep:tokio",
     "dep:tracing",
     "dep:utoipa",
     "dep:uuid",

@@ -1904,7 +1904,14 @@ the projection. Registry-release projection also belongs to
 durable localized active metadata, canonical artifact references, yanked
 versions, and publisher identity. GraphQL and the public registry adapter consume
 those owner projections without reading registry tables.
-The same owner exposes one request-scoped publish-status snapshot for public
+Catalog list reads release rows, exact artifact contracts and localized
+metadata in one owner snapshot; detail uses that same transaction for its
+lifecycle projection. Standalone lifecycle and exact request status also
+combine their owner, request, stage, retry and event facts in one committed
+snapshot. PostgreSQL uses read-only repeatable read; SQLite uses a transaction.
+No provider/storage IO is performed inside those transactions. Snapshot reads
+are not mutation authority or a substitute for reviewed CAS revisions.
+The same owner exposes one request-scoped publish-status snapshot for authorized
 status and approval-preview paths. The status projection loads only the
 addressed immutable request, includes its identity,
 warnings, errors, acceptance fact, override guidance, and semantic next action,
@@ -1912,7 +1919,11 @@ and derives validation stages, gates, override requirements, and actor-visible
 actions from durable facts. It never substitutes a newer request for the same
 slug. The server supplies only authenticated principal/permission facts and
 maps a semantic next action to its own route and response text; it does not
-read a publish-request persistence model or recreate lifecycle policy.
+read a publish-request persistence model or recreate lifecycle policy. The
+REST GET/HEAD status handler requires the live direct user scope and the
+snapshot's management authorization before returning private, non-cacheable
+status. Actor-less owner status is an internal projection, never anonymous
+HTTP authority.
 The browser-visible status and generic governance mutation envelopes are the
 strict shared `rustok_api::RegistryPublishStatus` and `RegistryMutationResult`
 contracts. The server carries the owner-issued gate, action, and complete
@@ -1981,9 +1992,19 @@ The generation is the latest unique matching receipt's expected revision
 plus one. Same-byte reuploads get a different generation; old receipts can
 no longer confirm the current object. Current exact replays cannot recreate
 missing bytes. Status exposes the witness and the upload response confirms
-the exact submitted revision, checksum, size and content type. Older
-staging/evidence timestamp comparisons must still be migrated to this
-witness; they are not represented as completed generation fencing.
+the exact submitted revision, checksum, size and content type. Staging producers and consumers now require the exact current attachment
+generation, including same-byte reuploads. The existing stage command
+expected revision is the ordering witness: it must be at least the attachment
+revision and strictly below the committed request revision. Only the unique
+latest stage for the origin may be used by validation, admission, publication,
+source loading or promotion. An older stage cannot win by its timestamp or
+matching digest, and an older exact stage retry cannot confirm newer staging.
+The owner reads correlated receipt proof in a separate statement after locking
+the request, avoiding a stale PostgreSQL snapshot after a lock wait. REST stage
+commands require the caller-reviewed revision and return attachment, exact
+stage and current request revisions. Publication evidence and platform
+admission receipts still require generation/stage binding instead of timestamp
+freshness; that boundary is explicitly unfinished.
 All current origin-selected validation gates are `owner_evidence`: their
 projection is non-runnable and does not advertise manual or remote reason codes.
 Manual report previews and fresh writes cannot complete them. The live manual
@@ -2009,10 +2030,11 @@ supplies owner-derived rejected-request retry eligibility, effective publisher
 identity, and the latest stage facts required for approval-override evidence,
 so live adapters no longer read a publish-request persistence model after the
 owner status lookup.
-Artifact download uses a separate host-only owner snapshot containing only the
-attached storage key and content type. It intentionally treats an absent or
-unattached request as unavailable and never adds storage topology to public
-publish-status DTOs.
+Artifact download uses a separate host-only owner snapshot containing the
+exact attachment generation, canonical storage key, checksum, size and content
+type. It samples the current owner binding and request in one statement and
+requires authenticated direct-user authority; absent or unproven attachments
+are unavailable without adding storage topology to public publish-status DTOs.
 Validation-queue and validation-stage dry-run previews likewise use the exact
 owner status snapshot after authentication instead of preflighting a server
 request persistence model.
@@ -3181,17 +3203,26 @@ outage. Owner, policy, and journal errors still stop immediately. No new retry o
 point-in-time evidence, not proof of physical reclamation (including versions),
 durable deletion after power loss, or external quiescence.
 
-### Registry publish-artifact download integrity (source only)
+### Registry publish-artifact download integrity and authority
 
-The owner download projection now rejects missing/invalid checksum or size,
-noncanonical locators and sizes above the existing publish-bundle cap. The
-host validates the signed-download HEAD size before issuing a redirect; the
-claimed validation reader remains responsible for verifying redirected bytes.
-Direct downloads bound the body by the owner size and verify SHA-256 before
-returning any bytes. Legacy noncanonical locators are intentionally not served;
-operators must inventory and repair old metadata through verified owner recovery
-before relying on those downloads. No automatic rewrite, new authorization
-path, or change to the signing TTL is introduced. Regression execution pending.
+The owner download projection rejects missing or ambiguous attachment receipts,
+noncanonical locators, invalid digests, zero and over-cap sizes. One statement
+joins the current owner binding and request and derives the exact committed
+upload generation. The host checks the original direct session and RBAC scope
+before storage IO and again afterward, then requires the same authorized
+attachment witness before disclosing bounded, SHA-256-verified bytes.
+Same-content reupload creates a new witness; a former owner cannot receive a
+new attachment through an earlier status authorization. The host delivers a
+private, non-cacheable octet-stream attachment without a signed storage URL
+or inline content type. The generic remote-runner secret is not download
+authority and no current remote stage is runnable. Independent validation
+work also requires a canonical locator and committed attachment receipt
+before issuing its exact claim; the shared byte reader independently verifies
+key, size and digest. Legacy unproven metadata requires explicit owner recovery,
+not automatic rewrite. The final checks are point-in-time observations before
+response issuance, not proof of revocation of bytes already received. Mounted
+server/runtime and PostgreSQL verification remain pending.
+
 
 Snapshot collection prioritizes interrupted collecting work and then ready
 snapshots whose durable legal hold is clear and retention deadline has elapsed,
@@ -3528,3 +3559,19 @@ process cancellation may leave subprocesses or provider effects alive;
 no outcome is settled automatically. The returned exact observation bytes
 are local evidence only; independent settlement remains mandatory.
 No serving composition or production deployment is claimed. Tests unrun.
+
+### Validation job claim and settlement identity
+
+Migration 000349 persists the single claim token, principal, reviewed request
+revision and DB-wall-clock start on the existing job. Result and retry writes
+retain the request-before-job fence and require the exact unexpired claim.
+Retries advance sequentially and exact latest retry replay is read-only.
+Terminal replay compares the original normalized result receipt, not current
+request status; historical unproven claims and results are never fabricated.
+Platform/Alloy evidence producers carry the claim through external IO, recheck
+it inside each owner write, and attribute newly committed evidence to that
+job. Only contiguous matching evidence successors of the claimed stage and
+attachment can advance the reviewed revision. Independent owner evidence
+remains independent; it cannot advance a different running job. Authorized
+enqueue recovers expired or unproven running jobs. SQLite migration SQL was
+checked directly; full runtime and PostgreSQL verification remain pending.

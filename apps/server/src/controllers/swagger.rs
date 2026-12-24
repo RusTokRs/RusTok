@@ -163,6 +163,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
             crate::services::marketplace_catalog::RegistryPlatformBuildStageRequest,
             crate::services::marketplace_catalog::RegistryPlatformBuildStageResponse,
             crate::services::marketplace_catalog::RegistryAuthorSignatureEvidenceRequest,
+            crate::services::marketplace_catalog::RegistryAuthorSignatureEvidenceResponse,
             crate::services::marketplace_catalog::RegistryPublishArtifactOrigin,
             crate::services::marketplace_catalog::RegistryPublishModuleRequest,
             crate::services::marketplace_catalog::RegistryPublishMarketplaceRequest,
@@ -820,14 +821,26 @@ mod tests {
             );
         }
 
-        assert!(
-            openapi
-                .paths
-                .get_path_operation("/v2/catalog/publish/{request_id}", HttpMethod::Get)
-                .and_then(|operation| operation.security.as_ref())
-                .is_none(),
-            "publish status remains anonymously readable"
+        let status = openapi
+            .paths
+            .get_path_operation("/v2/catalog/publish/{request_id}", HttpMethod::Get)
+            .expect("publish status operation must exist");
+        assert_eq!(
+            serde_json::to_value(
+                status
+                    .security
+                    .as_ref()
+                    .expect("status requires bearer authentication")
+            )
+            .expect("security serializes"),
+            serde_json::json!([{ "bearer_auth": [] }])
         );
+        for code in ["200", "400", "401", "403", "404"] {
+            assert!(
+                status.responses.responses.contains_key(code),
+                "publish status must document HTTP {code}"
+            );
+        }
 
         let download_security = openapi
             .paths
@@ -836,14 +849,11 @@ mod tests {
                 HttpMethod::Get,
             )
             .and_then(|operation| operation.security.as_ref())
-            .expect("artifact download must expose bearer-or-runner authentication");
+            .expect("artifact download must expose direct user bearer authentication");
 
         assert_eq!(
             serde_json::to_value(download_security).expect("security serializes"),
-            serde_json::json!([
-                { "bearer_auth": [] },
-                { "runner_token": [] }
-            ])
+            serde_json::json!([{ "bearer_auth": [] }])
         );
 
         let download = openapi
@@ -853,7 +863,7 @@ mod tests {
                 HttpMethod::Get,
             )
             .expect("artifact download operation must exist");
-        for status in ["200", "307", "400", "401", "403", "404"] {
+        for status in ["200", "400", "401", "403", "404", "409"] {
             assert!(
                 download.responses.responses.contains_key(status),
                 "artifact download must document HTTP {status}"

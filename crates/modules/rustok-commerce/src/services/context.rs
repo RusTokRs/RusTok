@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rustok_api::{
     PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, PortError, PortErrorKind, TenantLocale,
@@ -9,8 +9,9 @@ use uuid::Uuid;
 
 use rustok_region_ports::RegionResponse;
 use rustok_region_ports::{RegionReadPort, RegionReadRequest, RegionReadSelector};
-use rustok_tenant::{
+use rustok_tenant_ports::{
     TenantLocalePolicyPort, TenantReadPort, TenantReadRequest, TenantReadSelector,
+    TenantStorefrontReadBinding,
 };
 
 use crate::dto::{ResolveStoreContextInput, StoreContextResponse};
@@ -27,6 +28,19 @@ pub(crate) async fn bounded_region_read<T>(
             PortError::timeout(
                 "commerce.region_read_deadline_exceeded",
                 "Region read exceeded its deadline",
+            )
+        })?
+}
+
+async fn bounded_tenant_read<T>(
+    read: impl std::future::Future<Output = Result<T, PortError>>,
+) -> Result<T, PortError> {
+    tokio::time::timeout(STORE_CONTEXT_PORT_TIMEOUT, read)
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "commerce.tenant_read_deadline_exceeded",
+                "Tenant read exceeded its deadline",
             )
         })?
 }
@@ -48,7 +62,12 @@ pub enum StoreContextError {
         region_id: Uuid,
     },
     #[error("tenant boundary `{code}` failed: {message}")]
-    TenantBoundary { code: String, message: String },
+    TenantBoundary {
+        code: String,
+        message: String,
+        kind: PortErrorKind,
+        retryable: bool,
+    },
     #[error("region boundary `{code}` failed: {message}")]
     RegionBoundary {
         code: String,
@@ -61,25 +80,25 @@ pub enum StoreContextError {
 }
 
 pub struct StoreContextService {
-    tenant_read_port: Arc<dyn TenantReadPort>,
-    tenant_locale_policy_port: Arc<dyn TenantLocalePolicyPort>,
+    tenant_read: Option<TenantStorefrontReadBinding>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
 }
 
 impl StoreContextService {
-    pub fn new(db: sea_orm::DatabaseConnection, region_read_port: Arc<dyn RegionReadPort>) -> Self {
-        Self::with_optional_region_read_port(db, Some(region_read_port))
+    pub fn new(
+        tenant: TenantStorefrontReadBinding,
+        region_read_port: Arc<dyn RegionReadPort>,
+    ) -> Self {
+        Self::with_selected_ports(Some(tenant), Some(region_read_port))
     }
 
-    pub fn with_optional_region_read_port(
-        db: sea_orm::DatabaseConnection,
+    /// Only the composition root may choose a Tenant owner.
+    pub fn with_selected_ports(
+        tenant_read: Option<TenantStorefrontReadBinding>,
         region_read_port: Option<Arc<dyn RegionReadPort>>,
     ) -> Self {
-        let (tenant_read_port, tenant_locale_policy_port) =
-            rustok_tenant::in_process_tenant_storefront_ports(db);
         Self {
-            tenant_read_port,
-            tenant_locale_policy_port,
+            tenant_read,
             region_read_port,
         }
     }
@@ -89,11 +108,21 @@ impl StoreContextService {
         tenant_locale_policy_port: Arc<dyn TenantLocalePolicyPort>,
         region_read_port: Arc<dyn RegionReadPort>,
     ) -> Self {
-        Self {
-            tenant_read_port,
-            tenant_locale_policy_port,
-            region_read_port: Some(region_read_port),
-        }
+        Self::new(
+            TenantStorefrontReadBinding::new(tenant_read_port, tenant_locale_policy_port),
+            region_read_port,
+        )
+    }
+
+    pub fn from_host(host: &rustok_api::HostRuntimeContext) -> Self {
+        Self::with_selected_ports(
+            crate::graphql_runtime::selected_tenant_read_from_host(host),
+            crate::graphql_runtime::selected_region_read_from_host(host),
+        )
+    }
+
+    pub(crate) fn selected_tenant_read_binding(&self) -> Option<TenantStorefrontReadBinding> {
+        self.tenant_read.clone()
     }
 
     pub(crate) fn selected_region_read_port(&self) -> Option<Arc<dyn RegionReadPort>> {
@@ -256,21 +285,35 @@ impl StoreContextService {
         &self,
         tenant_id: Uuid,
     ) -> StoreContextResult<(String, Vec<String>)> {
-        let tenant = self
-            .tenant_read_port
-            .read_tenant(
-                store_context_port_context(tenant_id, PLATFORM_FALLBACK_LOCALE, "tenant"),
-                TenantReadRequest {
-                    selector: TenantReadSelector::Id(tenant_id),
-                    include_inactive: false,
-                },
+        if tenant_id.is_nil() {
+            return Err(StoreContextError::Validation(
+                "Tenant ID must not be nil".into(),
+            ));
+        }
+        let binding = self.tenant_read.as_ref().ok_or_else(|| {
+            map_tenant_port_error(
+                tenant_id,
+                PortError::unavailable(
+                    "commerce.storefront_tenant_provider_missing",
+                    "Storefront Tenant provider is unavailable",
+                ),
             )
-            .await
-            .map_err(|error| map_tenant_port_error(tenant_id, error))?;
+        })?;
+        let tenant = bounded_tenant_read(binding.tenant.read_tenant(
+            store_context_port_context(tenant_id, PLATFORM_FALLBACK_LOCALE, "tenant"),
+            TenantReadRequest {
+                selector: TenantReadSelector::Id(tenant_id),
+                include_inactive: false,
+            },
+        ))
+        .await
+        .map_err(|error| map_tenant_port_error(tenant_id, error))?;
         if tenant.id != tenant_id {
             return Err(StoreContextError::TenantBoundary {
                 code: "tenant.read_identity_mismatch".to_string(),
                 message: "tenant owner returned a different tenant".to_string(),
+                kind: PortErrorKind::InvariantViolation,
+                retryable: false,
             });
         }
         if !tenant.is_active {
@@ -278,19 +321,17 @@ impl StoreContextService {
         }
         // The admission projection may predate a concurrent locale commit.
         // Its default is not authority for the revisioned policy response.
-        let policy = self
-            .tenant_locale_policy_port
-            .read_locale_policy(store_context_port_context(
-                tenant_id,
-                PLATFORM_FALLBACK_LOCALE,
-                "locale-policy",
-            ))
-            .await
-            .map_err(|error| map_tenant_port_error(tenant_id, error))?;
+        let policy = bounded_tenant_read(binding.locales.read_locale_policy(
+            store_context_port_context(tenant_id, PLATFORM_FALLBACK_LOCALE, "locale-policy"),
+        ))
+        .await
+        .map_err(|error| map_tenant_port_error(tenant_id, error))?;
         if policy.tenant_id != tenant_id {
             return Err(StoreContextError::TenantBoundary {
                 code: "tenant.locale_policy_identity_mismatch".to_string(),
                 message: "tenant locale policy belongs to a different tenant".to_string(),
+                kind: PortErrorKind::InvariantViolation,
+                retryable: false,
             });
         }
         // Preserve the owner's legacy zero-revision projection with no rows,
@@ -298,6 +339,19 @@ impl StoreContextService {
         if policy.revision == 0 && policy.locales.is_empty() {
             let default_locale = policy.default_locale.into_inner();
             return Ok((default_locale.clone(), vec![default_locale]));
+        }
+        let mut seen = HashSet::with_capacity(policy.locales.len());
+        if policy
+            .locales
+            .iter()
+            .any(|entry| !seen.insert(entry.locale.as_str()))
+        {
+            return Err(StoreContextError::TenantBoundary {
+                code: "tenant.locale_policy_duplicate_locale".into(),
+                message: "tenant locale policy contains a duplicate locale".into(),
+                kind: PortErrorKind::InvariantViolation,
+                retryable: false,
+            });
         }
         let mut defaults = policy.locales.iter().filter(|locale| locale.is_default);
         if policy.revision < 0
@@ -309,6 +363,8 @@ impl StoreContextService {
             return Err(StoreContextError::TenantBoundary {
                 code: "tenant.locale_policy_invalid_default".to_string(),
                 message: "tenant locale policy has no unique enabled default".to_string(),
+                kind: PortErrorKind::InvariantViolation,
+                retryable: false,
             });
         }
         let default_locale = policy.default_locale.into_inner();
@@ -340,6 +396,8 @@ fn map_tenant_port_error(tenant_id: Uuid, error: PortError) -> StoreContextError
         StoreContextError::TenantBoundary {
             code: error.code,
             message: error.message,
+            kind: error.kind,
+            retryable: error.retryable,
         }
     }
 }
@@ -372,7 +430,8 @@ fn normalize_currency(value: &str) -> StoreContextResult<String> {
 
 /// Explicit compatibility composition for a native Commerce host. Product owns
 /// both reference implementations; Inventory only receives the capabilities.
-pub fn embedded_inventory_product_reference(
+#[cfg(test)]
+pub(crate) fn embedded_inventory_product_reference(
     db: &sea_orm::DatabaseConnection,
 ) -> rustok_inventory::InventoryProductAvailabilityRuntime {
     rustok_inventory::InventoryProductAvailabilityRuntime::from_native_ports(
@@ -381,7 +440,8 @@ pub fn embedded_inventory_product_reference(
 }
 
 /// A co-located write participant must use the caller's transaction.
-pub fn embedded_inventory_transaction_reference()
+#[cfg(test)]
+pub(crate) fn embedded_inventory_transaction_reference()
 -> rustok_inventory::InventoryProductAvailabilityRuntime {
     rustok_inventory::InventoryProductAvailabilityRuntime::from_native_transaction(
         rustok_product::in_process_product_variant_inventory_transaction_port(),

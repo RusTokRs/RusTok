@@ -111,8 +111,8 @@ for (const [value, label] of [
   ['TenantNotFound(Uuid)', 'owner tenant variant'],
   ['Validation(String)', 'owner validation variant'],
   ['CurrencyRegionMismatch {', 'owner currency-region variant'],
-  ['TenantBoundary { code: String, message: String }', 'owner tenant boundary variant'],
-  ['RegionBoundary { code: String, message: String }', 'owner region boundary variant'],
+  ['TenantBoundary {', 'owner tenant boundary variant'],
+  ['RegionBoundary {', 'owner region boundary variant'],
   ['Database(#[from] sea_orm::DbErr)', 'owner database variant'],
 ]) {
   requireText(ownerSource, value, label);
@@ -127,7 +127,7 @@ for (const [value, label] of [
   requireText(source, value, label);
 }
 
-const serviceConstructors = source.match(/StoreContextService::new\(/g) ?? [];
+const serviceConstructors = source.match(/StoreContextService::with_selected_ports\(/g) ?? [];
 if (serviceConstructors.length !== 2) {
   failures.push(`expected two store-context service constructors, found ${serviceConstructors.length}`);
 }
@@ -137,8 +137,8 @@ if (contextResolutions.length !== 2) {
 }
 
 const temporaryCodeOccurrences = facade.match(/"STORE_CONTEXT_TEMPORARILY_UNAVAILABLE"/g) ?? [];
-if (temporaryCodeOccurrences.length !== 1) {
-  failures.push(`expected one retryable database envelope, found ${temporaryCodeOccurrences.length}`);
+if (temporaryCodeOccurrences.length !== 3) {
+  failures.push(`expected Tenant, Region, and database retryable envelopes, found ${temporaryCodeOccurrences.length}`);
 }
 
 if (failures.length > 0) {

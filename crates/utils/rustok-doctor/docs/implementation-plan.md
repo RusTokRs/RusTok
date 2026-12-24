@@ -51,8 +51,9 @@ or security-engine expansion in the older work breakdown and checkpoints.
   [Kani](https://model-checking.github.io/kani/) is a candidate for selective
   proof harnesses, not a substitute for ordinary linting. These are evaluation
   candidates, not integrations already shipped or claims of complete coverage.
-- D09 remains the immediate stabilization track for the existing Doctor.
-  D00 retains baseline/inventory evidence; D01–D03 may reuse the existing
+- D09 stabilization of the shipped Doctor is now accepted at the
+  [final tested revision](#d095-self-contained-acceptance-evidence--2026-12-24).
+  Preserve that quality scope and evidence. D00 retains baseline/inventory evidence; D01–D03 may reuse the existing
   local core only for measured uncovered Doctor-owned witnesses, without
   rebuilding general parsing, type resolution, borrowing or interprocedural
   infrastructure. D04–D05 remain deferred and are not automatic bulk
@@ -69,6 +70,361 @@ or security-engine expansion in the older work breakdown and checkpoints.
   gap remains, stop native development for that family; document external
   coverage or owner verification instead of counting it as active Doctor
   coverage.
+
+### Post-MVP security comparison — 2026-12-24
+
+Maintainer accepted the shipped Doctor MVP and authorized the next security
+development stage. D06–D08 are active **evaluation** work, not accepted
+scanner capabilities. Keep the 691-test D09 acceptance separate. Start with
+D07.1 (unsafe memory), then D07.3 (SQL/injection) and D07.4
+(RusToK authorization and tenant authority) as the next high-value slices.
+Retain independent scheduled tool runs and the current default Doctor gate.
+
+Input main: `ab17f6cf884e22848657c2ab542c7e23063dbe0b`.
+The existing CodeQL Advanced workflow runs Rust in build mode `none`,
+with no query-suite override, at 03:17/15:17 UTC and on manual dispatch.
+At this checkpoint its newly configured scheduled Rust run is not yet
+evidenced. Do not treat old workflow results or a synthetic database as
+workspace coverage.
+
+**External analysis eligibility and version.** GitHub documents CodeQL code
+scanning for public repositories ([availability](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning)).
+The downloaded CLI's LICENSE.md separately restricts free local analysis
+to an OSI-approved open-source codebase (or specified demonstration/query
+testing uses); RusToK currently uses BSL 1.1, not an OSI-approved license.
+Check entitlement/terms before a direct standalone analysis of RusToK.
+This checkpoint ran only an independently authored synthetic query-test
+crate, not the RusToK source with the CLI. The existing GitHub-managed
+workflow is unchanged. See [CLI setup and license notice](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/scan-from-the-command-line/set-up-codeql-cli).
+
+Rust-only CodeQL bundle 2.27.7, SHA-256
+`dd26c2b3ac35582b6001b67a55165fc335f4678ca01634bf050688d3f4ed5ed9`
+([release](https://github.com/github/codeql-action/releases/tag/codeql-bundle-v2.27.7)),
+contains `codeql/rust-queries@0.1.48` and
+`codeql/rust-all@0.2.27`. Resolving bundled suites gave 38 default
+queries (18 in security directories) versus 40 security-extended queries
+(20 in security directories). The two additional query files are
+`AccessAfterLifetime.ql` and `LogInjection.ql`. The default suite already
+contains `AccessInvalidPointer.ql`, SQL injection, command and path
+injection, TLS certificate disabling, and uncontrolled allocation size.
+These are capabilities of this pinned pack, not evidence that the
+scheduled workflow uses this exact pack or that its models cover RusToK.
+
+**Initial ownership and gap map (not a complete D07 inventory):**
+
+| Family | Existing native / owner evidence | Independent tool candidate and unresolved boundary |
+| --- | --- | --- |
+| D07.1 unsafe memory | `P-RUST-MAYBEUNINIT-PROOF`, `P-RUST-UNSAFE-BLOCK-INVARIANT`, `P-RUST-UNSAFE-SEND-SYNC-CONTRACT`, `P-UNSAFE-VEC-SETLEN`, raw ownership and layout review | Compiler/Clippy for resolved validity diagnostics; CodeQL invalid-pointer and lifetime queries; Miri/Kani selectively, not universal proof. |
+| D07.2 FFI | `P-RUST-FFI-UNWIND-BOUNDARY` | No standalone dedicated FFI ABI contract query identified in the resolved suites. Foreign allocator, callback and ownership contracts remain owner review; compare before adding rules. |
+| D07.3 injection | `P-RAW-SQL-INTERP`, historical static identifier allowlist false positive | SQL/command/path/XSS queries. Need to validate source, sink and parameter binding models for actual owner APIs. |
+| D07.4 authorization / tenant | `P-FAIL-CLOSED`, `P-RUST-TENANT-FIELD-IDENTITY-MISMATCH`, `P-RUST-FORWARDING-AUTHORITY-OMITTED` (contract review), `P-TOKEN-CEILING` (owner review) | General data flow is not a tenant/RBAC policy proof. Require concrete owner authority, identity and effect contracts. |
+| D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
+| D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
+| D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND` (last two contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
+
+Source inspection of the pinned Rust model pack found explicit Axum remote
+handler sources and SQLx SQL sinks, but no SeaORM or async-graphql model
+entries by those library paths. RusToK uses SeaORM 2.0.2 and async-graphql
+7.2.1 (workspace manifest). This is a model-inventory observation, not a
+demonstration of missed alerts: interprocedural framework traversal or
+other models may still cover a particular call. For D07.3 the next
+comparative test should distinguish a modeled SQLx control from SeaORM
+`ConnectionTrait::execute_unprepared`, parameterized statements, a static
+identifier allowlist, and an actual owner witness. Do not convert the
+historical parked SQL/validation corpus into vulnerabilities just because
+a query name matches.
+
+**D07.1 first controlled replay.** Create an independent Rust 2024 library
+with no dependencies, named `doctor-codeql-smoke`, version 0.1.0, license
+MIT. Its following source is deliberately unsafe static-analysis test data:
+never execute the positive cases.
+
+```rust
+// SPDX-License-Identifier: MIT
+// Synthetic static-analysis controls only; never execute positive cases.
+pub fn null_across_call() -> u32 {
+    read_value(std::ptr::null())
+}
+
+fn read_value(pointer: *const u32) -> u32 {
+    // SAFETY: deliberately false claim to test that a comment is not proof.
+    unsafe { *pointer }
+}
+
+pub fn checked_null() -> Option<u32> {
+    let pointer = std::ptr::null::<u32>();
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: this branch cannot be reached for this known null pointer.
+    Some(unsafe { *pointer })
+}
+
+pub fn live_pointer() -> u32 {
+    let value = 13u32;
+    let pointer = &raw const value;
+    // SAFETY: value remains live and initialized.
+    unsafe { *pointer }
+}
+
+pub fn lifetime_ended() -> u32 {
+    let pointer = {
+        let local = 42u32;
+        &raw const local
+    };
+    // SAFETY: deliberately false claim to test scope/lifetime reasoning.
+    unsafe { *pointer }
+}
+
+pub fn immediate_uninit() -> u32 {
+    // SAFETY: deliberately false claim; this value is uninitialized.
+    unsafe { std::mem::MaybeUninit::<u32>::uninit().assume_init() }
+}
+
+pub fn initialized() -> u32 {
+    // SAFETY: initialized explicitly.
+    unsafe { std::mem::MaybeUninit::new(42u32).assume_init() }
+}
+```
+
+Run on Rust 1.100.1: `cargo clippy --locked --all-targets --message-format=json
+-- --force-warn clippy::undocumented_unsafe_blocks`, and Doctor
+`hygiene --path <fixture>/src/lib.rs --json` at the input commit.
+Build a CodeQL database in `none` mode and analyze only
+`queries/security/CWE-825/AccessInvalidPointer.ql` and
+`queries/security/CWE-825/AccessAfterLifetime.ql` with the pinned bundle.
+Use separate reports; do not merge or upload the synthetic results as
+RusToK code-scanning alerts.
+
+| Fixture observation | Doctor source | rustc/Clippy | CodeQL (two selected queries) |
+| --- | --- | --- | --- |
+| Null passed across a call, dereferenced (line 9) | no finding | no diagnostic | `rust/access-invalid-pointer`, path evidence |
+| Null check with rejecting branch (line 18) | no finding | no diagnostic | no finding |
+| Live initialized pointee (line 25) | no finding | no diagnostic | no finding |
+| Pointee lifetime ended (line 34) | no finding | no diagnostic | `rust/access-after-lifetime-ended`, path evidence |
+| Immediate uninitialized `u32` (line 39) | `P-RUST-MAYBEUNINIT-PROOF`, heuristic | `clippy::uninit_assumed_init` error and `invalid_value` warning | no finding from these two queries |
+| Initialized `u32` (line 44) | same ID, general audit candidate, not a defect | no diagnostic | no finding |
+
+Doctor scanned one file with zero parse failures; Clippy intentionally failed
+on the uninitialized value (normal and test builds each reported it).
+CodeQL database creation succeeded in 82.21 s, including first-time Rust
+component installation; query analysis and SARIF export succeeded in
+65.69 s, two threads, 2048 MiB requested RAM. SARIF contains exactly the
+two expected pointer findings; both negative pointer controls are clean.
+Sampled process-tree RSS was not reliable in this environment, so peak
+RSS and repository-scale time/precision are unmeasured. The two query
+results demonstrate actual extra signal beyond the current Doctor and
+Clippy, even against misleading SAFETY comments. The compiler/Clippy
+already owns the immediate invalid-value signal on this concrete type;
+the native general initialization audit is not equivalent. Do not add
+native generic pointer/taint machinery for the demonstrated external
+coverage or infer an owner vulnerability from this synthetic test.
+
+On unchanged real owner source
+`crates/modules/rustok-modules/src/storage_process.rs`, Doctor scans one
+file, zero AST parse failures, and two heuristic review findings at lines
+54 (`P-RUST-ZEROED-INVALID-TYPE`) and 68 (`P-RUST-MAYBEUNINIT-PROOF`).
+The source has a documented initialized writable buffer and successful
+FFI return guard before the initialization assumption. This demonstrates
+an existing audit candidate, not a confirmed owner defect. ABI and
+platform-specific initialization validity require owner proof. No CodeQL
+CLI run on this owner file was performed.
+
+Next: review the existing scheduled Rust job and actual extraction/model
+evidence; compare default versus extended on the relevant workload before
+changing its query configuration. Then test explicit SeaORM/Axum and
+async-graphql/tenant/RBAC boundaries. Keep uncovered cases visible, and
+only implement a Doctor-owned diagnostic if a current or historical real
+owner witness plus safe controls and tool comparison justify it.
+No D06–D08 exit is closed by this checkpoint.
+
+### D07.3: SQL injection comparison on actual framework versions — 2026-12-24
+
+Input main: `976b69b86f34f0994f9bafd80e030d1b03fdb16c`.
+The first CodeQL comparison established native ecosystem value for pointer
+checks; this slice tests SQL model coverage instead of adding another
+native taint engine. Use its same pinned CodeQL CLI 2.27.7, query pack
+0.1.48 and Rust library pack 0.2.27. The fixture is an independently
+authored MIT demonstration/query test, not a CLI scan of the BSL RusToK
+codebase. Do not publish its synthetic alerts into the owner's security
+dashboard.
+
+Create a separate temporary Rust 2024 library using Rust 1.100.1 with
+this manifest (exact direct versions taken from the workspace manifest
+and lock; no database servers, migrations, or live HTTP requests):
+
+```toml
+[package]
+name = "doctor-sql-smoke"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false }
+sea-orm = { version = "=2.0.2", default-features = false, features = ["mock"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["postgres"] }
+```
+
+The generated lock contains 169 packages and SHA-256
+`31e22ec42f4d07d22d451d5a0b58c69ee6e8af25a89b2a270c195596df346896`.
+The following source has four positive and three negative cases. The
+positive cases are static analysis controls only; never execute them.
+
+```rust
+// SPDX-License-Identifier: MIT
+// Independent static analysis controls, never expose routes or execute queries.
+use axum::{Router, extract::{Path, State}, routing::get};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use sqlx::{AssertSqlSafe, PgPool, Postgres};
+
+pub fn sea_router() -> Router<DatabaseConnection> {
+    Router::new()
+        .route("/direct/{name}", get(sea_direct))
+        .route("/helper/{name}", get(sea_helper))
+        .route("/raw/{name}", get(sea_raw))
+        .route("/bound/{name}", get(sea_bound))
+        .route("/allow/{name}", get(sea_allowlist))
+}
+
+pub fn sqlx_router() -> Router<PgPool> {
+    Router::new()
+        .route("/dynamic/{name}", get(sqlx_dynamic))
+        .route("/bound/{name}", get(sqlx_bound))
+}
+
+async fn sea_direct(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+
+async fn sea_helper(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let sql = build_query(&name);
+    drop(db.execute_unprepared(&sql).await);
+}
+
+fn build_query(name: &str) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+
+async fn sea_raw(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_string(DbBackend::Postgres, build_query(&name));
+    drop(db.execute_raw(stmt).await);
+}
+
+async fn sea_bound(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres, "SELECT id FROM demo WHERE name = $1", [Value::from(name)],
+    );
+    drop(db.execute_raw(stmt).await);
+}
+
+async fn sea_allowlist(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let table = match name.as_str() {
+        "a" => "demo_a",
+        "b" => "demo_b",
+        _ => return,
+    };
+    drop(db.execute_unprepared(&format!("SELECT id FROM {table}")).await);
+}
+
+async fn sqlx_dynamic(State(pool): State<PgPool>, Path(name): Path<String>) {
+    let sql = build_query(&name);
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(sql)).execute(&pool).await);
+}
+
+async fn sqlx_bound(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>("SELECT id FROM demo WHERE name = $1").bind(name).execute(&pool).await);
+}
+```
+
+`cargo check --locked --lib` and `cargo clippy --locked --lib -- -D warnings`
+both succeeded. No route or query was executed, and no workspace-wide
+build/test was started. Source inspection confirms SeaORM 2.0.2's
+`execute_unprepared(&self, sql: &str)` and `Statement::from_string`
+accept raw SQL strings, whereas `Statement::from_sql_and_values`
+separates SQL text from the value list. SQLx 0.9.1 requires an
+explicit `AssertSqlSafe` wrapper for this dynamic string control; the
+wrapper is not escaping or validation. See [SeaORM raw SQL](https://www.sea-ql.org/SeaORM/docs/basic-crud/raw-sql/),
+[SQLx parameter binding](https://docs.rs/sqlx/0.9.1/sqlx/query/struct.Query.html)
+and [CodeQL Rust library modeling](https://codeql.github.com/docs/codeql-language-guides/customizing-library-models-for-rust/).
+
+Baseline: Doctor scans one source with zero AST parse failures.
+`P-RAW-SQL-INTERP` reports the direct formatted SQL at line 23 and the
+closed identifier allowlist at line 53 (the latter is a review false
+positive, not an injection). It misses cross-function construction at
+line 28, raw Statement construction at line 36, and SQLx at line 58.
+Clippy has no SQL findings; it is not a SQL taint checker.
+
+CodeQL created a database from the fixture in 115.01 s and ran the
+unmodified upstream `rust/sql-injection` query in 104.96 s, returning
+**zero findings** with successful SARIF execution. All four synthetic
+positive cases are missed in the default result; do not assume documented
+SQLx model coverage means the actual dynamic string reaches the sink.
+
+An experimental two-entry model added
+`<sea_orm::database::connection::ConnectionTrait>::execute_unprepared`
+argument 0 and `<sea_orm::database::statement::Statement>::from_string`
+argument 1 as `sql-injection` sinks. On the exact same database it returned
+**one finding, line 23**, with path evidence; no false positives on the
+three negative cases. The SQL text produced in a helper remains missed.
+
+A local diagnostic query enumerated resolved calls, SQL sources and SQL
+sinks in that model run. Axum `get` resolves and creates sources for all
+seven registered handlers. The raw SeaORM sink resolves at lines 23, 28
+and 53; the trial Statement sink resolves at 36; the existing SQLx sinks
+resolve at 58 and 62. Thus missing findings at 28, 36 and 58 are not
+explained by missing source/sink declarations alone. They share the
+helper-produced formatting path; the exact incomplete transfer is not
+yet isolated. Do not add a name-based taint summary to paper over it.
+
+| Control | Doctor | CodeQL default | Final opt-in model |
+| --- | --- | --- | --- |
+| Direct unprepared SQL (23) | finding | missed | finding |
+| Helper-built unprepared SQL (28) | missed | missed | missed |
+| Helper-built raw Statement (36) | missed | missed | missed |
+| Bound values (41–44) | clean | clean | clean |
+| Closed allowlist (53) | review false positive | clean | clean |
+| SQLx helper with explicit assertion (58) | missed | missed | missed |
+| SQLx bound value (62) | clean | clean | clean |
+
+The narrowed, opt-in [model pack](../../../../.github/codeql/rust-security-models/README.md)
+contains only the verified `execute_unprepared` sink entry and pins
+`rust-all@0.2.27`; the unverified Statement model is not shipped. It is
+not enabled in CI. The exact checked-in pack returned the same single finding at line 23
+in a 25.09 s warm rerun (largest-child peak RSS 1,994,024 KiB).
+CodeQL ran with two threads and 4096 MiB requested RAM; cold
+database creation and query runs reported largest-child peak RSS of
+2,181,100 KiB and 2,365,444 KiB respectively (not aggregate process-tree
+RSS). This is a small synthetic database, not platform-scale performance.
+Do not switch or combine tools at this point.
+
+Real-owner controls, independently inspected and scanned with the shipped
+Doctor: `crates/utils/rustok-migrations/src/verification.rs` (quoted
+identifier constructions at lines 214–219 and 377), and
+`crates/modules/rustok-modules/src/oci_admission.rs` (bound semantic
+values and backend-specific placeholders at lines 249–263), both return
+zero AST parse failures and no `P-RAW-SQL-INTERP` findings. These are
+control shapes, not claims of general SQL safety or proof that every
+caller is authorized. The CodeQL CLI did not analyze these owner files.
+Rechecking the 21-file historical D04 source corpus with Doctor found
+the same single SQL finding: `apps/server/src/services/oauth_token_service.rs:1450`,
+where the loop destructures a fixed three-table list at lines 1440–1444.
+This is the previously classified closed-identifier review false
+positive; the independent synthetic allowlist reproduces that problem.
+Keep it on the narrow precision backlog, with positive controls for
+shadowing, mutable values and nonliteral entries before any suppression.
+The previously parked D04 corpus provided no confirmed owner injection
+defect. Do not make its advisory findings blocking, broaden blanket name
+matching, or retire the existing Doctor review until real owner coverage
+and precision have been verified.
+
+Next: isolate cross-function format transfer and the SQLx assertion
+wrapper with smaller controls; test a direct SQLx query and direct
+Statement constructor separately before expanding models. Compare actual
+scheduled extraction and qualified owner evidence when available; then
+review RusToK tenant/RBAC authority contracts. D07.3 remains open.
 
 ### Verified state
 
@@ -2417,6 +2773,721 @@ remains blocked by the unrelated manifests. No new rule, dependency,
 owner/Product scan/change or manual full CI. D09 remains open for
 expanded baseline/staged metadata and high-worker allocation.
 
+### D09: bound staged index selection and manifest expansion — 2026-12-24
+
+Input main `afb32556ccd1513ed0903ff11bc146c0dcbf5f03`. The earlier
+per-command Git capture cap and working-tree selection budgets did not
+bound staged target retention. The staged raw diff materialized a record
+vector, then retained each source path twice as a sorted map key and target.
+Manifest expansion further retained candidates before learning which nested
+manifest boundaries shielded them. Reproduce with 8,000 index-only Rust
+files below a 2,213-byte shared prefix. The raw staged diff is 18,616,000
+bytes, and the index listing is 18,224,000 bytes: both individual streams
+fit the established 32 MiB capture cap.
+
+Refactor the selection budget accounting into a shared payload/slot
+budget. Staged map keys become the final target paths; positional metadata
+is consumed without a record vector, and the raw diff is dropped before
+index expansion. Charge unique current target slots/paths/blob IDs,
+affected directories and actual manifest boundaries before retaining
+them. Read the staged index once, enumerate manifest boundaries before
+source admission and admit only unshielded targets in the second pass.
+Charge staged manifest lookup's live target vector, borrowed sort slots
+and map key/target/blob records independently. Keep the 32 MiB selection
+limit, distinct operational failure messages, Git blob/metadata limits,
+existing mode/stage rejection, ordering and staged versus working-tree
+ownership. UTF-8 metadata errors retain Git index context.
+
+Same-input locked Debug hotspots replay; virtual address-space caps:
+
+| Cap | Baseline exit / observed peak KiB | Candidate exit / observed peak KiB |
+| --- | ---: | ---: |
+| 64 MiB | abort / 57,472 | abort / 57,472 |
+| 72 MiB | abort / 57,472 | 0 / 57,472 |
+| 80 MiB | abort / 57,472 | 0 / 57,472 |
+| 96 MiB | 0 / 63,404 | 0 / 57,472 |
+| 128 MiB | 0 / 63,380 | 0 / 57,472 |
+| 384 MiB | 0 / 63,780 | 0 / 57,472 |
+
+Successful reports are byte-identical (2,452 JSON bytes); observed peak
+RSS has a common measurement floor, not a universal allocation claim.
+The 64 MiB cap still aborts and is not a supported process-memory limit.
+A Linux CLI fixture also expands to 14,600 indexed Rust files under a
+nested manifest. The shielded root-manifest change scans zero sources;
+removing the nested manifest rejects the expanded selection with exit 2
+before report writes, leaving the existing CSV unchanged. Manifest-only
+hotspots still selects zero Rust files. Exact-slot unit tests prove
+pre-insertion failure, deduplicated boundaries and manifest-map charging.
+
+The two new focused tests, seven staged/working Git selector controls
+and two shared-path budget controls passed, as did locked warnings-denied
+Doctor Clippy. The final candidate replay at 72 and 96 MiB retained exact
+JSON. Formatting, documentation governance, remediation/architecture
+checks (Cargo verified separately) and strict delta against input main
+passed: three Rust files, three matching baseline findings, zero new
+findings/AST failures, byte-identical requested 1/4-worker JSON.
+No new rule, external tool, owner/Product scan, dependency
+or full package/workspace test execution. This slice does not yet bound
+expanded comparison-tree maps or high-worker aggregate active memory.
+Continue D09 with that specific residual, not general-purpose analysis.
+
+### D09: bound expanded Git baseline selection — 2026-12-24
+
+Input main `cad05867e34919479c178862bd0d5a8c983bf918`. Any changed
+Cargo.toml previously forced a full baseline tree listing before the
+dependency-context comparison. Even a root version-only edit failed
+with exit 2 and no report on 15,000 Rust files below a long shared path:
+34,217,342-byte tree output exceeded the 32 MiB capture limit, although
+the exact changed manifest response was 64 bytes.
+
+Use the existing bounded exact pathspec for changed manifests as well as
+old source paths/ancestors. Compare the old/current dev-only context
+before deciding whether a broad listing is required. If expansion is
+needed, release the narrow capture and its accounted manifest entries
+before the full query. Retain actual manifests, explicitly requested old
+source blobs and unshielded affected targets only; no full map duplicates
+every Rust path as both key and target. Borrow the requested old paths and
+nested boundaries; charge their slots, map/target/blob bytes and affected
+directories against the shared 32 MiB working selection budget. Move old
+blobs to previous targets in original pair order, preserving the
+rename/reintroduced-path case. Keep the existing raw capture and exact
+pathspec limits, git mode/symlink checks and malformed manifest policy.
+A necessary wider response can still exceed the existing raw capture
+limit; this is bounded admission, not a guarantee for unlimited trees.
+
+The 15,000-file version-only fixture now returns exit 0, a 164-byte JSON
+report with zero scanned files (old: exit 2/no stdout). An 8,000-file
+real working tree with an unchanged nested manifest and a changed root
+dev dependency produces 18,250,342 raw tree bytes. Both binaries on
+successful runs emit byte-identical 341-byte strict baseline JSON:
+
+| Virtual cap | Baseline exit / observed peak KiB | Candidate exit / observed peak KiB |
+| --- | ---: | ---: |
+| 64 MiB | abort / 39,220 | 0 / 38,168 |
+| 72 MiB | abort / 47,132 | 0 / 38,168 |
+| 80 MiB | abort / 55,456 | 0 / 38,168 |
+| 96 MiB | 0 / 62,384 | 0 / 38,168 |
+| 128 MiB | 0 / 62,388 | 0 / 38,168 |
+| 384 MiB | 0 / 62,632 | 0 / 38,168 |
+
+The measured peak is about 39% smaller at the 384 MiB cap for this
+shielded workload, not a general hard process-memory bound. A real Git
+CLI regression proves version-only admission, nested shielding, explicit
+aggregate budget rejection on removing that boundary without writing
+partial reports, and unchanged manifest-only hotspots behavior. An
+exact-slot unit test covers retained manifests, release and narrow
+path filtering. Both new tests and 13 targeted regression controls passed
+(rename, removed/reintroduced sources, nested/replaced directories,
+changed/diff selection, baseline/report parity, staged and prior budgets,
+bounded pathspecs). Locked Doctor Clippy with warnings denied,
+formatting, remediation/architecture checks, documentation and strict
+delta passed: three Rust files, two matching old findings, zero new
+findings or AST failures, identical requested 1/4-worker JSON.
+
+No new rule/dependency, owner/Product scan/change, package-wide or
+workspace-wide test run. D09 still requires measuring and bounding the
+aggregate active source/worker cost and final acceptance; do not
+generalize this selection budget into an RSS guarantee.
+
+### D09: bound read/wait source payload and measured worker ceiling — 2026-12-24
+
+Input main `d071ec83c8873fd526bed8607232b59c4fb2084e`. The existing
+512 KiB active lexical/AST weight is acquired only after reading a Rust
+source, so the previous 32-worker ceiling could leave 32 independently
+admitted 2 MiB buffers waiting outside that budget. The heavy lane confines
+AST allocations but does not control read buffers or every thread-local
+allocator/cache.
+
+Reuse the admission mutex/condition-variable mechanism for an independent
+read-buffer budget of four maximum bounded read envelopes (4 ×
+(2 MiB + one byte for detecting growth)). Reserve before opening a file
+or reading a Git blob, shrink to admitted source bytes with the existing
+16 KiB floor, and keep that reservation until the baseline buffer is
+discarded or the current source is discarded/handed to retained report
+accounting. Never hold a baseline source reservation during the current
+version's read. The active lexical/AST weights and single heavy lane are
+unchanged. An early skip/error or worker unwind releases by RAII, and no
+new diagnostic, input rejection or external dependency is added.
+
+Measured pinned locked release experiments on the same cloud machine:
+32 synthetic 1.5 MiB files (one short include finding each) plus eight
+small files; 24 copies of the actual Doctor rust-pattern source (248,381
+bytes) padded by a comment to 1.5 MiB plus twenty small files; and the
+Doctor's own source tree. Initial paired 1/4/8/16/32-worker runs retained
+byte-identical reports. The intermediate independently buffered
+implementation with the old 32-worker cap reduced the modeled waiting
+payload but did **not** reduce all actual RSS. In particular:
+
+| Fixture | Previous 32 peak KiB | Intermediate 32 peak KiB | Intermediate 8 peak KiB | Intermediate 4 peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Synthetic | 73,576 | 108,344 | 78,844 | 70,676 |
+| Skewed actual source | 79,616 | 105,796 | 87,472 | 76,420 |
+| Ordinary Doctor source | 119,368 | 125,312 | 76,312 | 59,916 |
+
+Intermediate 16-worker peaks were 94,024/99,948/92,400 KiB. The ordinary
+source wall observations at 4/8/16/32 were 0.251/0.202/0.254/0.381 s;
+the skewed case 2.243/2.645/2.513/2.600 s. These are individual
+measurements, not a universal speed/RSS prediction. Eight workers had a
+small ordinary-workload wall-time gain at extra retained memory, while
+four beat higher counts on the measured heavy input. Adopt a conservative
+four-worker ceiling for the current quality implementation: `--threads`
+remains an upper bound, and the separate buffer-payload budget is an
+invariant independent of the ceiling. Do not claim the first intermediate
+change improved RSS, or extrapolate this machine's throughput to all
+platforms. Revisit the ceiling using evidence on substantially different
+real workloads rather than silently increasing it.
+
+Final exact candidate replay, same pinned release build profile and
+same paired inputs (the Doctor-source input includes this slice, so
+compare within this final pair). Both binaries requested 32; effective
+worker counts are old up to 32 and new four:
+
+| Fixture | Old wall s / peak KiB | Final wall s / peak KiB |
+| --- | ---: | ---: |
+| Synthetic | 1.426 / 73,568 | 0.981 / 70,792 |
+| Skewed actual source | 2.495 / 80,512 | 3.591 / 76,504 |
+| Ordinary Doctor source | 0.705 / 111,956 | 0.239 / 59,008 |
+
+The final 1/4/32-request reports match the baseline byte-for-byte
+(16,180/17,428/9,509 JSON bytes respectively, not finding counts).
+At 4 explicitly requested workers the final skew wall observation
+was 2.915 s, so its wall cost is variable and there is a real
+memory/latency tradeoff; no universal acceleration is claimed.
+At 32 requested on the ordinary Doctor corpus peak RSS was about
+47% lower on this paired run. This is a per-process RSS observation,
+not a bound on child Git processes, thread stacks or allocator
+overhead.
+
+The new source-buffer reservation unit test verifies blocking before a
+fifth full reservation, shrinking, floor accounting, refusal to grow
+and RAII release. The worker-cap, active-weight/cleanup, high-request
+staged/changed-baseline parity, earliest target-error order, skew,
+oversized Git recovery and baseline/report/patch-order controls passed
+(9 targeted tests total). Locked warnings-denied Doctor Clippy,
+formatting, remediation/architecture checks and documentation passed.
+Strict delta of two Rust files at 1/32 requested workers matches:
+three baseline findings, zero new findings and zero AST failures.
+No new rule, dependency, owner/Product edit or full package/workspace
+tests. D09 remains open for measured transient baseline/current finding
+evidence and Git-reader/allocator costs, broader real-corpus release
+acceptance and any resulting concrete defects. The payload invariants
+are deliberately not an RSS guarantee.
+
+### D09: compact baseline identities before current scans — 2026-12-24
+
+Input main `a061d489165db2e9bcb456d597b416423643d9b9`. The per-version
+native limit caps accounted finding evidence at 32 MiB, but the worker
+previously kept all baseline report records alive while materializing
+the current version; only then did it build borrowed multiset counts.
+This is unnecessary retention even for a completely canceled report.
+Consume scoped baseline findings into the same exact multiset before
+reading the current version. Move the owned strings used for equality,
+share duplicate source/cause keys, retain the existing lexical guard
+normalization and include invocation identity, and discard file, line,
+fix and other report-only evidence. Current findings are unchanged.
+Scope selection, multiplicity, post-match filters, earliest failure
+selection, per-version limits and aggregate report admission are
+unchanged. No hash-based approximation or new dynamic global rejection
+is introduced. The map is not a separate RSS quota. Compiler diagnostics
+cannot be paired with `--only-new`; the existing independent import
+and expansion limits remain in force.
+
+Paired locked release replay on the cloud computer, 1/4 workers and the
+same exact Git inputs in each pair. Each synthetic fixture contains 24
+changed files (parallel threshold exceeded), baseline and current differ
+only in an added blank line. Repeated include has 1,150 invocations on
+one line per file; distinct include has 900 unique invocations on one
+line; ordinary distinct lines have 3,000 unwrap observations per file.
+The actual Doctor-source corpus has 48 changed Rust files. Peak RSS is
+the Doctor process only, not child Git/total host memory.
+
+| Fixture | Existing matches | Old 1 / 4 peak KiB | New 1 / 4 peak KiB | Old / new 4 wall s |
+| --- | ---: | ---: | ---: | ---: |
+| Repeated include | 27,600 | 85,604 / 262,832 | 57,592 / 149,996 | 0.254 / 0.282 |
+| Distinct include | 21,600 | 69,504 / 210,348 | 47,940 / 123,640 | 0.198 / 0.191 |
+| Distinct source lines | 72,000 | 23,704 / 48,164 | 24,064 / 49,860 | 0.505 / 0.487 |
+| Actual Doctor source | 18 | 31,960 / 64,352 | 31,800 / 62,924 | 0.413 / 0.429 |
+
+All four report pairs and 1/4 worker comparisons are byte-identical,
+zero new findings and zero parse failures. The repeated and distinct
+include peak reductions at four workers are about 43% and 41%; the
+distinct-source-line control instead has a small RSS increase (~3.5%),
+so this is not universal memory improvement. Timings are individual
+observations. The new unit test inspects the compact distinct baseline
+key counts and verifies exact multiplicity when surrounding source,
+path and position differ. Eight targeted CLI controls cover canceled
+aggregate findings, native rejection in staged/baseline, shifted and
+added occurrences, exact include identity, distinct manifest causes,
+guard normalization, parallel filters/patch and contract-review
+scope. Locked Doctor warnings-denied Clippy (all targets, no dependencies),
+format, remediation/architecture gate and documentation verification passed.
+Strict delta against input main (one changed Rust file) matches at 1/4
+requested workers: three existing, zero new and zero parse failures.
+Graph index unavailable; manually traced the only baseline matcher
+call site in the private scan pipeline and reviewed the full diff.
+No new diagnostic, dependency, owner change or full package/workspace
+tests. D09 remains open for Git reader/allocator costs and final
+real-corpus acceptance.
+
+### D09: tune per-child Git delta-base cache — 2026-12-24
+
+Input main `559972c3dd4a138b01531c15796b420e4b4b4ddd`. The preceding
+measurements excluded Git children. A worker's persistent `cat-file
+--batch` process also retains the Git pack delta-base cache (the normal
+default is 96 MiB), independently of source-buffer, active AST and
+report budgets. On a packed comparison it can retain substantial
+memory even when every finding cancels. Set Git's
+`core.deltaBaseCacheLimit=8m` for each batch invocation only. This
+also applies to the same reader used by manifest admission and
+streaming hotspots. No repository/global config is changed, no
+additional Git source queries are introduced, and the existing frame
+validation, rejected-frame stop/reap, lazy reuse and error ordering
+remain unchanged. Git's active object reconstruction, mapped pack
+windows, allocator and other metadata command costs are not constrained
+by this cache setting; do not treat it as a child RSS quota.
+
+Measured Git 2.56.1 on the same cloud machine, pinned locked release
+binaries. A synthetic packed comparison has 80 independent 1.3 MiB
+comment-heavy Rust bases and their changed versions, a 58.48 MiB pack
+with 80 delta blobs. A second has 48 files from four related base
+groups, 5.86 MiB pack with 88 delta blobs. The actual Doctor source
+comparison has 48 changed Rust files, a 407.98 KiB pack and 49 delta
+blobs. Initial command-environment experiments on the unchanged binary
+at four workers tested default, 8 MiB and 1 MiB settings. Independent
+group batch peak sums were 183,144 / 112,492 / 85,808 KiB; the related
+group sums were 129,632 / 72,480 / 44,768 KiB. Choose 8 MiB as a
+conservative multiple of the admitted 2 MiB Rust version size, permitting
+reuse of large bases rather than potentially evicting each such base.
+The 1 MiB experiment used less memory, but no universal throughput
+conclusion is justified. This is a command-local tuning decision,
+not an additional per-source rejection or a regression threshold.
+
+Final exact candidate paired replay: sample the parent and live
+`cat-file --batch` children approximately every 10 ms. Sum their
+RSS at each sample; this may double-count shared mappings, excludes
+short-lived metadata children, is not PSS and may miss between-sample
+peaks. Batch peak sum and combined peak are sampled separately.
+
+| Fixture | Workers | Old / new batch RSS sum KiB | Old / new combined RSS KiB | Old / new wall s |
+| --- | ---: | ---: | ---: | ---: |
+| Independent packed groups | 1 | 161,720 / 72,344 | 400,416 / 311,048 | 4.117 / 3.662 |
+| Independent packed groups | 4 | 183,596 / 113,040 | 424,368 / 353,272 | 2.678 / 2.719 |
+| Related packed groups | 1 | 72,360 / 18,460 | 222,292 / 167,096 | 1.834 / 1.910 |
+| Related packed groups | 4 | 127,616 / 70,884 | 277,748 / 220,860 | 1.956 / 2.287 |
+| Actual Doctor source | 1 | 4,328 / 4,344 | 36,648 / 36,748 | 1.572 / 1.213 |
+| Actual Doctor source | 4 | 11,300 / 11,360 | 73,396 / 76,364 | 0.717 / 0.451 |
+
+At four workers the synthetic child sums fell by about 38% and 44%,
+and the observed combined sums by 17% and 20%. The related-group
+wall time increased in this replay and the actual small pack showed
+no meaningful child-memory saving; combined RSS was slightly higher.
+All report bytes match old/new and 1/4 workers on all three inputs,
+zero new findings/parse failures. These are paired observations, not
+a universal memory or throughput guarantee.
+
+The packed-delta integration fixture reads 24 staged and baseline
+versions, compares loose versus packed reports at one/four workers
+and staged hotspots, verifies actual packed delta objects and confirms
+the repository cache config remains unchanged. Seven other targeted
+tests pass (batch cleanup/reap/consumer errors, oversized Git recovery,
+all snapshot/report parity, streamed hotspots and weighted admission).
+Locked Doctor Clippy (all targets, no deps), formatting, scoped
+remediation/architecture and documentation verification pass. Strict
+delta of two Rust files against input main gives two existing, zero
+new and zero parse failures, identical at 1/4 requested workers.
+Corrected the crate README's stale former 32-worker description and
+documented the buffer and compact baseline bounds. Manually traced all SourceReader
+callers (graph index unavailable). No new rule, dependency, owner change
+or full package/workspace tests. D09 remains open for real-corpus
+final acceptance and any defects revealed there.
+
+### D09: replay original D00 and close delegated Clippy profile gap — 2026-12-24
+
+Input main `81d215e7c25e5e25f818f99af9d8fc3e4c873914`. The original
+D00 source `f515659394bbe869b49c595f04a0a37f1c10cf9c` now has an actual
+locked release build on the same Linux x86_64 cloud machine and Rust
+1.100.1 as the input-main release build. Each binary uses its own
+revision's lockfile (not an artificial dependency substitution); the
+actual source inputs are identical in every run. The seven historical
+non-Product owner selections (Modules, Page Builder, Pages, Blog,
+Sandbox, Installer, Docs) now contain **1,176** Rust files as the owners
+have evolved. The separate skew fixture uses 12 copies of the actual
+Doctor rust-pattern source padded by a comment to about 1.5 MiB, plus
+36 tiny clean files. No owner changes or Product scan.
+
+The historical D00 default contains legacy contract-review rules.
+Compare its output to current inclusive scope, and separately record
+current default quality scope. Sum wall and CPU seconds for each
+seven-process real run; peak RSS is the highest individual Doctor
+process (excludes Git children). One observation per mode/count,
+without concurrent compiler jobs; order alternates between old and
+inclusive for two workers. These are measured tradeoffs, not a
+throughput guarantee or regression threshold.
+
+| Corpus / scope | Workers | Wall s | CPU s | Peak KiB | Files / findings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Real D00 default | 1 | 5.265 | 5.187 | 40,504 | 1,176 / 487 |
+| Real D00 default | 2 | 3.261 | 5.297 | 56,376 | 1,176 / 487 |
+| Real D00 default | 4 | 2.511 | 5.689 | 71,772 | 1,176 / 487 |
+| Real current inclusive | 1 | 5.068 | 5.007 | 42,096 | 1,176 / 369 |
+| Real current inclusive | 2 | 3.507 | 6.499 | 71,804 | 1,176 / 369 |
+| Real current inclusive | 4 | 2.077 | 7.063 | 90,680 | 1,176 / 369 |
+| Real current quality | 1 | 5.125 | 5.065 | 42,200 | 1,176 / 319 |
+| Real current quality | 2 | 2.396 | 4.417 | 71,372 | 1,176 / 319 |
+| Real current quality | 4 | 1.527 | 5.207 | 90,464 | 1,176 / 319 |
+| Skew D00 default | 1 | 1.028 | 1.014 | 49,184 | 48 / 12 |
+| Skew D00 default | 2 | 1.025 | 1.031 | 50,152 | 48 / 12 |
+| Skew D00 default | 4 | 1.096 | 1.101 | 51,796 | 48 / 12 |
+| Skew current inclusive | 1 | 1.356 | 1.350 | 52,596 | 48 / 12 |
+| Skew current inclusive | 2 | 1.055 | 1.068 | 54,020 | 48 / 12 |
+| Skew current inclusive | 4 | 0.999 | 1.017 | 56,932 | 48 / 12 |
+| Skew current quality | 1 | 1.122 | 1.115 | 52,860 | 48 / 12 |
+| Skew current quality | 2 | 1.150 | 1.164 | 54,332 | 48 / 12 |
+| Skew current quality | 4 | 1.037 | 1.039 | 57,148 | 48 / 12 |
+
+Every process exits 0, every report has zero AST failures, and within
+each mode the report bytes are identical across 1/2/4 workers on
+each selection. The cross-version counts are **not** identical by
+design. Current inclusive has 118 fewer observations: two
+compiler-owned native families disappeared (228
+`P-RUST-ERROR-CAUSE-DISCARDED`, 25
+`P-RUST-STRING-FORMAT-ALLOCATION`), while other native patterns net 135
+additional observations, principally intermediate collect (+44),
+zero-copy (+40), char-count limits (+18) and blocking I/O (+17).
+These are occurrence counts, not validated defects; current quality
+excludes 50 legacy advisory occurrences. All other old pattern
+totals are equal or higher on the same inputs. The earlier recorded
+compiler ownership decisions explain the two reductions; no rule is
+silently restored to inflate counts.
+
+This replay exposed an independent coverage gap: the scheduled
+`scripts/ci/clippy-review.sh` had 13 review flags but omitted the
+opt-in Clippy checks which own several native-retired shapes. Enable
+six already-verified delegated lints in the existing scheduled/manual
+review profile: `map_err_ignore`, `format_push_string`,
+`mutex_atomic`, `mutex_integer`, `or_fun_call`, `needless_collect`.
+No new workflow, event trigger, strict policy downgrade, mandatory
+merged evidence or native rule. Keep these as individually selected
+warnings, not unconditional fixes; intentional redaction and
+synchronization require code-owner review. Broad `unused_results`
+and `let_underscore_must_use` remain explicit opt-in rather than
+workspace-wide review noise. The pinned typed microfixture exercised
+all 19 flags from the actual script: default strict profile passed
+without the six opt-in warnings; expanded profile emitted all six
+without failing; a separate unrelated `result_unit_err` still failed.
+Full scheduled workspace review is not manually dispatched, and the
+old 253 observations are not claimed as current Clippy results.
+
+Historical D00 standalone now also has an actual parallel report
+matrix on 30 tracked changed Rust files (and one untracked): staged,
+diff, changed, diff-only-new and changed-only-new, JSON/CSV/Markdown/
+annotations/patch byte-identical across 1/2/4 workers; finding counts
+60/90/91/60/61 with 30 baseline matches in both new-only modes.
+Current locked Debug xtask and locked Release standalone replay the
+same five cases at 1/2/4 workers: identical JSON/CSV/Markdown/
+annotations/patch in all 30 invocations and identical finding and
+baseline counts to the historical fixture. Staged hotspots and
+inclusive changed JSON agree. Both entry points return 0/1/2 and
+identical strict JSON for clean/new high-confidence/malformed source.
+Source and Git index hashes remain unchanged. Coverage runs at each
+revision's own repository root: D00 798 entries (217 source, 7 compiler,
+574 owner review); current 833 (218 source, 12 compiler, 603 owner
+review; 70 native contract-review). Current standalone and xtask
+coverage JSON match. Eight focused CLI tests (the four delegated
+import families, compiler join, recursive failure, packed delta,
+relocated Git output protection) and two focused library tests
+(baseline multiplicity, batch recovery) pass; locked scoped Clippy,
+shell syntax, remediation/architecture and documentation checks pass.
+No Rust code, rule IDs, dependency or workflow trigger changed.
+This establishes the original D00-equivalent benchmark and current
+quality-scope report/entrypoint parity. D09.2 and D09.4 now have
+recorded acceptance evidence; do not retroactively call the
+source-only D00 record a successful test run or set an unapproved
+RSS budget. Remaining D09 acceptance is deliberately not marked
+complete: reconcile the maintainer's actual full Doctor package
+result, the broader stress/inventory checklist and any resulting
+in-scope defects. Independent scheduled Clippy and CodeQL results
+are separate; no manual full tests or CI dispatch were made.
+
+### D09: independent package acceptance CI — 2026-12-24
+
+Input main `71694c88c08a5360a246d8048c392b94f41eb443`. The maintainer
+authorized the outstanding full Doctor package verification in CI
+without running the full workspace. Extract the existing Doctor job
+from aggregate CI into
+[Doctor Acceptance](../../../../.github/workflows/doctor-acceptance.yml).
+It runs the entire locked package suite with the same pinned Rust
+toolchain and warnings-denied environment; the observation-only corpus
+runs on main and the PR-base tests remain required. Aggregate CI calls
+the same implementation and its `needs.doctor.result` success gate
+is unchanged. Standalone manual dispatch is available, and a change to
+the new workflow definition on main validates the workflow itself;
+ordinary source pushes and PRs do not start the package suite. The
+separate new-finding PR hygiene gate is unchanged. Pinned Actionlint,
+action-pin verifier (three tests and repository check), four PR-base
+microtests, remediation/architecture gate, and documentation verification
+pass. The package suite itself is intentionally left to the new CI run.
+Record the exact run/commit and actual test results after execution.
+Do not claim acceptance merely because this workflow exists.
+
+**Verified package result:** [Doctor Acceptance run 51566708103](https://github.com/RusTokRs/RusTok/actions/runs/51566708103/job/159375021829)
+completed successfully on exact checked-out main
+`b6dd566351fbab52c7b6035a821d64907cf34244` (2026-12-24).
+The normal locked package suite reports 367 library, 126 CLI, 162
+examples and 30 logic tests passed: **685 passed / 0 failed / 6
+ignored** in total. The explicitly invoked selected repository corpus
+then passed separately (1 passed in 21.09 s; 21 files), as did four
+PR-base selector tests. This is the Doctor package result, not full
+platform CI; the ignored historical replays, discovery and manual
+benchmark were not run by the normal suite. The corpus output
+remains observation-only: SQL interpolation (1 non-control shared
+positive) and ignored validation result (37) are ready for review;
+seven other families lack a non-control shared positive. No incomplete
+files, full-record handoff deltas, legacy-only or preview-only
+observations in the nine corpus summaries. This is not authorization
+to migrate producers or add a duplicate analyzer.
+
+The result resolves the deferred package-test evidence for D00.3 and
+the shipped quality-scope D09 acceptance at the tested revision.
+At documentation refresh `9c11a1d71f77359310ee7c8b3d55ece01ee6a467`,
+Doctor sources/tests, its workflow, root manifests and lockfile,
+catalog, PR-base scripts and the 21 corpus sources are unchanged.
+Other owners and their manifests have changed; the result is recorded
+only for the checked-out SHA, not as proof of later workspace changes.
+D09.1/D09.3/D09.5 remain open for the final stress/inventory
+reconciliation, concrete in-scope defects and the maintainer's
+release decision.
+
+### D09: stress reconciliation — flat return types and patterns — 2026-12-24
+
+Input main `061fbc19e52fdf2725cc09ee5ea303c17c1f0cff` records the
+green 685-test package run. Reconciliation of the parser's actual
+recursive call sites exposed four further balanced-source crashes
+on the pinned locked Release binary (Git snapshot/working hygiene
+share the same guard). Syn's function-pointer output calls type
+parsing recursively, binding subpatterns and box patterns call
+`Pat::parse_single`, and `become` recursively parses its expression.
+The original guard ignored return arrows and binding `@`, and did
+not count the two parser-supported keywords.
+
+| Flat shape | Repeated tokens | Before (strict) | After (strict) |
+| --- | ---: | --- | --- |
+| Function pointer return type `fn() -> ...` | 1,024 | SIGABRT, stack overflow, no JSON | 2, line 2 punctuation limit |
+| Binding subpattern `name @ ...` | 4,096 | SIGABRT, stack overflow, no JSON | 2, line 2 punctuation limit |
+| Box pattern `box ...` | 4,096 | SIGABRT, stack overflow, no JSON | 2, line 2 token limit |
+| Tail-call expression `become ...` | 1,024 | SIGABRT, stack overflow, no JSON | 2, line 2 token limit |
+
+These are parser/visitor robustness witnesses, not claims that the
+inputs type-check. Reuse the existing 128-unit active punctuation
+and token budgets. Count `->` exactly once (the `-` token), retain
+the uncharged `=>` match arrow, count `@` binding punctuation, and
+extend whole-keyword recognition to `box` and `become` with the same
+raw-identifier exclusions. The existing diagnostic text, masks,
+sibling comma and statement boundaries, and opaque macro behavior
+remain stable. All four 128-unit controls remain admitted, with
+their independent lexical include finding; 1,024/4,096/20,000-unit
+candidate cases reject before parsing with exit 2 and the same
+lexical observation. Source-level tests exercise exact 128/129
+boundaries, separate callback types and match arms, strings, macro
+tokens and raw identifiers. The 28-file CLI fixture exercises
+working-tree, staged and previous-version reads at one/four workers,
+preserving identical reports and lexical findings where applicable.
+The shared pagination and Cargo highlight guards retain their prior
+failure behavior. No native rule or dependency change.
+
+Remaining D09.3 stress checklist was reconciled against actual
+fixtures, with a new default-limit graph stress rather than another
+tiny artificial limit. Examples of coverage (the full earlier CI
+run remains exact-revision evidence):
+
+| Stress dimension | Executable coverage |
+| --- | --- |
+| Large function/long source and report amplification | `reactive_boundaries_keep_all_discarded_reads_in_a_large_component`; `native_evidence_budget_rejects_overflow_before_any_partial_report`, `aggregate_report_budget_is_deterministic_and_preserves_earliest_source_error` |
+| Deep/malformed groups and flat recursive syntax | `delimiter_depth_failure_distinguishes_git_baseline_and_staged_source`, both prior recursive-chain CLI cases, new `flat_recursive_types_and_patterns_fail_closed_in_every_snapshot` |
+| Dense CFG, loops and branches | new `large_branch_and_loop_graphs_obey_production_limits`: 128 cfg-conditional branch/loop regions with reachable after/exit, 128 backedges, >1,000 nodes; 1,024 regions fail at the real node ceiling with no partial graph. `root_limits_return_errors_not_partial_proofs`, `worklist_order_agrees_for_branches_loops_and_alias_widening` |
+| UTF-8/CRLF/BOM and generated/vendor scope | `maps_unicode_bom_shebang_and_crlf_to_original_bytes`, `patch_preserves_crlf_and_missing_final_newline`, `hotspots_rank_selected_files_and_exclude_generated_and_vendored`, `vendored_paths_only_suppress_unfinished_markers` |
+| Mixed feature/test cfg | `cfg_has_enabled_and_bypass_edges_and_excludes_test_only_code`, `cfg_optional_assignment_is_not_an_unconditional_transfer`, existing CFG and reaching-facts controls |
+| Many files/findings, admission and cleanup | staged/baseline/working selection budgets, compiler span/expanded evidence budgets, source read/worker/retention and Git cleanup tests recorded in the earlier D09 slices |
+
+The nine real non-Product source selections (the prior seven owners,
+plus libraries and Doctor itself) preserve all **1,469** scanned files,
+**377** findings, zero AST failures and byte-identical JSON before/after
+at four requested workers. Eighteen distinct focused tests, locked
+warnings-denied Doctor Clippy (all targets, no dependencies), Rustfmt,
+remediation/architecture and documentation checks pass. Strict delta
+of three Rust files matches at requested 1/4 workers: zero findings
+and zero AST failures. Manual caller/reference review covers all
+three shared parser admission consumers; graph index unavailable.
+This is measured coverage on the selected inputs, not proof against
+arbitrary recursive Rust constructs. Refreshed main
+`45b7b4f70fe02fa0c7b6cfea2b3175248b5f6e92` changes Page Builder/Pages
+owner inputs but no Doctor files or root manifest/lock. Replayed both
+changed owner selections: 383 files, 162 findings, zero AST failures,
+identical JSON; refreshed strict delta still has zero findings.
+D09.3 is now recorded for the shipped quality scope; broader not-yet-shipped
+redesign/security workloads remain conditioned by the ecosystem scope
+decision. D09.1/D09.5 final reconciliation and fresh package evidence
+for this change remain distinct from the earlier green run.
+
+### D09: index repeated native lookup and avoid unused parity records — 2026-12-24
+
+Input main `e6e9f70096e9f9999d6fec8bfae33559bceb3248`. Final
+call-site reconciliation of the shipped quality scanner found two
+quadratic loops even when no finding is produced:
+
+- `check_logic_struct` searched every remaining field for the inverse
+  of each explicitly renamed mapping. Index the last eligible
+  position by borrowed (source identifier, destination, source field)
+  identity. An inverse is a match only if its last position is later
+  than the current field; report in original forward order. Do not
+  iterate the hash table or conflate different source objects,
+  attributes, same-name mappings or raw identifier identity.
+- `visit_generics` rescanned all declared parameters for each simple
+  where-clause type predicate. Index the already inspected type names
+  once (only when a where clause exists); keep the existing bound
+  comparison, exclusions, occurrence ordering and messages.
+
+Also avoid collecting the auxiliary, pre-deduplication AST occurrence
+vector on the ordinary finding-only path. Only the explicit parity
+consumer requests it together with AST byte-position mapping. The
+normal finding set, line deduplication, witness messages and preview
+multiplicity/anchors remain unchanged. This removes avoidable storage
+and work, not an external API or diagnostic ID.
+
+Paired same-machine locked Release fixtures containing 2,000 through
+32,000 independent renamed fields without reciprocal partners, and
+2,000 through 32,000 declared generic types with one unique where
+bound each. Both fit the existing source limits and report zero
+findings/parse failures. Every old/new inclusive report matches
+byte-for-byte. Initial index-only 32,000-case timings were 5.485 →
+0.306 s (fields) and 7.348 → 0.419 s (generics), about 18x in those
+observations. Final candidate replay below includes removal of unused
+occurrence records; single paired observations, no concurrent build.
+
+| Fixture | Count | Old / new wall s | Old / new peak KiB |
+| --- | ---: | ---: | ---: |
+| Fields | 2,000 | 0.097 / 0.041 | 13,436 / 13,796 |
+| Fields | 4,000 | 0.153 / 0.064 | 15,644 / 15,980 |
+| Fields | 8,000 | 0.305 / 0.094 | 19,620 / 20,692 |
+| Fields | 16,000 | 1.031 / 0.156 | 29,568 / 29,556 |
+| Fields | 32,000 | 4.699 / 0.735 | 54,252 / 54,536 |
+| Generics | 2,000 | 0.088 / 0.044 | 15,128 / 15,612 |
+| Generics | 4,000 | 0.132 / 0.070 | 19,172 / 19,836 |
+| Generics | 8,000 | 0.359 / 0.078 | 27,284 / 28,236 |
+| Generics | 16,000 | 1.096 / 0.560 | 43,388 / 44,952 |
+| Generics | 32,000 | 5.944 / 0.451 | 75,592 / 78,528 |
+
+The measured index allocation modestly increases generic peak RSS
+at the largest count; the final largest paired wall reductions are
+about 6.4x and 13.2x, rather than claiming the earlier 18x result
+is universal. No timing threshold or new rejection is introduced.
+Separate 8,000/32,000/64,000 repeated boolean-call occurrences on
+one line retain one identical finding per source; final 64,000
+peak RSS 193,568 → 193,596 KiB and wall 0.773 → 1.243 s. The
+ordinary scan no longer retains that extra occurrence vector, but
+there is **no measured total RSS gain** on the largest fixture and
+the timing sample is worse. Retain the simple no-consumer storage
+elimination because it is an exact ownership correction, not on a
+claim of reduced whole-process RSS. Explicit observation retains
+both pre-dedup records for a two-occurrence unit control.
+
+The prior D09 slices cover the other concrete shipped resource
+paths: borrowed lexical windows and shared regex compilation,
+bounded recursive groups/flat operators/keywords, source/line and
+manifest admission, report/expanded compiler evidence, compact
+baseline matching, staged/working/tree selection, descriptor and
+Git command cleanup, worker/source-buffer admission and Git delta
+cache. CFG traversal, reachability and local facts retain their
+separate explicit work/entry/nesting limits and fail-closed
+incomplete states; final stress fixtures exercised those limits.
+This is targeted inspection and remediation of the executable
+quality path, not proof of arbitrary parser recursion or every
+possible quadratic semantic query in future preview redesigns.
+Do not raise the measured worker ceiling or add generic analyzer
+machinery on this basis.
+
+Nine focused tests (the two wide lookup controls, prior mapping and
+generic-bound controls, ordinary/observed AST parity and two migration
+parity fixtures) passed. All nine real source selections at four workers
+return byte-identical old/new quality and inclusive JSON: **1,470**
+files, 377 quality and 434 inclusive findings, zero AST failures.
+Strict delta of six Rust files matches at requested 1/4 workers:
+four existing observations, zero new and zero AST failures. Catalog:
+833 total, 218 source (70 contract review), 12 compiler, 603 owner
+review. Locked scoped Clippy, Rustfmt, remediation/architecture and
+documentation checks passed. Manual source and caller review used
+because graph index unavailable. Refreshed main
+`660b2b9a992c0bcff1c37fd5c2492c6c5fd5ab27` contains unrelated owner
+changes, no Doctor/root manifest/lock changes. The three changed
+owner selections replay at 675 files, 195 quality and 214 inclusive
+findings, zero AST failures, all report bytes identical. Refreshed
+strict delta still has zero new findings. No new rule, dependency
+or owner change. D09.1 is accepted for current quality scope; D09.5 must still
+reconcile the fresh full Doctor CI suite on this revision before the
+maintainer's release decision. The earlier green run certifies only
+its tested SHA.
+
+### D09.5: self-contained acceptance evidence — 2026-12-24
+
+Input main `fa918d19d5025afe55dcbcefa78cdd1aa26de1ab`. The
+standalone acceptance workflow previously verified the package suite
+and corpus, but still relied on separate local/whole-workspace checks
+for formatting, Clippy and catalog evidence. Make it independently
+sufficient for the shipped quality-scope release check: scoped format
+and strict locked Doctor Clippy, full locked package and selected corpus
+on main, the PR-base checks, and a revision-bound summary and JSON
+artifact of the reconciled catalog inventory. The scheduled aggregate
+CI calls the same workflow with scoped formatting/Clippy skipped only
+because its existing required workspace jobs already perform them.
+Neither gate is weakened. No new workflow trigger or scheduled/PR
+package-suite frequency is added. The existing workflow-definition
+change path starts this one fresh acceptance run. Record the actual
+result against its checked-out commit after execution; do not
+automatically mark the entire future redesign accepted. Local Actionlint
+and immutable action-pin checks (three verifier tests), scoped format,
+four PR-base microtests, positive and rejected inventory-summary
+microfixtures, remediation/architecture and documentation checks pass.
+The full package and strict CI Clippy remain for the actual run.
+
+**Final acceptance result:** [Doctor Acceptance run 51578086255](https://github.com/RusTokRs/RusTok/actions/runs/51578086255/job/159413014766)
+completed successfully on exact checked-out main
+`f0ba9d7f3af93b9a6609025779de66a01ddcae6c` (2026-12-24).
+Both standalone scoped formatting and warnings-denied Clippy steps
+executed and succeeded (neither skipped). Normal locked Doctor tests:
+370 library, 127 CLI, 163 hygiene examples, 31 logic tests;
+**691 passed / 0 failed / 6 ignored**. Explicit selected corpus:
+1 passed in 19.09 seconds (21 sources, no incomplete files or
+full-record handoff deltas); four PR-base selector tests passed.
+The nine corpus comparison rows remain observation-only: raw SQL
+interpolation (one non-control shared positive) and ignored validation
+result (37) are ready for owner review; the other seven lack a
+non-control shared positive. This does not authorize producer
+migration or assert runtime defect coverage. Catalog reconciliation
+passed: **833 = 218 native + 12 compiler + 603 owner review**,
+including 70 contract-review native IDs (148 ordinary source IDs).
+The uploaded `doctor-catalog-coverage` JSON artifact
+(id 17765485824, SHA-256
+`1876793dbaf939715cc97d266c42b46ee093296f3cff0c8f13dce418ab28f580`)
+belongs to this exact run/head. No workspace-wide CI dispatch or
+external publication was performed.
+
+The previous D09.1–D09.4 work and the recorded local remediation,
+architecture, documentation and benchmark evidence, plus all
+successful independent acceptance steps above, close **D09.5 and
+D09 for the shipped quality scope** at the tested revision. No
+known unresolved defects within the tested stabilization slice
+remain; this is not a universal resource, parser, or analysis
+coverage guarantee. The crate's documented resource/coverage
+limitations and conditional owner-review advisories remain in force.
+On refresh `16e4fbbb646267a159ae2906a78b19c3d142aee7` the Doctor
+source/tests/workflow, root manifest/lock, catalog, PR-base scripts,
+and fixed 21-source comparison corpus are unchanged. Separate
+registry/Modules work landed; no claims are made about unrelated
+owner code or overall platform CI. Maintainer publication/release
+decision is distinct; no version bump or external release is made.
+Continue ordinary evidence-driven maintenance and external-tool
+comparison before any expansion of D01–D08.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -3220,13 +4291,13 @@ Product scans or manually dispatched full CI.
 
 | Phase | Current status |
 | --- | --- |
-| D00 | D00.1, D00.2, D00.4 recorded. D00.3 integrated quality packet recorded at `0590131`; maintainer package test evidence outstanding, not a development blocker. |
+| D00 | Baseline and inventory recorded; D00.3 quality-scope benchmark, report parity and full package evidence now recorded in the [Doctor acceptance result](#d09-independent-package-acceptance-ci--2026-12-24). |
 | D01 / D02 | Binding and execution-root identity, source provenance, bounded CFG and reachability implementation slices exist and have package-test evidence. Complete phase/real-consumer acceptance is not recorded. |
 | D03 | Local definitions, May/Must facts, transfer, bounded fixpoint and evidence slices exist; package tests run, but general production replacement and the two-real-consumer exit are not accepted. |
 | D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
 | D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
 | D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
-| D09 | Substantial scoped performance, report safety and reliability improvements shipped. Quality acceptance evidence recorded; final package result deferred. Broader future-redesign stress/security checks are distinct. |
+| D09 | D09.1–D09.5 shipped quality scope accepted at `f0ba9d7`: [final CI](#d095-self-contained-acceptance-evidence--2026-12-24) 691 passed/0 failed/6 ignored, corpus, scoped fmt/Clippy, PR-base and catalog receipt passed. Maintainer release decision is separate; future-redesign stress/security remains conditional. |
 
 ### Next actions, in order
 
@@ -3237,16 +4308,21 @@ Product scans or manually dispatched full CI.
 2. Keep the active quality rule set frozen for the recorded acceptance revision.
    The named, reproducible packet above already covers catalog and compiler
    overlap accounting;
-   scoped format/Clippy and remediation gate (maintainer package suite pending);
+   scoped format/Clippy and remediation gate (final Doctor package suite
+   passed at `f0ba9d7`);
    standalone/xtask/library and Git selector parity; JSON/CSV/Markdown/
    annotations/advisory-patch behavior, PR 0/1/2 outcomes, positive/negative
    controls, malformed and large-source cases, plus release wall time and peak
    RSS on representative non-Product inputs at 1/2/4 workers. Preserve evidence
    on matching inputs.
    Reuse existing fixtures, not the parked discovery sweeps.
-3. Record the deferred package result when available; do not hold up
-   ordinary maintenance or equate that result with the full redesign.
-   Stay in ordinary maintenance: only confirmed misses, false
+3. Quality-scope D09 acceptance is recorded at `f0ba9d7`; retain
+   the independent CI and exact-revision evidence. Do not equate this
+   result with the full redesign. The next investigation is the external
+   analysis coverage comparison (especially the configured Rust CodeQL
+   run): compare concrete Rustok witnesses and controls, record tool
+   ownership and gaps, and prioritize only Doctor-specific uncovered
+   contracts. Ordinary maintenance continues for confirmed misses, false
    positives, reliability and measured performance cases; no duplicated
    rustc/Clippy/formatting checks or unproven domain assumptions.
 4. Resume D01–D03 common flow acceptance and specific D04/D05 migrations
@@ -6306,6 +7382,10 @@ native source coverage must not be inferred from imported or owner-only rules.
 
 ### D00.3 — Parity evidence still pending
 
+Historical initial status only; the [original D00 replay](#d09-replay-original-d00-and-close-delegated-clippy-profile-gap--2026-12-24)
+and [successful package result](#d09-independent-package-acceptance-ci--2026-12-24)
+now supply actual quality-scope evidence.
+
 Existing CLI fixtures cover baseline counts and renamed files, staged blobs and
 manifests, deterministic parallel reports, incomplete AST, patch application,
 compiler diagnostic path aliases, report destinations and exit codes.
@@ -6484,7 +7564,7 @@ analyzer or demand an external-result adapter.
   evidence, unsupported syntax, canonical ID, owning code, fixtures, and planned
   migration phase here or in a compact table in this plan. Inventory independent
   lexical rules separately; do not migrate syntax-only rules unnecessarily.
-- [ ] D00.3 — Capture deterministic JSON/CSV/Markdown/annotations/patch and
+- [x] D00.3 — Capture deterministic JSON/CSV/Markdown/annotations/patch and
   baseline/strict parity fixtures, including CLI/xtask paths, staged manifests,
   incomplete AST, and positive/negative owner exemptions. Capture a representative
   repository report without exposing secrets. Run the benchmark and record
@@ -7353,29 +8433,37 @@ auditable evidence, negative fixtures, and no whole-program proof claims.
 
 ### D09 — Performance, robustness and release stabilization
 
-- [ ] D09.1 — Audit actual call sites for repeated AST walks, quadratic suffix
+- [x] D09.1 — Audit actual call sites for repeated AST walks, quadratic suffix
   scans, duplicate source/graph buffers, excessive fact clones, pathological
   regular expressions, unbounded recursion and resource exhaustion. Fix
   concrete defects; preserve precision when removing redundant work.
-- [ ] D09.2 — Measure synthetic and real-repository release workloads against
+  [Final quality-scope reconciliation](#d09-index-repeated-native-lookup-and-avoid-unused-parity-records--2026-12-24)
+  records the actual paths and measured controls.
+- [x] D09.2 — Measure synthetic and real-repository release workloads against
   D00 with the same inputs, build profile and machine. Record one/two/four
   workers (and meaningful additional counts), throughput, wall time and peak
-  RSS. Agree evidence-based budget before making it a regression threshold.
-- [ ] D09.3 — Add stress fixtures for large functions, deeply nested/malformed
+  RSS. The [original D00 replay](#d09-replay-original-d00-and-close-delegated-clippy-profile-gap--2026-12-24)
+  records this for the quality scope; no regression threshold is approved.
+- [x] D09.3 — Add stress fixtures for large functions, deeply nested/malformed
   source, dense CFGs, loops and branching, Unicode, generated/vendor exclusions,
   mixed feature cfg, and many findings. Check bounded failure/unknown handling
-  and no panics on supported inputs.
-- [ ] D09.4 — Re-run CLI/library/xtask parity, all report and baseline formats,
+  and no panics on supported inputs. The [stress reconciliation](#d09-stress-reconciliation--flat-return-types-and-patterns--2026-12-24)
+  records shipped quality-scope coverage; not a universal parser guarantee.
+- [x] D09.4 — Re-run CLI/library/xtask parity, all report and baseline formats,
   security-only results only if a Doctor security mode is actually shipped,
   inclusive hygiene results, all Git selectors and deterministic output
   across worker counts. Review report redaction and
   input/output safety. Verify optional compiler/external evidence semantics.
-- [ ] D09.5 — Run scoped verification, catalog coverage and remediation gate.
+  Accepted for the shipped quality scope by the recorded report matrix and
+  focused controls; no new security mode is shipped.
+- [x] D09.5 — Run scoped verification, catalog coverage and remediation gate.
   Resolve all known in-scope defects, record actual verification gaps rather
   than mark complete. Update local README and owner contract to match code,
   archive/remove obsolete implementation paths, and document remaining limits.
+  [Final independent CI evidence](#d095-self-contained-acceptance-evidence--2026-12-24)
+  closes this item for shipped quality scope.
 
-Exit: all required checks executed successfully, benchmark results recorded,
+Exit (shipped quality scope, accepted at `f0ba9d7`): all required checks executed successfully, benchmark results recorded,
 no known unresolved in-scope defects, all inventory entries accounted for, and
 the maintainer can make a production-readiness decision based on evidence.
 Do not keep adding rules indefinitely after the agreed scope is complete.

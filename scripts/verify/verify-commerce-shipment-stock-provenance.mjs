@@ -392,7 +392,7 @@ export function verifyCommerceShipmentStockProvenance({
   const itemLocks = body(sources.scope, "lock_items");
   before(
     itemLocks,
-    "load_tenant_variants(context, OPERATION, txn, tenant_id, &variant_ids_vec)",
+    "load_tenant_variants( product, context, OPERATION, txn, tenant_id, &variant_ids_vec, )",
     "load_inventory_item_for_update(",
     "prove the whole Variant batch first",
   );
@@ -403,7 +403,7 @@ export function verifyCommerceShipmentStockProvenance({
     "no embedded selected O fallback",
   );
   require(sources.adapter, "scope.items.is_empty()", "native adapter refuses missing typed shipment facts");
-  require(sources.adapter, "inventory: InventoryShipmentRuntime::in_process(db, events)", "single embedded Inventory binding");
+  require(sources.adapter, "inventory: InventoryShipmentRuntime::in_process(inventory_reference, db, events)", "single embedded Inventory binding");
   require(sources.adapter, "inventory: self.inventory.clone()", "preparation and movement use the same Inventory binding");
   require(sources.adapter, ".apply_in_tx(txn, &context, &self.batch, self.action)", "movement uses Fulfillment's existing transaction");
   const ownerMovement = body(sources.inventory, "apply_in_tx");

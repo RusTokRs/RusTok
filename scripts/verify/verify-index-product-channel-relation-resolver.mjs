@@ -18,7 +18,7 @@ const requireMarkers = (relative, markers) => {
   return source;
 };
 
-const visibilityPath = 'crates/modules/rustok-product/src/index_channel_visibility.rs';
+const visibilityPath = 'crates/modules/rustok-product/ports/src/channel_visibility.rs';
 requireMarkers(visibilityPath, [
   'MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUGS: usize = 1024',
   'MAX_PRODUCT_SALES_CHANNEL_VISIBILITY_SLUG_BYTES: usize = 100',

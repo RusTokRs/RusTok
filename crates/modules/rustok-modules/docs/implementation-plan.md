@@ -1116,9 +1116,21 @@ Still outside the owner boundary:
   publication gate (whose schema rejects an author-signature row without that
   digest), and records a durable receipt containing the actor, trace,
   correlation, signature digest, signer, policy revision, and resulting
-  evidence. The platform
-  evidence producer carries the source revision into the build-service fact and
-  then carries that result revision into platform admission.
+  evidence. Migration 000346 binds the signature fingerprint to the current
+  attachment receipt revision; exact replay reauthorizes and requires the same
+  generation. Legacy unbound facts are historical only. Fresh commands must
+  carry the reviewed request revision even for duplicate facts. The platform
+  evidence producer carries the source revision and exact committed stage into
+  the build-service fact and then carries the result revision and original
+  stage into platform admission. Migration 000347 adds an exact stage witness
+  to the immutable ledger; admission history is keyed by request and evidence
+  digest with one contract per committed stage. Published release reads bind
+  to the admission evidence digest recorded in the immutable artifact contract.
+  The final approval and owner-owned follow-up pass events bind the exact
+  current attachment and committed stage revision; a historical pass without
+  this witness projects as blocked. Migration 000348 guards staging and
+  approval receipts against replacement. A replay of final publication must
+  reauthorize and prove the original approval against the release contract.
   marketplace approval cannot enter through a transport evidence command: the
   owner emits it only in the atomic final-publication transaction for the
   canonical staged artifact SHA-256. A build-service attestation also bypasses
@@ -1165,8 +1177,14 @@ Still outside the owner boundary:
   000345 protects the immutable witness; the upload endpoint requires a
   caller-reviewed revision, rechecks live ownership under lock, and returns
   exact byte/generation settlement. Status and CLI carry the witness.
-  Timestamp-only stage/evidence admission still needs conversion, including
-  same-digest resubmissions.
+  All stage writers and readers now select the unique latest committed
+  origin stage of the exact attachment generation, not a digest-matched older
+  receipt or wall-clock timestamp. The stage command expected revision and
+  its successor are reused as immutable stage identity; the REST stage paths
+  require the reviewed revision without substitution. Source loading,
+  validation, release admission and static promotion share the owner predicate.
+  Publication evidence/platform-admission receipts still need the same
+  generation and stage binding, including same-digest resubmissions.
   All current origin-selected stages project `owner_evidence` rather than
   runnable manual/remote work. The manual report boundary rejects new reports
   for these stages, and the host does not replace the caller-reviewed revision.

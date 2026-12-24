@@ -1,9 +1,14 @@
 //! Alloy authored artifact staging and sandbox security stage reconciliation.
 
-use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
 
 use super::helpers::*;
 use super::mapping::*;
+use super::receipts::{
+    current_attachment_revision_sql, current_publication_stage_sql,
+    require_current_attachment_for_stage, require_current_publication_stage,
+};
+use super::receipts_reviews::lock_publish_request;
 use super::validation_evidence::*;
 use super::*;
 
@@ -17,27 +22,29 @@ impl SeaOrmModuleGovernanceService {
         command: ModuleAlloyAuthoredStageCommand,
     ) -> Result<ModuleAlloyAuthoredStageResult, ModuleGovernanceError> {
         command.validate()?;
-        let tx = self.db.begin().await.map_err(store_error)?;
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(store_error)?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
-        let request_lock = if backend == SupportedBackend::Postgres {
-            " FOR UPDATE"
-        } else {
-            ""
-        };
+        // Acquire the aggregate lock in its own statement. On PostgreSQL a
+        // SELECT ... FOR UPDATE that waits can see the updated row but an
+        // older snapshot of correlated receipt rows in the same statement.
+        lock_publish_request(&tx, backend, &command.request_id).await?;
+
         let request = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
                     "SELECT slug, version, revision, status, artifact_origin, artifact_checksum_sha256, \
                             CAST(requested_by_principal AS TEXT) AS requested_by_principal, \
-                            CAST(publisher_principal AS TEXT) AS publisher_principal \
-                     FROM registry_publish_requests WHERE id = {}{request_lock}",
-                    mark(1),
+                            CAST(publisher_principal AS TEXT) AS publisher_principal, {attachment} AS attachment_revision \
+                     FROM registry_publish_requests r WHERE r.id = {}",
+                    mark(1), attachment = current_attachment_revision_sql("r"),
                 ),
                 vec![command.request_id.clone().into()],
             ))
@@ -94,10 +101,29 @@ impl SeaOrmModuleGovernanceService {
             }
         }
 
+        let attachment_revision = require_current_attachment_for_stage(
+            &request,
+            command.expected_revision,
+            request_revision,
+        )?;
+
         let staging_id = self.infrastructure.prefixed_id("rpas");
         let descriptor_digest = crate::canonical_artifact_descriptor_digest(&command.descriptor);
         let descriptor = serde_json::to_value(&command.descriptor).map_err(store_error)?;
-        let inserted = tx
+        let existing_receipt = super::receipts::stage_receipt_already_exists(
+            &tx,
+            backend,
+            ModulePublicationArtifactOrigin::AlloyAuthored,
+            &command.request_id,
+            command.context.idempotency_key,
+            command.expected_revision,
+            request_revision,
+        )
+        .await?;
+        let inserted = if existing_receipt {
+            false
+        } else {
+            tx
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -185,8 +211,9 @@ impl SeaOrmModuleGovernanceService {
                 ],
             ))
             .await
-            .map_err(store_error)?;
-        if inserted.rows_affected() == 0 {
+            .map_err(store_error)?.rows_affected() == 1
+        };
+        if !inserted {
             let existing = tx
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
@@ -319,10 +346,21 @@ impl SeaOrmModuleGovernanceService {
             }
             // Exact replay is observational; it must not advance a later
             // validation attempt without the current aggregate revision CAS.
+            require_current_publication_stage(
+                &tx,
+                backend,
+                ModulePublicationArtifactOrigin::AlloyAuthored,
+                &existing_id,
+                command.expected_revision,
+                request_revision,
+            )
+            .await?;
             tx.commit().await.map_err(store_error)?;
             return Ok(ModuleAlloyAuthoredStageResult {
                 staging_id: existing_id,
                 created: false,
+                attachment_revision,
+                stage_revision: command.expected_revision + 1,
                 request_revision,
             });
         }
@@ -351,6 +389,16 @@ impl SeaOrmModuleGovernanceService {
             )
             .await?);
         }
+        require_current_publication_stage(
+            &tx,
+            backend,
+            ModulePublicationArtifactOrigin::AlloyAuthored,
+            &staging_id,
+            command.expected_revision,
+            request_revision + 1,
+        )
+        .await?;
+
         tx.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -370,6 +418,9 @@ impl SeaOrmModuleGovernanceService {
                 command.request_id.clone().into(),
                 Value::Json(Some(Box::new(command.actor_principal.clone()))),
                 Value::Json(Some(Box::new(serde_json::json!({
+                     "staging_id": staging_id,
+                    "attachment_revision": attachment_revision,
+                    "stage_revision": command.expected_revision + 1,
                     "artifact_digest": command.artifact_digest.clone(),
                     "alloy_tenant_id": command.alloy_tenant_id,
                     "alloy_script_id": command.alloy_script_id,
@@ -411,6 +462,8 @@ impl SeaOrmModuleGovernanceService {
         Ok(ModuleAlloyAuthoredStageResult {
             staging_id,
             created: true,
+            attachment_revision,
+            stage_revision: command.expected_revision + 1,
             request_revision: request_revision + 1,
         })
     }
@@ -438,18 +491,18 @@ pub(crate) async fn alloy_authored_supply_chain_evidence(
                       AND stage.sandbox_runtime_abi = {} \
                       AND stage.sandbox_policy_digest LIKE 'sha256:%' \
                       AND stage.sandbox_capability_grants = 0 \
-                      AND stage.staged_at >= request.submitted_at) AS staging_current, \
+                      AND ({current_stage})) AS staging_current, \
                  EXISTS (SELECT 1 FROM registry_publication_evidence AS author \
                     WHERE author.request_id = request.id \
                       AND author.authority = 'author_signature' \
                       AND author.subject_digest_sha256 = request.artifact_checksum_sha256 \
                       AND author.signature_digest_sha256 IS NOT NULL \
-                      AND author.created_at >= request.submitted_at) AS author_signature_current, \
+                      AND ({current_author})) AS author_signature_current, \
                  EXISTS (SELECT 1 FROM registry_publication_evidence AS admission \
                     WHERE admission.request_id = request.id \
                       AND admission.authority = 'platform_admission' \
                       AND admission.subject_digest_sha256 = request.artifact_checksum_sha256 \
-                      AND admission.created_at >= request.submitted_at) AS platform_admission_current \
+                      AND ({current_admission})) AS platform_admission_current \
                  FROM registry_publish_requests AS request WHERE request.id = {} \
                    AND request.submitted_at IS NOT NULL \
                    AND request.artifact_checksum_sha256 IS NOT NULL",
@@ -457,6 +510,17 @@ pub(crate) async fn alloy_authored_supply_chain_evidence(
                 mark(2),
                 mark(3),
                 mark(4),
+                current_stage = current_publication_stage_sql(
+                    ModulePublicationArtifactOrigin::AlloyAuthored,
+                    "stage",
+                    "request"
+                ),
+                current_author = super::receipts::current_author_signature_sql("author", "request"),
+                current_admission = super::receipts::current_platform_admission_sql(
+                    ModulePublicationArtifactOrigin::AlloyAuthored,
+                    "admission",
+                    "request"
+                ),
             ),
             vec![
                 ALLOY_PUBLICATION_SMOKE_TEST_PATH.into(),
@@ -537,7 +601,7 @@ pub(crate) async fn active_published_rhai_parent_exists(
              INNER JOIN registry_module_release_artifacts AS artifact \
                ON artifact.release_id = release.id \
              INNER JOIN registry_publish_platform_admissions AS admission \
-               ON admission.request_id = release.request_id \
+               ON admission.request_id = release.request_id AND artifact.request_id = release.request_id AND ({published_admission}) \
              WHERE release.slug = {} AND release.version = {} \
                AND release.checksum_sha256 = {} \
                AND release.status = 'active' \
@@ -547,6 +611,7 @@ pub(crate) async fn active_published_rhai_parent_exists(
             mark(1),
             mark(2),
             mark(3),
+            published_admission = super::receipts::published_admission_matches_sql(backend, "artifact", "admission"),
         ),
         vec![
             parent.slug.clone().into(),

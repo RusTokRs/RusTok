@@ -28,7 +28,7 @@ const native = requireMarkers(nativePath, [
   'context.traceparent = traceparent;',
 ]);
 const graphql = requireMarkers(graphqlPath, [
-  'CommerceGraphqlRuntimeData::product_storefront_catalog_list_runtime',
+  'selected_product_storefront_list_port(ctx)',
   'ProductStorefrontCatalogListRuntime::missing_binding',
 ]);
 const graphqlListStart = graphql.indexOf('async fn storefront_product_catalog(');
@@ -80,7 +80,7 @@ if ([...directImpl.matchAll(/\.list_filtered_published_products\s*\(/g)].length 
 requireMarkers('apps/server/src/services/commerce_provider_runtime.rs', [
   'compose_product_storefront_catalog_list(',
   'server.shared_insert(list.clone());',
-  'selected.then(|| list.clone())',
+  'select_product_capability(&host, server, selected, Some(list.clone()))',
   '.with_shared_value(selected_list)',
   'None::<rustok_product_ports::ProductStorefrontCatalogListRuntime>',
 ]);
@@ -135,7 +135,7 @@ for (const module of [
   }
 }
 
-requireMarkers('crates/modules/rustok-product/src/services/catalog/types.rs', [
+requireMarkers('crates/modules/rustok-product/ports/src/catalog_query_input.rs', [
   'pub const MAX_STOREFRONT_PRODUCT_SEARCH_BYTES: usize = 1022;',
 ]);
 requireMarkers('crates/modules/rustok-product/src/services/catalog/queries.rs', [

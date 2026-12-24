@@ -65,6 +65,8 @@ fn dispatch_browser_intent(
     mut envelope: BrowserIntentEnvelope,
 ) -> Result<BrowserIntentDispatchResult, BrowserIntentDispatchError> {
     if envelope.instance_id == "page-envelopes" {
+        envelope.page_id = Some(controller.page_id().to_string());
+        envelope.command_sequence = Some(controller.editor().revision().command_sequence);
         envelope.revision = Some(controller.revision_id().to_string());
         envelope.project_hash = Some(controller.editor().revision().project_hash.hex());
     }
@@ -167,10 +169,9 @@ fn undo_of_a_created_page_leaves_the_editor_on_a_page_that_exists() {
     dispatch_browser_intent(&mut controller, request).expect("undo the created page");
 
     // Opening the page is navigation and no part of the command, so one undo removes the page.
-    // The editor falls back to the last page that is left, which need not be the page the
-    // author came from.
+    // Return to the page that the author came from, not an unrelated last page.
     assert_eq!(page_ids(&controller), ["home", "about"]);
-    assert_eq!(active_page(&controller), (1, Some("about".to_string())));
+    assert_eq!(active_page(&controller), (0, Some("home".to_string())));
 }
 
 #[test]
@@ -266,6 +267,12 @@ fn rename_page_form_keeps_the_editor_on_the_page_whose_id_it_changes() {
     dispatch_browser_intent(&mut controller, request).expect("rename the open page");
 
     assert_eq!(page_ids(&controller), ["home", "company"]);
+    assert_eq!(active_page(&controller), (1, Some("company".to_string())));
+    let undo = BrowserIntentEnvelope::undo("page-envelopes");
+    dispatch_browser_intent(&mut controller, undo).expect("undo rename");
+    assert_eq!(active_page(&controller), (1, Some("about".to_string())));
+    let redo = BrowserIntentEnvelope::redo("page-envelopes");
+    dispatch_browser_intent(&mut controller, redo).expect("redo rename");
     assert_eq!(active_page(&controller), (1, Some("company".to_string())));
 }
 

@@ -36,28 +36,26 @@ server = [
     "dep:rustok-cart",
     "dep:rustok-cart-ports",
     "dep:rustok-customer-ports",
-    "dep:rustok-product",
     "dep:rustok-product-ports",
+    "rustok-product-ports/presentation",
     "dep:rustok-product-relations-ports",
     "dep:rustok-brand-ports",
     "dep:rustok-media-ports",
     "dep:rustok-product-bundles-ports",
     "dep:rustok-region-ports",
     "dep:rustok-tax-ports",
-    "dep:rustok-pricing",
     "dep:rustok-pricing-ports",
     "dep:rustok-inventory",
     "dep:rustok-order",
     "dep:rustok-payment",
     "dep:rustok-fulfillment",
-    "dep:rustok-tenant",
+    "dep:rustok-tenant-ports",
     "dep:axum",
     "dep:rust_decimal",
     "dep:chrono",
     "dep:rustok-web",
     "dep:rustok-api",
     "dep:rustok-inventory-ports",
-    "dep:rustok-channel",
     "dep:rustok-channel-ports",
     "dep:rustok-telemetry",
     "dep:serde",
@@ -96,7 +94,6 @@ rustok-translation-targets = { workspace = true, optional = true }
 rustok-commerce-foundation = { workspace = true, optional = true }
 rustok-cart = { workspace = true, optional = true }
 rustok-cart-ports = { workspace = true, optional = true }
-rustok-product = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 rustok-product-relations-ports = { workspace = true, optional = true }
 rustok-brand-ports = { workspace = true, optional = true }
@@ -104,14 +101,13 @@ rustok-media-ports = { workspace = true, optional = true }
 rustok-product-bundles-ports = { workspace = true, optional = true }
 rustok-region-ports = { workspace = true, optional = true }
 rustok-tax-ports = { workspace = true, optional = true }
-rustok-pricing = { workspace = true, optional = true }
 rustok-pricing-ports = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
 rustok-inventory-ports = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment = { workspace = true, optional = true }
 rustok-fulfillment = { workspace = true, optional = true }
-rustok-tenant = { workspace = true, optional = true }
+rustok-tenant-ports = { workspace = true, optional = true }
 rustok-marketplace = { path = "../rustok-marketplace", optional = true }
 rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }
@@ -125,7 +121,6 @@ sea-orm-migration = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
-rustok-channel = { workspace = true, optional = true }
 rustok-channel-ports = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -141,6 +136,11 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-product.workspace = true
+rustok-tenant.workspace = true
+rustok-modules.workspace = true
+rustok-pricing.workspace = true
+rustok-channel.workspace = true
 rustok-region.workspace = true
 rustok-tax.workspace = true
 rustok-brand.workspace = true

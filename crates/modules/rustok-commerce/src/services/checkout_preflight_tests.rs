@@ -122,6 +122,7 @@ async fn builder(
     });
     let builder = CheckoutPlanBuilder::new(
         db.clone(),
+        rustok_tenant::in_process_tenant_storefront_binding(db.clone()),
         rustok_region::in_process_region_read_port(db),
         inventory.clone(),
         product.clone(),

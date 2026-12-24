@@ -3,6 +3,10 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 
 use super::helpers::*;
+use super::receipts::{
+    current_author_signature_exists_sql, current_build_attestation_exists_sql,
+    current_platform_admission_exists_sql, current_publication_stage_exists_sql,
+};
 use super::validation_evidence::{
     effective_validation_stage_status, owner_evidence_pass_exists_sql,
 };
@@ -168,12 +172,9 @@ pub(crate) async fn verify_publish_request_prerequisites(
                         format!(
                             "SELECT artifact_manifest_digest FROM registry_publish_build_staging AS stage \
                              WHERE stage.request_id = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
-                             ORDER BY stage.staged_at DESC, stage.id DESC LIMIT 1",
-                            mark(1),
+                               AND ({current_stage}) \
+                             ORDER BY stage.expected_revision DESC, stage.id DESC LIMIT 1",
+                            mark(1), current_stage = current_publication_stage_exists_sql(ModulePublicationArtifactOrigin::PlatformBuilt, "stage"),
                         ),
                         vec![command.request_id.clone().into()],
                     ))
@@ -191,28 +192,29 @@ pub(crate) async fn verify_publish_request_prerequisites(
         }
         ModulePublicationArtifactOrigin::ExternalPrebuilt => {
             let external_prebuilt_staged = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT 1 FROM registry_publish_external_staging AS stage \
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM registry_publish_external_staging AS stage \
                              WHERE stage.request_id = {} \
                                AND stage.artifact_digest = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
+                               AND ({current_stage}) \
                              LIMIT 1",
-                            mark(1),
-                            mark(2),
+                        mark(1),
+                        mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                            "stage"
                         ),
-                        vec![
-                            command.request_id.clone().into(),
-                            format!("sha256:{checksum_sha256}").into(),
-                        ],
-                    ))
-                    .await
-                    .map_err(store_error)?
-                    .is_some();
+                    ),
+                    vec![
+                        command.request_id.clone().into(),
+                        format!("sha256:{checksum_sha256}").into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some();
             if !external_prebuilt_staged {
                 return Err(ModuleGovernanceError::PublishRequestMissingExternalPrebuiltStage);
             }
@@ -220,28 +222,29 @@ pub(crate) async fn verify_publish_request_prerequisites(
         }
         ModulePublicationArtifactOrigin::AlloyAuthored => {
             let alloy_authored_staged = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT 1 FROM registry_publish_alloy_staging AS stage \
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM registry_publish_alloy_staging AS stage \
                              WHERE stage.request_id = {} \
                                AND stage.artifact_digest = {} \
-                               AND stage.staged_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = stage.request_id \
-                               ) \
+                               AND ({current_stage}) \
                              LIMIT 1",
-                            mark(1),
-                            mark(2),
+                        mark(1),
+                        mark(2),
+                        current_stage = current_publication_stage_exists_sql(
+                            ModulePublicationArtifactOrigin::AlloyAuthored,
+                            "stage"
                         ),
-                        vec![
-                            command.request_id.clone().into(),
-                            format!("sha256:{checksum_sha256}").into(),
-                        ],
-                    ))
-                    .await
-                    .map_err(store_error)?
-                    .is_some();
+                    ),
+                    vec![
+                        command.request_id.clone().into(),
+                        format!("sha256:{checksum_sha256}").into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some();
             if !alloy_authored_staged {
                 return Err(ModuleGovernanceError::PublishRequestMissingAlloyAuthoredStage);
             }
@@ -257,13 +260,11 @@ pub(crate) async fn verify_publish_request_prerequisites(
                      WHERE author.request_id = {} AND author.authority = 'author_signature' \
                      AND author.subject_digest_sha256 = {} \
                      AND author.signature_digest_sha256 IS NOT NULL \
-                     AND author.created_at >= ( \
-                         SELECT request.submitted_at FROM registry_publish_requests AS request \
-                         WHERE request.id = author.request_id \
-                     ) \
+                     AND ({current_author}) \
                      LIMIT 1",
                 mark(1),
                 mark(2),
+                current_author = current_author_signature_exists_sql("author"),
             ),
             vec![
                 command.request_id.clone().into(),
@@ -289,23 +290,19 @@ pub(crate) async fn verify_publish_request_prerequisites(
                              WHERE build.request_id = {} \
                                AND build.authority = 'build_service_attestation' \
                                AND build.subject_digest_sha256 = {} \
-                               AND build.created_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = build.request_id \
-                               ) \
+                               AND ({current_build}) \
                                AND EXISTS ( \
                                    SELECT 1 FROM registry_publication_evidence AS platform \
                                    WHERE platform.request_id = build.request_id \
                                      AND platform.authority = 'platform_admission' \
                                      AND platform.subject_digest_sha256 = build.subject_digest_sha256 \
-                                     AND platform.created_at >= ( \
-                                         SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                         WHERE request.id = platform.request_id \
-                                     ) \
+                                     AND ({current_platform}) \
                                ) \
                              LIMIT 1",
                             mark(1),
                             mark(2),
+                            current_build = current_build_attestation_exists_sql("build"),
+                            current_platform = current_platform_admission_exists_sql(artifact_origin, "platform"),
                         ),
                         vec![
                             command.request_id.clone().into(),
@@ -322,26 +319,28 @@ pub(crate) async fn verify_publish_request_prerequisites(
         ModulePublicationArtifactOrigin::ExternalPrebuilt
         | ModulePublicationArtifactOrigin::AlloyAuthored => {
             let platform_admission_recorded = tx
-                    .query_one_raw(Statement::from_sql_and_values(
-                        backend.db_backend(),
-                        format!(
-                            "SELECT 1 FROM registry_publication_evidence AS platform \
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM registry_publication_evidence AS platform \
                              WHERE platform.request_id = {} \
                                AND platform.authority = 'platform_admission' \
                                AND platform.subject_digest_sha256 = {} \
-                               AND platform.created_at >= ( \
-                                   SELECT request.submitted_at FROM registry_publish_requests AS request \
-                                   WHERE request.id = platform.request_id \
-                               ) \
+                               AND ({current_platform}) \
                              LIMIT 1",
-                            mark(1),
-                            mark(2),
-                        ),
-                        vec![command.request_id.clone().into(), checksum_sha256.clone().into()],
-                    ))
-                    .await
-                    .map_err(store_error)?
-                    .is_some();
+                        mark(1),
+                        mark(2),
+                        current_platform =
+                            current_platform_admission_exists_sql(artifact_origin, "platform"),
+                    ),
+                    vec![
+                        command.request_id.clone().into(),
+                        checksum_sha256.clone().into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?
+                .is_some();
             if !platform_admission_recorded {
                 return Err(match artifact_origin {
                     ModulePublicationArtifactOrigin::ExternalPrebuilt => {

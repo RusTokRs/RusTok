@@ -43,7 +43,8 @@ async fn marketplace_projection_reads_yanked_release_versions_in_the_owner() {
                 artifact JSON NOT NULL, descriptor JSON NOT NULL, lineage JSON NOT NULL\
              )",
         "CREATE TABLE registry_publish_platform_admissions (\
-                request_id TEXT PRIMARY KEY, media_type TEXT NOT NULL, registry_id TEXT, repository TEXT, manifest_digest TEXT, \
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, admission_digest TEXT NULL,\
+                request_id TEXT NOT NULL, media_type TEXT NOT NULL, registry_id TEXT, repository TEXT, manifest_digest TEXT, \
                 payload_digest TEXT, descriptor_digest TEXT, descriptor JSON, runtime_kind TEXT\
              )",
         "INSERT INTO registry_module_releases (\
@@ -126,7 +127,8 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
                 artifact JSON NOT NULL, descriptor JSON NOT NULL, lineage JSON NOT NULL\
              )",
         "CREATE TABLE registry_publish_platform_admissions (\
-                request_id TEXT PRIMARY KEY, media_type TEXT NOT NULL, registry_id TEXT, repository TEXT, manifest_digest TEXT, \
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, admission_digest TEXT NULL,\
+                request_id TEXT NOT NULL, media_type TEXT NOT NULL, registry_id TEXT, repository TEXT, manifest_digest TEXT, \
                 payload_digest TEXT, descriptor_digest TEXT, descriptor JSON, runtime_kind TEXT\
              )",
     ] {
@@ -239,12 +241,15 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
     database
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO registry_publish_platform_admissions (request_id, media_type, registry_id, repository, manifest_digest, payload_digest, descriptor_digest, descriptor, runtime_kind) \
-             VALUES ('request-1', ?, ?, ?, ?, ?, ?, ?, 'rhai')",
-            vec![rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE.into(), artifact.registry_id.clone().into(), artifact.repository.clone().into(), artifact.oci_manifest_digest.clone().into(), artifact.payload_digest.clone().into(), artifact.descriptor_digest.clone().into(), Value::Json(Some(Box::new(serde_json::to_value(&descriptor).unwrap())))],
+            "INSERT INTO registry_publish_platform_admissions (request_id, media_type, registry_id, repository, manifest_digest, payload_digest, descriptor_digest, descriptor, runtime_kind, admission_digest) \
+             VALUES ('request-1', ?, ?, ?, ?, ?, ?, ?, 'rhai', ?)",
+            vec![rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE.into(), artifact.registry_id.clone().into(), artifact.repository.clone().into(), artifact.oci_manifest_digest.clone().into(), artifact.payload_digest.clone().into(), artifact.descriptor_digest.clone().into(), Value::Json(Some(Box::new(serde_json::to_value(&descriptor).unwrap()))), "d".repeat(64).into()],
         ))
         .await
         .expect("admission projection");
+    // Another retained admission for the same request must not multiply or
+    // displace its published contract.
+    database.execute_unprepared("INSERT INTO registry_publish_platform_admissions (request_id, media_type, registry_id, repository, manifest_digest, payload_digest, descriptor_digest, descriptor, runtime_kind, admission_digest) SELECT request_id,media_type,registry_id,'other/repository',manifest_digest,payload_digest,descriptor_digest,descriptor,runtime_kind,'other-admission' FROM registry_publish_platform_admissions WHERE request_id='request-1'").await.unwrap();
 
     let blobs = InMemoryArtifactBlobStore::default();
     blobs
@@ -284,12 +289,12 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
         )
         .await
         .unwrap();
-    database.execute_unprepared("UPDATE registry_publish_platform_admissions SET repository = 'modules/other' WHERE request_id = 'request-1'").await.unwrap();
+    database.execute_unprepared("UPDATE registry_publish_platform_admissions SET repository = 'modules/other' WHERE request_id = 'request-1' AND admission_digest <> 'other-admission'").await.unwrap();
     assert!(matches!(
         service.published_rhai_workspace(&release, &blobs).await,
         Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)
     ));
-    database.execute_unprepared("UPDATE registry_publish_platform_admissions SET repository = 'modules/published_rhai' WHERE request_id = 'request-1'; INSERT INTO registry_module_releases (id, request_id, artifact_origin, slug, version, status, published_at) VALUES ('unrelated', 'missing', 'alloy_authored', 'other_module', '1.0.0', 'active', datetime('now'))").await.unwrap();
+    database.execute_unprepared("UPDATE registry_publish_platform_admissions SET repository = 'modules/published_rhai' WHERE request_id = 'request-1' AND admission_digest <> 'other-admission'; INSERT INTO registry_module_releases (id, request_id, artifact_origin, slug, version, status, published_at) VALUES ('unrelated', 'missing', 'alloy_authored', 'other_module', '1.0.0', 'active', datetime('now'))").await.unwrap();
     assert!(matches!(
         service.published_artifact_contracts().await,
         Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)
@@ -307,7 +312,7 @@ async fn published_rhai_workspace_requires_an_exact_active_contract_and_canonica
         .execute_raw(Statement::from_string(
             DbBackend::Sqlite,
             "UPDATE registry_publish_platform_admissions \
-                 SET media_type = 'application/json' WHERE request_id = 'request-1'"
+                 SET media_type = 'application/json' WHERE request_id = 'request-1' AND admission_digest <> 'other-admission'"
                 .to_string(),
         ))
         .await

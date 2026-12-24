@@ -1,8 +1,7 @@
 use super::*;
 use rustok_core::{MigrationSource, ModuleRegistry, ModuleRuntimeExtensions};
 use rustok_forum::{ForumError, ForumTaxonomyConnection, ForumTaxonomySyncCategoryInput};
-use rustok_taxonomy::TaxonomyError;
-use rustok_taxonomy::{TaxonomyModule, sync_module_category_in_tx};
+use rustok_taxonomy::{SyncModuleCategoryInput, TaxonomyModule, sync_module_category_in_tx};
 use rustok_test_utils::db::setup_test_db;
 use sea_orm::TransactionTrait;
 use sea_orm_migration::prelude::SchemaManager;
@@ -340,34 +339,4 @@ async fn host_registration_selects_only_joint_distribution() {
             expected
         );
     }
-}
-
-#[test]
-fn provider_failures_keep_classification_and_redaction() {
-    assert!(matches!(
-        map_error(TaxonomyError::Validation("bad placement".into())),
-        ForumError::Validation(_)
-    ));
-    assert!(matches!(
-        map_error(TaxonomyError::Forbidden("denied".into())),
-        ForumError::Forbidden(_)
-    ));
-    let error = map_error(TaxonomyError::Internal("postgres://private/secret".into()));
-    match error {
-        ForumError::CapabilityFailure {
-            source_code,
-            message,
-            retryable,
-            ..
-        } => {
-            assert_eq!(source_code, "taxonomy.internal");
-            assert!(!message.contains("private"));
-            assert!(!retryable);
-        }
-        _ => panic!("provider error must not turn into route absence"),
-    }
-    assert!(matches!(
-        map_error(TaxonomyError::TermNotFound(Uuid::new_v4())),
-        ForumError::CapabilityFailure { .. }
-    ));
 }

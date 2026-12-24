@@ -1238,6 +1238,275 @@ async fn storefront_graphql_pricing_product_applies_channel_scoped_rule_only_for
 }
 
 #[tokio::test]
+async fn detached_pricing_requires_explicit_independent_read_and_write_owners() {
+    use rustok_pricing_ports::{PricingReadPort, PricingWritePort};
+
+    let (db, catalog, _) = setup().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant_context(&db, tenant).await;
+    let product = catalog
+        .create_product(tenant, Uuid::new_v4(), create_product_input())
+        .await
+        .unwrap();
+    let events = support::outbox_event_bus(&db);
+    let product_read =
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
+    let reader = rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        events.clone(),
+        product_read.clone(),
+        None,
+        None,
+    );
+    let writer = rustok_pricing::in_process_pricing_write_port(
+        db.clone(),
+        events.clone(),
+        product_read,
+        None,
+    );
+    // A real, populated local Pricing database is present solely for detached
+    // admission. No event bus or native Pricing owner is supplied by the schema.
+    let schema = Schema::build(
+        CommerceQuery,
+        CommerceMutation::default(),
+        EmptySubscription,
+    )
+    .data(db.clone())
+    .data(tenant_context(tenant))
+    .data(request_context(tenant, "en"))
+    .data(pricing_update_auth_context(tenant))
+    .finish();
+    let read = format!(
+        r#"{{ adminPricingProduct(tenantId:"{tenant}",id:"{}",currencyCode:"EUR") {{
+            variants {{ effectivePrice {{ amount }} }}
+        }} }}"#,
+        product.id
+    );
+    let write = format!(
+        r#"mutation {{ updateAdminPricingVariantPrice(tenantId:"{tenant}",variantId:"{}",
+            idempotencyKey:"selected-writer",input:{{currencyCode:"EUR",amount:"23"}}) {{ amount }} }}"#,
+        product.variants[0].id
+    );
+    for req in [
+        Request::new(&read).data(events.clone()),
+        Request::new(&read)
+            .data(events.clone())
+            .data(reader.clone())
+            .data(None::<Arc<dyn PricingReadPort>>),
+        Request::new(&read)
+            .data(reader.clone())
+            .data(GraphqlRuntimeInputs::new(pricing_graphql_host(&db))),
+    ] {
+        let result = schema.execute(req).await;
+        assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+        assert_eq!(
+            result.errors[0].extensions.as_ref().unwrap().get("code"),
+            Some(&async_graphql::Value::from(
+                "PRICING_TEMPORARILY_UNAVAILABLE"
+            )),
+        );
+    }
+
+    for req in [
+        Request::new(&write)
+            .data(events.clone())
+            .data(reader.clone()),
+        Request::new(&write)
+            .data(events.clone())
+            .data(writer.clone())
+            .data(None::<Arc<dyn PricingWritePort>>),
+        Request::new(&write)
+            .data(writer.clone())
+            .data(GraphqlRuntimeInputs::new(pricing_graphql_host(&db))),
+    ] {
+        let result = schema.execute(req).await;
+        assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+        assert_eq!(
+            result.errors[0].extensions.as_ref().unwrap().get("code"),
+            Some(&async_graphql::Value::from(
+                "PRICING_TEMPORARILY_UNAVAILABLE"
+            )),
+        );
+    }
+
+    // Denied commands have no price side effect. Bare explicit read works
+    // without a Commerce-side event bus. Optional Some supports the same owner.
+    let result = schema
+        .execute(Request::new(&read).data(reader.clone()))
+        .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(
+        result.data.into_json().unwrap()["adminPricingProduct"]["variants"][0]["effectivePrice"]["amount"],
+        "19.99"
+    );
+    let result = schema
+        .execute(Request::new(&write).data(Some(writer)))
+        .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(
+        result.data.into_json().unwrap()["updateAdminPricingVariantPrice"]["amount"],
+        "23"
+    );
+    let result = schema.execute(Request::new(&read).data(Some(reader))).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(
+        result.data.into_json().unwrap()["adminPricingProduct"]["variants"][0]["effectivePrice"]["amount"],
+        "23"
+    );
+}
+
+#[tokio::test]
+async fn detached_product_pricing_lifecycle_requires_selected_transaction_participant() {
+    use sea_orm::{EntityTrait, PaginatorTrait};
+    type Lifecycle = Arc<rustok_product::NativeProductPricingPort>;
+    type Command = Arc<dyn rustok_product_ports::ProductCatalogCommandPort>;
+    type ProductRead = Arc<dyn rustok_product_ports::ProductCatalogReadPort>;
+
+    let (db, _, _) = setup().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant_context(&db, tenant).await;
+    let events = support::outbox_event_bus(&db);
+    let participant: Lifecycle = rustok_pricing::in_process_product_pricing_port(
+        Some(rustok_product::in_process_product_variant_pricing_reference_port()),
+        events.clone(),
+        None,
+    );
+    let inventory = rustok_inventory::in_process_product_inventory_port(
+        crate::product_reference::transaction(),
+        db.clone(),
+        events.clone(),
+    );
+    let compose_command = |pricing| {
+        rustok_product::ProductCatalogCommandRuntime::in_process_with_collaborators(
+            db.clone(),
+            events.clone(),
+            pricing,
+            Some(inventory.clone()),
+            None,
+        )
+        .with_shipping_profile_port(Arc::new(rustok_commerce::ShippingProfileService::new(
+            db.clone(),
+        )))
+        .unwrap()
+        .command_port()
+    };
+    let command: Command = compose_command(Some(participant.clone()));
+    let without_pricing: Command = compose_command(None);
+    let catalog_read: ProductRead =
+        rustok_product::ProductCatalogReadRuntime::in_process_with_collaborators(
+            db.clone(),
+            events.clone(),
+            Some(participant.clone()),
+            Some(inventory.clone()),
+            None,
+        )
+        .read_port();
+    let reader = rustok_pricing::in_process_pricing_read_port(
+        db.clone(),
+        events.clone(),
+        rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone()),
+        None,
+        None,
+    );
+    let mut auth = pricing_update_auth_context(tenant);
+    auth.permissions.push(Permission::PRODUCTS_CREATE);
+    let schema = Schema::build(
+        CommerceQuery,
+        CommerceMutation::default(),
+        EmptySubscription,
+    )
+    .data(db.clone())
+    .data(tenant_context(tenant))
+    .data(request_context(tenant, "en"))
+    .data(auth)
+    .finish();
+    let document = r#"mutation {
+      createProduct(idempotencyKey:"price-lifecycle",input:{
+        translations:[{locale:"en",title:"Selected lifecycle",handle:"selected-lifecycle"}],
+        variants:[{sku:"SELECTED-LIFECYCLE",prices:[{currencyCode:"EUR",amount:"31"}]}]
+      }) { id }
+    }"#;
+    let before = rustok_product::entities::product::Entity::find()
+        .count(&db)
+        .await
+        .unwrap();
+    // Unavailable dependencies retain the Product owner's existing reclaimable
+    // receipt lease. Use independent keys to exercise both negative paths;
+    // neither may publish the Product or write its initial price.
+    for request in [
+        Request::new(document.replace("price-lifecycle", "missing-lifecycle")).data(participant),
+        Request::new(document.replace("price-lifecycle", "withdrawn-lifecycle"))
+            .data(command.clone())
+            .data(None::<Command>),
+        Request::new(document.replace("price-lifecycle", "missing-pricing"))
+            .data(Some(without_pricing.clone())),
+    ] {
+        let result = schema.execute(request).await;
+        assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+        assert_eq!(
+            rustok_product::entities::product::Entity::find()
+                .count(&db)
+                .await
+                .unwrap(),
+            before,
+            "missing Pricing must not persist Product or initial SKU"
+        );
+    }
+    let result = schema
+        .execute(Request::new(document).data(Some(command)))
+        .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let created = result.data.into_json().unwrap()["createProduct"]["id"].clone();
+    let product_read =
+        format!(r#"{{ product(tenantId:"{tenant}",id:{created},locale:"en") {{ id }} }}"#);
+    for request in [
+        Request::new(&product_read),
+        Request::new(&product_read)
+            .data(catalog_read.clone())
+            .data(None::<ProductRead>),
+    ] {
+        let result = schema.execute(request).await;
+        assert_eq!(
+            result.errors.len(),
+            1,
+            "missing or withdrawn Product reads must fail: {:?}",
+            result.errors
+        );
+    }
+    let selected = schema
+        .execute(Request::new(&product_read).data(Some(catalog_read)))
+        .await;
+    assert!(selected.errors.is_empty(), "{:?}", selected.errors);
+    assert_eq!(selected.data.into_json().unwrap()["product"]["id"], created);
+    let read = format!(
+        r#"{{ adminPricingProduct(tenantId:"{tenant}",id:{created},currencyCode:"EUR") {{
+            variants {{ effectivePrice {{ amount }} }}
+        }} }}"#
+    );
+    let result = schema.execute(Request::new(read).data(Some(reader))).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(
+        result.data.into_json().unwrap()["adminPricingProduct"]["variants"][0]["effectivePrice"]["amount"],
+        "31"
+    );
+    let replay = schema
+        .execute(Request::new(document).data(Some(without_pricing)))
+        .await;
+    assert!(replay.errors.is_empty(), "{:?}", replay.errors);
+    assert_eq!(
+        replay.data.into_json().unwrap()["createProduct"]["id"],
+        created
+    );
+    assert_eq!(
+        rustok_product::entities::product::Entity::find()
+            .count(&db)
+            .await
+            .unwrap(),
+        before + 1
+    );
+}
+
+#[tokio::test]
 async fn admin_graphql_update_pricing_variant_price_returns_written_row() {
     let (db, catalog, _cart_service) = setup().await;
     let tenant_id = Uuid::new_v4();

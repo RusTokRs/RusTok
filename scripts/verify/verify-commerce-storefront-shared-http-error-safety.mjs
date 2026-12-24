@@ -175,7 +175,7 @@ for (const value of [
 ]) forbidText(channelMapper, value, 'raw storefront channel diagnostic');
 
 for (const [value, label] of [
-  ['StoreContextService::with_optional_region_read_port(db.clone(), region)', 'explicit selected Region binding'],
+  ['StoreContextService::with_selected_ports(tenant, region)', 'explicit selected Tenant and Region bindings'],
   ['input: ResolveStoreContextInput', 'typed context input'],
   ['input.locale = Some(request_context.locale.clone())', 'context locale fallback'],
   ['map_storefront_context_error(error, tenant_id)', 'typed context mapper use'],
@@ -233,7 +233,7 @@ for (const [content, value, label] of [
   [contextOwner, 'TenantNotFound(Uuid)', 'context owner tenant variant'],
   [contextOwner, 'Validation(String)', 'context owner validation variant'],
   [contextOwner, 'CurrencyRegionMismatch {', 'context owner currency variant'],
-  [contextOwner, 'TenantBoundary { code: String, message: String }', 'context owner tenant variant'],
+  [contextOwner, 'TenantBoundary {\n        code: String,\n        message: String,\n        kind: PortErrorKind,\n        retryable: bool,', 'context owner tenant variant'],
   [contextOwner, 'RegionBoundary {\n        code: String,\n        message: String,\n        kind: PortErrorKind,\n        retryable: bool,', 'typed context owner region variant'],
   [contextOwner, 'Database(#[from] sea_orm::DbErr)', 'context owner database variant'],
   [channelOwner, 'pub enum ChannelError {', 'channel owner enum'],

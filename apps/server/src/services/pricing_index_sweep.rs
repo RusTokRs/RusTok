@@ -77,6 +77,16 @@ pub(super) async fn register(
             .shared_get::<Arc<dyn ProductVariantReplayPort>>()
             .ok_or_else(missing_owner)?,
     };
+    type Channel = rustok_pricing::PricingChannelRuntime;
+    type Active = Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
+    let channel = host
+        .shared_get::<Option<Channel>>()
+        .unwrap_or_else(|| host.shared_get::<Channel>());
+    let selection = if matches!(host.shared_get::<Option<Active>>(), Some(None)) {
+        None
+    } else {
+        channel.as_ref().and_then(Channel::active_selection)
+    };
     let pricing = Arc::new(
         PricingService::new_with_product_catalog_read_runtime(
             db.clone(),
@@ -84,7 +94,8 @@ pub(super) async fn register(
                 .ok_or_else(missing_owner)?,
             product,
         )
-        .with_channel_runtime(host.shared_get::<rustok_pricing::PricingChannelRuntime>()),
+        .with_channel_runtime(channel)
+        .with_channel_selection(selection),
     );
     let authority = Arc::new(ServerPriceSweepAuthority {
         contexts: host

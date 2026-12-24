@@ -594,8 +594,48 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   and the reaper retires queued/running obsolete attempts and opens only a
   latest required successor in the canonical origin-selected mode. Fresh
   evidence can repair unproven terminal history; exact replays do not repair
-  mutable stage state off-revision. Remaining: unify exact upload-generation
-  binding across stage and evidence producers/consumers instead of timestamps.
+  mutable stage state off-revision. All three stage owners and their validation, admission, source-loading,
+  publication and promotion consumers now use the unique latest committed
+  stage of the exact attachment generation. A current stage expected revision
+  is at least the current attachment revision and below the request revision.
+  Timestamp/digest fallback to earlier stages is forbidden. The request lock
+  precedes sampling the correlated receipt proof, including upload settlement.
+  Author-signature facts now require the exact attachment generation (migration
+  000346); validation, final publication and artifact-contract assembly share
+  that proof; same-byte reupload invalidates previous signatures and receipts.
+  Build-service attestation and platform admission now share the exact stage
+  and attachment witness; workers carry their selected stage through verify,
+  record and replay. The worker finalizes the validation job using the actual
+  settled owner revision; a partial build-fact commit carries its original
+  settlement revision on admission failure. No latest-status substitution.
+  Migration 000347 preserves historical decisions and
+  admits one immutable contract per stage. Published releases select the
+  recorded admission digest, never the latest decision. Stage-pass outcomes and marketplace approval now bind exact attachment/stage
+  identities in the shared owner projection, approval gates and durable events.
+  Migration 000348 rejects new duplicate and mutable staging receipts and
+  guards approval insertion against the current reviewed revision. Replays
+  reauthorize and validate the release-pinned approval evidence. Migration
+  000349 adds an immutable one-shot validation job claim (opaque token,
+  principal, reviewed request revision, database-wall-clock start), exact
+  normalized terminal receipt and monotonic retry observation. The request
+  lock precedes the job lock. A live claim must settle before its fixed
+  15-minute deadline; a receipt replay is read-only even after later request
+  transitions and rejects another actor, token, revision or payload. Expired
+  and pre-migration unproven running jobs use the existing authorized enqueue
+  recovery path; historical terminal jobs are retained but cannot invent a
+  receipt. Platform/Alloy evidence writes carry the same live job claim and
+  immutable job attribution, and only contiguous current build/admission
+  evidence successors from that job may advance its reviewed revision. This
+  is a database authority fence, not proof that external OCI IO physically
+  stops on expiry. Private artifact delivery now requires the live direct
+  session, exact owner binding and committed attachment witness in one owner
+  statement. After bounded verified storage IO the host rechecks credential
+  and attachment; same-content reupload invalidates the buffered witness.
+  Generic runner tokens cannot download and no URL hint is emitted for
+  currently ineligible remote work. Private publish-bundle downloads use
+  forced binary attachments rather than transferable storage redirects; the
+  generic storage signer is unchanged. Remaining: accumulated Rust runtime,
+  mounted server and PostgreSQL verification.
   The origin-selected validation-stage projection now exposes
   `owner_evidence` and non-runnable status for every current publication profile;
   no current gate can be completed by an operator report or local Cargo run.
@@ -2761,8 +2801,11 @@ identity.
   build-service attestation plus platform-admission
   evidence share one exact OCI manifest subject; marketplace approval is added
   only inside that same final-release transaction. A reupload invalidates prior
-  evidence for promotion: the owner accepts only facts recorded after the
-  current staged-artifact timestamp.
+  author signatures and all prior staging, even for identical bytes. Signature
+  evidence is selected by the exact attachment witness, never by time.
+  Build and platform evidence now require exact stage and attachment revisions;
+  re-staging identical bytes requires new evidence. Historical admissions
+  remain available only through already-published evidence digests.
 - [x] Do not equate a valid signature with a trusted module; policy must verify
   who signed what under which build/provenance conditions. Admission accepts a
   decision only when its exact policy revisions match and signature, SLSA
@@ -3474,9 +3517,12 @@ multi-node reconciliation path consumed by those transports.
   same witness and CLI validates it before enqueue. The platform-authoring
   producer uses the same owner byte-upload boundary and retains tenant scope
   only for the completed build stage, with exact stage successor for enqueue
-  replay. Remaining: replace timestamp-only staging/publication evidence
-  freshness checks with this existing attachment witness, including identical
-  evidence across different generations.
+  replay. All staging and current author-signature reads now use the exact
+  attachment witness, including identical signature facts across generations.
+  Build/admission evidence and immutable admission contracts now require exact
+  stage and attachment binding. Owner validation-stage passes and final approval
+  also require that witness; old events do not count as current passes even
+  for identical bytes. Historical release contracts remain readable.
   Release yanking also dispatches directly to the owner. The command carries
   only authenticated principal/privilege facts; the owner locks the exact
   release, derives authorization from `modules.manage`, the current owner
@@ -3510,10 +3556,11 @@ multi-node reconciliation path consumed by those transports.
   eligibility, effective publisher identity, and latest validation-stage facts,
   so every live operation on an existing request avoids server
   publish-request-model reads after its owner status lookup.
-  The artifact-download adapter uses a separate host-only owner projection for
-  attached storage key and content type, treating missing/unattached artifacts
-  as unavailable without exposing storage topology through the public status
-  contract or reading a server request model.
+  The artifact-download adapter uses a separate authenticated host-only owner
+  projection for the exact attachment revision, storage key, checksum, size
+  and content type in a single request/owner snapshot. It treats unproven and
+  unattached artifacts as unavailable without exposing storage topology through
+  the public status contract or reading a server request model.
   Validation-queue and validation-stage dry-run previews also obtain request
   identity only from the authenticated exact owner status snapshot; their live
   commands remain owner-authorized mutation paths rather than server-local
@@ -3665,7 +3712,12 @@ multi-node reconciliation path consumed by those transports.
   browser DTOs in `rustok-api`. The server transfers the owner-issued complete
   validation-stage snapshot through its REST adapter, and native Admin aliases
   the strict shared types rather than defining local status/mutation models or
-  response fallbacks.
+  response fallbacks. Status GET/HEAD now checks live direct-user scope and
+  exact request management authority in the handler, with non-cacheable
+  responses. Registry status, lifecycle, release and detail projections
+  combine their owner facts within one committed read snapshot. PostgreSQL
+  uses the existing read-only repeatable-read transaction; SQLite uses a
+  transaction. This does not establish a cross-owner host/provider snapshot.
 - [x] Reuse canonical framework-neutral build/release snapshots across
   `SharedBuildControl`, GraphQL, and native admin. `rustok-api` owns the typed
   status/stage/profile contract, `rustok-build` alone maps SeaORM persistence,

@@ -74,7 +74,10 @@ impl MockEventTransport {
             .domain
             .iter()
             .any(|e| matches_domain_type(&e.event, event_type))
-            || records.contract.iter().any(|e| e.event_type() == event_type)
+            || records
+                .contract
+                .iter()
+                .any(|e| e.event_type() == event_type)
     }
 
     /// Domain payloads only. Use contract_events_of_type for typed contracts.
@@ -352,16 +355,18 @@ mod tests {
         assert!(bus.is_empty());
         assert_eq!(bus.event_count(), 0);
 
-        assert!(bus.publish(
-            tenant_id,
-            None,
-            DomainEvent::NodeCreated {
-                node_id: Uuid::new_v4(),
-                kind: "post".to_string(),
-                author_id: Some(Uuid::new_v4()),
-            },
-        )
-        .is_err());
+        assert!(
+            bus.publish(
+                tenant_id,
+                None,
+                DomainEvent::NodeCreated {
+                    node_id: Uuid::new_v4(),
+                    kind: "post".to_string(),
+                    author_id: Some(Uuid::new_v4()),
+                },
+            )
+            .is_err()
+        );
 
         assert!(!bus.is_empty());
         assert_eq!(bus.event_count(), 1);
@@ -374,26 +379,30 @@ mod tests {
         let bus = MockEventBus::new();
         let tenant_id = Uuid::new_v4();
 
-        assert!(bus.publish(
-            tenant_id,
-            None,
-            DomainEvent::NodeCreated {
-                node_id: Uuid::new_v4(),
-                kind: "post".to_string(),
-                author_id: Some(Uuid::new_v4()),
-            },
-        )
-        .is_err());
+        assert!(
+            bus.publish(
+                tenant_id,
+                None,
+                DomainEvent::NodeCreated {
+                    node_id: Uuid::new_v4(),
+                    kind: "post".to_string(),
+                    author_id: Some(Uuid::new_v4()),
+                },
+            )
+            .is_err()
+        );
 
-        assert!(bus.publish(
-            tenant_id,
-            None,
-            DomainEvent::NodeUpdated {
-                node_id: Uuid::new_v4(),
-                kind: "post".to_string(),
-            },
-        )
-        .is_err());
+        assert!(
+            bus.publish(
+                tenant_id,
+                None,
+                DomainEvent::NodeUpdated {
+                    node_id: Uuid::new_v4(),
+                    kind: "post".to_string(),
+                },
+            )
+            .is_err()
+        );
 
         assert_eq!(bus.events_of_type("NodeCreated").len(), 1);
         assert_eq!(bus.events_of_type("NodeUpdated").len(), 1);
@@ -404,16 +413,18 @@ mod tests {
         let bus = MockEventBus::new();
         let tenant_id = Uuid::new_v4();
 
-        assert!(bus.publish(
-            tenant_id,
-            None,
-            DomainEvent::NodeCreated {
-                node_id: Uuid::new_v4(),
-                kind: "post".to_string(),
-                author_id: Some(Uuid::new_v4()),
-            },
-        )
-        .is_err());
+        assert!(
+            bus.publish(
+                tenant_id,
+                None,
+                DomainEvent::NodeCreated {
+                    node_id: Uuid::new_v4(),
+                    kind: "post".to_string(),
+                    author_id: Some(Uuid::new_v4()),
+                },
+            )
+            .is_err()
+        );
 
         assert_eq!(bus.event_count(), 1);
 

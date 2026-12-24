@@ -252,21 +252,40 @@ workflows run on relevant main-branch and PR file changes or manual dispatch:
   scripts change.
 
 The same jobs run within full CI through `workflow_call`, without duplicating
-their commands. Doctor's observation-only selected repository corpus runs on
-scheduled or manually dispatched main CI. Its focused
-[Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate is separate
-from full CI and only evaluates new findings on relevant Rust/manifest PRs;
+their commands. [Doctor Acceptance](../../.github/workflows/doctor-acceptance.yml)
+can also be dispatched independently (Actions → RusToK Doctor Acceptance
+→ Run workflow, main). It runs scoped format and strict Clippy checks,
+the complete locked Doctor package tests, the observation-only selected
+repository corpus on main, and the PR-base selector tests; it records the
+exact revision and reconciled rule inventory in the job summary and saves
+the catalog coverage JSON artifact. It does not start the rest of platform
+CI. Full CI calls the same workflow and still requires its success, but
+skips the duplicate scoped format/Clippy checks because its workspace
+jobs already run them. The standalone workflow
+also runs when its own definition changes on main, not on ordinary source
+pushes or PRs. The focused
+[Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate remains
+separate and only evaluates new findings on relevant Rust/manifest PRs;
 the full Doctor test suite is not repeated on the PR gate.
 [Repository Hardening](../../.github/workflows/hardening-gates.yml),
 [Ecommerce Hardening](../../.github/workflows/ecommerce-hardening.yml),
 [Browser E2E](../../.github/workflows/browser-e2e.yml) and
 [Rust-hosted Browser Smoke](../../.github/workflows/rust-host-browser-smoke.yml)
 run only by manual dispatch or on staggered daily UTC schedules (04:57,
-05:07, 05:17 and 05:37 respectively). [Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
+05:07, 05:17 and 05:37 respectively). Browser E2E also has a `demo_only`
+manual input for the independent Next production home/Blog/Forum fixture smoke;
+it does not run the broad matrix or admit deployed runtime evidence.
+[Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
 uses the existing Rust-host reusable suite manually or at 06:07 UTC. Required
 repository ruleset and migration-approval evaluators are unchanged.
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
+
+The opt-in [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
+is a separate manual native acceptance run for the signed test plans with demo
+data off/on. It links the exact Content server/CLI, provisions disposable
+controller/agent TLS identities and PostgreSQL targets, and retains only bounded
+fixture evidence. It does not declare production release admission.
 
 ### Owner evidence scheduling
 
@@ -355,8 +374,16 @@ daily at 06:37 UTC and on manual dispatch. The distinct
 1024-byte enum variant size (strict compatibility thresholds are 32, 4096,
 16, 1000 and 4096 respectively). It also requests targeted diagnostics for
 potentially lossy casts, fallible `From`, oversized futures, forgotten
-destructors and undocumented unsafe blocks. These selected warnings are
-visible in the uploaded compiler log; unrelated compiler/strict lint failures
+destructors and undocumented unsafe blocks. It also enables six opt-in
+Clippy diagnostics for shapes delegated by Doctor to the compiler ecosystem:
+`map_err_ignore`, `format_push_string`, `mutex_atomic`, `mutex_integer`,
+`or_fun_call` and `needless_collect`. These are review warnings, not
+new blocking policy; deliberate error redaction, coordinated mutex state
+and intentional allocations require owner judgment. The broad
+`unused_results` and `let_underscore_must_use` checks remain explicit
+opt-in captures rather than workspace-wide review noise. See the
+[verified overlap register](../standards/logic-hygiene-patterns.md#verified-compiler-overlap).
+These selected warnings are visible in the uploaded compiler log; unrelated compiler/strict lint failures
 still fail the review run. There is no broad lint cap, auto-fix or
 `continue-on-error`. The strict profile is not weakened. Promote diagnostics
 to errors individually after triaging representative results; do not enable

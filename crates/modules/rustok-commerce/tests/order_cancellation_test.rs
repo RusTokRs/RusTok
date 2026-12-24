@@ -38,6 +38,7 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
         events.clone(),
         rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
         rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+        crate::product_reference::transaction(),
     )
     .command_port();
     let payments = embedded_payment_commands(db);
@@ -49,6 +50,7 @@ fn embedded_orchestrator(db: &DatabaseConnection) -> OrderCancellationOrchestrat
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
         payments.collection_command_port(),
         payments.refund_command_port(),
+        crate::product_reference::transaction(),
     )
 }
 
@@ -436,6 +438,7 @@ async fn selected_pending_cancellation_refusal_leaves_order_fulfillment_and_paym
         rustok_payment::in_process_payment_admin_read_port(db.clone()),
         payments.collection_command_port(),
         payments.refund_command_port(),
+        crate::product_reference::transaction(),
     );
     let intent = context(tenant, actor, "user-cancel");
     let refusal = orchestrator
@@ -618,6 +621,7 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
             events.clone(),
             rustok_fulfillment::providers::FulfillmentProviderRegistry::with_manual_provider(),
             rustok_order::in_process_order_read_port(db.clone(), events.clone()),
+            crate::product_reference::transaction(),
         );
         let orchestrator = OrderCancellationOrchestrator::new(
             db.clone(),
@@ -627,6 +631,7 @@ async fn selected_payment_scope_and_void_refusal_do_not_fall_back_to_native_paym
             selected.clone(),
             selected.clone(),
             embedded_payment_commands(&db).refund_command_port(),
+            crate::product_reference::transaction(),
         );
         let intent = context(tenant, actor, "cancel-with-selected-payment");
         let error = orchestrator
@@ -712,3 +717,6 @@ async fn cancellation_adopts_the_existing_refund_from_the_previous_payment_path(
         .expect("same provider journal identity");
     assert_eq!(saved.idempotency_key, provider_key);
 }
+
+#[path = "support/product_reference.rs"]
+pub mod product_reference;

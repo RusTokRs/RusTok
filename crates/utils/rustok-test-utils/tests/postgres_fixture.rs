@@ -1,8 +1,12 @@
 //! Opt in only on a disposable PostgreSQL server; nothing uses a default URL.
 
 use rustok_test_utils::{
-    connect_postgres, unique_postgres_database_name,
-    postgres_fixture::{FixtureFailure, PostgresFixtureError, with_postgres_database},
+    connect_postgres,
+    postgres_fixture::{
+        FixtureFailure, PostgresFixtureError, PostgresFixtureGroupError, with_postgres_database,
+        with_postgres_databases,
+    },
+    unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement};
 use std::time::Duration;
@@ -13,11 +17,17 @@ fn disposable_admin_url() -> String {
 }
 
 async fn exists(admin: &DatabaseConnection, name: &str) -> bool {
-    admin.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1) AS present",
-        [name.to_owned().into()],
-    )).await.unwrap().unwrap().try_get("", "present").unwrap()
+    admin
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1) AS present",
+            [name.to_owned().into()],
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "present")
+        .unwrap()
 }
 
 #[tokio::test]
@@ -30,24 +40,33 @@ async fn exclusive_create_never_drops_preexisting_sentinel() {
 
     with_postgres_database(&url, &name, move |database| async move {
         let db = database.connection();
-        db.execute_unprepared("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)").await?;
-        db.execute_unprepared("INSERT INTO sentinel VALUES (42)").await?;
+        db.execute_unprepared("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)")
+            .await?;
+        db.execute_unprepared("INSERT INTO sentinel VALUES (42)")
+            .await?;
 
         let duplicate: Result<(), PostgresFixtureError<DbErr>> =
             with_postgres_database(&collision_url, &collision_name, |_| async {
                 panic!("a colliding fixture must never execute work");
-            }).await;
+            })
+            .await;
         let failure = duplicate.unwrap_err();
         assert!(matches!(failure.primary, Some(FixtureFailure::Create(_))));
         assert!(failure.cleanup.is_empty());
 
         let replica = database.connect().await?;
-        let row = replica.query_one_raw(Statement::from_string(
-            DbBackend::Postgres, "SELECT id FROM sentinel"
-        )).await?.unwrap();
+        let row = replica
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT id FROM sentinel",
+            ))
+            .await?
+            .unwrap();
         assert_eq!(row.try_get::<i32>("", "id")?, 42);
         Ok::<_, DbErr>(())
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 
     let admin = connect_postgres(&url).await.unwrap();
     assert!(!exists(&admin, &name).await);
@@ -64,7 +83,9 @@ async fn operation_failure_and_panic_still_remove_owned_database() {
         let replica = database.connect().await?;
         replica.execute_unprepared("CREATE INVALID SQL").await?;
         Ok::<_, DbErr>(())
-    }).await.unwrap_err();
+    })
+    .await
+    .unwrap_err();
     assert!(matches!(failure.primary, Some(FixtureFailure::Work(_))));
     assert!(failure.cleanup.is_empty());
     assert!(!exists(&admin, &failed_name).await);
@@ -74,7 +95,8 @@ async fn operation_failure_and_panic_still_remove_owned_database() {
         with_postgres_database(&url, &panic_name, |database| async move {
             let _replica = database.connect().await?;
             panic!("synthetic failure");
-        }).await;
+        })
+        .await;
     let failure = result.unwrap_err();
     assert!(matches!(failure.primary, Some(FixtureFailure::Worker(error)) if error.is_panic()));
     assert!(failure.cleanup.is_empty());
@@ -93,11 +115,21 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
     let caller = tokio::spawn(async move {
         with_postgres_database(&url, &worker_name, move |database| async move {
             let _replica = database.connect().await?;
-            started.send(()).expect("caller should be alive");
+            #[cfg(unix)]
+            let child = database
+                .spawn_child(tokio::process::Command::new("sleep").arg("60"))
+                .unwrap();
+            #[cfg(not(unix))]
+            let child = ();
+            assert!(started.send(child).is_ok(), "caller should be alive");
             std::future::pending::<Result<(), DbErr>>().await
-        }).await
+        })
+        .await
     });
-    tokio::time::timeout(Duration::from_secs(15), wait).await.unwrap().unwrap();
+    let child = tokio::time::timeout(Duration::from_secs(15), wait)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(exists(&admin, &name).await);
     caller.abort();
     assert!(matches!(caller.await, Err(error) if error.is_cancelled()));
@@ -105,6 +137,170 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
         while exists(&admin, &name).await {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-    }).await.expect("supervisor did not remove the exclusively created fixture");
+    })
+    .await
+    .expect("supervisor did not remove the exclusively created fixture");
+    #[cfg(unix)]
+    assert!(
+        !tokio::time::timeout(Duration::from_secs(1), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success(),
+        "child must have been terminated before fixture removal"
+    );
+    #[cfg(not(unix))]
+    let () = child;
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn group_partial_acquisition_never_drops_a_foreign_database() {
+    let url = disposable_admin_url();
+    let sentinel_name = unique_postgres_database_name("rustok_group_sentinel");
+    let first_name = unique_postgres_database_name("rustok_group_first");
+    let group_admin = url.clone();
+    let collision_name = sentinel_name.clone();
+    let acquired_name = first_name.clone();
+
+    with_postgres_database(&url, &sentinel_name, move |database| async move {
+        let db = database.connection();
+        db.execute_unprepared("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)")
+            .await?;
+        db.execute_unprepared("INSERT INTO sentinel VALUES (42)")
+            .await?;
+        let group: Result<(), PostgresFixtureGroupError<DbErr>> =
+            with_postgres_databases(&group_admin, [&acquired_name, &collision_name], |_| async {
+                panic!("partially acquired group must never execute work")
+            })
+            .await;
+        let error = group.unwrap_err();
+        assert!(matches!(error.primary, Some(FixtureFailure::Create(_))));
+        assert_eq!(error.confirmed_names, [acquired_name.clone()]);
+        assert_eq!(
+            error.failed_database.as_deref(),
+            Some(collision_name.as_str())
+        );
+        assert!(error.cleanup.is_empty());
+        assert!(!exists(&db, &acquired_name).await);
+        assert!(exists(&db, &collision_name).await);
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT id FROM sentinel",
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(row.try_get::<i32>("", "id")?, 42);
+        Ok::<_, DbErr>(())
+    })
+    .await
+    .unwrap();
+
+    let admin = connect_postgres(&url).await.unwrap();
+    assert!(!exists(&admin, &first_name).await);
+    assert!(!exists(&admin, &sentinel_name).await);
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn group_cancellation_reaps_both_databases_children_before_cleanup() {
+    let url = disposable_admin_url();
+    let admin = connect_postgres(&url).await.unwrap();
+    let first_name = unique_postgres_database_name("rustok_group_cancel_a");
+    let second_name = unique_postgres_database_name("rustok_group_cancel_b");
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let mut caller = Box::pin(with_postgres_databases(
+        &url,
+        [&first_name, &second_name],
+        move |[first, second]| async move {
+            let first_replica = first.connect().await?;
+            let second_replica = second.connect().await?;
+            first_replica
+                .execute_unprepared("CREATE TABLE group_first (id INTEGER)")
+                .await?;
+            second_replica
+                .execute_unprepared("CREATE TABLE group_second (id INTEGER)")
+                .await?;
+            #[cfg(unix)]
+            let children = [
+                first
+                    .spawn_child(tokio::process::Command::new("sleep").arg("60"))
+                    .unwrap(),
+                second
+                    .spawn_child(tokio::process::Command::new("sleep").arg("60"))
+                    .unwrap(),
+            ];
+            #[cfg(not(unix))]
+            let children = ();
+            assert!(started.send(children).is_ok());
+            std::future::pending::<Result<(), DbErr>>().await
+        },
+    ));
+    let children = tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::select! {
+            result = &mut caller => panic!("fixture returned before cancellation: {result:?}"),
+            result = ready => result.unwrap(),
+        }
+    })
+    .await
+    .unwrap();
+    assert!(exists(&admin, &first_name).await);
+    assert!(exists(&admin, &second_name).await);
+    drop(caller);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while exists(&admin, &first_name).await || exists(&admin, &second_name).await {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("group supervisor did not remove both owned databases");
+    #[cfg(unix)]
+    for child in children {
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(1), child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
+    }
+    #[cfg(not(unix))]
+    let () = children;
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn group_success_preserves_handle_order_and_drops_all_owned_databases() {
+    let url = disposable_admin_url();
+    let first_name = unique_postgres_database_name("rustok_group_success_a");
+    let second_name = unique_postgres_database_name("rustok_group_success_b");
+    let names = with_postgres_databases(
+        &url,
+        [&first_name, &second_name],
+        |[first, second]| async move {
+            async fn name_on(db: &DatabaseConnection) -> Result<String, DbErr> {
+                db.query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT current_database() AS name",
+                ))
+                .await?
+                .unwrap()
+                .try_get("", "name")
+            }
+            let first_name = name_on(&first.connection()).await?;
+            let second_name = name_on(&second.connect().await?).await?;
+            Ok::<_, DbErr>([first_name, second_name])
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(names, [first_name.clone(), second_name.clone()]);
+    let admin = connect_postgres(&url).await.unwrap();
+    assert!(!exists(&admin, &first_name).await);
+    assert!(!exists(&admin, &second_name).await);
     admin.close().await.unwrap();
 }

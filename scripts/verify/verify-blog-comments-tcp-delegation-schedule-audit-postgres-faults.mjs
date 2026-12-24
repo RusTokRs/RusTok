@@ -26,6 +26,8 @@ const evidencePath =
   'crates/modules/rustok-blog/contracts/evidence/blog-comments-tcp-delegation-schedule-audit-postgres-faults.json';
 
 const test = read(testPath);
+const fixture = read('crates/utils/rustok-test-utils/src/postgres_fixture.rs');
+const fixtureChild = read('crates/utils/rustok-test-utils/src/postgres_fixture/child.rs');
 const plan = read(planPath);
 const evidence = JSON.parse(read(evidencePath));
 
@@ -65,7 +67,27 @@ hasAll(test, [
   '--exact',
   '--ignored',
   '--test-threads=1',
-  'kill_on_drop(true)',
+  'with_postgres_database(&admin_url, &database_name',
+  'let admin_url = required_env(ADMIN_URL_ENV)?',
+  'fixture.spawn_child(command)',
+  'child.wait_with_output()',
+  'fault_child_command("bootstrap", fixture.url(), anchor)',
+  'require_child_success(&bootstrap_output, "bootstrap")',
+  'fault_child_command("replace", database_url, anchor)',
+  'result = proxy.run()',
+  'FuturesUnordered::new()',
+  'connections.push(proxy_connection(client, Arc::clone(&shared)))',
+  'completed = connections.next()',
+  'result = relay_frontend(',
+  'result = relay_backend(',
+  'client.shutdown().await?',
+  'shared.fault_applied.store(true, Ordering::Release)',
+  'fault.fault_applied.load(Ordering::Acquire)',
+  'expected_fault_disconnect(error.kind())',
+  'proxy_cancellation_closes_both_halves_of_all_active_relays',
+  'proxy_invalid_startup_packet_fails_instead_of_being_swallowed',
+  'proxy_truncated_protocol_header_is_not_a_clean_eof',
+  'reader.read_exact(&mut header[1..]).await?',
   'CHILD_TIMEOUT',
   'ConnectOptions::new(database_url)',
   '.max_connections(1)',
@@ -90,7 +112,7 @@ hasAll(test, [
 requireCondition(
   (
     test.match(
-      /#\[ignore = "requires PostgreSQL admin access and subprocess execution"\]/g,
+      /#\[ignore = "requires explicit disposable PostgreSQL admin URL and subprocess execution"\]/g,
     ) ?? []
   ).length === 3,
   'three parent fault scenarios must remain ignored',
@@ -101,6 +123,35 @@ requireCondition(
   ),
   'child subprocess entry must remain ignored',
 );
+for (const forbidden of [
+  'create_postgres_database(',
+  'drop_postgres_database_if_exists(',
+  'tokio::spawn(',
+  'tokio::task::spawn(',
+  'spawn_blocking(',
+  'command.spawn()',
+  'drop(proxy_connection(',
+  'drop(client.shutdown()',
+]) {
+  requireCondition(!test.includes(forbidden), `fault harness must not detach or pre-drop: ${forbidden}`);
+}
+
+hasAll(fixture, [
+  'create_postgres_database(&admin, &name).await',
+  'worker.abort()',
+  'worker.await',
+  'cleanup.extend(children.reap_all().await)',
+  'if !child_reap_failed(&cleanup)',
+  'drop_postgres_database_if_exists(&admin, &name)',
+], 'exclusive PostgreSQL supervisor');
+hasAll(fixtureChild, [
+  'command.kill_on_drop(true).spawn()?',
+  'children.push(Arc::clone(&child))',
+  'child.start_kill()?',
+  'child.wait().await?',
+  'CleanupFailure::ReapChild(error)',
+], 'owned child cleanup');
+
 requireCondition(
   !test.includes('new_with_fault')
     && !test.includes('FaultInjectingPersistenceStore'),

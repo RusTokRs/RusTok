@@ -115,12 +115,19 @@ pub const CommerceQuery: CommerceQueryRoot = CommerceQueryRoot(
 pub(crate) const MODULE_SLUG: &str = "commerce";
 pub(crate) const PRODUCT_MODULE_SLUG: &str = "product";
 
-pub(crate) fn map_product_service_error(
-    error: rustok_product::CommerceError,
+pub(crate) fn map_product_query_input_error(
+    error: rustok_product_ports::ProductQueryInputError,
     operation: &'static str,
 ) -> async_graphql::Error {
-    let public =
-        rustok_product::map_product_public_error(&error, operation, "commerce_graphql_product");
+    let public = rustok_product_ports::ProductPublicError::query_input();
+    tracing::error!(
+        validation_length = error.0.chars().count(),
+        operation,
+        public_code = public.code,
+        correlation_id = %public.correlation_id,
+        boundary = "commerce_graphql_product",
+        "Product catalog input did not pass its portable contract"
+    );
 
     async_graphql::Error::new(public.message).extend_with(|_, extensions| {
         extensions.set("code", public.code);

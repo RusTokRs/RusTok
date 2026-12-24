@@ -1,10 +1,10 @@
 # rustok-search-ports
 
 Search owns the transport- and storage-independent projection document, page,
-refresh scope, and input bounds here. A source can construct projection data
+refresh scope, ranked Product axis request/witness/admission DTOs, and input bounds here. A source can construct projection data
 without Core, SeaORM, the Search engine, or workspace patches.
 
-The default feature set has no host dependencies. Native providers inside the
+The default feature set has no host dependencies. Ranked Product axis DTOs live in the default feature set and retain compatibility re-exports from the embedded module; an owner can publish a generic borrowed-transaction contract without depending on Core or SeaORM. Native providers inside the
 same server enable `features = ["embedded"]` and import registration and
 source factories from `rustok_search_ports::embedded`. That adapter uses the
 host's Core runtime extensions and SeaORM transaction; there is no Search

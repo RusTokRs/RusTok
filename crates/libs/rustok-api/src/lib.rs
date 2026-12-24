@@ -67,6 +67,7 @@ pub mod search_publication;
 #[cfg(feature = "runtime")]
 pub mod storage_namespace;
 pub mod tenant_rbac;
+pub mod tenant_slug;
 pub mod write_path_feedback;
 
 pub use artifact_permissions::{

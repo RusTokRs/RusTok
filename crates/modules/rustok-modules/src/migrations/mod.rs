@@ -171,6 +171,10 @@ mod m20261223_000342_schedule_running_binding_index;
 pub(crate) mod m20261223_000343_native_intake_rowid_guard;
 mod m20261224_000344_registry_review_revisions;
 mod m20261224_000345_registry_attachment_receipt_witness;
+mod m20261224_000346_author_signature_attachment_witness;
+mod m20261224_000347_registry_staged_evidence_witness;
+mod m20261224_000348_registry_stage_approval_witness;
+mod m20261224_000349_registry_validation_job_claims;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -349,6 +353,10 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261223_000343_native_intake_rowid_guard::Migration),
         Box::new(m20261224_000344_registry_review_revisions::Migration),
         Box::new(m20261224_000345_registry_attachment_receipt_witness::Migration),
+        Box::new(m20261224_000346_author_signature_attachment_witness::Migration),
+        Box::new(m20261224_000347_registry_staged_evidence_witness::Migration),
+        Box::new(m20261224_000348_registry_stage_approval_witness::Migration),
+        Box::new(m20261224_000349_registry_validation_job_claims::Migration),
     ]
 }
 

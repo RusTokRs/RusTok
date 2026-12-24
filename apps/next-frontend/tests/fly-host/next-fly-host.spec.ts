@@ -5,6 +5,8 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 
 // Unlike the component harness, this exercises Next's production bundle, actual routes, React
 // hydration and router. Only the API is fake; it says nothing about deployed backend policy/CSP.
@@ -39,8 +41,10 @@ test('assigned site root renders the exact locale published landing and scoped C
 });
 
 test('Blog composes the published Page Builder homepage and the owner archive', async ({ page }) => {
-  const homepage = await page.goto('/en/blog', { waitUntil: 'domcontentloaded' });
+  const homepage = await page.goto('/en', { waitUntil: 'domcontentloaded' });
   expect(homepage?.status()).toBe(200);
+  await page.getByTestId('published-site-home').getByRole('link', { name: 'Read the blog' }).click();
+  await expect(page).toHaveURL(/\/en\/blog$/);
   // Production streaming may include a second, hidden copy of the landing.
   const published = page.getByRole('heading', { name: 'Published Blog smoke homepage', exact: true });
   await expect(published).toBeVisible();
@@ -50,6 +54,64 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   await expect(page).toHaveURL(/\/en\/blog\?view=archive$/);
   await expect(page.getByRole('heading', { name: 'Stories & Announcements', exact: true })).toBeVisible();
   await expect(published).toHaveCount(0);
+  const article = page.getByRole('heading', { name: 'Smoke platform article', exact: true });
+  await expect(article).toBeVisible();
+  // Shared authored entry preserves archive/filter queries across owner redirect.
+  await page.goto('/en/modules/blog?view=archive', { waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveURL(/\/en\/blog\?view=archive$/);
+  await expect(article).toBeVisible();
+});
+
+test('shared demo links lead to the live Forum owner feed', async ({ page }) => {
+  const homepage = await page.goto('/en', { waitUntil: 'domcontentloaded' });
+  expect(homepage?.status()).toBe(200);
+  await page.getByTestId('published-site-home').getByRole('link', { name: 'Visit the forum' }).click();
+  await expect(page).toHaveURL(/\/en\/modules\/forum$/);
+  await expect(page.getByText('Smoke community discussion', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Smoke Forum layout', level: 1 })).toBeVisible();
+});
+
+test('Forum heading fallback is visible until its matching owner heading renders', async ({ page }) => {
+  const nextSource = await readFile(resolve(process.cwd(),
+    'packages/rustok-pages/src/components/page-builder-content.tsx'), 'utf8');
+  const nativeSource = await readFile(resolve(process.cwd(),
+    '../../crates/modules/rustok-page-builder/storefront/src/lib.rs'), 'utf8');
+  // Use the actual host-owned CSS constants, not a copied selector.
+  const nextDeclaration = nextSource.split('const FORUM_HEADING_CSS =')[1].split(';')[0];
+  const nextCss = Array.from(nextDeclaration.matchAll(/"([^"]*)"/g), match => match[1]).join('');
+  const nativeCss = nativeSource.match(/const FORUM_HEADING_CSS: &str = "([^"]+)";/)?.[1] ?? '';
+  for (const [css, markup] of [
+    [nextCss, '<div data-rustok-forum-layout-host><div><div class="fly-page-container"><div data-fly-page-body>BODY</div></div></div><div id="owner"></div></div>'],
+    [nativeCss, '<section data-rustok-published-forum><div data-fly-page-body>BODY</div><div id="owner"></div></section>'],
+  ]) {
+    expect(css).toContain('data-rustok-forum-heading-fallback');
+    await page.setContent('<style>' + css + '</style>' + markup.replace('BODY',
+      '<h1 data-rustok-forum-heading-fallback="home-v1">Forum index</h1>' +
+      '<h1 data-rustok-forum-heading-fallback="category-v1">Category fallback</h1>' +
+      '<h1 data-rustok-forum-heading-fallback="topic-v1">Topic fallback</h1>' +
+      '<h1>Authored title</h1>') +
+      '<div data-fly-page-body><h1 data-rustok-forum-heading-fallback="category-v1">Standalone page</h1></div>');
+    const category = page.getByText('Category fallback', { exact: true });
+    const topic = page.getByText('Topic fallback', { exact: true });
+    await expect(category).toBeVisible();
+    await expect(topic).toBeVisible();
+    await page.locator('#owner').evaluate(node => {
+      node.innerHTML = '<h1 data-rustok-forum-live-heading="category-v1">Live category</h1>';
+    });
+    await expect(category).toBeHidden();
+    await expect(topic).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Live category' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Forum index' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Authored title' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Standalone page' })).toBeVisible();
+    await page.locator('#owner').evaluate(node => {
+      node.innerHTML = '<h1 data-rustok-forum-live-heading="topic-v1">Live topic</h1>';
+    });
+    await expect(category).toBeVisible();
+    await expect(topic).toBeHidden();
+    await page.locator('#owner').evaluate(node => node.replaceChildren());
+    await expect(topic).toBeVisible();
+  }
 });
 
 test('production Next host hydrates a landing and hands purchase to Product for confirmation', async ({ page, request, baseURL }) => {

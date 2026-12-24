@@ -6,9 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_cart::{CartLineFulfillmentRequirement, CartLineItemResponse, CartResponse};
-use rustok_product::{
-    ProductFulfillmentRequirement, ProductStatus, dto::ProductResponse,
-    services::catalog::helpers::is_metadata_visible_for_public_channel,
+use rustok_product_ports::{
+    ProductFulfillmentRequirement, ProductStatus,
+    channel_visibility::is_metadata_visible_for_public_channel, dto::ProductResponse,
 };
 use uuid::Uuid;
 

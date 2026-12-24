@@ -10,7 +10,6 @@ use axum::{
     response::IntoResponse,
     routing::{get, post, put},
 };
-use object_store::ObjectStoreExt;
 
 /// Maximum allowed size for a registry publish-bundle upload (2 MiB).
 ///
@@ -34,16 +33,17 @@ use crate::middleware::registry_artifact_access::VerifiedRegistryRunnerAccess;
 use crate::modules::{CatalogManifestModule, ManifestManager};
 use crate::services::marketplace_catalog::{
     MarketplaceCatalogQuery, RegistryArtifactUploadResponse,
-    RegistryAuthorSignatureEvidenceRequest, RegistryCatalogModule, RegistryCatalogResponse,
-    RegistryExternalPrebuiltStageRequest, RegistryExternalPrebuiltStageResponse,
-    RegistryMutationResponse, RegistryOwnerTransferRequest, RegistryPlatformBuildStageRequest,
-    RegistryPlatformBuildStageResponse, RegistryPublishDecisionRequest, RegistryPublishRequest,
-    RegistryPublishStatusResponse, RegistryPublishValidationRequest, RegistryRunnerClaimPayload,
-    RegistryRunnerClaimRequest, RegistryRunnerClaimResponse, RegistryRunnerCompletionRequest,
-    RegistryRunnerHeartbeatRequest, RegistryRunnerMutationResponse, RegistryUnyankRequest,
-    RegistryValidationStageReportRequest, RegistryYankRequest, filter_catalog_modules,
-    registry_catalog_from_modules, registry_catalog_module_path, registry_catalog_path,
-    registry_owner_transfer_path, registry_publish_approve_path, registry_publish_artifact_path,
+    RegistryAuthorSignatureEvidenceRequest, RegistryAuthorSignatureEvidenceResponse,
+    RegistryCatalogModule, RegistryCatalogResponse, RegistryExternalPrebuiltStageRequest,
+    RegistryExternalPrebuiltStageResponse, RegistryMutationResponse, RegistryOwnerTransferRequest,
+    RegistryPlatformBuildStageRequest, RegistryPlatformBuildStageResponse,
+    RegistryPublishDecisionRequest, RegistryPublishRequest, RegistryPublishStatusResponse,
+    RegistryPublishValidationRequest, RegistryRunnerClaimPayload, RegistryRunnerClaimRequest,
+    RegistryRunnerClaimResponse, RegistryRunnerCompletionRequest, RegistryRunnerHeartbeatRequest,
+    RegistryRunnerMutationResponse, RegistryUnyankRequest, RegistryValidationStageReportRequest,
+    RegistryYankRequest, filter_catalog_modules, registry_catalog_from_modules,
+    registry_catalog_module_path, registry_catalog_path, registry_owner_transfer_path,
+    registry_publish_approve_path, registry_publish_artifact_path,
     registry_publish_author_signature_path, registry_publish_external_stage_path,
     registry_publish_hold_path, registry_publish_path, registry_publish_platform_build_stage_path,
     registry_publish_reject_path, registry_publish_request_changes_path,
@@ -351,12 +351,16 @@ async fn publish(
     params(
         ("request_id" = String, Path, description = "Registry publish request identifier")
     ),
+    security(("bearer_auth" = [])),
     responses(
         (
             status = 200,
             description = "Current lifecycle state of a registry publish request",
             body = RegistryPublishStatusResponse
         ),
+        (status = 400, description = "Invalid registry request"),
+        (status = 401, description = "Direct user authentication required"),
+        (status = 403, description = "Current request management authority required"),
         (
             status = 404,
             description = "Registry publish request was not found"
@@ -368,16 +372,32 @@ async fn publish_status(
     Path(request_id): Path<String>,
     headers: HeaderMap,
     auth_ext: Option<axum::Extension<AuthContextExtension>>,
-) -> Result<Json<RegistryPublishStatusResponse>, Error> {
+) -> Result<Response<Body>, Error> {
     tracing::debug!(%request_id, "Handling marketplace registry publish status request");
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
-    let authority = optional_authority_from_auth(&headers, auth)?;
+    let authority = authority_from_auth(&headers, auth, "Registry publish status")?;
+    let auth = auth.ok_or_else(|| {
+        Error::Unauthorized("Registry publish status requires authentication".into())
+    })?;
+    require_registry_read_scope(&ctx, auth, "Registry publish status").await?;
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, authority.as_ref())
+        .authorized_publish_request_status_snapshot(
+            &request_id,
+            &authority,
+            RegistryPublishRequestPermission::Manage,
+            "read status",
+        )
         .await
-        .map_err(map_registry_governance_error)?
-        .ok_or(Error::NotFound)?;
+        .map_err(map_registry_governance_error)?;
+    if crate::services::rbac_request_scope::current_direct_user_identity()
+        != Some((auth.0.tenant_id, auth.0.user_id))
+    {
+        return Err(http_error(HttpError::forbidden(
+            "forbidden",
+            "Registry publish status requires live direct user authority",
+        )));
+    }
     let next_step = publish_status_next_step(&snapshot.request.id, snapshot.next_action.as_ref());
     let mut warnings = snapshot.request.warnings;
     if let Some(warning) = snapshot.approval_override_warning {
@@ -416,7 +436,11 @@ async fn publish_status(
         next_step,
     };
 
-    Ok(Json(RegistryPublishStatusResponse::from(status)))
+    Ok((
+        [(CACHE_CONTROL, "private, no-store")],
+        Json(RegistryPublishStatusResponse::from(status)),
+    )
+        .into_response())
 }
 
 /// PUT /v2/catalog/publish/{request_id}/artifact - Upload a registry publish artifact
@@ -579,12 +603,16 @@ async fn stage_external_prebuilt(
         })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+        .publish_request_status_snapshot_for_authority(&request_id, &authority)
         .await
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
     if request.dry_run {
+        validate_registry_stage_preview(&snapshot)?;
         return Ok(Json(RegistryExternalPrebuiltStageResponse {
+            attachment_revision: snapshot.attachment_revision,
+            stage_revision: None,
+            request_revision: snapshot.request.revision,
             schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
             request_id,
             slug: snapshot.request.slug,
@@ -594,7 +622,7 @@ async fn stage_external_prebuilt(
             created: false,
             dry_run: true,
             next_step: Some(
-                "Re-run with dry_run=false to persist the external provenance and quarantine stage."
+                "Re-run with dry_run=false and expectedRequestRevision from this preview to persist the external provenance and quarantine stage."
                     .to_string(),
             ),
         }));
@@ -605,6 +633,9 @@ async fn stage_external_prebuilt(
             &request_id,
             &authority,
             RegistryExternalPrebuiltStageInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 artifact_digest: request.artifact_digest,
                 source_evidence,
@@ -618,11 +649,14 @@ async fn stage_external_prebuilt(
         .await
         .map_err(map_registry_governance_error)?;
     Ok(Json(RegistryExternalPrebuiltStageResponse {
+        attachment_revision: Some(staged.attachment_revision),
+        stage_revision: Some(staged.stage_revision),
+        request_revision: staged.request_revision,
         schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
         request_id,
         slug: snapshot.request.slug,
         version: snapshot.request.version,
-        status: snapshot.request.status,
+        status: "staged".to_string(),
         staging_id: Some(staged.staging_id),
         created: staged.created,
         dry_run: false,
@@ -696,12 +730,16 @@ async fn stage_platform_build(
         })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let snapshot = governance
-        .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+        .publish_request_status_snapshot_for_authority(&request_id, &authority)
         .await
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
     if request.dry_run {
+        validate_registry_stage_preview(&snapshot)?;
         return Ok(Json(RegistryPlatformBuildStageResponse {
+            attachment_revision: snapshot.attachment_revision,
+            stage_revision: None,
+            request_revision: snapshot.request.revision,
             schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
             request_id,
             slug: snapshot.request.slug,
@@ -711,7 +749,7 @@ async fn stage_platform_build(
             created: false,
             dry_run: true,
             next_step: Some(
-                "Re-run with dry_run=false to bind the completed tenant-scoped platform build."
+                "Re-run with dry_run=false and expectedRequestRevision from this preview to bind the completed tenant-scoped platform build."
                     .to_string(),
             ),
         }));
@@ -722,6 +760,9 @@ async fn stage_platform_build(
             &request_id,
             &authority,
             RegistryPlatformBuildStageInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 build_request_id: request.build_request_id,
             },
@@ -729,11 +770,14 @@ async fn stage_platform_build(
         .await
         .map_err(map_registry_governance_error)?;
     Ok(Json(RegistryPlatformBuildStageResponse {
+        attachment_revision: Some(staged.attachment_revision),
+        stage_revision: Some(staged.stage_revision),
+        request_revision: staged.request_revision,
         schema_version: crate::services::marketplace_catalog::REGISTRY_MUTATION_SCHEMA_VERSION,
         request_id,
         slug: snapshot.request.slug,
         version: snapshot.request.version,
-        status: snapshot.request.status,
+        status: "staged".to_string(),
         staging_id: Some(staged.staging_id),
         created: staged.created,
         dry_run: false,
@@ -762,7 +806,7 @@ async fn stage_platform_build(
         (
             status = 200,
             description = "Author signature evidence recorded or idempotently replayed for the current staged artifact",
-            body = RegistryMutationResponse
+            body = RegistryAuthorSignatureEvidenceResponse
         ),
         (
             status = 400,
@@ -788,7 +832,7 @@ async fn record_author_signature_evidence(
     headers: HeaderMap,
     auth_ext: Option<axum::Extension<AuthContextExtension>>,
     Json(request): Json<RegistryAuthorSignatureEvidenceRequest>,
-) -> Result<impl IntoResponse, Error> {
+) -> Result<Json<RegistryAuthorSignatureEvidenceResponse>, Error> {
     tracing::debug!(%request_id, "Handling marketplace registry author signature evidence request");
     validate_registry_mutation_schema_version(request.schema_version)
         .map_err(|error| Error::BadRequest(error.to_string()))?;
@@ -810,30 +854,34 @@ async fn record_author_signature_evidence(
             .preview_author_signature_evidence(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?;
-        return Ok((
-        StatusCode::OK,
-        Json(RegistryMutationResponse {
-                action: "author_signature".to_string(),
-                dry_run: true,
-                accepted: true,
-                request_id: Some(snapshot.request.id.clone()),
-                status: Some("dry_run".to_string()),
-                slug: snapshot.request.slug,
-                version: snapshot.request.version,
-                warnings: Vec::new(),
-                errors: Vec::new(),
-                next_step: Some(
-                    "Re-run with dry_run=false to bind the signature to the current staged artifact."
-                        .to_string(),
-                ),
-            }),
-        ));
+        if snapshot.attachment_revision.is_none()
+            || !matches!(
+                snapshot.request.status.as_str(),
+                "submitted" | "validating" | "approved"
+            )
+        {
+            return Err(Error::BadRequest(
+                "Author signature requires a current proven attachment in a signable request"
+                    .into(),
+            ));
+        }
+        return Ok(Json(RegistryAuthorSignatureEvidenceResponse {
+            request_id,
+            attachment_revision: snapshot.attachment_revision,
+            request_revision: snapshot.request.revision,
+            evidence_id: None,
+            recorded: false,
+            dry_run: true,
+        }));
     }
-    let snapshot = governance
+    let evidence = governance
         .record_author_signature_evidence(
             &request_id,
             &authority,
             RegistryAuthorSignatureEvidenceInput {
+                expected_revision: required_registry_expected_revision(
+                    request.expected_request_revision,
+                )?,
                 context: command_context,
                 evidence_reference: request.evidence_reference,
                 signature_digest_sha256: request.signature_digest_sha256,
@@ -843,21 +891,14 @@ async fn record_author_signature_evidence(
         )
         .await
         .map_err(map_registry_governance_error)?;
-    Ok((
-        StatusCode::OK,
-        Json(RegistryMutationResponse {
-            action: "author_signature".to_string(),
-            dry_run: false,
-            accepted: true,
-            request_id: Some(snapshot.request.id.clone()),
-            status: Some(snapshot.request.status),
-            slug: snapshot.request.slug,
-            version: snapshot.request.version,
-            warnings: snapshot.request.warnings,
-            errors: snapshot.request.errors,
-            next_step: publish_status_next_step(&request_id, snapshot.next_action.as_ref()),
-        }),
-    ))
+    Ok(Json(RegistryAuthorSignatureEvidenceResponse {
+        request_id,
+        attachment_revision: evidence.attachment_revision,
+        request_revision: evidence.request_revision,
+        evidence_id: Some(evidence.evidence_id),
+        recorded: evidence.recorded,
+        dry_run: false,
+    }))
 }
 
 fn external_prebuilt_source_evidence(
@@ -886,44 +927,26 @@ fn external_prebuilt_source_evidence(
     get,
     path = "/v2/catalog/publish/{request_id}/artifact/download",
     tag = "marketplace",
-    security(
-        ("bearer_auth" = []),
-        ("runner_token" = [])
-    ),
+    security(("bearer_auth" = [])),
     params(
         ("request_id" = String, Path, description = "Registry publish request identifier")
     ),
     responses(
         (
             status = 200,
-            description = "Registry artifact bytes returned directly",
-            content_type = "application/octet-stream"
-        ),
-        (
-            status = 307,
-            description = "Temporary redirect to a short-lived private artifact download URL",
+            description = "Verified registry artifact bytes returned as a private attachment",
+            content_type = "application/octet-stream",
             headers(
-                ("location" = String, description = "Short-lived private artifact URL"),
                 ("cache-control" = String, description = "Private, non-cacheable response policy"),
-                ("referrer-policy" = String, description = "Referrer suppression for the private artifact URL")
+                ("content-disposition" = String, description = "Force attachment download"),
+                ("x-content-type-options" = String, description = "Disable content sniffing")
             )
         ),
-        (
-            status = 400,
-            description = "Registry artifact download request failed local validation"
-        ),
-        (
-            status = 401,
-            description = "Bearer authentication or remote runner credential is required"
-        ),
-        (
-            status = 403,
-            description = "Bearer-authenticated registry user is not authorized to download this artifact"
-        ),
-        (
-            status = 404,
-            description = "Registry artifact or enabled remote executor was not found"
-        )
+        (status = 400, description = "Registry artifact download request failed local validation"),
+        (status = 401, description = "Direct user bearer authentication is required"),
+        (status = 403, description = "Registry user is not authorized to download this artifact"),
+        (status = 404, description = "Registry artifact is unavailable"),
+        (status = 409, description = "Attachment changed while the download was being verified")
     )
 )]
 async fn download_publish_artifact(
@@ -931,32 +954,16 @@ async fn download_publish_artifact(
     Path(request_id): Path<String>,
     headers: HeaderMap,
     auth_ext: Option<axum::Extension<AuthContextExtension>>,
-    verified_runner: Option<Extension<VerifiedRegistryRunnerAccess>>,
 ) -> Result<Response<Body>, Error> {
-    tracing::debug!(%request_id, "Handling marketplace registry artifact download request");
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+    let authority = authority_from_auth(&headers, auth, "Registry artifact download")?;
+    let auth = auth.ok_or_else(|| {
+        Error::Unauthorized("Registry artifact download requires authentication".to_string())
+    })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
-    if verified_runner.is_some() {
-        // The registry middleware already validated the host-only runner secret
-        // and removed it from the request before controller dispatch.
-    } else if let Some(authority) = optional_authority_from_auth(&headers, auth)? {
-        governance
-            .authorized_publish_request_status_snapshot(
-                &request_id,
-                &authority,
-                RegistryPublishRequestPermission::Manage,
-                "download an artifact for",
-            )
-            .await
-            .map_err(map_registry_governance_error)?;
-    } else {
-        // Preserve direct-handler compatibility when this controller is used
-        // without the composed registry middleware.
-        require_remote_executor_access(&ctx, &headers, None)?;
-    }
-
+    require_registry_read_scope(&ctx, auth, "Registry artifact download").await?;
     let artifact = governance
-        .publish_artifact_download_snapshot(&request_id)
+        .publish_artifact_download_snapshot(&request_id, &authority)
         .await
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
@@ -964,41 +971,8 @@ async fn download_publish_artifact(
         .shared_get::<rustok_storage::StorageRuntime>()
         .ok_or_else(|| Error::Message("StorageRuntime not initialized".to_string()))?;
 
-    if artifact.size_bytes > REGISTRY_ARTIFACT_MAX_BYTES as u64 {
-        tracing::error!("Registry artifact exceeds owner bundle limit");
-        return Err(Error::InternalServerError);
-    }
-    let path = object_store::path::Path::from(artifact.storage_key.as_str());
-    if storage.signer.is_some() {
-        // Signed delivery cannot attest bytes: verify the metadata size,
-        // and leave checksum verification to the claimed validation reader.
-        let meta = storage.objects.head(&path).await.map_err(|_| {
-            tracing::error!("Failed to inspect registry artifact before signing");
-            Error::InternalServerError
-        })?;
-        if meta.size != artifact.size_bytes {
-            tracing::error!("Registry artifact size differs from owner metadata");
-            return Err(Error::InternalServerError);
-        }
-    }
-    if let Some(download_url) = storage
-        .signed_download_url(&path, std::time::Duration::from_secs(300))
-        .await
-        .map_err(|_| {
-            tracing::error!("Failed to create private registry artifact download URL");
-            Error::InternalServerError
-        })?
-    {
-        let mut response = axum::response::Redirect::temporary(&download_url).into_response();
-        response
-            .headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-        response
-            .headers_mut()
-            .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-        return Ok(response);
-    }
-
+    // Publish bundles are bounded at 2 MiB. Do not mint a transferable
+    // storage bearer URL for private source material, or trust a size-only HEAD.
     let bytes = rustok_modules::read_verified_publish_artifact(
         &storage,
         &artifact.storage_key,
@@ -1010,10 +984,83 @@ async fn download_publish_artifact(
         tracing::error!("Registry artifact failed bounded read or integrity validation");
         Error::InternalServerError
     })?;
+    // Storage IO may outlive a credential, owner binding or exact attachment.
+    // Reauthorize and compare the same owner delivery witness before disclosure.
+    require_registry_read_scope(&ctx, auth, "Registry artifact download").await?;
+    let current = governance
+        .publish_artifact_download_snapshot(&request_id, &authority)
+        .await
+        .map_err(map_registry_governance_error)?
+        .ok_or(Error::NotFound)?;
+    if current != artifact {
+        return Err(map_registry_governance_error(anyhow::Error::new(
+            rustok_modules::ModuleGovernanceError::PublishRequestArtifactDownloadChanged,
+        )));
+    }
+    if crate::services::rbac_request_scope::current_direct_user_identity()
+        != Some((auth.0.tenant_id, auth.0.user_id))
+    {
+        return Err(http_error(HttpError::forbidden(
+            "forbidden",
+            "Registry artifact download requires live direct user authority",
+        )));
+    }
+    verified_registry_artifact_response(bytes)
+}
+
+async fn require_registry_read_scope(
+    ctx: &ServerRuntimeContext,
+    auth: &AuthContextExtension,
+    action: &str,
+) -> Result<(), Error> {
+    use crate::services::rbac_request_scope::{
+        checked_permissions_for, credential_for, current_direct_user_identity,
+        ensure_scope_authority,
+    };
+    let (tenant, user) = (auth.0.tenant_id, auth.0.user_id);
+    let credential_matches = credential_for(&tenant, &user)
+        .flatten()
+        .is_some_and(|credential| {
+            credential.principal_kind == rustok_api::AuthPrincipalKind::DirectUser
+                && credential.session_id == auth.0.session_id
+                && credential.typed().is_some()
+        });
+    let within_permission_ceiling = checked_permissions_for(&tenant, &user)
+        .ok()
+        .flatten()
+        .is_some_and(|permissions| {
+            auth.0
+                .permissions
+                .iter()
+                .all(|permission| rustok_api::has_effective_permission(&permissions, permission))
+        });
+    if !credential_matches
+        || !within_permission_ceiling
+        || current_direct_user_identity() != Some((tenant, user))
+        || ensure_scope_authority(Some(&ctx.db_clone()), &tenant, &user)
+            .await
+            .is_err()
+        || current_direct_user_identity() != Some((tenant, user))
+    {
+        return Err(http_error(HttpError::forbidden(
+            "forbidden",
+            format!("{action} requires live direct user authority"),
+        )));
+    }
+    Ok(())
+}
+
+fn verified_registry_artifact_response(bytes: Vec<u8>) -> Result<Response<Body>, Error> {
     Response::builder()
         .status(StatusCode::OK)
-        .header(axum::http::header::CONTENT_TYPE, artifact.content_type)
+        .header(CONTENT_TYPE, "application/octet-stream")
+        .header(
+            axum::http::header::CONTENT_DISPOSITION,
+            "attachment; filename=registry-artifact.bin",
+        )
         .header(CACHE_CONTROL, "private, no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("referrer-policy", "no-referrer")
         .body(Body::from(bytes))
         .map_err(|_| {
             tracing::error!("Failed to build registry artifact download response");
@@ -1079,7 +1126,7 @@ async fn validate_publish_request_step(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1201,7 +1248,7 @@ async fn report_validation_stage(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1351,7 +1398,7 @@ async fn approve_publish_request(
 
     if request.dry_run {
         let snapshot = governance
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1489,7 +1536,7 @@ async fn reject_publish_request(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1631,7 +1678,7 @@ async fn request_changes_publish_request(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1774,7 +1821,7 @@ async fn hold_publish_request(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -1915,7 +1962,7 @@ async fn resume_publish_request(
 
     if request.dry_run {
         let snapshot = RegistryGovernanceService::new(ctx.db_clone())
-            .publish_request_status_snapshot_for_authority(&request_id, Some(&authority))
+            .publish_request_status_snapshot_for_authority(&request_id, &authority)
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
@@ -3011,6 +3058,22 @@ fn validate_yank_request(request: &RegistryYankRequest) -> Result<Vec<String>, E
 
 /// Review decisions must be bound to the revision supplied by the reviewer.
 /// The owner performs the actual CAS under lock, after replay lookup.
+fn validate_registry_stage_preview(
+    snapshot: &rustok_modules::ModuleGovernancePublishRequestStatusSnapshot,
+) -> Result<(), Error> {
+    if snapshot.attachment_revision.is_none()
+        || !matches!(
+            snapshot.request.status.as_str(),
+            "submitted" | "validating" | "approved"
+        )
+    {
+        return Err(Error::BadRequest(
+            "Registry staging requires a current proven attachment in a stageable request".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn required_upload_revision_header(headers: &HeaderMap) -> Result<i64, Error> {
     let all = headers.get_all("x-rustok-expected-request-revision");
     let mut values = all.iter();
@@ -3267,7 +3330,7 @@ fn reject_legacy_registry_headers(headers: &HeaderMap) -> Result<(), Error> {
     Ok(())
 }
 
-/// Derive registry authority for a mutating operation from verified
+/// Derive registry authority for a private registry operation from verified
 /// authentication context.
 ///
 /// Missing auth maps to HTTP 401. Non-direct or invalid grants map to HTTP
@@ -3294,14 +3357,6 @@ fn authority_from_auth(
             ))
         }),
     }
-}
-
-fn optional_authority_from_auth(
-    headers: &HeaderMap,
-    auth: Option<&AuthContextExtension>,
-) -> Result<Option<RegistryAuthority>, Error> {
-    reject_legacy_registry_headers(headers)?;
-    Ok(auth.and_then(|extension| RegistryAuthority::from_session(&extension.0)))
 }
 
 /// Builds the sole command-evidence representation accepted by tenant-scoped
@@ -3454,7 +3509,6 @@ fn runner_claim_payload(
         suggested_pass_reason_code: claim.suggested_pass_reason_code,
         suggested_failure_reason_code: claim.suggested_failure_reason_code,
         suggested_blocked_reason_code: claim.suggested_blocked_reason_code,
-        artifact_download_url: claim.artifact_download_url,
         artifact_checksum_sha256: claim.artifact_checksum_sha256,
         crate_name: claim.crate_name,
     }
@@ -3670,6 +3724,140 @@ mod marketplace_registry_tests {
     use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header::IF_NONE_MATCH};
     use rustok_modules::{ModuleGovernanceError, ModuleGovernanceErrorCategory};
 
+    #[tokio::test]
+    async fn registry_artifact_response_is_never_inline_or_redirected() {
+        let response =
+            super::verified_registry_artifact_response(b"<html>private</html>".to_vec()).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/octet-stream"
+        );
+        assert_eq!(
+            response.headers()["content-disposition"],
+            "attachment; filename=registry-artifact.bin"
+        );
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(!response.headers().contains_key("location"));
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(body.as_ref(), b"<html>private</html>");
+    }
+
+    #[tokio::test]
+    async fn direct_artifact_handler_does_not_fall_back_to_runner_token() {
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.registry.remote_executor.enabled = true;
+        settings.registry.remote_executor.shared_token = Some("runner-secret".to_string());
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            settings,
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-rustok-runner-token",
+            HeaderValue::from_static("runner-secret"),
+        );
+        let result = super::download_publish_artifact(
+            axum::extract::State(ctx),
+            axum::extract::Path("rpr_1".to_string()),
+            headers,
+            None,
+        )
+        .await;
+        assert!(matches!(result, Err(crate::error::Error::Unauthorized(_))));
+    }
+
+    #[tokio::test]
+    async fn publish_status_requires_live_direct_user_even_without_middleware() {
+        use axum::response::IntoResponse;
+        use rustok_api::context::{AuthContext, AuthContextExtension};
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let auth = AuthContextExtension(AuthContext {
+            tenant_id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            client_id: None,
+            permissions: vec![rustok_api::Permission::MODULES_MANAGE],
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        });
+        for (credential, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(axum::Extension(auth)), StatusCode::FORBIDDEN),
+        ] {
+            let result = super::publish_status(
+                axum::extract::State(ctx.clone()),
+                axum::extract::Path("rpr_1".to_string()),
+                HeaderMap::new(),
+                credential,
+            )
+            .await;
+            assert_eq!(result.unwrap_err().into_response().status(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn artifact_download_rejects_unbound_direct_user_context() {
+        use axum::response::IntoResponse;
+        use rustok_api::context::{AuthContext, AuthContextExtension};
+        let auth = AuthContextExtension(AuthContext {
+            tenant_id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            client_id: None,
+            permissions: vec![rustok_api::Permission::MODULES_MANAGE],
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        });
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let result = super::download_publish_artifact(
+            axum::extract::State(ctx),
+            axum::extract::Path("rpr_1".to_string()),
+            HeaderMap::new(),
+            Some(axum::Extension(auth)),
+        )
+        .await;
+        assert_eq!(
+            result.unwrap_err().into_response().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[test]
+    fn platform_stage_live_request_requires_reviewed_revision() {
+        let key = uuid::Uuid::new_v4();
+        let build_id = uuid::Uuid::new_v4();
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!(0),
+            serde_json::json!(i64::MAX),
+        ] {
+            let request: super::RegistryPlatformBuildStageRequest = serde_json::from_value(serde_json::json!({
+                "buildRequestId": build_id, "idempotencyKey": key, "expectedRequestRevision": invalid
+            })).unwrap();
+            assert!(
+                super::required_registry_expected_revision(request.expected_request_revision)
+                    .is_err()
+            );
+        }
+        let request: super::RegistryPlatformBuildStageRequest =
+            serde_json::from_value(serde_json::json!({
+                "buildRequestId": build_id, "idempotencyKey": key, "expectedRequestRevision": 5
+            }))
+            .unwrap();
+        assert_eq!(
+            super::required_registry_expected_revision(request.expected_request_revision).unwrap(),
+            5
+        );
+    }
+
     #[test]
     fn raw_artifact_upload_requires_one_reviewed_revision_header() {
         let mut headers = HeaderMap::new();
@@ -3818,7 +4006,7 @@ mod marketplace_registry_tests {
     }
 
     #[test]
-    fn required_and_optional_registry_authority_share_direct_session_policy() {
+    fn registry_authority_requires_direct_session() {
         use axum::response::IntoResponse;
         use rustok_api::context::{AuthContext, AuthContextExtension};
         use uuid::Uuid;
@@ -3841,11 +4029,6 @@ mod marketplace_registry_tests {
             grant_type: "direct".to_string(),
         });
         assert!(super::authority_from_auth(&headers, Some(&auth), "Publish").is_ok());
-        assert!(
-            super::optional_authority_from_auth(&headers, Some(&auth))
-                .unwrap()
-                .is_some()
-        );
         auth.0.session_id = Uuid::nil();
         assert_eq!(
             super::authority_from_auth(&headers, Some(&auth), "Publish")
@@ -3853,11 +4036,6 @@ mod marketplace_registry_tests {
                 .into_response()
                 .status(),
             StatusCode::FORBIDDEN
-        );
-        assert!(
-            super::optional_authority_from_auth(&headers, Some(&auth))
-                .unwrap()
-                .is_none()
         );
     }
 

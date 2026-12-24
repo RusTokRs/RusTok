@@ -12,101 +12,11 @@ use uuid::Uuid;
 
 use crate::{CommerceError, CommerceResult, VariantAxisValueResponse};
 
-/// Product-owned localized source inputs, not yet a document-storage or
-/// transport contract. They include Variant identities, axis labels and the
-/// backorder decision, but never merchant SKU/barcode or combination identity.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProductSearchAxisFacts {
-    pub tenant_id: Uuid,
-    pub product_id: Uuid,
-    pub primary_category_id: Option<Uuid>,
-    pub locale: String,
-    pub channel_slug: Option<String>,
-    pub variants: Vec<ProductSearchVariantAxisFacts>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProductSearchVariantAxisFacts {
-    pub variant_id: Uuid,
-    pub source_version: u64,
-    pub axis_values: Vec<VariantAxisValueResponse>,
-    pub allows_backorder: bool,
-}
-
-/// Exact-locale public Product document inputs, from one caller-owned snapshot.
-/// `direct_category_ids` are canonical Product assignments; `category_ids` adds
-/// active structural/collection ancestors proven by Taxonomy. Virtual-rule
-/// evaluation remains separate. Channel-selected base prices and per-SKU
-/// availability flags are not personalized quotes or stock reservations.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProductSearchDocumentFacts {
-    pub axes: ProductSearchAxisFacts,
-    pub direct_category_ids: Vec<Uuid>,
-    pub category_ids: Vec<Uuid>,
-    pub root_attributes: Vec<ProductSearchRootAttributeFacts>,
-    pub variant_commerce: Vec<ProductSearchVariantCommerceFacts>,
-    pub allowed_channel_slugs: Vec<String>,
-    pub title: String,
-    pub handle: String,
-    pub description: Option<String>,
-    pub vendor: Option<String>,
-    pub meta_title: Option<String>,
-    pub meta_description: Option<String>,
-    pub published_at: chrono::DateTime<chrono::Utc>,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
-}
-
-/// Transaction-bound related-owner inputs for one actual SKU. Inventory counts
-/// are deliberately not exported: the proof bit distinguishes a missing channel
-/// identity from an explicit zero, while the other flags preserve stock and
-/// backorder admission. Base prices follow the document channel but exclude
-/// price-list, regional and quantity tiers; they are not a personalized quote.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProductSearchVariantCommerceFacts {
-    pub variant_id: Uuid,
-    pub channel_base_prices: Vec<ProductSearchBasePriceFacts>,
-    pub channel_stock_proven: bool,
-    pub has_channel_stock: bool,
-    pub allows_backorder: bool,
-    pub available_to_order: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProductSearchBasePriceFacts {
-    pub currency_code: String,
-    pub amount: rust_decimal::Decimal,
-    pub compare_at_amount: Option<rust_decimal::Decimal>,
-}
-
-/// Searchable/filterable/sortable root EAV facts. Option identity and the typed
-/// scalar are retained separately from localized display labels.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ProductSearchRootAttributeFacts {
-    pub attribute_id: Uuid,
-    pub code: String,
-    pub facet_label: String,
-    pub is_filterable: bool,
-    pub is_searchable: bool,
-    pub is_sortable: bool,
-    pub values: Vec<ProductSearchAttributeValue>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-pub enum ProductSearchAttributeValue {
-    Text(String),
-    Integer(i64),
-    Decimal(rust_decimal::Decimal),
-    Boolean(bool),
-    Date(chrono::NaiveDate),
-    Datetime(chrono::DateTime<chrono::Utc>),
-    Option {
-        option_id: Uuid,
-        code: String,
-        label: String,
-    },
-}
+pub use rustok_product_ports::{
+    ProductSearchAttributeValue, ProductSearchAxisFacts, ProductSearchBasePriceFacts,
+    ProductSearchDocumentFacts, ProductSearchRootAttributeFacts, ProductSearchVariantAxisFacts,
+    ProductSearchVariantCommerceFacts,
+};
 
 #[derive(FromQueryResult)]
 struct SearchDirectCategoryRow {

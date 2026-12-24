@@ -258,10 +258,15 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   identity binds the exact source operation. Successful retry and original
   failure resolution are committed together.
 - `ModuleMarketplaceCatalog` and `ModuleGovernanceLifecycleSnapshot` expose
-  transport-neutral marketplace and governance reads.
-  `SeaOrmModuleGovernanceService::stage_publish_artifact_bytes` is the shared
-  upload staging entrypoint: owner-issued key, create-only unattached slot,
-  bounded byte verification on every attempt, read-only attached replay.
+  transport-neutral marketplace and governance reads. List, detail, lifecycle
+  and exact request status each compose registry-owned facts in a committed
+  transaction snapshot. The detail projection adds lifecycle on the same
+  connection, not a subsequent standalone read. Status transport must enforce
+  management authority from that snapshot and a live direct user session;
+  actor-less status is internal. Snapshots do not authorize later writes.
+  `SeaOrmModuleGovernanceService::upload_publish_artifact_bytes` is the shared
+  upload entrypoint: owner-issued key, create-only unattached slot,
+  bounded byte verification and exact attachment receipt on every attempt.
 - `ModuleBuildResultReader`, `ModuleAuthoringBuildCommand`, and
   `ModuleAuthoringPublishCommand` bind authoring and publication to immutable
   build evidence.

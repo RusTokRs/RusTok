@@ -189,9 +189,21 @@ pub mod module_event_dispatcher {
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_section_routes_read_port(db.clone())
             });
-            extensions.get_or_insert_with(|| {
-                rustok_channel::ports::in_process_shop_routes_read_port(db.clone())
-            });
+            type ShopRoutes = Arc<dyn rustok_channel_ports::ChannelShopRoutesReadPort>;
+            let shop_routes = runtime_ctx
+                .shared_get::<Option<ShopRoutes>>()
+                .or_else(|| runtime_ctx.shared_get::<ShopRoutes>().map(Some))
+                .or_else(|| extensions.get::<Option<ShopRoutes>>().cloned())
+                .or_else(|| extensions.get::<ShopRoutes>().cloned().map(Some))
+                .unwrap_or_else(|| {
+                    Some(rustok_channel::ports::in_process_shop_routes_read_port(
+                        db.clone(),
+                    ))
+                });
+            extensions.insert(shop_routes.clone());
+            if let Some(port) = shop_routes {
+                extensions.insert(port);
+            }
             extensions.get_or_insert_with(|| {
                 rustok_channel::homepage_assignments::in_process_homepage_read_port(db.clone())
             });
@@ -204,14 +216,38 @@ pub mod module_event_dispatcher {
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_admin_options_read_port(db.clone())
             });
-            if let Some(selected) = runtime_ctx
-                .shared_get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
-            {
-                extensions.insert(selected);
+            type Active = Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
+            #[cfg(feature = "mod-pricing")]
+            let pricing_active = extensions
+                .get::<Option<rustok_pricing::PricingChannelRuntime>>()
+                .cloned()
+                .unwrap_or_else(|| {
+                    extensions
+                        .get::<rustok_pricing::PricingChannelRuntime>()
+                        .cloned()
+                })
+                .and_then(|bundle| bundle.active_selection());
+            #[cfg(not(feature = "mod-pricing"))]
+            let pricing_active: Option<Active> = None;
+            let active = runtime_ctx
+                .shared_get::<Option<Active>>()
+                .or_else(|| runtime_ctx.shared_get::<Active>().map(Some))
+                .or_else(|| extensions.get::<Option<Active>>().cloned())
+                .or_else(|| extensions.get::<Active>().cloned().map(Some))
+                .unwrap_or_else(|| {
+                    Some(pricing_active.unwrap_or_else(|| {
+                        rustok_channel::ports::in_process_active_selection_port(db.clone())
+                    }))
+                });
+            extensions.insert(active.clone());
+            if let Some(port) = active {
+                extensions.insert(port);
             }
-            extensions.get_or_insert_with(|| {
-                rustok_channel::ports::in_process_active_selection_port(db.clone())
-            });
+        } else {
+            extensions
+                .insert::<Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>>(None);
+            extensions
+                .insert::<Option<Arc<dyn rustok_channel_ports::ChannelShopRoutesReadPort>>>(None);
         }
         #[cfg(feature = "mod-blog")]
         {

@@ -403,6 +403,34 @@ pub(crate) fn publication_evidence_digest_sha256(
     hex::encode(hasher.finalize())
 }
 
+/// Author signatures are evidence about an exact attachment occurrence, not
+/// merely the bytes. Identical signature facts can be recorded after reupload.
+pub(crate) fn author_signature_evidence_digest_sha256(
+    command: &ModulePublicationEvidenceCommand,
+    attachment_revision: i64,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rustok.module.author-signature-attachment\0");
+    hasher.update(attachment_revision.to_be_bytes());
+    hasher.update(publication_evidence_digest_sha256(command).as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Distinct generations of the same build and signature receipts are distinct
+/// evidence facts even when both digests are unchanged.
+pub(crate) fn staged_publication_evidence_digest_sha256(
+    command: &ModulePublicationEvidenceCommand,
+    attachment_revision: i64,
+    stage_revision: i64,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rustok.module.staged-publication-evidence\0");
+    hasher.update(attachment_revision.to_be_bytes());
+    hasher.update(stage_revision.to_be_bytes());
+    hasher.update(publication_evidence_digest_sha256(command).as_bytes());
+    hex::encode(hasher.finalize())
+}
+
 /// Resolve a validation child to its request without locking the child, then
 /// acquire the request row first. The caller must re-read the child constrained
 /// to the returned request ID before using any mutable evidence.

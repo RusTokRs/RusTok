@@ -3,27 +3,34 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
 
 use super::helpers::*;
+use super::receipts::{
+    current_attachment_revision_sql, current_publication_stage_revision_sql,
+    require_publication_stage_witness,
+};
 use super::*;
 
 /// Correlated predicate for a stage row aliased as `s`. A passed status
 /// alone is not proof: historical manual/remote results used the same row
-/// status and cleared runner_kind. Stage IDs are unique and reattachment
-/// removes the previous artifact's stage rows, not its audit history.
+/// status and cleared runner_kind. Even an exact old owner pass cannot
+/// survive a different staging occurrence or same-byte reattachment.
 pub(crate) fn owner_evidence_pass_exists_sql(backend: SupportedBackend) -> String {
     let json_text = |key: &str| match backend {
         SupportedBackend::Postgres => format!("e.details ->> '{key}'"),
         SupportedBackend::Sqlite => format!("CAST(json_extract(e.details, '$.{key}') AS TEXT)"),
     };
     let reason = json_text("reason_code");
+    let attachment = json_text("attachment_revision");
+    let stage_revision = json_text("stage_revision");
     let mut eligible = Vec::new();
     for origin in ModulePublicationArtifactOrigin::ALL {
         for stage in publication_follow_up_stages(origin) {
             if stage.runner_kind == "owner_evidence" {
                 eligible.push(format!(
-                    "(r.artifact_origin = '{}' AND s.stage_key = '{}' AND {reason} = '{}')",
+                    "(r.artifact_origin = '{}' AND s.stage_key = '{}' AND {reason} = '{}' AND {stage_revision} = CAST({current_stage} AS TEXT))",
                     origin.as_str(),
                     stage.key,
-                    origin.owner_evidence_pass_reason_code()
+                    origin.owner_evidence_pass_reason_code(),
+                    current_stage = current_publication_stage_revision_sql(origin, "r"),
                 ));
             }
         }
@@ -34,7 +41,8 @@ pub(crate) fn owner_evidence_pass_exists_sql(backend: SupportedBackend) -> Strin
         eligible.join(" OR ")
     };
     format!(
-        "EXISTS (SELECT 1 FROM registry_governance_events e JOIN registry_publish_requests r ON r.id = e.request_id          WHERE e.request_id = s.request_id AND e.event_type = 'validation_stage_passed'            AND {stage_id} = CAST(s.id AS TEXT) AND {stage_key} = s.stage_key            AND {attempt} = CAST(s.attempt_number AS TEXT) AND {status} = 'passed'            AND {runner} = 'owner_evidence' AND ({policy}))",
+        "EXISTS (SELECT 1 FROM registry_governance_events e JOIN registry_publish_requests r ON r.id = e.request_id          WHERE e.request_id = s.request_id AND e.event_type = 'validation_stage_passed'            AND {stage_id} = CAST(s.id AS TEXT) AND {stage_key} = s.stage_key            AND {attempt} = CAST(s.attempt_number AS TEXT) AND {status} = 'passed'            AND {runner} = 'owner_evidence' AND {attachment} = CAST({current_attachment} AS TEXT) AND ({policy}))",
+        current_attachment = current_attachment_revision_sql("r"),
         stage_id = json_text("stage_id"),
         stage_key = json_text("stage_key"),
         attempt = json_text("attempt_number"),
@@ -122,6 +130,7 @@ pub(crate) async fn pass_owner_evidence_validation_stage(
         // durable owner facts.
         return Ok(());
     };
+    let witness = require_publication_stage_witness(tx, backend, request_id).await?;
     let status: String = stage.try_get("", "status").map_err(store_error)?;
     if status == "passed"
         && stage
@@ -230,6 +239,8 @@ pub(crate) async fn pass_owner_evidence_validation_stage(
                 "version": version,
                 "reason_code": reason_code,
                 "runner_kind": "owner_evidence",
+                "attachment_revision": witness.attachment_revision,
+                "stage_revision": witness.stage_revision,
             }),
         ),
         (
@@ -239,6 +250,8 @@ pub(crate) async fn pass_owner_evidence_validation_stage(
                 "status": "passed",
                 "detail": detail,
                 "reason_code": reason_code,
+                "attachment_revision": witness.attachment_revision,
+                "stage_revision": witness.stage_revision,
             }),
         ),
     ] {

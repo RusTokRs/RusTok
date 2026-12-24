@@ -60,15 +60,28 @@ batch reader per worker and thread-local cloned regex handles that share
 compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and
 a target-specific failure is chosen by that order rather than completion
 timing. Up to 20 files are scanned serially; larger selections use at most
-the requested `--threads N` and a 32-worker ceiling. Actual admitted byte
+the requested `--threads N` and a four-worker ceiling. Actual admitted byte
 length chooses the active source weight (minimum 16 KiB, total budget
 512 KiB; larger sources occupy it exclusively). Versions at least 256 KiB
 use a single persistent heavy AST lane in parallel mode; the requesting
 worker remains blocked on that result. This limits simultaneous lexical/AST
 work and confines heavy thread-local allocations without extra Git size
-queries. It is not a hard process-memory ceiling: bounded waiting source
-buffers, cached regex state, retained findings and patch data remain separate.
-Serial mode does not create a heavy lane.
+queries. An independent shared buffer-payload budget reserves four maximum
+bounded source reads (4 × (2 MiB + 1 byte)) before any worker opens a file or
+reads a Git blob. Successful reads shrink their reservation to the admitted
+source length with a 16 KiB floor. The reservation remains held while
+waiting for AST admission, scanning and handing off a result; the baseline
+buffer is discarded before reading the current version, and any retained
+patch source transfers to the separate report-retention budget before
+releasing its buffer reservation. Skipped inputs and errors release by RAII.
+The active AST admission is unchanged; small reads can release unused
+capacity immediately. D09 measured higher per-thread memory at 8/16/32
+workers and selected the conservative four-worker ceiling for this
+quality-scope implementation. A requested count is an upper bound. These are payload/work
+bounds, not a hard process-memory ceiling: allocator capacity, regex caches,
+Git child processes, thread stacks, transient findings during baseline
+comparison and retained report evidence remain separate costs. Serial mode
+does not create a heavy lane.
 Target options are mutually exclusive: combining selectors returns exit code 2
 instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 
@@ -86,9 +99,15 @@ Capture both streams concurrently to avoid pipe backpressure deadlocks;
 overflow stops and reaps the command, returning an operational error
 without parsing a partial response. A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
-but not when its output capture failed. The Git process's own memory,
-aggregate selection storage and expanded metadata structures are separate
-costs; Git blob reads retain their existing independent framed limits.
+but not when its output capture failed. Each lazy `cat-file --batch`
+child sets `core.deltaBaseCacheLimit=8m` for that command only, including
+readers used for manifests and hotspots. This bounds Git's configured
+delta-base cache allowance per child without modifying repository or
+global settings. It is not a limit on Git's active reconstruction,
+mapped pack windows, process RSS or unbounded streaming hotspots body
+size. Aggregate selection storage and expanded metadata structures are
+separate costs; Git blob reads retain their existing independent framed
+limits.
 Working-tree `--changed` and `--diff` selections admit up to 32 MiB
 of accounted paths and records across tracked and untracked observations.
 The hygiene comparison also charges initially changed manifest paths,
@@ -97,8 +116,33 @@ during manifest expansion. Unique target paths are charged once, and
 the initial pair charges remain through baseline mapping. Both working
 selectors release the first raw response before requesting untracked
 paths; no concatenated Git output is retained. Exhaustion returns exit 2
-before source scanning or report writes. This budget does not yet account
-for every expanded baseline tree/map or staged index structure.
+before source scanning or report writes. Small baseline selections first query the exact old source paths, their
+manifest ancestors and changed manifests (up to the existing 128-path/8 KiB
+pathspec bound). A version-only manifest edit does not trigger a full-tree
+lookup. A broader listing is needed when dependency context changes or
+the pathspec bound is exceeded; the narrow capture and retained manifest
+records are released before the wider query. Within a listing, retain
+actual baseline manifest records, explicitly requested old source blobs and
+unshielded expanded sources only, rather than building a full duplicate Rust
+path/target map. The same working selection budget charges those records,
+affected directories, borrowed requested/boundary slots and additional
+baseline pair/map allocations before retention. The per-command raw Git
+capture limit still applies to a necessary broad listing; it is not a
+promise that arbitrarily large Git trees are admissible.
+Staged selection uses the same 32 MiB
+accounting limit for unique final target slots, paths, blob identities,
+affected directories and actual manifest boundaries. It retains each source
+path only once while sorting and deduplicating; the path key becomes the
+final target. Raw staged diff records are consumed without an intermediate
+record vector and released before independent index enumeration. For staged
+manifest expansion, enumerate the actual boundaries first and admit only
+unshielded source targets during a second pass over the same captured index.
+There is no retained vector of shielded source candidates. The staged
+manifest-context lookup separately accounts the live target vector, borrowed
+sort slots and retained manifest-key/target records. Exhaustion is an
+operational error (exit 2) before source scanning or report writes, not a
+partial selection. These limits account payload and record sizes rather than
+all allocator overhead, Git subprocess or process RSS.
 All Git selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
@@ -106,12 +150,15 @@ Resolving the file content alone is not sufficient; the index must be resolved.
 Before recursive Rust parsing, a common input guard caps physical
 delimiter nesting, active recursive punctuation and active recursive
 expression tokens at 128 each outside masked comments and literals. The
-second budget covers visible nested angle candidates, operator and method
-chains; it conservatively counts ambiguous angle tokens without resolving
-Rust types. The third covers plain `=` assignments and exact `if`, `return`,
-`break`, `yield` and `as` keywords, including flat else-if and cast chains.
-Compound assignments are already accounted for by punctuation; equality,
-match arrows and raw identifiers are not plain assignment/keyword tokens.
+second budget covers visible nested angle candidates, operator/method
+chains, recursive function-pointer return types (one count per `->`) and
+nested binding patterns (`@`); it conservatively counts ambiguous angle
+tokens without resolving Rust types. The third covers plain `=` assignments
+and exact `if`, `return`, `break`, `yield`, `as`, `become` and `box`
+keywords, including flat else-if, cast, tail-call and box-pattern chains.
+Parser-supported unstable syntax is not a validity claim. Compound assignments
+are already accounted for by punctuation; equality, match arrows (`=>`)
+and raw identifiers are not plain assignment/keyword tokens.
 Independent statement and operand boundaries reset their respective
 counters, while unmatched angles persist across commas. Attached identifier!
 macro token trees remain subject to the physical depth limit, not the flat
@@ -159,7 +206,10 @@ The shipped native lexical and AST producers independently admit at most
 record slots plus path, full content, message and fix lengths before
 materializing the source evidence, prior to any report or baseline filters.
 This prevents one long source line with many occurrences from multiplying
-its allocation without a bound. If a record does not fit, the entire native
+its allocation without a bound. The ordinary native AST scan does not
+retain the pre-deduplication occurrence buffer used by explicit migration
+parity comparisons; public finding order and per-rule/line identity are
+unchanged. If a record does not fit, the entire native
 finding set for that version is rejected; the CLI returns operational exit 2
 with the target, current/baseline phase and offending line, before writing
 stdout or any requested report. There is no truncated content or silently
@@ -257,8 +307,14 @@ dependency set or source files still trigger a scan in their own right.
 Paths from the base tree whose directory was replaced by a file count as
 deleted, not as scan errors.
 
-The scanner compares the two versions of each file in the same worker,
-rather than retaining every baseline finding until the current scan completes.
+The scanner compares the two versions of each file in the same worker.
+After admitting and scanning the baseline version in full, it consumes
+the scoped baseline findings into exact identity counts before reading the
+current version. Only distinct matching source/cause text and multiplicities
+survive; report-only file, line, fix and other evidence are discarded.
+This does not shorten current report text, change baseline equality, or
+bypass the per-version native finding budget. The compact identity map and
+current-version evidence still incur transient memory and allocator costs.
 Severity, confidence, and ignore filters happen after baseline matching, so
 those hidden findings still count toward the baseline's existing-findings total.
 The default code-quality scope and an explicit `--rule` selection apply before
@@ -626,6 +682,15 @@ counts, and each returned file's path, line count, and source or test label.
 The ranking is advisory and exits with 0 on successful inspection.
 
 ## Verification
+
+The [Doctor Acceptance workflow](../../../../.github/workflows/doctor-acceptance.yml)
+runs scoped format/strict Clippy, full locked package tests, selected
+repository corpus on main, and PR-base selector tests independently of
+platform CI. The job summary identifies the exact revision and catalog
+counts; the coverage JSON is available as an artifact. Use manual dispatch
+on main for release acceptance; ordinary source commits and PRs do not start
+this package suite. Full scheduled CI calls the same workflow without repeating
+its workspace formatting and Clippy jobs.
 
 ```text
 cargo test -p rustok-doctor

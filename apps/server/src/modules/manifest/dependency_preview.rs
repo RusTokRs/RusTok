@@ -492,14 +492,24 @@ mod tests {
         let reconstructed: rustok_manifest::ModulesManifest = toml::from_str(&exported).unwrap();
         rustok_manifest::validate_modules_manifest(&reconstructed).unwrap();
         assert!(reconstructed.modules.keys().eq(core.modules.keys()));
-        assert!(reconstructed.settings.unwrap().default_enabled.unwrap().is_empty());
+        assert!(
+            reconstructed
+                .settings
+                .unwrap()
+                .default_enabled
+                .unwrap()
+                .is_empty()
+        );
         assert!(core.modules.values().all(|spec| spec.required));
 
         selection
             .presets
             .extend([ModulePresetId::Commerce, ModulePresetId::Marketplace]);
         let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
-        assert_eq!(preview.modules.len(), 37);
+        // Marketplace no longer activates the independent Automation owner.
+        assert_eq!(preview.modules.len(), 36);
+        assert!(!preview.modules.contains_key("automation"));
+        assert!(!preview.modules.contains_key("digiseller_connector"));
         for preset in [ModulePresetId::Commerce, ModulePresetId::Marketplace] {
             assert!(preview.reasons["media"].contains(&ModulePresetReason::Preset(preset)));
         }
@@ -513,7 +523,11 @@ mod tests {
         assert!(preview.modules.keys().eq(preview.reasons.keys()));
         assert!(!preview.modules.contains_key("alloy"));
         assert!(preview.modules["iggy_connector"].required);
-        assert!(preview.build_blocker.is_some());
+        assert!(
+            preview.build_blocker.is_none(),
+            "reviewed marketplace features must match membership: {:?}",
+            preview.build_blocker
+        );
         assert_eq!(serde_json::to_value(&template).unwrap(), before);
 
         selection.exclude.insert("inventory".to_owned());
@@ -523,6 +537,21 @@ mod tests {
                 ModulePresetSelectionError::ExcludedDependency(slug)
             )) if slug == "inventory"
         ));
+        assert_eq!(serde_json::to_value(&template).unwrap(), before);
+
+        selection.exclude.remove("inventory");
+        selection.presets = BTreeSet::from([ModulePresetId::Automation]);
+        let automation = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
+        assert!(automation.modules.contains_key("automation"));
+        assert!(
+            automation.modules["automation"]
+                .depends_on
+                .iter()
+                .any(|slug| slug == "workflow")
+        );
+        assert!(!automation.modules.contains_key("marketplace"));
+        assert!(!automation.modules.contains_key("digiseller_connector"));
+        assert!(automation.build_blocker.is_none());
         assert_eq!(serde_json::to_value(&template).unwrap(), before);
     }
 

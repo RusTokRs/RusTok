@@ -58,13 +58,56 @@ impl SeaOrmModuleGovernanceService {
         preferred_locale: Option<&str>,
         fallback_locale: Option<&str>,
     ) -> Result<Vec<ModuleMarketplaceEntry>, ModuleGovernanceError> {
-        let releases = self.marketplace_release_projections().await?;
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        let projected =
+            Self::apply_marketplace_projection_on(&tx, entries, preferred_locale, fallback_locale)
+                .await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(projected)
+    }
+
+    /// Detail combines the same registry catalog facts with the lifecycle
+    /// projection under one committed snapshot. Host/provider IO stays outside.
+    pub async fn apply_marketplace_detail_projection(
+        &self,
+        entry: ModuleMarketplaceEntry,
+        preferred_locale: Option<&str>,
+        fallback_locale: Option<&str>,
+    ) -> Result<ModuleMarketplaceEntry, ModuleGovernanceError> {
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        let mut entry = Self::apply_marketplace_projection_on(
+            &tx,
+            vec![entry],
+            preferred_locale,
+            fallback_locale,
+        )
+        .await?
+        .pop()
+        .ok_or_else(|| {
+            ModuleGovernanceError::Store("missing marketplace detail projection".into())
+        })?;
+        entry.registry_lifecycle = Self::lifecycle_snapshot_on(&tx, &entry.slug).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(entry)
+    }
+
+    async fn apply_marketplace_projection_on<C: ConnectionTrait>(
+        connection: &C,
+        entries: Vec<ModuleMarketplaceEntry>,
+        preferred_locale: Option<&str>,
+        fallback_locale: Option<&str>,
+    ) -> Result<Vec<ModuleMarketplaceEntry>, ModuleGovernanceError> {
+        let releases = Self::marketplace_release_projections(connection).await?;
+
         if releases.is_empty() {
             return Ok(entries);
         }
 
-        let artifact_contracts = self
-            .published_artifact_contracts()
+        let artifact_contracts = Self::published_artifact_contracts_for(connection, None)
             .await?
             .into_iter()
             .map(|contract| (contract.release_id, contract.artifact))
@@ -112,13 +155,13 @@ impl SeaOrmModuleGovernanceService {
 
             if let Some(active_release) = releases.iter().find(|release| release.status == "active")
             {
-                let metadata = self
-                    .marketplace_release_metadata(
-                        &active_release.id,
-                        preferred_locale,
-                        fallback_locale.or(Some(active_release.default_locale.as_str())),
-                    )
-                    .await?;
+                let metadata = Self::marketplace_release_metadata(
+                    connection,
+                    &active_release.id,
+                    preferred_locale,
+                    fallback_locale.or(Some(active_release.default_locale.as_str())),
+                )
+                .await?;
                 if let Ok(content) = ModuleMarketplaceContentProjection::try_new(
                     &metadata.name,
                     &metadata.description,
@@ -149,15 +192,27 @@ impl SeaOrmModuleGovernanceService {
         &self,
         slug: &str,
     ) -> Result<Option<ModuleGovernanceLifecycleSnapshot>, ModuleGovernanceError> {
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        let snapshot = Self::lifecycle_snapshot_on(&tx, slug).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(snapshot)
+    }
+
+    pub(super) async fn lifecycle_snapshot_on<C: ConnectionTrait>(
+        connection: &C,
+        slug: &str,
+    ) -> Result<Option<ModuleGovernanceLifecycleSnapshot>, ModuleGovernanceError> {
         let slug = slug.trim();
         if slug.is_empty() {
             return Err(ModuleGovernanceError::InvalidLifecycleQuery);
         }
 
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
         let mark = |position| backend.placeholder(position);
-        let owner_row = self
-            .db
+        let owner_row = connection
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -171,8 +226,7 @@ impl SeaOrmModuleGovernanceService {
             ))
             .await
             .map_err(store_error)?;
-        let request_row = self
-            .db
+        let request_row = connection
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -198,8 +252,7 @@ impl SeaOrmModuleGovernanceService {
             ))
             .await
             .map_err(store_error)?;
-        let release_row = self
-            .db
+        let release_row = connection
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -215,8 +268,7 @@ impl SeaOrmModuleGovernanceService {
             ))
             .await
             .map_err(store_error)?;
-        let event_rows = self
-            .db
+        let event_rows = connection
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -251,7 +303,7 @@ impl SeaOrmModuleGovernanceService {
             .collect::<Result<Vec<_>, _>>()?;
 
         let stage_rows = if let Some(request) = latest_request.as_ref() {
-            self.db
+            connection
                 .query_all_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
@@ -338,17 +390,28 @@ impl SeaOrmModuleGovernanceService {
         row.as_ref().map(map_governance_owner_snapshot).transpose()
     }
 
-    /// Loads the exact host-only artifact-delivery facts for one publish
-    /// request. A request without an attached artifact is intentionally
-    /// indistinguishable from an absent request to a download transport.
+    /// Resolve authorization and delivery identity in one DB statement.
+    /// The host must repeat this read after bounded storage IO and before
+    /// disclosing bytes. A preflight status snapshot is not delivery authority.
     pub async fn publish_artifact_download_snapshot(
         &self,
         request_id: &str,
+        actor: &ModuleGovernanceActorContext,
     ) -> Result<Option<ModuleGovernancePublishArtifactDownloadSnapshot>, ModuleGovernanceError>
     {
-        let request_id = request_id.trim();
-        if request_id.is_empty() {
+        if request_id.is_empty()
+            || request_id.trim() != request_id
+            || request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
+        {
             return Err(ModuleGovernanceError::InvalidPublishArtifactDownloadQuery);
+        }
+        // Only a host-authenticated direct user may request this projection.
+        // Local validation workers use their owner-issued work item instead.
+        if !governance_principal_user_id(&actor.principal)
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .is_some_and(|id| !id.is_nil())
+        {
+            return Err(ModuleGovernanceError::PublishRequestArtifactDownloadUnauthorized);
         }
         let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
         let row = self
@@ -356,9 +419,14 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT artifact_storage_key, artifact_content_type, artifact_checksum_sha256, artifact_size \
-                     FROM registry_publish_requests WHERE id = {} LIMIT 1",
-                    backend.placeholder(1)
+                    "SELECT r.artifact_storage_key, r.artifact_content_type, r.artifact_checksum_sha256, r.artifact_size, \
+                     CAST(r.requested_by_principal AS TEXT) AS requested_by_principal, \
+                     CAST(r.publisher_principal AS TEXT) AS publisher_principal, \
+                     o.slug AS owner_slug, CAST(o.owner_principal AS TEXT) AS owner_principal, \
+                     {attachment} AS attachment_revision \
+                     FROM registry_publish_requests r LEFT JOIN registry_module_owners o ON o.slug = r.slug \
+                     WHERE r.id = {} LIMIT 1",
+                    backend.placeholder(1), attachment = super::receipts::current_attachment_revision_sql("r")
                 ),
                 vec![request_id.into()],
             ))
@@ -367,9 +435,25 @@ impl SeaOrmModuleGovernanceService {
         let Some(row) = row else {
             return Ok(None);
         };
-        let Some(storage_key) = optional_column::<String>(&row, "artifact_storage_key")?
-            .filter(|value| !value.trim().is_empty())
-        else {
+        let requested = required_json_text(&row, "requested_by_principal")?;
+        let publisher = optional_json_text(&row, "publisher_principal")?;
+        let owner = optional_json_text(&row, "owner_principal")?;
+        if optional_column::<String>(&row, "owner_slug")?.is_some() && owner.is_none() {
+            return Err(ModuleGovernanceError::PublishRequestArtifactDownloadUnauthorized);
+        }
+        if !governance_actor_can_manage_request_principals(
+            &requested,
+            publisher.as_ref(),
+            owner.as_ref(),
+            &actor.principal,
+            actor.can_manage_modules,
+        ) {
+            return Err(ModuleGovernanceError::PublishRequestArtifactDownloadUnauthorized);
+        }
+        let Some(attachment_revision) = optional_column::<i64>(&row, "attachment_revision")? else {
+            return Ok(None);
+        };
+        let Some(storage_key) = optional_column::<String>(&row, "artifact_storage_key")? else {
             return Ok(None);
         };
         let Some(checksum_sha256) = optional_column::<String>(&row, "artifact_checksum_sha256")?
@@ -378,12 +462,12 @@ impl SeaOrmModuleGovernanceService {
         };
         let Some(size_bytes) = optional_column::<i64>(&row, "artifact_size")?
             .and_then(|size| u64::try_from(size).ok())
-            .filter(|size| *size <= crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64)
+            .filter(|size| *size > 0 && *size <= crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as u64)
         else {
             return Ok(None);
         };
-        // A stored locator is not authority to read an arbitrary object
-        // in the shared storage runtime. Require the exact digest-derived key.
+        // A database locator cannot authorize an arbitrary object in the
+        // shared storage runtime. Require the exact digest-derived key.
         if registry_publish_artifact_storage_key(&checksum_sha256)
             .ok()
             .as_deref()
@@ -391,10 +475,15 @@ impl SeaOrmModuleGovernanceService {
         {
             return Ok(None);
         }
-        let content_type = optional_column::<String>(&row, "artifact_content_type")?
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| "application/octet-stream".to_string());
+        let Some(content_type) =
+            optional_column::<String>(&row, "artifact_content_type")?.filter(|value| {
+                !value.trim().is_empty() && value.len() <= MAX_PLATFORM_ADMISSION_MEDIA_TYPE_BYTES
+            })
+        else {
+            return Ok(None);
+        };
         Ok(Some(ModuleGovernancePublishArtifactDownloadSnapshot {
+            attachment_revision,
             storage_key,
             content_type,
             checksum_sha256,
@@ -410,15 +499,30 @@ impl SeaOrmModuleGovernanceService {
         request_id: &str,
         actor: Option<&ModuleGovernanceActorContext>,
     ) -> Result<Option<ModuleGovernancePublishRequestStatusSnapshot>, ModuleGovernanceError> {
-        let request_id = request_id.trim();
-        if request_id.is_empty() {
+        let tx = crate::backend::begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        let snapshot = Self::publish_request_status_snapshot_on(&tx, request_id, actor).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(snapshot)
+    }
+
+    pub(super) async fn publish_request_status_snapshot_on<C: ConnectionTrait>(
+        connection: &C,
+        request_id: &str,
+        actor: Option<&ModuleGovernanceActorContext>,
+    ) -> Result<Option<ModuleGovernancePublishRequestStatusSnapshot>, ModuleGovernanceError> {
+        if request_id.is_empty()
+            || request_id.trim() != request_id
+            || request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
+        {
             return Err(ModuleGovernanceError::InvalidPublishRequestStatusQuery);
         }
 
-        let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
+        let backend =
+            SupportedBackend::new(connection.get_database_backend()).map_err(store_error)?;
         let mark = |position| backend.placeholder(position);
-        let request_row = self
-            .db
+        let request_row = connection
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -449,8 +553,7 @@ impl SeaOrmModuleGovernanceService {
         let slug: String = required_column(&request_row, "slug")?;
         let request = map_governance_request_row(&request_row)?;
 
-        let owner_row = self
-            .db
+        let owner_row = connection
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -468,8 +571,7 @@ impl SeaOrmModuleGovernanceService {
             .as_ref()
             .map(map_governance_owner_snapshot)
             .transpose()?;
-        let stage_rows = self
-            .db
+        let stage_rows = connection
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -512,7 +614,7 @@ impl SeaOrmModuleGovernanceService {
             .or_else(|| request.snapshot.publisher_principal.clone())
             .or_else(|| Some(request.snapshot.requested_by_principal.clone()));
         let rejected_retry_allowed = request.snapshot.status == "rejected"
-            && rejected_request_retry_allowed(&self.db, backend, &request.snapshot.id).await?;
+            && rejected_request_retry_allowed(connection, backend, &request.snapshot.id).await?;
         let next_action = publish_request_next_action(
             &request.snapshot,
             approval_override_required,

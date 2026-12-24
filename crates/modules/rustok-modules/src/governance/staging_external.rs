@@ -1,8 +1,13 @@
 //! External prebuilt artifact staging and security stage reconciliation.
 
-use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
 
 use super::helpers::*;
+use super::receipts::{
+    current_attachment_revision_sql, current_publication_stage_sql,
+    require_current_attachment_for_stage, require_current_publication_stage,
+};
+use super::receipts_reviews::lock_publish_request;
 use super::validation_evidence::*;
 use super::*;
 
@@ -33,25 +38,27 @@ impl SeaOrmModuleGovernanceService {
                     ("unavailable", None, None, Some(reason_code.clone()))
                 }
             };
-        let tx = self.db.begin().await.map_err(store_error)?;
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
         crate::backend::set_platform_scope(&tx)
             .await
             .map_err(store_error)?;
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
-        let request_lock = if backend == SupportedBackend::Postgres {
-            " FOR UPDATE"
-        } else {
-            ""
-        };
+        // Acquire the aggregate lock in its own statement. On PostgreSQL a
+        // SELECT ... FOR UPDATE that waits can see the updated row but an
+        // older snapshot of correlated receipt rows in the same statement.
+        lock_publish_request(&tx, backend, &command.request_id).await?;
+
         let request = tx
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT slug, revision, status, artifact_origin, artifact_checksum_sha256 \
-                     FROM registry_publish_requests WHERE id = {}{request_lock}",
-                    mark(1),
+                    "SELECT slug, revision, status, artifact_origin, artifact_checksum_sha256, {attachment} AS attachment_revision \
+                     FROM registry_publish_requests r WHERE r.id = {}",
+                    mark(1), attachment = current_attachment_revision_sql("r"),
                 ),
                 vec![command.request_id.clone().into()],
             ))
@@ -74,8 +81,27 @@ impl SeaOrmModuleGovernanceService {
             return Err(ModuleGovernanceError::InvalidExternalPrebuiltStageCommand);
         }
 
+        let attachment_revision = require_current_attachment_for_stage(
+            &request,
+            command.expected_revision,
+            request_revision,
+        )?;
+
         let staging_id = self.infrastructure.prefixed_id("rpes");
-        let inserted = tx
+        let existing_receipt = super::receipts::stage_receipt_already_exists(
+            &tx,
+            backend,
+            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+            &command.request_id,
+            command.context.idempotency_key,
+            command.expected_revision,
+            request_revision,
+        )
+        .await?;
+        let inserted = if existing_receipt {
+            false
+        } else {
+            tx
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -134,8 +160,9 @@ impl SeaOrmModuleGovernanceService {
                 ],
             ))
             .await
-            .map_err(store_error)?;
-        if inserted.rows_affected() == 0 {
+            .map_err(store_error)?.rows_affected() == 1
+        };
+        if !inserted {
             let existing = tx
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
@@ -233,10 +260,21 @@ impl SeaOrmModuleGovernanceService {
             }
             // Exact replay is observational; it must not advance a later
             // validation attempt without the current aggregate revision CAS.
+            require_current_publication_stage(
+                &tx,
+                backend,
+                ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                &existing_id,
+                command.expected_revision,
+                request_revision,
+            )
+            .await?;
             tx.commit().await.map_err(store_error)?;
             return Ok(ModuleExternalPrebuiltStageResult {
                 staging_id: existing_id,
                 created: false,
+                attachment_revision,
+                stage_revision: command.expected_revision + 1,
                 request_revision,
             });
         }
@@ -265,6 +303,16 @@ impl SeaOrmModuleGovernanceService {
             )
             .await?);
         }
+        require_current_publication_stage(
+            &tx,
+            backend,
+            ModulePublicationArtifactOrigin::ExternalPrebuilt,
+            &staging_id,
+            command.expected_revision,
+            request_revision + 1,
+        )
+        .await?;
+
         tx.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -284,6 +332,9 @@ impl SeaOrmModuleGovernanceService {
                 command.request_id.clone().into(),
                 Value::Json(Some(Box::new(command.actor_principal.clone()))),
                 Value::Json(Some(Box::new(serde_json::json!({
+                     "staging_id": staging_id,
+                    "attachment_revision": attachment_revision,
+                    "stage_revision": command.expected_revision + 1,
                     "artifact_digest": command.artifact_digest.clone(),
                     "source_evidence_kind": source_evidence_kind,
                     "source_absence_reason": source_absence_reason,
@@ -315,6 +366,8 @@ impl SeaOrmModuleGovernanceService {
         Ok(ModuleExternalPrebuiltStageResult {
             staging_id,
             created: true,
+            attachment_revision,
+            stage_revision: command.expected_revision + 1,
             request_revision: request_revision + 1,
         })
     }
@@ -334,22 +387,33 @@ pub(crate) async fn external_prebuilt_supply_chain_evidence(
                  EXISTS (SELECT 1 FROM registry_publish_external_staging AS stage \
                     WHERE stage.request_id = request.id \
                       AND stage.artifact_digest = ('sha256:' || request.artifact_checksum_sha256) \
-                      AND stage.staged_at >= request.submitted_at) AS staging_current, \
+                      AND ({current_stage})) AS staging_current, \
                  EXISTS (SELECT 1 FROM registry_publication_evidence AS author \
                     WHERE author.request_id = request.id \
                       AND author.authority = 'author_signature' \
                       AND author.subject_digest_sha256 = request.artifact_checksum_sha256 \
                       AND author.signature_digest_sha256 IS NOT NULL \
-                      AND author.created_at >= request.submitted_at) AS author_signature_current, \
+                      AND ({current_author})) AS author_signature_current, \
                  EXISTS (SELECT 1 FROM registry_publication_evidence AS admission \
                     WHERE admission.request_id = request.id \
                       AND admission.authority = 'platform_admission' \
                       AND admission.subject_digest_sha256 = request.artifact_checksum_sha256 \
-                      AND admission.created_at >= request.submitted_at) AS platform_admission_current \
+                      AND ({current_admission})) AS platform_admission_current \
                  FROM registry_publish_requests AS request WHERE request.id = {} \
                    AND request.submitted_at IS NOT NULL \
                    AND request.artifact_checksum_sha256 IS NOT NULL",
                 mark(1),
+                current_stage = current_publication_stage_sql(
+                    ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                    "stage",
+                    "request"
+                ),
+                current_author = super::receipts::current_author_signature_sql("author", "request"),
+                current_admission = super::receipts::current_platform_admission_sql(
+                    ModulePublicationArtifactOrigin::ExternalPrebuilt,
+                    "admission",
+                    "request"
+                ),
             ),
             vec![request_id.to_string().into()],
         ))
