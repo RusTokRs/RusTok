@@ -186,6 +186,46 @@ impl MarketplaceLedgerService {
         map_transaction(transaction, entries)
     }
 
+    pub async fn read_seller_entries_by_ids(
+        &self,
+        tenant_id: Uuid,
+        request: crate::dto::ReadMarketplaceSellerLedgerEntriesByIdsRequest,
+    ) -> MarketplaceLedgerResult<Vec<MarketplaceLedgerEntryResponse>> {
+        use crate::dto::MAX_LEDGER_ENTRIES_BY_IDS;
+        use std::collections::HashSet;
+        if tenant_id.is_nil()
+            || request.seller_id.is_nil()
+            || request.ledger_entry_ids.is_empty()
+            || request.ledger_entry_ids.len() > MAX_LEDGER_ENTRIES_BY_IDS
+            || request.ledger_entry_ids.iter().any(Uuid::is_nil)
+            || request
+                .ledger_entry_ids
+                .iter()
+                .collect::<HashSet<_>>()
+                .len()
+                != request.ledger_entry_ids.len()
+        {
+            return Err(MarketplaceLedgerError::Validation(
+                "invalid exact seller ledger entry selection".into(),
+            ));
+        }
+        let currency = normalize_currency(request.currency_code)?;
+        entry::Entity::find()
+            .filter(entry::Column::TenantId.eq(tenant_id))
+            .filter(entry::Column::SellerId.eq(request.seller_id))
+            .filter(
+                entry::Column::AccountCode.eq(MarketplaceLedgerAccountCode::SellerPayable.as_str()),
+            )
+            .filter(entry::Column::CurrencyCode.eq(currency))
+            .filter(entry::Column::Id.is_in(request.ledger_entry_ids))
+            .order_by_asc(entry::Column::Id)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(map_entry)
+            .collect()
+    }
+
     pub async fn list_seller_entries(
         &self,
         tenant_id: Uuid,

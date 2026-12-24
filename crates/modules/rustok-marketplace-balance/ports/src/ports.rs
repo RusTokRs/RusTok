@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 use crate::dto::{
     ListMarketplaceSellerLedgerEntriesRequest, MarketplaceLedgerEntryListResponse,
-    MarketplaceLedgerReversalResponse, MarketplaceLedgerTransactionResponse,
-    MarketplaceSellerBalanceResponse, MarketplaceSellerBalanceTransferResponse,
-    PostMarketplaceLedgerReversalInput, PostMarketplaceOrderLedgerInput,
-    PostMarketplaceSellerBalanceTransferInput, ReadMarketplaceOrderLedgerRequest,
-    ReadMarketplaceSellerBalanceRequest, RebuildMarketplaceSellerBalanceInput,
+    MarketplaceLedgerEntryResponse, MarketplaceLedgerReversalResponse,
+    MarketplaceLedgerTransactionResponse, MarketplaceSellerBalanceResponse,
+    MarketplaceSellerBalanceTransferResponse, PostMarketplaceLedgerReversalInput,
+    PostMarketplaceOrderLedgerInput, PostMarketplaceSellerBalanceTransferInput,
+    ReadMarketplaceOrderLedgerRequest, ReadMarketplaceSellerBalanceRequest,
+    ReadMarketplaceSellerLedgerEntriesByIdsRequest, RebuildMarketplaceSellerBalanceInput,
 };
 
 #[async_trait]
@@ -24,6 +25,18 @@ pub trait MarketplaceLedgerReadPort: Send + Sync {
         context: PortContext,
         request: ListMarketplaceSellerLedgerEntriesRequest,
     ) -> Result<MarketplaceLedgerEntryListResponse, PortError>;
+
+    /// Exact bounded lookup; an adapter without this capability fails closed.
+    async fn read_seller_entries_by_ids(
+        &self,
+        _context: PortContext,
+        _request: ReadMarketplaceSellerLedgerEntriesByIdsRequest,
+    ) -> Result<Vec<MarketplaceLedgerEntryResponse>, PortError> {
+        Err(PortError::validation(
+            "marketplace_ledger.exact_entry_read_not_supported",
+            "marketplace ledger provider does not support exact seller entry selection",
+        ))
+    }
 
     async fn read_seller_balance(
         &self,

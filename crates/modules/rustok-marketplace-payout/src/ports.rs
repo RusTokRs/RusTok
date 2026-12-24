@@ -8,28 +8,16 @@ use crate::dto::{
 };
 use crate::error::MarketplacePayoutError;
 
-#[async_trait]
-pub trait MarketplacePayoutReadPort: Send + Sync {
-    async fn read_payout(
-        &self,
-        context: PortContext,
-        request: ReadMarketplacePayoutRequest,
-    ) -> Result<MarketplacePayoutResponse, PortError>;
+pub use rustok_marketplace_payout_ports::ports::*;
+use std::sync::Arc;
 
-    async fn list_seller_payouts(
-        &self,
-        context: PortContext,
-        request: ListMarketplaceSellerPayoutsRequest,
-    ) -> Result<MarketplacePayoutListResponse, PortError>;
-}
-
-#[async_trait]
-pub trait MarketplacePayoutCommandPort: Send + Sync {
-    async fn schedule_payout(
-        &self,
-        context: PortContext,
-        request: ScheduleMarketplacePayoutInput,
-    ) -> Result<MarketplacePayoutResponse, PortError>;
+/// Native owner factory receives the selected Balance reader. No local Ledger fallback.
+pub fn in_process_marketplace_payout_runtime(
+    db: sea_orm::DatabaseConnection,
+    ledger_reader: Arc<dyn rustok_marketplace_balance_ports::MarketplaceLedgerReadPort>,
+) -> MarketplacePayoutRuntime {
+    let service = Arc::new(crate::MarketplacePayoutService::new(db, ledger_reader));
+    MarketplacePayoutRuntime::new(service.clone(), service)
 }
 
 #[async_trait]

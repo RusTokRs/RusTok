@@ -145,7 +145,7 @@ mod-marketplace_listing = ["dep:rustok-marketplace-listing", "dep:rustok-marketp
 mod-marketplace_allocation = ["dep:rustok-marketplace-allocation", "dep:rustok-marketplace-allocation-ports", "mod-order", "mod-marketplace_seller", "mod-marketplace_listing", "rustok-distribution/mod-marketplace_allocation", "marketplace-allocation-schema"]
 mod-marketplace_commission = ["dep:rustok-marketplace-commission", "dep:rustok-marketplace-commission-ports", "mod-marketplace_allocation", "rustok-distribution/mod-marketplace_commission", "marketplace-commission-schema"]
 mod-marketplace_balance = ["dep:rustok-marketplace-balance", "dep:rustok-marketplace-balance-ports", "mod-marketplace_commission", "mod-accounting", "rustok-distribution/mod-marketplace_balance", "marketplace-balance-schema"]
-mod-marketplace_payout = ["dep:rustok-marketplace-payout", "mod-marketplace_balance", "rustok-distribution/mod-marketplace_payout", "marketplace-payout-schema"]
+mod-marketplace_payout = ["dep:rustok-marketplace-payout", "dep:rustok-marketplace-payout-ports", "mod-marketplace_balance", "rustok-distribution/mod-marketplace_payout", "marketplace-payout-schema"]
 mod-marketplace = ["dep:rustok-marketplace", "mod-marketplace_seller", "mod-marketplace_listing", "mod-marketplace_allocation", "mod-marketplace_commission", "mod-marketplace_balance", "mod-marketplace_payout", "rustok-distribution/mod-marketplace"]
 mod-accounting = ["dep:rustok-accounting", "rustok-distribution/mod-accounting", "rustok-migrations/accounting-schema"]
 mod-moderation = ["dep:rustok-moderation", "rustok-distribution/mod-moderation", "rustok-migrations/moderation-schema"]
@@ -258,6 +258,7 @@ rustok-marketplace-commission-ports = { workspace = true, optional = true }
 rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace-balance-ports = { workspace = true, optional = true }
 rustok-marketplace-payout = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-payout-ports = { workspace = true, optional = true }
 rustok-marketplace = { workspace = true, optional = true }
 rustok-accounting = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true }

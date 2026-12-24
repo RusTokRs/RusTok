@@ -70,6 +70,17 @@ impl MarketplaceLedgerReadPort for crate::MarketplaceLedgerService {
             .map_err(map_owner_error)
     }
 
+    async fn read_seller_entries_by_ids(
+        &self,
+        context: PortContext,
+        request: crate::dto::ReadMarketplaceSellerLedgerEntriesByIdsRequest,
+    ) -> Result<Vec<crate::dto::MarketplaceLedgerEntryResponse>, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        self.read_seller_entries_by_ids(parse_tenant_id(&context)?, request)
+            .await
+            .map_err(map_owner_error)
+    }
+
     async fn read_seller_balance(
         &self,
         context: PortContext,

@@ -369,7 +369,7 @@ async fn directory_services_reject_nil_identifiers_and_invalid_currency() {
         payout_dir
             .list_seller_payouts(
                 ctx.clone(),
-                rustok_marketplace_payout::ListMarketplaceSellerPayoutsRequest {
+                rustok_marketplace_payout_ports::ListMarketplaceSellerPayoutsRequest {
                     seller_id: Uuid::nil(),
                     currency_code: None,
                     status: None,
@@ -550,19 +550,19 @@ impl rustok_marketplace_listing_ports::MarketplaceListingReadPort for DummyListi
 
 struct DummyPayoutReader;
 #[async_trait]
-impl rustok_marketplace_payout::MarketplacePayoutReadPort for DummyPayoutReader {
+impl rustok_marketplace_payout_ports::MarketplacePayoutReadPort for DummyPayoutReader {
     async fn read_payout(
         &self,
         _: PortContext,
-        _: rustok_marketplace_payout::ReadMarketplacePayoutRequest,
-    ) -> Result<rustok_marketplace_payout::MarketplacePayoutResponse, PortError> {
+        _: rustok_marketplace_payout_ports::ReadMarketplacePayoutRequest,
+    ) -> Result<rustok_marketplace_payout_ports::MarketplacePayoutResponse, PortError> {
         unreachable!()
     }
     async fn list_seller_payouts(
         &self,
         _: PortContext,
-        _: rustok_marketplace_payout::ListMarketplaceSellerPayoutsRequest,
-    ) -> Result<rustok_marketplace_payout::MarketplacePayoutListResponse, PortError> {
+        _: rustok_marketplace_payout_ports::ListMarketplaceSellerPayoutsRequest,
+    ) -> Result<rustok_marketplace_payout_ports::MarketplacePayoutListResponse, PortError> {
         unreachable!()
     }
 }

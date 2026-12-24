@@ -5,6 +5,12 @@
   "role": "provider",
   "status": "in_progress",
   "contract_version": "marketplace.payout.v1",
+  "public_contract_package": "rustok-marketplace-payout-ports",
+  "selected_runtime": {
+    "type": "MarketplacePayoutRuntime",
+    "read": "MarketplacePayoutReadPort",
+    "command": "MarketplacePayoutCommandPort"
+  },
   "ownership": {
     "payout_table": "marketplace_payouts",
     "item_table": "marketplace_payout_items",
@@ -16,7 +22,10 @@
   "dependency": {
     "module": "marketplace_ledger",
     "port": "MarketplaceLedgerReadPort",
-    "operation": "list_seller_entries",
+    "operation": "read_seller_entries_by_ids",
+    "max_exact_entry_ids": 500,
+    "one_to_one_response_verified": true,
+    "history_pagination_fallback": false,
     "completed_receipt_replay_before_provider_read": true,
     "required_account": "seller_payable",
     "required_direction": "credit"
@@ -39,6 +48,7 @@
     "receipt_identity_scope": ["tenant_id", "idempotency_key"],
     "request_identity": "canonical_sha256_v1",
     "lost_response_replay_returns_saved_result": true,
+    "saved_response_verified_against_request": true,
     "conflicting_payload": "marketplace_payout.idempotency_conflict",
     "entry_reuse": "marketplace_payout.ledger_entry_already_assigned"
   },
@@ -55,9 +65,8 @@
   "known_gaps": [
     "execution lifecycle",
     "status transitions",
-    "ledger settlement posting",
+    "ledger settlement posting and authoritative available-bucket hold admission",
     "external events",
-    "postgres contention evidence",
     "admin and seller surfaces"
   ]
 }

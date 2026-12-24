@@ -7,8 +7,8 @@ use chrono::Utc;
 use rustok_api::PortContext;
 use rustok_core::generate_id;
 use rustok_marketplace_balance_ports::{
-    ListMarketplaceSellerLedgerEntriesRequest, MarketplaceLedgerAccountCode,
-    MarketplaceLedgerEntryDirection, MarketplaceLedgerEntryResponse, MarketplaceLedgerReadPort,
+    MarketplaceLedgerAccountCode, MarketplaceLedgerEntryDirection, MarketplaceLedgerEntryResponse,
+    MarketplaceLedgerReadPort, ReadMarketplaceSellerLedgerEntriesByIdsRequest,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
@@ -28,8 +28,6 @@ use crate::receipts::{
     normalize_idempotency_key, replay_existing, replay_receipt, rollback_receipt,
     schedule_request_hash,
 };
-
-const LEDGER_PAGE_SIZE: u64 = 200;
 
 pub struct MarketplacePayoutService {
     db: DatabaseConnection,
@@ -69,6 +67,7 @@ impl MarketplacePayoutService {
         if let Some(response) =
             replay_existing(&self.db, tenant_id, key.as_str(), hash.as_str()).await?
         {
+            validate_schedule_replay(tenant_id, &input, &response)?;
             return Ok(response);
         }
 
@@ -76,7 +75,11 @@ impl MarketplacePayoutService {
             .load_selected_entries(context, tenant_id, &input)
             .await?;
         match admit_receipt(&self.db, tenant_id, actor_id, key, hash.as_str()).await? {
-            PayoutReceiptAdmission::Replay(receipt) => replay_receipt(receipt, hash.as_str()),
+            PayoutReceiptAdmission::Replay(receipt) => {
+                let response = replay_receipt(receipt, hash.as_str())?;
+                validate_schedule_replay(tenant_id, &input, &response)?;
+                Ok(response)
+            }
             PayoutReceiptAdmission::New(receipt) => {
                 let result = schedule_in_transaction(&receipt, tenant_id, input, entries).await;
                 match result {
@@ -208,37 +211,28 @@ impl MarketplacePayoutService {
             .iter()
             .copied()
             .collect::<HashSet<_>>();
-        let mut found = HashMap::<Uuid, MarketplaceLedgerEntryResponse>::new();
-        let mut page = 1_u64;
-        loop {
-            let response = self
-                .ledger_reader
-                .list_seller_entries(
-                    context.clone(),
-                    ListMarketplaceSellerLedgerEntriesRequest {
-                        seller_id: input.seller_id,
-                        currency_code: Some(input.currency_code.clone()),
-                        page,
-                        per_page: LEDGER_PAGE_SIZE,
-                    },
-                )
-                .await
-                .map_err(map_ledger_port_error)?;
-            for entry in response.items {
-                if wanted.contains(&entry.id) {
-                    found.insert(entry.id, entry);
-                }
+        let response = self
+            .ledger_reader
+            .read_seller_entries_by_ids(
+                context,
+                ReadMarketplaceSellerLedgerEntriesByIdsRequest {
+                    seller_id: input.seller_id,
+                    currency_code: input.currency_code.clone(),
+                    ledger_entry_ids: input.ledger_entry_ids.clone(),
+                },
+            )
+            .await
+            .map_err(map_ledger_port_error)?;
+        let mut found =
+            HashMap::<Uuid, MarketplaceLedgerEntryResponse>::with_capacity(wanted.len());
+        for entry in response {
+            if !wanted.contains(&entry.id) || found.contains_key(&entry.id) {
+                return Err(MarketplacePayoutError::Validation(
+                    "ledger returned unexpected or duplicate entry identity".into(),
+                ));
             }
-            if found.len() == wanted.len()
-                || page.saturating_mul(response.per_page) >= response.total
-            {
-                break;
-            }
-            page = page.checked_add(1).ok_or_else(|| {
-                MarketplacePayoutError::Validation(
-                    "ledger pagination overflow while loading payout entries".to_string(),
-                )
-            })?;
+            validate_ledger_entry(tenant_id, input, &entry)?;
+            found.insert(entry.id, entry);
         }
 
         let mut entries = Vec::with_capacity(input.ledger_entry_ids.len());
@@ -246,11 +240,40 @@ impl MarketplacePayoutService {
             let entry = found
                 .remove(entry_id)
                 .ok_or(MarketplacePayoutError::LedgerEntryNotFound(*entry_id))?;
-            validate_ledger_entry(tenant_id, input, &entry)?;
             entries.push(entry);
         }
         Ok(entries)
     }
+}
+
+fn validate_schedule_replay(
+    tenant_id: Uuid,
+    input: &ScheduleMarketplacePayoutInput,
+    response: &MarketplacePayoutResponse,
+) -> MarketplacePayoutResult<()> {
+    rustok_marketplace_payout_ports::validate_payout_response(tenant_id, response)
+        .map_err(|_| MarketplacePayoutError::ReceiptCorrupt)?;
+    let mut ids = response
+        .items
+        .iter()
+        .map(|item| item.ledger_entry_id)
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    if response.seller_id != input.seller_id
+        || response.currency_code != input.currency_code
+        || response.status != MarketplacePayoutStatus::Scheduled
+        // PostgreSQL persists timestamps at microsecond precision. The receipt's
+        // canonical request hash still binds the full original timestamp.
+        || response.scheduled_for.timestamp_micros() != input.scheduled_for.timestamp_micros()
+        || response.destination_reference != input.destination_reference
+        || response.metadata != input.metadata
+        || response.external_reference.is_some()
+        || response.paid_at.is_some()
+        || ids != input.ledger_entry_ids
+    {
+        return Err(MarketplacePayoutError::ReceiptCorrupt);
+    }
+    Ok(())
 }
 
 async fn schedule_in_transaction(
@@ -374,9 +397,20 @@ fn validate_ledger_entry(
     input: &ScheduleMarketplacePayoutInput,
     entry: &MarketplaceLedgerEntryResponse,
 ) -> MarketplacePayoutResult<()> {
-    if tenant_id.is_nil() || entry.id.is_nil() {
+    if tenant_id.is_nil()
+        || [
+            entry.id,
+            entry.transaction_id,
+            entry.order_id,
+            entry.assessment_id,
+            entry.allocation_id,
+            entry.order_line_item_id,
+        ]
+        .iter()
+        .any(Uuid::is_nil)
+    {
         return Err(MarketplacePayoutError::Validation(
-            "tenant_id and entry.id must not be nil".to_string(),
+            "tenant and ledger entry provenance must not be nil".to_string(),
         ));
     }
     // INVARIANT: In-memory input validation that the port-provided ledger entry matches the payout tenant scope.
@@ -460,18 +494,7 @@ fn map_payout(
             model.status
         ))
     })?;
-    let item_total = items.iter().try_fold(0_i64, |total, item| {
-        total.checked_add(item.amount).ok_or_else(|| {
-            MarketplacePayoutError::Validation("payout item total overflow".to_string())
-        })
-    })?;
-    if item_total != model.total_amount {
-        return Err(MarketplacePayoutError::Validation(format!(
-            "payout {} total does not match its items",
-            model.id
-        )));
-    }
-    Ok(MarketplacePayoutResponse {
+    let response = MarketplacePayoutResponse {
         id: model.id,
         tenant_id: model.tenant_id,
         seller_id: model.seller_id,
@@ -487,7 +510,10 @@ fn map_payout(
         updated_at: model.updated_at,
         paid_at: model.paid_at,
         items,
-    })
+    };
+    rustok_marketplace_payout_ports::validate_payout_response(response.tenant_id, &response)
+        .map_err(|error| MarketplacePayoutError::Validation(error.message))?;
+    Ok(response)
 }
 
 fn map_item(model: item::Model) -> MarketplacePayoutItemResponse {

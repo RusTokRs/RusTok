@@ -4,6 +4,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 pub const MAX_LEDGER_ENTRIES_PER_PAGE: u64 = 200;
+pub const MAX_LEDGER_ENTRIES_BY_IDS: usize = 500;
 pub const MAX_LEDGER_REVERSAL_LINES: usize = 500;
 pub const MAX_LEDGER_BALANCE_TRANSFER_LINES: usize = 500;
 
@@ -369,6 +370,15 @@ pub struct ListMarketplaceSellerLedgerEntriesRequest {
     pub currency_code: Option<String>,
     pub page: u64,
     pub per_page: u64,
+}
+
+/// Bounded selection of seller-payable ledger entries. Missing or out-of-scope
+/// IDs are omitted; the caller checks complete one-to-one coverage before writing.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
+pub struct ReadMarketplaceSellerLedgerEntriesByIdsRequest {
+    pub seller_id: Uuid,
+    pub currency_code: String,
+    pub ledger_entry_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]

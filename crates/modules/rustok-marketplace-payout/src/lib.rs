@@ -1,7 +1,7 @@
 //! # RusToK Marketplace Payout
 //!
 //! Native module owner for Marketplace Family seller payout scheduling and ledger-entry assignments.
-//! Coordinates seller payout batches, payout provider dispatches, and settlement lifecycle tracking.
+//! Coordinates seller payout batch scheduling and exclusive ledger entry assignments.
 
 #![deny(clippy::float_arithmetic)]
 
@@ -36,7 +36,10 @@ pub use error::{MarketplacePayoutError, MarketplacePayoutResult};
 #[cfg(feature = "server")]
 pub use module::MarketplacePayoutModule;
 #[cfg(feature = "server")]
-pub use ports::{MarketplacePayoutCommandPort, MarketplacePayoutReadPort};
+pub use ports::{
+    MarketplacePayoutCommandPort, MarketplacePayoutReadPort, MarketplacePayoutRuntime,
+    in_process_marketplace_payout_runtime,
+};
 #[cfg(feature = "server")]
 pub use service::MarketplacePayoutService;
 

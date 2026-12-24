@@ -24,6 +24,7 @@ server = [
     "dep:hex",
     "dep:rustok-api",
     "dep:rustok-marketplace-balance-ports",
+    "dep:rustok-marketplace-payout-ports",
     "dep:sea-orm",
     "dep:serde",
     "dep:serde_json",
@@ -40,6 +41,7 @@ hex = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-marketplace-balance-ports = { workspace = true, optional = true }
+rustok-marketplace-payout-ports = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -50,4 +52,6 @@ utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-marketplace-balance = { workspace = true, features = ["server"] }
+rustok-marketplace-commission-ports.workspace = true
 tokio.workspace = true

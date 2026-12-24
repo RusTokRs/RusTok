@@ -222,6 +222,26 @@ for (const manifest of [commerceCargo, read("crates/modules/rustok-marketplace/C
     "production Balance consumers must use the published package");
 }
 
+const payoutManifest = read("crates/modules/rustok-marketplace-payout/ports/Cargo.toml");
+forbidMatch(payoutManifest, /sea-orm|rustok-core|rustok-marketplace-balance|rustok-marketplace-payout\s*=/,
+  "published Payout contracts must be storage and foreign-runtime free");
+const rootMarketplace = read("crates/modules/rustok-marketplace/Cargo.toml").split("[dev-dependencies]")[0];
+forbidMatch(rootMarketplace, /^rustok-marketplace-payout\s*=|^rustok-marketplace-payout\.workspace/m,
+  "Marketplace root must not import the Payout runtime");
+requireMatch(rootMarketplace, /rustok-marketplace-payout-ports\.workspace/,
+  "Marketplace root must consume the published Payout package");
+const payoutService = read("crates/modules/rustok-marketplace-payout/src/service.rs");
+requireMatch(payoutService, /replay_existing\([\s\S]*load_selected_entries\([\s\S]*admit_receipt\(/,
+  "completed payout receipts must replay before reading Ledger and new receipt admission");
+requireMatch(payoutService, /read_seller_entries_by_ids\([\s\S]*ledger_entry_ids: input\.ledger_entry_ids\.clone\(\)/,
+  "Payout must ask for only the exact requested ledger entry IDs");
+forbidMatch(payoutService, /\.list_seller_entries\(/, "Payout must never scan a seller's ledger history");
+requireMatch(payoutService, /!wanted\.contains\(&entry\.id\) \|\| found\.contains_key\(&entry\.id\)/,
+  "Payout must reject extras or duplicate IDs from the selected reader");
+requireMatch(providerRuntime, /in_process_marketplace_payout_runtime\(\s*server\.db_clone\(\),\s*ledger\.read_port\(\)/,
+  "Native Payout must bind to the selected Ledger reader");
+const payoutDirectory = read("crates/modules/rustok-marketplace/src/payout_directory.rs");
+requireMatch(payoutDirectory, /validate_payout_response\(tenant,/, "Marketplace must validate selected Payout observations");
 const dispatcher = read("apps/server/src/services/module_event_dispatcher.rs");
 requireMatch(
   dispatcher,

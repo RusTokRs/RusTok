@@ -55,10 +55,13 @@
       "operations": [
         "read_order_ledger",
         "list_seller_entries",
+        "read_seller_entries_by_ids",
         "read_seller_balance"
       ],
       "deadline_required": true,
-      "idempotency_required": false
+      "idempotency_required": false,
+      "exact_lookup_max_ids": 500,
+      "exact_lookup_omits_out_of_scope_ids": true
     },
     {
       "name": "MarketplaceLedgerCommandPort",

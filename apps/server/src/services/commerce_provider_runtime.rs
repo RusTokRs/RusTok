@@ -547,6 +547,75 @@ pub fn attach_commerce_provider_registries(
         host.with_shared_value(runtime)
     };
 
+    #[cfg(feature = "mod-marketplace_payout")]
+    let host = {
+        use rustok_marketplace_payout_ports::MarketplacePayoutRuntime;
+        let registry = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>());
+        if registry
+            .as_ref()
+            .is_some_and(|r| !r.contains("marketplace_payout"))
+        {
+            host
+        } else if let Some(selected) = host
+            .shared_get::<MarketplacePayoutRuntime>()
+            .or_else(|| server.shared_get::<MarketplacePayoutRuntime>())
+        {
+            // Explicit Payout provider wins; it owns its own Ledger selection.
+            host.with_shared_value(selected)
+        } else if registry
+            .as_ref()
+            .is_some_and(|r| !r.contains("marketplace_balance"))
+        {
+            host
+        } else {
+            // The financial host already selected a Ledger pair. Never construct
+            // a native read side for a command-only override.
+            #[cfg(feature = "commerce-marketplace-financial")]
+            let ledger = host
+                .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
+                .and_then(|runtime| runtime.ledger_runtime());
+            // Payout can also be mounted without Commerce's financial feature.
+            #[cfg(not(feature = "commerce-marketplace-financial"))]
+            let ledger = {
+                use rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime;
+                use rustok_marketplace_balance_ports::MarketplaceLedgerRuntime;
+                use rustok_marketplace_commission_ports::MarketplaceCommissionRuntime;
+                let host_allocation = host.shared_get::<MarketplaceAllocationRuntime>();
+                let host_commission = host.shared_get::<MarketplaceCommissionRuntime>();
+                let selected = host.shared_get::<MarketplaceLedgerRuntime>().or_else(|| {
+                    if host_allocation.is_none() && host_commission.is_none() {
+                        server.shared_get::<MarketplaceLedgerRuntime>()
+                    } else {
+                        None
+                    }
+                });
+                Some(selected.unwrap_or_else(|| {
+                    let commission = host_commission.or_else(|| {
+                        if host_allocation.is_none() { server.shared_get::<MarketplaceCommissionRuntime>() }
+                        else { None }
+                    }).unwrap_or_else(|| {
+                        let allocation = host_allocation.or_else(|| server.shared_get::<MarketplaceAllocationRuntime>())
+                            .unwrap_or_else(|| rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(server.db_clone()));
+                        rustok_marketplace_commission::in_process_marketplace_commission_runtime(server.db_clone(), allocation.read_port())
+                    });
+                    rustok_marketplace_balance::in_process_marketplace_ledger_runtime(server.db_clone(), commission.read_port())
+                }))
+            };
+            match ledger {
+                Some(ledger) => {
+                    let selected = rustok_marketplace_payout::in_process_marketplace_payout_runtime(
+                        server.db_clone(),
+                        ledger.read_port(),
+                    );
+                    host.with_shared_value(ledger).with_shared_value(selected)
+                }
+                None => host,
+            }
+        }
+    };
+
     #[cfg(feature = "mod-marketplace_seller")]
     let host = if host
         .shared_get::<rustok_core::ModuleRegistry>()
