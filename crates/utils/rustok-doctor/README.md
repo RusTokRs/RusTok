@@ -87,6 +87,12 @@ supplied Cargo capture also returns exit 2 if current source admission
 prevents span verification, even without a gate. Relevant
 Cargo manifests are limited to 1 MiB; an oversized required current or
 baseline manifest is an operational error rather than a guessed context.
+A separate 32 MiB accounted manifest-context budget covers retained
+normalized dependency names, record slots and paths, including temporary
+negative ancestor lookups. Current and baseline contexts share this budget;
+negative lookups are released at the end of each snapshot load. Exhaustion
+returns exit 2 before scanning or report output, not a partial dependency
+context. This is not an allocator or RSS ceiling.
 Native lexical/AST findings also have an independent 32 MiB accounted
 materialization budget per source version, covering record slots and retained
 path, content, message and fix bytes before copying full source lines. The

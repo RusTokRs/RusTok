@@ -101,6 +101,15 @@ selects affected sources for review. Hotspots uses its separate streaming
 source reader without the hygiene full-source cap; only the retained
 generated-file header is byte-bounded.
 
+The required manifest context cache admits at most 32 MiB of accounted
+records and owned text across current and baseline loading. Charge each
+manifest path, dependency-set slot and normalized dependency name only once
+per snapshot; charge missing ancestor paths while the negative cache is
+live, then release those reservations before loading the other snapshot.
+A context that cannot fit is an operational error before worker startup or
+report output, not a guessed or truncated dependency set. The independent
+1 MiB per-manifest input bound remains in force.
+
 The shipped native lexical and AST producers independently admit at most
 32 MiB of accounted finding records per selected source version. Account
 record slots plus path, full content, message and fix lengths before

@@ -2012,6 +2012,60 @@ active allocation and total discovery/report input bounds remain
 separate resource questions; the directory-depth descriptor defect is
 resolved.
 
+### D09: bound retained manifest dependency context — 2026-12-24
+
+Input main `a09dbe3ffbc8582cd2ee33c62bb7ace520925fcb`. The previous
+1 MiB manifest input bound limits individual files but not the
+normalised dev-only dependency sets or missing ancestor paths retained
+throughout one source selection. Reproduce with 120 clean Rust files
+in separate directories, each with an admitted 984,019-byte synthetic
+manifest containing 4,800 long, unique dependency keys. Identical
+manifest contents are deliberately reused across the directories; the
+Rust inputs themselves are only 14 bytes each. The baseline aborts at
+a 128 MiB process address-space cap before source analysis; it succeeds
+at 384 MiB while retaining the expanded context. This is a metadata
+retention defect, not a new owner code finding.
+
+Introduce a shared 32 MiB accounted manifest-context budget for current
+and baseline snapshots. Charge retained manifest map record slots, paths,
+normalized dependency-name slots and bytes after bounded per-manifest
+parsing, before retaining the context. Charge each absent lookup path
+and record slot once while its snapshot's negative cache is live; release
+that cache before loading the other snapshot. Positive contexts remain
+charged across both loads because both are needed for baseline comparison.
+A budget violation returns operational exit 2 before workers or any
+report destination is opened, rather than guessing a dev-only context or
+truncating its dependency set. Finish the lazy Git reader on both
+successful and failed loads; preserve the primary error and report any
+cleanup failure. This limits accounted cached metadata, not the transient
+TOML parser, Git selection, allocator capacity, or total process memory.
+
+Same-input locked Debug single-worker replay (virtual address-space cap,
+wait4 peak RSS in KiB):
+
+| Address-space cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 128 MiB | abort / 118,136 | 2 / 50,112 |
+| 384 MiB | 0 / 164,492 | 2 / 50,052 |
+
+The candidate reports the same manifest-context budget exhaustion at
+`crate_031/Cargo.toml` under both caps, with no partial stdout. The unit
+test exercises exact combined snapshot accounting, duplicate context
+lookup and release of missing-path reservations, including negative-cache
+exhaustion. A CLI fixture admits 18 current contexts alone, rejects
+combined current and baseline contexts without altering report files,
+and rejects the staged-only expanded context. One unit and 15 targeted
+manifest-related CLI tests passed, including malformed and oversized
+manifests, staged context, manifest-only scope changes, rename and nested
+boundaries. Locked warnings-denied Doctor Clippy, formatting and
+remediation/architecture checks passed. The strict two-file delta reports
+three baseline matches, no new findings or parse failures, identical
+worker 1/4 JSON. Seven previous non-Product selections preserve all
+1,172 files, 319 findings and 257,960 report bytes. No new diagnostic ID,
+dependency, owner/Product edits or scans, manual full CI dispatch, or
+full package/workspace tests. D09 remains open for active high-worker
+costs and other total selection/metadata input bounds.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

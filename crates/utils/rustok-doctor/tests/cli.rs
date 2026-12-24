@@ -5542,6 +5542,91 @@ fn oversized_manifest_cannot_establish_dependency_context() {
 }
 
 #[test]
+fn manifest_context_budget_covers_current_and_baseline_before_report_output() {
+    use std::fmt::Write;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let mut manifest = "[dev-dependencies]\n".to_owned();
+    let suffix = "x".repeat(188);
+    for i in 0..4800 {
+        writeln!(manifest, "dep_{i:05}_{suffix} = \"1\"").unwrap();
+    }
+    assert!(manifest.len() < 1024 * 1024);
+    for i in 0..18 {
+        let path = root.join(format!("crate_{i:02}"));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("Cargo.toml"), &manifest).unwrap();
+        fs::write(path.join("source.rs"), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for i in 0..18 {
+        fs::write(
+            root.join(format!("crate_{i:02}/source.rs")),
+            "fn clean() {}\n\n",
+        )
+        .unwrap();
+    }
+    // Each snapshot independently fits; only combined contexts exceed the
+    // cache limit. The current-only selection must remain fully admitted.
+    let working = doctor(root, &["--changed", "--strict", "--json"]);
+    assert!(working.status.success(), "{working:?}");
+    let report: Value = serde_json::from_slice(&working.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 18);
+    assert_eq!(report["total_findings"], 0);
+    let csv = root.join("report.csv");
+    fs::write(&csv, "previous report\n").unwrap();
+    let args = [
+        "--changed",
+        "--only-new",
+        "--strict",
+        "--json",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+    ];
+    let output = doctor(root, &args);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("manifest context exceeds 33554432 byte budget")
+    );
+    assert_eq!(fs::read_to_string(csv).unwrap(), "previous report\n");
+    assert!(!root.join("report.md").exists());
+
+    // The same aggregate admission also guards the index-only entry point.
+    for i in 18..36 {
+        let path = root.join(format!("crate_{i:02}"));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("Cargo.toml"), &manifest).unwrap();
+        fs::write(path.join("source.rs"), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "--", "crate_*"]);
+    let staged = doctor(root, &["--staged", "--strict", "--summary-only"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(staged.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&staged.stderr)
+            .contains("manifest context exceeds 33554432 byte budget")
+    );
+}
+
+#[test]
 fn incomplete_baseline_ast_cannot_pass_a_new_findings_gate() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
