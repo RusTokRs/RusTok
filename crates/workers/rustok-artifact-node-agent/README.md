@@ -40,9 +40,6 @@ an explicit EOF acknowledged within the original authority window, followed
 by independently verified process exit. Watchdog EOF cannot free the launch
 fence; failure cleanup requests a bounded ordinary drain before forcing
 termination.
-This is not a hard real-time guarantee during runtime/host freeze, or a
-guarantee about escaped descendants, Windows process-tree containment,
-worker cessation after agent death, provider effects or sustained Recovery.
 The same sole-writer guard now covers stock Update and Recovery. Boot
 uses the earlier launch and local hold deadlines; only the exact boot
 receipt transfers it to the original bounded hold. The Update worker hold
@@ -58,12 +55,15 @@ task signals the still-pinned Linux group (with bounded retries) or the
 duplicated Windows direct-process handle. Signal and final reap share one
 short ownership lock; the raw child cannot escape the owner, and force
 intent is irreversible even if the original leader exited with status zero.
-The watchdog signals but never reaps or certifies clean exit. Whole-agent
-or host failure enforcement, Linux kernel cgroup membership and Windows
-Job Object tree containment remain outstanding.
-Linux process-group inspection is bounded observational evidence and assumes
-trusted roles remain in that group and the supervisor can inspect their
-process table; it is not a kernel cgroup containment guarantee.
+The watchdog signals but never reaps or certifies clean exit. Before
+executing any stock Linux native role, the shared command builder installs
+a kernel parent-thread-death SIGKILL and verifies the original parent PID.
+Setup failure or reparenting before setup aborts execution. This stops the
+direct trusted role when its spawning agent thread dies, including abrupt
+agent termination without Rust Drop. The managed launch fence is
+quarantined before the first spawn attempt, not after a Child is returned:
+async process registration can fail after OS process creation. A spawn
+error cannot release the fence or authorize another attempt.
 
 The agent authenticates to `rustok-artifact-node-controller` with mTLS, reads
 only the exact admitted payload digest from platform CAS, writes it atomically
@@ -90,5 +90,17 @@ seconds between monitoring iterations rather than busy-looping. Lease loss
 still requires reconciliation and a physical execution fence before treating
 a node lease as a lifecycle safety boundary.
 
-See the [deployment contract](./docs/README.md) and the
+## Known Limitations / Pending Implementation
+
+The Linux parent-death setting stops only the direct trusted role; forked
+descendants do not inherit it. Privileged exec or credential changes that
+clear the setting are outside this trusted-role contract. Process-group
+inspection is bounded observational evidence and requires cooperating roles
+that stay in the group and remain visible to the supervisor. There is no
+hard real-time guarantee during a live runtime/host freeze. Linux kernel
+cgroup containment, Windows Job Objects, complete host/agent-loss
+quiescence, external provider effects and sustained Recovery remain
+unproved. Exact process settlement when Tokio loses the child during async
+spawn registration remains pending; managed spawn errors require deliberate
+reconciliation, not automatic restart. See the [deployment contract](./docs/README.md) and the
 [module control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).

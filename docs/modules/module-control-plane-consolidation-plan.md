@@ -183,8 +183,17 @@ below wherever they differ.
   direct-process handle. The sole child owner serializes force intent,
   final nonblocking reap and abandonment; raw mutable child access is not
   exposed. Force intent is irreversible even for a zero-status leader.
-  The timer never reaps or certifies exit. Autonomous kernel/host failure
-  enforcement remains outstanding. Linux native launches
+  The timer never reaps or certifies exit. Stock Linux native launches arm
+  kernel parent-thread-death SIGKILL before exec and recheck the original
+  parent PID to close the pre-arm reparenting race. Installation failure
+  aborts launch; abrupt agent or spawning-thread death stops the direct
+  trusted role without polling. Forked descendants do not inherit this
+  setting; privileged exec/credential changes can clear it. This is
+  failure cleanup, not a receipt. Complete kernel containment and
+  host failure enforcement remain outstanding. The managed local fence
+  now latches before invoking Tokio spawn and prohibits another attempt;
+  an async registration error after OS creation cannot authorize fence
+  release. Exact lost-handle settlement remains outstanding. Linux native launches
   additionally isolate cooperating roles in their own group and defer
   leader reaping until group settlement. An observed executing member
   after leader exit forces bounded group cleanup and prevents a clean stop

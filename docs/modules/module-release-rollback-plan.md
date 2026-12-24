@@ -1943,10 +1943,19 @@ backend preflight.
   three-second bound. The stop guard serializes force, final nonblocking
   reap and handle abandonment; force intent invalidates clean evidence
   even if the leader returns zero. The task signals only; the owner still
-  must settle the exact exit and preserve the fence on failure. Whole-agent
-  or host failure, escaped group members, Windows Job Object containment
-  and external effects remain unproved. Successor launch now has a separate
-  operator-side Modules decision and a signed `rustok.core_update_launch`
+  must settle the exact exit and preserve the fence on failure. The stock
+  Linux native command builder also installs parent-thread-death SIGKILL
+  before exec and fails closed if the original parent PID no longer
+  matches. This independently stops the direct trusted role when the
+  spawning agent thread dies, including abrupt process termination. It
+  does not cover forked descendants (the setting is not inherited), a
+  live frozen agent or credential changes that clear the setting. Whole
+  process-tree/host-loss containment, Windows Job Objects and external
+  effects remain unproved; no crash can author a clean receipt. Managed
+  launch quarantines the durable fence before calling Tokio spawn, since
+  async registration can fail after OS creation. No spawn error or repeat
+  attempt releases this fence; exact lost-handle settlement remains open. Successor
+  launch now has a separate operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only
   controller RPC dispatches that already authorized launch once and only

@@ -299,7 +299,7 @@ const FENCE_FILE: &str = "native-first-install.lock";
 
 pub(super) struct FirstInstallFence {
     path: PathBuf,
-    pub(super) child_started: bool,
+    spawn_attempted: bool,
 }
 
 impl FirstInstallFence {
@@ -330,7 +330,7 @@ impl FirstInstallFence {
             })?;
         let fence = Self {
             path,
-            child_started: false,
+            spawn_attempted: false,
         };
         file.sync_all()
             .map_err(|_| "could not persist the first-install launch fence")?;
@@ -339,6 +339,22 @@ impl FirstInstallFence {
             .and_then(|dir| dir.sync_all())
             .map_err(|_| "could not persist the first-install run directory")?;
         Ok(fence)
+    }
+
+    /// Quarantine before invoking the OS/async spawn boundary. Tokio can
+    /// start a standard child and then fail registering its async pipes or
+    /// reaper, returning an error without an owned Child handle.
+    pub(super) fn spawn(
+        &mut self,
+        command: &mut tokio::process::Command,
+    ) -> std::io::Result<tokio::process::Child> {
+        if self.spawn_attempted {
+            return Err(std::io::Error::other(
+                "native launch fence already attempted spawn",
+            ));
+        }
+        self.spawn_attempted = true;
+        command.spawn()
     }
 
     pub(super) fn release(&mut self) -> Result<(), String> {
@@ -350,8 +366,8 @@ impl FirstInstallFence {
 
 impl Drop for FirstInstallFence {
     fn drop(&mut self) {
-        if !self.child_started {
-            // Cancellation before spawn cannot have left an executing child.
+        if !self.spawn_attempted {
+            // Cancellation before any attempted spawn cannot have left an executing child.
             // A failed removal only blocks the next launch, which is fail-closed.
             if let Err(error) = fs::remove_file(&self.path)
                 && error.kind() != std::io::ErrorKind::NotFound
@@ -433,8 +449,9 @@ impl NativeReadinessObserver {
             .map_err(|_| "managed image does not match the materialized assignment".to_owned())?;
         self.validate_prepared_monolith(&work, &snapshot, port)?;
         lease.renew(&mut self.controller).await?;
-        let child = crate::native_process::command(&snapshot)
-            .map_err(|_| "could not initialize the managed Core command".to_owned())?
+        let mut command = crate::native_process::command(&snapshot)
+            .map_err(|_| "could not initialize the managed Core command".to_owned())?;
+        command
             .args(["native-managed"])
             .envs(environment)
             .env("RUSTOK_INSTANCE_ROOT", layout.root())
@@ -448,11 +465,10 @@ impl NativeReadinessObserver {
             .env("DATABASE_AUTO_MIGRATE", "false")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "could not start the verified managed Core image".to_owned())?;
-
-        fence.child_started = true;
+            .stderr(Stdio::null());
+        let child = fence
+            .spawn(&mut command)
+            .map_err(|_| "managed Core spawn unconfirmed; local fence retained".to_owned())?;
         let mut child = OwnedNativeChild::from_spawned(child)
             .map_err(|_| "could not own the managed first-install process group".to_string())?;
         let ready = async {
@@ -669,8 +685,8 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
-    #[test]
-    fn launch_fence_releases_before_spawn_but_not_after_an_uncertain_exit() {
+    #[tokio::test]
+    async fn launch_fence_releases_before_spawn_but_not_after_an_uncertain_spawn() {
         let directory =
             std::env::temp_dir().join(format!("rustok-first-install-{}", Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
@@ -687,7 +703,10 @@ mod tests {
         assert!(!path.exists());
 
         let mut uncertain = FirstInstallFence::acquire(run).unwrap();
-        uncertain.child_started = true;
+        let mut command = tokio::process::Command::new(directory.join("missing-role"));
+        assert!(uncertain.spawn(&mut command).is_err());
+        let retry = uncertain.spawn(&mut command).unwrap_err();
+        assert_eq!(retry.kind(), std::io::ErrorKind::Other);
         drop(uncertain);
         assert!(path.is_file());
         assert!(FirstInstallFence::acquire(run).is_err());

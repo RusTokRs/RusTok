@@ -759,8 +759,8 @@ fi
             let reserve = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = reserve.local_addr().unwrap().port();
             drop(reserve);
-            let child = crate::native_process::command(&snapshot)
-                .unwrap()
+            let mut command = crate::native_process::command(&snapshot).unwrap();
+            command
                 .args([
                     "--exact",
                     "native_readiness::managed::tests::managed_child_fixture",
@@ -770,10 +770,8 @@ fi
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            fence.child_started = true;
+                .kill_on_drop(true);
+            let child = fence.spawn(&mut command).unwrap();
             let mut child = OwnedNativeChild::from_spawned(child).unwrap();
             let pid = child.id().unwrap();
             let listener = timeout(Duration::from_secs(8), async {

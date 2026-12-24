@@ -269,8 +269,23 @@ access. Force intent is sticky before signaling and invalidates clean
 evidence even if the original leader returned zero. The watchdog never
 reaps, publishes an exit receipt, or clears a fence; only the exact owner
 can settle. This is an in-agent task, not independent kernel/host failure
-enforcement, escaped-descendant containment, a Windows process-tree
-guarantee, or proof of external effects stopping.
+enforcement. Stock Linux native launches also require pre-exec installation
+of kernel parent-thread-death SIGKILL, followed by a check that the child's
+parent is the original agent PID. Failure or prior reparenting aborts the
+spawn; death after installation signals the direct role without agent code,
+including abrupt process death or loss of the spawning thread. Trusted
+roles must not clear the setting or change credentials/execute privileged
+images that clear it. The setting is cleared for forked descendants. Neither
+this direct-role fail-stop nor the asynchronous watchdog establishes
+escaped-descendant containment, a Windows process-tree guarantee, protection
+against a live frozen agent, or proof of external effects stopping. A
+kernel-generated stop is failure, never a clean-drain receipt or authority
+to clear a quarantined launch fence. Managed launch fences must be
+quarantined before invoking spawn, not after a child handle is returned:
+async registration may fail after creating the OS process. Conservatively
+treat every attempted spawn error as uncertain, with no automatic retry
+or release. Exact settlement of children lost during async registration
+remains separate.
 
 Terminal local ingress withdrawal must join all
 forwarding tasks before a planned control-pipe EOF. Recheck the original
@@ -287,8 +302,8 @@ cgroup containment; trusted roles must not escape the group, evade proc
 visibility or use independent reapers. Windows tree control remains open.
 A claimed/expired DB lease, signal delivery, a previously reaped child or
 cancellation are not execution-quiescence proof. Escaped descendants, host
-or agent death and external effects require separate controls; no sustained
-Recovery readiness is inferred.
+or agent death with residual descendants, and external effects require
+separate controls; no sustained Recovery readiness is inferred.
 
 Those components are supplied as one independently deployable signed
 operations-tool release. Installer bootstrap and every affected operation bind

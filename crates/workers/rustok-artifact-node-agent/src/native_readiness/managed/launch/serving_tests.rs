@@ -288,7 +288,7 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
     drop(backend);
     let mut command = crate::native_process::command(&snapshot).unwrap();
     command.env(PROXY_FRAMES, frames);
-    let child = command
+    command
         .args([
             "--exact",
             "native_readiness::managed::launch::serving_tests::proxy_child_fixture",
@@ -296,10 +296,8 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
         .env(BACKEND_PORT, port.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    fence.child_started = true;
+        .kill_on_drop(true);
+    let child = fence.spawn(&mut command).unwrap();
     let mut child = OwnedNativeChild::from_spawned(child).unwrap();
     let mut output = BufReader::new(child.take_stdout().unwrap());
     timeout(Duration::from_secs(10), async {
