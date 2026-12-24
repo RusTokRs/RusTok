@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 #[path = "support/postgres.rs"]
 mod postgres;
-use postgres::{ProductMigrator, with_product_postgres_database};
+use postgres::{ProductMigrator, with_product_postgres_databases};
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL admin access"]
@@ -40,154 +40,49 @@ async fn target_schema_supports_lifecycle_and_removes_transitional_columns() {
 #[tokio::test]
 #[ignore = "requires PostgreSQL admin access"]
 async fn product_translation_cursor_reads_late_commits_and_replays_legacy_checkpoints() {
-    with_product_postgres_database("rustok_product_translation_order", |db| async move {
-        let tenant_id = Uuid::new_v4();
-        let event_a = Uuid::new_v4();
-        let event_b = Uuid::new_v4();
-        let journal_insert = |event_id: Uuid, revision: &str| {
-            Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO product_translation_change_journal
+    with_product_postgres_databases(
+        ["rustok_product_translation_order"],
+        |[fixture]| async move {
+            let db = fixture.connection();
+            let tenant_id = Uuid::new_v4();
+            let event_a = Uuid::new_v4();
+            let event_b = Uuid::new_v4();
+            let journal_insert = |event_id: Uuid, revision: &str| {
+                Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO product_translation_change_journal
                  (root_event_id, tenant_id, product_id, resource_revision, lifecycle)
                  VALUES ($1, $2, $3, $4, 'active')",
-                [
-                    event_id.into(),
-                    tenant_id.into(),
-                    Uuid::new_v4().into(),
-                    revision.to_string().into(),
-                ],
-            )
-        };
-        let slow = db.begin().await?;
-        slow.execute_raw(journal_insert(event_a, "late-commit"))
-            .await?;
-        let fast = db.begin().await?;
-        fast.execute_raw(journal_insert(event_b, "early-commit"))
-            .await?;
-        tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
-
-        let provider = ProductTranslationTargetProvider::new(Arc::new(CatalogService::new(
-            db.clone(),
-            rustok_test_utils::mock_transactional_event_bus(),
-        )));
-        let context = || {
-            PortContext::new(
-                tenant_id.to_string(),
-                PortActor::system(),
-                "en",
-                "product-translation-commit-order",
-            )
-            .with_deadline(Duration::from_secs(5))
-        };
-        let first = provider
-            .read_changes(
-                context(),
-                TranslationTargetChangesRequest {
-                    after: None,
-                    limit: 1,
-                },
-            )
-            .await?;
-        assert_eq!(first.changes.len(), 1);
-        assert_eq!(first.changes[0].resource_revision.as_str(), "early-commit");
-        assert!(first.next_cursor.is_some());
-        slow.commit().await?;
-        let second = provider
-            .read_changes(
-                context(),
-                TranslationTargetChangesRequest {
-                    after: first.next_cursor,
-                    limit: 1,
-                },
-            )
-            .await?;
-        assert_eq!(second.changes.len(), 1);
-        assert_eq!(second.changes[0].resource_revision.as_str(), "late-commit");
-
-        let legacy = provider
-            .read_changes(
-                context(),
-                TranslationTargetChangesRequest {
-                    after: Some(OpaqueCursor::new("999:999")?),
-                    limit: 10,
-                },
-            )
-            .await?;
-        let replayed: Vec<_> = legacy
-            .changes
-            .iter()
-            .map(|change| change.resource_revision.as_str())
-            .collect();
-        assert_eq!(replayed, ["early-commit", "late-commit"]);
-        assert_eq!(legacy.next_cursor, second.next_cursor);
-        Ok(())
-    })
-    .await
-    .expect("Product translation cursor must follow commit order");
-}
-
-#[tokio::test]
-#[ignore = "requires PostgreSQL admin access"]
-async fn product_child_translation_cursors_preserve_late_commits_in_both_streams() {
-    with_product_postgres_database("rustok_product_child_translation_order", |db| async move {
-        let tenant_id = Uuid::new_v4();
-        let event_a = Uuid::new_v4();
-        let event_b = Uuid::new_v4();
-        let product_id = Uuid::new_v4();
-        let journal_insert = |variant: bool, event_id: Uuid, revision: &str| {
-            let sql = if variant {
-                "INSERT INTO product_variant_translation_change_journal
-                 (root_event_id, tenant_id, product_id, variant_id, resource_revision, lifecycle)
-                 VALUES ($1, $2, $3, $4, $5, 'active')"
-            } else {
-                "INSERT INTO product_image_translation_change_journal
-                 (root_event_id, tenant_id, product_id, image_id, resource_revision, lifecycle)
-                 VALUES ($1, $2, $3, $4, $5, 'active')"
+                    [
+                        event_id.into(),
+                        tenant_id.into(),
+                        Uuid::new_v4().into(),
+                        revision.to_string().into(),
+                    ],
+                )
             };
-            Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                sql,
-                [
-                    event_id.into(),
-                    tenant_id.into(),
-                    product_id.into(),
-                    Uuid::new_v4().into(),
-                    revision.to_string().into(),
-                ],
-            )
-        };
-        let slow = db.begin().await?;
-        slow.execute_raw(journal_insert(true, event_a, "late-commit"))
-            .await?;
-        slow.execute_raw(journal_insert(false, event_a, "late-commit"))
-            .await?;
-        let fast = db.begin().await?;
-        // Opposite stream order must not create nested allocator locks.
-        fast.execute_raw(journal_insert(false, event_b, "early-commit"))
-            .await?;
-        fast.execute_raw(journal_insert(true, event_b, "early-commit"))
-            .await?;
-        tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+            let slow = db.begin().await?;
+            slow.execute_raw(journal_insert(event_a, "late-commit"))
+                .await?;
+            let fast = db.begin().await?;
+            fast.execute_raw(journal_insert(event_b, "early-commit"))
+                .await?;
+            tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
 
-        let service = Arc::new(CatalogService::new(
-            db.clone(),
-            rustok_test_utils::mock_transactional_event_bus(),
-        ));
-        let variant = ProductVariantTranslationTargetProvider::new(Arc::clone(&service));
-        let image = ProductImageTranslationTargetProvider::new(service);
-        let providers: [&dyn TranslationTargetProvider; 2] = [&variant, &image];
-        let context = || {
-            PortContext::new(
-                tenant_id.to_string(),
-                PortActor::system(),
-                "en",
-                "product-child-translation-commit-order",
-            )
-            .with_deadline(Duration::from_secs(5))
-        };
-        let mut checkpoints = Vec::new();
-        for provider in providers {
-            let page = provider
+            let provider = ProductTranslationTargetProvider::new(Arc::new(CatalogService::new(
+                db.clone(),
+                rustok_test_utils::mock_transactional_event_bus(),
+            )));
+            let context = || {
+                PortContext::new(
+                    tenant_id.to_string(),
+                    PortActor::system(),
+                    "en",
+                    "product-translation-commit-order",
+                )
+                .with_deadline(Duration::from_secs(5))
+            };
+            let first = provider
                 .read_changes(
                     context(),
                     TranslationTargetChangesRequest {
@@ -196,21 +91,21 @@ async fn product_child_translation_cursors_preserve_late_commits_in_both_streams
                     },
                 )
                 .await?;
-            assert_eq!(page.changes.len(), 1);
-            assert_eq!(page.changes[0].resource_revision.as_str(), "early-commit");
-            assert!(page.next_cursor.is_some());
-            checkpoints.push(page.next_cursor);
-        }
-        slow.commit().await?;
-        for (provider, after) in providers.into_iter().zip(checkpoints) {
-            let page = provider
+            assert_eq!(first.changes.len(), 1);
+            assert_eq!(first.changes[0].resource_revision.as_str(), "early-commit");
+            assert!(first.next_cursor.is_some());
+            slow.commit().await?;
+            let second = provider
                 .read_changes(
                     context(),
-                    TranslationTargetChangesRequest { after, limit: 1 },
+                    TranslationTargetChangesRequest {
+                        after: first.next_cursor,
+                        limit: 1,
+                    },
                 )
                 .await?;
-            assert_eq!(page.changes.len(), 1);
-            assert_eq!(page.changes[0].resource_revision.as_str(), "late-commit");
+            assert_eq!(second.changes.len(), 1);
+            assert_eq!(second.changes[0].resource_revision.as_str(), "late-commit");
 
             let legacy = provider
                 .read_changes(
@@ -221,16 +116,129 @@ async fn product_child_translation_cursors_preserve_late_commits_in_both_streams
                     },
                 )
                 .await?;
-            let revisions: Vec<_> = legacy
+            let replayed: Vec<_> = legacy
                 .changes
                 .iter()
                 .map(|change| change.resource_revision.as_str())
                 .collect();
-            assert_eq!(revisions, ["early-commit", "late-commit"]);
-            assert_eq!(legacy.next_cursor, page.next_cursor);
-        }
-        Ok(())
-    })
+            assert_eq!(replayed, ["early-commit", "late-commit"]);
+            assert_eq!(legacy.next_cursor, second.next_cursor);
+            Ok(())
+        },
+    )
+    .await
+    .expect("Product translation cursor must follow commit order");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL admin access"]
+async fn product_child_translation_cursors_preserve_late_commits_in_both_streams() {
+    with_product_postgres_databases(
+        ["rustok_product_child_translation_order"],
+        |[fixture]| async move {
+            let db = fixture.connection();
+            let tenant_id = Uuid::new_v4();
+            let event_a = Uuid::new_v4();
+            let event_b = Uuid::new_v4();
+            let product_id = Uuid::new_v4();
+            let journal_insert = |variant: bool, event_id: Uuid, revision: &str| {
+                let sql = if variant {
+                    "INSERT INTO product_variant_translation_change_journal
+                 (root_event_id, tenant_id, product_id, variant_id, resource_revision, lifecycle)
+                 VALUES ($1, $2, $3, $4, $5, 'active')"
+                } else {
+                    "INSERT INTO product_image_translation_change_journal
+                 (root_event_id, tenant_id, product_id, image_id, resource_revision, lifecycle)
+                 VALUES ($1, $2, $3, $4, $5, 'active')"
+                };
+                Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    sql,
+                    [
+                        event_id.into(),
+                        tenant_id.into(),
+                        product_id.into(),
+                        Uuid::new_v4().into(),
+                        revision.to_string().into(),
+                    ],
+                )
+            };
+            let slow = db.begin().await?;
+            slow.execute_raw(journal_insert(true, event_a, "late-commit"))
+                .await?;
+            slow.execute_raw(journal_insert(false, event_a, "late-commit"))
+                .await?;
+            let fast = db.begin().await?;
+            // Opposite stream order must not create nested allocator locks.
+            fast.execute_raw(journal_insert(false, event_b, "early-commit"))
+                .await?;
+            fast.execute_raw(journal_insert(true, event_b, "early-commit"))
+                .await?;
+            tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+
+            let service = Arc::new(CatalogService::new(
+                db.clone(),
+                rustok_test_utils::mock_transactional_event_bus(),
+            ));
+            let variant = ProductVariantTranslationTargetProvider::new(Arc::clone(&service));
+            let image = ProductImageTranslationTargetProvider::new(service);
+            let providers: [&dyn TranslationTargetProvider; 2] = [&variant, &image];
+            let context = || {
+                PortContext::new(
+                    tenant_id.to_string(),
+                    PortActor::system(),
+                    "en",
+                    "product-child-translation-commit-order",
+                )
+                .with_deadline(Duration::from_secs(5))
+            };
+            let mut checkpoints = Vec::new();
+            for provider in providers {
+                let page = provider
+                    .read_changes(
+                        context(),
+                        TranslationTargetChangesRequest {
+                            after: None,
+                            limit: 1,
+                        },
+                    )
+                    .await?;
+                assert_eq!(page.changes.len(), 1);
+                assert_eq!(page.changes[0].resource_revision.as_str(), "early-commit");
+                assert!(page.next_cursor.is_some());
+                checkpoints.push(page.next_cursor);
+            }
+            slow.commit().await?;
+            for (provider, after) in providers.into_iter().zip(checkpoints) {
+                let page = provider
+                    .read_changes(
+                        context(),
+                        TranslationTargetChangesRequest { after, limit: 1 },
+                    )
+                    .await?;
+                assert_eq!(page.changes.len(), 1);
+                assert_eq!(page.changes[0].resource_revision.as_str(), "late-commit");
+
+                let legacy = provider
+                    .read_changes(
+                        context(),
+                        TranslationTargetChangesRequest {
+                            after: Some(OpaqueCursor::new("999:999")?),
+                            limit: 10,
+                        },
+                    )
+                    .await?;
+                let revisions: Vec<_> = legacy
+                    .changes
+                    .iter()
+                    .map(|change| change.resource_revision.as_str())
+                    .collect();
+                assert_eq!(revisions, ["early-commit", "late-commit"]);
+                assert_eq!(legacy.next_cursor, page.next_cursor);
+            }
+            Ok(())
+        },
+    )
     .await
     .expect("Product Variant and Image cursors must follow commit order");
 }
@@ -238,155 +246,161 @@ async fn product_child_translation_cursors_preserve_late_commits_in_both_streams
 #[tokio::test]
 #[ignore = "requires PostgreSQL admin access"]
 async fn product_schema_translation_cursors_preserve_late_commits_in_every_stream() {
-    with_product_postgres_database("rustok_product_schema_translation_order", |db| async move {
-        let tenant_id = Uuid::new_v4();
-        let event_a = Uuid::new_v4();
-        let event_b = Uuid::new_v4();
-        let journals = [
-            (
-                "product_attribute_translation_change_journal",
-                "attribute_id",
-            ),
-            (
-                "product_attribute_schema_translation_change_journal",
-                "schema_id",
-            ),
-            (
-                "product_category_form_translation_change_journal",
-                "category_id",
-            ),
-            (
-                "product_attribute_value_translation_change_journal",
-                "product_id, value_id",
-            ),
-            (
-                "product_variant_attribute_value_translation_change_journal",
-                "product_id, variant_id, value_id",
-            ),
-            (
-                "product_category_seo_translation_change_journal",
-                "category_id",
-            ),
-        ];
-        let journal_insert = |table, columns: &str, event_id: Uuid, revision: &str| {
-            let ids = columns.split(',').count();
-            let placeholders = (1..=ids + 3)
-                .map(|index| format!("${index}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let mut values: Vec<sea_orm::Value> = vec![event_id.into(), tenant_id.into()];
-            values.extend((0..ids).map(|_| sea_orm::Value::from(Uuid::new_v4())));
-            values.push(revision.to_owned().into());
-            Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                format!(
-                    "INSERT INTO {table}
+    with_product_postgres_databases(
+        ["rustok_product_schema_translation_order"],
+        |[fixture]| async move {
+            let db = fixture.connection();
+            let tenant_id = Uuid::new_v4();
+            let event_a = Uuid::new_v4();
+            let event_b = Uuid::new_v4();
+            let journals = [
+                (
+                    "product_attribute_translation_change_journal",
+                    "attribute_id",
+                ),
+                (
+                    "product_attribute_schema_translation_change_journal",
+                    "schema_id",
+                ),
+                (
+                    "product_category_form_translation_change_journal",
+                    "category_id",
+                ),
+                (
+                    "product_attribute_value_translation_change_journal",
+                    "product_id, value_id",
+                ),
+                (
+                    "product_variant_attribute_value_translation_change_journal",
+                    "product_id, variant_id, value_id",
+                ),
+                (
+                    "product_category_seo_translation_change_journal",
+                    "category_id",
+                ),
+            ];
+            let journal_insert = |table, columns: &str, event_id: Uuid, revision: &str| {
+                let ids = columns.split(',').count();
+                let placeholders = (1..=ids + 3)
+                    .map(|index| format!("${index}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let mut values: Vec<sea_orm::Value> = vec![event_id.into(), tenant_id.into()];
+                values.extend((0..ids).map(|_| sea_orm::Value::from(Uuid::new_v4())));
+                values.push(revision.to_owned().into());
+                Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    format!(
+                        "INSERT INTO {table}
                      (root_event_id, tenant_id, {columns}, resource_revision, lifecycle)
                      VALUES ({placeholders}, 'active')"
-                ),
-                values,
-            )
-        };
-        let slow = db.begin().await?;
-        for (table, columns) in journals {
-            slow.execute_raw(journal_insert(table, columns, event_a, "late-commit"))
-                .await?;
-        }
-        let fast = db.begin().await?;
-        for (table, columns) in journals.into_iter().rev() {
-            fast.execute_raw(journal_insert(table, columns, event_b, "early-commit"))
-                .await?;
-        }
-        tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
+                    ),
+                    values,
+                )
+            };
+            let slow = db.begin().await?;
+            for (table, columns) in journals {
+                slow.execute_raw(journal_insert(table, columns, event_a, "late-commit"))
+                    .await?;
+            }
+            let fast = db.begin().await?;
+            for (table, columns) in journals.into_iter().rev() {
+                fast.execute_raw(journal_insert(table, columns, event_b, "early-commit"))
+                    .await?;
+            }
+            tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
 
-        let service = Arc::new(ProductCatalogSchemaService::new(
-            db.clone(),
-            rustok_test_utils::mock_transactional_event_bus(),
-        ));
-        let attribute = ProductCatalogSchemaService::attribute_translation_target_provider(
-            Arc::clone(&service),
-        );
-        let attribute_schema =
-            ProductCatalogSchemaService::attribute_schema_translation_target_provider(Arc::clone(
-                &service,
+            let service = Arc::new(ProductCatalogSchemaService::new(
+                db.clone(),
+                rustok_test_utils::mock_transactional_event_bus(),
             ));
-        let category_form = ProductCatalogSchemaService::category_form_translation_target_provider(
-            Arc::clone(&service),
-        );
-        let attribute_value =
-            ProductCatalogSchemaService::attribute_value_translation_target_provider(Arc::clone(
-                &service,
-            ));
-        let variant_attribute_value =
-            ProductCatalogSchemaService::variant_attribute_value_translation_target_provider(
+            let attribute = ProductCatalogSchemaService::attribute_translation_target_provider(
                 Arc::clone(&service),
             );
-        let category_seo = ProductCatalogSchemaService::category_seo_translation_target_provider(
-            Arc::clone(&service),
-        );
-        let providers: [&dyn TranslationTargetProvider; 6] = [
-            &attribute,
-            &attribute_schema,
-            &category_form,
-            &attribute_value,
-            &variant_attribute_value,
-            &category_seo,
-        ];
-        let context = || {
-            PortContext::new(
-                tenant_id.to_string(),
-                PortActor::system(),
-                "en",
-                "product-schema-translation-commit-order",
-            )
-            .with_deadline(Duration::from_secs(5))
-        };
-        let mut checkpoints = Vec::new();
-        for provider in providers {
-            let page = provider
-                .read_changes(
-                    context(),
-                    TranslationTargetChangesRequest {
-                        after: None,
-                        limit: 1,
-                    },
+            let attribute_schema =
+                ProductCatalogSchemaService::attribute_schema_translation_target_provider(
+                    Arc::clone(&service),
+                );
+            let category_form =
+                ProductCatalogSchemaService::category_form_translation_target_provider(Arc::clone(
+                    &service,
+                ));
+            let attribute_value =
+                ProductCatalogSchemaService::attribute_value_translation_target_provider(
+                    Arc::clone(&service),
+                );
+            let variant_attribute_value =
+                ProductCatalogSchemaService::variant_attribute_value_translation_target_provider(
+                    Arc::clone(&service),
+                );
+            let category_seo =
+                ProductCatalogSchemaService::category_seo_translation_target_provider(Arc::clone(
+                    &service,
+                ));
+            let providers: [&dyn TranslationTargetProvider; 6] = [
+                &attribute,
+                &attribute_schema,
+                &category_form,
+                &attribute_value,
+                &variant_attribute_value,
+                &category_seo,
+            ];
+            let context = || {
+                PortContext::new(
+                    tenant_id.to_string(),
+                    PortActor::system(),
+                    "en",
+                    "product-schema-translation-commit-order",
                 )
-                .await?;
-            assert_eq!(page.changes.len(), 1);
-            assert_eq!(page.changes[0].resource_revision.as_str(), "early-commit");
-            assert!(page.next_cursor.is_some());
-            checkpoints.push(page.next_cursor);
-        }
-        slow.commit().await?;
-        for (provider, after) in providers.into_iter().zip(checkpoints) {
-            let page = provider
-                .read_changes(
-                    context(),
-                    TranslationTargetChangesRequest { after, limit: 1 },
-                )
-                .await?;
-            assert_eq!(page.changes.len(), 1);
-            assert_eq!(page.changes[0].resource_revision.as_str(), "late-commit");
-            let replay = provider
-                .read_changes(
-                    context(),
-                    TranslationTargetChangesRequest {
-                        after: Some(OpaqueCursor::new("v1:999:999")?),
-                        limit: 10,
-                    },
-                )
-                .await?;
-            let revisions: Vec<_> = replay
-                .changes
-                .iter()
-                .map(|change| change.resource_revision.as_str())
-                .collect();
-            assert_eq!(revisions, ["early-commit", "late-commit"]);
-            assert_eq!(replay.next_cursor, page.next_cursor);
-            assert_change_cursor_replay(provider, context()).await?;
-        }
-        Ok(())
-    })
+                .with_deadline(Duration::from_secs(5))
+            };
+            let mut checkpoints = Vec::new();
+            for provider in providers {
+                let page = provider
+                    .read_changes(
+                        context(),
+                        TranslationTargetChangesRequest {
+                            after: None,
+                            limit: 1,
+                        },
+                    )
+                    .await?;
+                assert_eq!(page.changes.len(), 1);
+                assert_eq!(page.changes[0].resource_revision.as_str(), "early-commit");
+                assert!(page.next_cursor.is_some());
+                checkpoints.push(page.next_cursor);
+            }
+            slow.commit().await?;
+            for (provider, after) in providers.into_iter().zip(checkpoints) {
+                let page = provider
+                    .read_changes(
+                        context(),
+                        TranslationTargetChangesRequest { after, limit: 1 },
+                    )
+                    .await?;
+                assert_eq!(page.changes.len(), 1);
+                assert_eq!(page.changes[0].resource_revision.as_str(), "late-commit");
+                let replay = provider
+                    .read_changes(
+                        context(),
+                        TranslationTargetChangesRequest {
+                            after: Some(OpaqueCursor::new("v1:999:999")?),
+                            limit: 10,
+                        },
+                    )
+                    .await?;
+                let revisions: Vec<_> = replay
+                    .changes
+                    .iter()
+                    .map(|change| change.resource_revision.as_str())
+                    .collect();
+                assert_eq!(revisions, ["early-commit", "late-commit"]);
+                assert_eq!(replay.next_cursor, page.next_cursor);
+                assert_change_cursor_replay(provider, context()).await?;
+            }
+            Ok(())
+        },
+    )
     .await
     .expect("Product schema translation journals must follow commit order");
 }
@@ -410,55 +424,60 @@ async fn tenant_storage_constraints_reject_cross_tenant_catalog_writes() {
 #[tokio::test]
 #[ignore = "requires PostgreSQL admin access"]
 async fn attribute_values_use_migrated_product_schema() {
-    with_product_postgres_database("rustok_product_attribute_values", |db| async move {
-        db.execute_unprepared(
-            "INSERT INTO tenants (id) VALUES
+    with_product_postgres_databases(
+        ["rustok_product_attribute_values"],
+        |[fixture]| async move {
+            let db = fixture.connection();
+            db.execute_unprepared(
+                "INSERT INTO tenants (id) VALUES
                 ('00000000-0000-0000-0000-000000000001'),
                 ('00000000-0000-0000-0000-000000000002');
              INSERT INTO products (id, tenant_id, status) VALUES
                 ('00000000-0000-0000-0000-000000000101',
                  '00000000-0000-0000-0000-000000000001', 'archived')",
-        )
-        .await?;
-        let service = rustok_product::ProductCatalogSchemaService::new(
-            db,
-            rustok_test_utils::mock_transactional_event_bus(),
-        );
-        let tenant_id = Uuid::from_u128(1);
-        let product_id = Uuid::from_u128(0x101);
+            )
+            .await?;
+            let service = rustok_product::ProductCatalogSchemaService::new(
+                db,
+                rustok_test_utils::mock_transactional_event_bus(),
+            );
+            let tenant_id = Uuid::from_u128(1);
+            let product_id = Uuid::from_u128(0x101);
 
-        assert!(
-            service
-                .load_product_attribute_values(tenant_id, product_id, "en")
-                .await?
-                .is_empty()
-        );
-        assert!(
-            service
-                .save_product_attribute_values(
-                    tenant_id,
-                    Uuid::from_u128(3),
-                    product_id,
-                    "en",
-                    Vec::new(),
-                )
-                .await?
-                .is_empty()
-        );
-        assert!(matches!(
-            service
-                .load_product_attribute_values(Uuid::from_u128(2), product_id, "en")
-                .await,
-            Err(rustok_product::CommerceError::ProductNotFound(id)) if id == product_id
-        ));
-        Ok(())
-    })
+            assert!(
+                service
+                    .load_product_attribute_values(tenant_id, product_id, "en")
+                    .await?
+                    .is_empty()
+            );
+            assert!(
+                service
+                    .save_product_attribute_values(
+                        tenant_id,
+                        Uuid::from_u128(3),
+                        product_id,
+                        "en",
+                        Vec::new(),
+                    )
+                    .await?
+                    .is_empty()
+            );
+            assert!(matches!(
+                service
+                    .load_product_attribute_values(Uuid::from_u128(2), product_id, "en")
+                    .await,
+                Err(rustok_product::CommerceError::ProductNotFound(id)) if id == product_id
+            ));
+            Ok(())
+        },
+    )
     .await
     .expect("attribute values must work on the migrated Product schema");
 }
 
-async fn run_target_schema_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_schema", |db| async move {
+async fn run_target_schema_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    with_product_postgres_databases(["rustok_product_schema"], |[fixture]| async move {
+        let db = fixture.connection();
         assert_target_schema(&db).await?;
         assert_target_values(&db).await?;
         assert_variant_membership_revision_contract(&db).await?;
@@ -483,7 +502,8 @@ async fn run_target_schema_checks() -> Result<(), Box<dyn std::error::Error>> {
 #[tokio::test]
 #[ignore = "requires PostgreSQL admin access"]
 async fn channel_visibility_migration_rejects_invalid_writes_and_preserves_history() {
-    with_product_postgres_database("rustok_product_visibility", |db| async move {
+    with_product_postgres_databases(["rustok_product_visibility"], |[fixture]| async move {
+        let db = fixture.connection();
         let migration = ProductMigrator::migrations()
             .into_iter()
             .find(|migration| {
@@ -541,7 +561,7 @@ async fn assert_channel_visibility_storage(
     db: &DatabaseConnection,
     product_id: Uuid,
     historical: &Value,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for metadata in [
         json!({}),
         json!({"channel_visibility": {"allowed_channel_slugs": []}}),
@@ -652,8 +672,10 @@ async fn assert_channel_visibility_storage(
     Ok(())
 }
 
-async fn run_storefront_query_plan_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_plans", |db| async move {
+async fn run_storefront_query_plan_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+{
+    with_product_postgres_databases(["rustok_product_plans"], |[fixture]| async move {
+        let db = fixture.connection();
         db.execute_unprepared(
             r#"
 INSERT INTO tenants (id)
@@ -706,8 +728,9 @@ FROM generate_series(1, 10) AS tenant_number;
     .await
 }
 
-async fn run_tenant_storage_checks() -> Result<(), Box<dyn std::error::Error>> {
-    with_product_postgres_database("rustok_product_tenants", |db| async move {
+async fn run_tenant_storage_checks() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    with_product_postgres_databases(["rustok_product_tenants"], |[fixture]| async move {
+        let db = fixture.connection();
         db.execute_unprepared(
             r#"
 INSERT INTO tenants (id) VALUES
@@ -842,7 +865,7 @@ async fn assert_constraint_rejection(
     db: &DatabaseConnection,
     sql: &str,
     constraint: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let error = db
         .execute_raw(Statement::from_string(DbBackend::Postgres, sql))
         .await
@@ -860,7 +883,7 @@ async fn seed_products(
     db: &DatabaseConnection,
     first_row: i32,
     last_row: i32,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     db.execute_raw(Statement::from_string(
         DbBackend::Postgres,
         format!(
@@ -902,7 +925,7 @@ FROM generate_series({first_row}, {last_row}) AS item
 
 async fn explain_storefront_page(
     db: &DatabaseConnection,
-) -> Result<Value, Box<dyn std::error::Error>> {
+) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
     explain_json(
         db,
         r#"
@@ -926,7 +949,7 @@ LIMIT 48
 
 async fn explain_storefront_count(
     db: &DatabaseConnection,
-) -> Result<Value, Box<dyn std::error::Error>> {
+) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
     explain_json(
         db,
         r#"
@@ -949,7 +972,7 @@ WHERE tenant_id = md5('product-plan-tenant-1')::uuid
 async fn explain_json(
     db: &DatabaseConnection,
     sql: &str,
-) -> Result<Value, Box<dyn std::error::Error>> {
+) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
     let row = db
         .query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
         .await?
@@ -957,7 +980,7 @@ async fn explain_json(
     Ok(row.try_get("", "QUERY PLAN")?)
 }
 
-fn execution_time_ms(plan: &Value) -> Result<f64, Box<dyn std::error::Error>> {
+fn execution_time_ms(plan: &Value) -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
     plan.as_array()
         .and_then(|items| items.first())
         .and_then(|item| item.get("Execution Time"))
@@ -965,7 +988,9 @@ fn execution_time_ms(plan: &Value) -> Result<f64, Box<dyn std::error::Error>> {
         .ok_or_else(|| "EXPLAIN plan is missing Execution Time".into())
 }
 
-async fn assert_target_schema(db: &DatabaseConnection) -> Result<(), Box<dyn std::error::Error>> {
+async fn assert_target_schema(
+    db: &DatabaseConnection,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for (table, columns) in [
         (
             "products",
@@ -1016,7 +1041,9 @@ async fn assert_target_schema(db: &DatabaseConnection) -> Result<(), Box<dyn std
     Ok(())
 }
 
-async fn assert_target_values(db: &DatabaseConnection) -> Result<(), Box<dyn std::error::Error>> {
+async fn assert_target_values(
+    db: &DatabaseConnection,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     db.execute_unprepared(
         r#"
 INSERT INTO tenants (id)
@@ -1310,7 +1337,7 @@ COMMIT;
 async fn product_revision_pair(
     db: &DatabaseConnection,
     product_id: &str,
-) -> Result<(i32, i64), Box<dyn std::error::Error>> {
+) -> Result<(i32, i64), Box<dyn std::error::Error + Send + Sync>> {
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -1328,7 +1355,7 @@ async fn product_variant_revision(
     db: &DatabaseConnection,
     tenant_id: &str,
     variant_id: &str,
-) -> Result<i64, Box<dyn std::error::Error>> {
+) -> Result<i64, Box<dyn std::error::Error + Send + Sync>> {
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -1341,7 +1368,7 @@ async fn product_variant_revision(
 
 async fn assert_variant_membership_revision_contract(
     db: &DatabaseConnection,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     const TENANT_ID: &str = "00000000-0000-0000-0000-000000000001";
     const PRODUCT_A: &str = "00000000-0000-0000-0000-000000000202";
     const PRODUCT_B: &str = "00000000-0000-0000-0000-000000000203";
