@@ -458,7 +458,15 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
     );
     database.execute_unprepared("INSERT INTO registry_governance_events (id,slug,request_id,event_type,actor_principal,details,created_at)
         SELECT 'wrong-attempt-' || id, 'sample_module', request_id, 'validation_stage_passed', '{}',
-            json_object('stage_id',CAST(id AS TEXT),'stage_key',stage_key,'attempt_number',attempt_number+1,'status','passed','runner_kind','owner_evidence','reason_code','platform_build_evidence_passed'), datetime('now')
+            json_object('stage_id',CAST(id AS TEXT),'stage_key',stage_key,'attempt_number',attempt_number+1,'status','passed','runner_kind','owner_evidence','reason_code','platform_build_evidence_passed','attachment_revision',6,'stage_revision',7), datetime('now')
+        FROM registry_validation_stages").await.unwrap();
+    assert_eq!(
+        service.publish_request(command.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestApprovalOverrideRequired)
+    );
+    database.execute_unprepared("INSERT INTO registry_governance_events (id,slug,request_id,event_type,actor_principal,details,created_at)
+        SELECT 'obsolete-owner-' || id, 'sample_module', request_id, 'validation_stage_passed', '{}',
+            json_object('stage_id',CAST(id AS TEXT),'stage_key',stage_key,'attempt_number',attempt_number,'status','passed','runner_kind','owner_evidence','reason_code','platform_build_evidence_passed','attachment_revision',2,'stage_revision',3), datetime('now')
         FROM registry_validation_stages").await.unwrap();
     assert_eq!(
         service.publish_request(command.clone()).await,
@@ -466,7 +474,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
     );
     database.execute_unprepared("INSERT INTO registry_governance_events (id,slug,request_id,event_type,actor_principal,details,created_at)
         SELECT 'exact-owner-' || id, 'sample_module', request_id, 'validation_stage_passed', '{}',
-            json_object('stage_id',CAST(id AS TEXT),'stage_key',stage_key,'attempt_number',attempt_number,'status','passed','runner_kind','owner_evidence','reason_code','platform_build_evidence_passed'), datetime('now')
+            json_object('stage_id',CAST(id AS TEXT),'stage_key',stage_key,'attempt_number',attempt_number,'status','passed','runner_kind','owner_evidence','reason_code','platform_build_evidence_passed','attachment_revision',6,'stage_revision',7), datetime('now')
         FROM registry_validation_stages").await.unwrap();
 
     assert!(
@@ -478,8 +486,8 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
     assert_eq!(
         service.publish_request(stale).await,
         Err(ModuleGovernanceError::PublishRequestRevisionConflict {
-            expected: 7,
-            current: 6
+            expected: 10,
+            current: 9
         })
     );
     let mut wrong_owner = command.clone();
@@ -546,6 +554,13 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         .publish_request(command.clone())
         .await
         .expect("published request replay");
+    // Tamper with a narrow fixture, not the real immutable approval table.
+    database.execute_unprepared("UPDATE registry_publication_evidence SET stage_revision=3 WHERE authority='marketplace_approval' AND id <> 'rpe_legacy_marketplace'").await.unwrap();
+    assert_eq!(
+        service.publish_request(command.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval)
+    );
+    database.execute_unprepared("UPDATE registry_publication_evidence SET stage_revision=7 WHERE authority='marketplace_approval' AND id <> 'rpe_legacy_marketplace'").await.unwrap();
     let mut changed_revision_replay = command.clone();
     changed_revision_replay.expected_revision += 1;
     assert_eq!(
@@ -732,7 +747,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
     let evidence = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
-            "SELECT authority, subject_digest_sha256, evidence_reference, evidence_digest_sha256 FROM registry_publication_evidence \
+            "SELECT authority, subject_digest_sha256, evidence_reference, evidence_digest_sha256, attachment_revision, stage_revision, recorded_request_revision FROM registry_publication_evidence \
                  WHERE authority = 'marketplace_approval' AND id != 'rpe_legacy_marketplace'"
                 .to_string(),
         ))
@@ -761,6 +776,18 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
             .expect("exact approval digest")
     );
     assert!(reference.ends_with("/revision/9"));
+    assert_eq!(
+        evidence.try_get::<i64>("", "attachment_revision").unwrap(),
+        6
+    );
+    assert_eq!(evidence.try_get::<i64>("", "stage_revision").unwrap(), 7);
+    assert_eq!(
+        evidence
+            .try_get::<i64>("", "recorded_request_revision")
+            .unwrap(),
+        10
+    );
+
     let artifact_row = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,

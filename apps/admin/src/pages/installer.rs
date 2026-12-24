@@ -54,7 +54,8 @@ pub fn InstallerPage() -> impl IntoView {
 
     let (composition_catalog, set_composition_catalog) =
         signal(None::<Result<transport::InstallerCompositionCatalog, String>>);
-    let (selected_distribution_profiles, set_selected_distribution_profiles) = signal(Vec::<String>::new());
+    let (selected_distribution_profiles, set_selected_distribution_profiles) =
+        signal(Vec::<String>::new());
     let (selected_presets, set_selected_presets) = signal(Vec::<String>::new());
     let (selected_options, set_selected_options) = signal(Vec::<String>::new());
     // The default Content composition must be reviewed; an empty unreviewed
@@ -192,12 +193,24 @@ pub fn InstallerPage() -> impl IntoView {
                 // Content is the standard site, and functional presets are opt-in.
                 if response.distribution_profiles.is_empty() {
                     set_selected_distribution_profiles.set(Vec::new());
-                    set_selected_presets.set(response.catalog.presets.iter()
-                        .filter(|preset| preset.default_selected)
-                        .map(|preset| preset.id.clone()).collect());
-                    set_selected_options.set(response.catalog.options.iter()
-                        .filter(|option| option.default_selected)
-                        .map(|option| option.slug.clone()).collect());
+                    set_selected_presets.set(
+                        response
+                            .catalog
+                            .presets
+                            .iter()
+                            .filter(|preset| preset.default_selected)
+                            .map(|preset| preset.id.clone())
+                            .collect(),
+                    );
+                    set_selected_options.set(
+                        response
+                            .catalog
+                            .options
+                            .iter()
+                            .filter(|option| option.default_selected)
+                            .map(|option| option.slug.clone())
+                            .collect(),
+                    );
                 } else {
                     set_selected_distribution_profiles.set(vec!["content".to_owned()]);
                     set_selected_presets.set(Vec::new());
@@ -230,9 +243,13 @@ pub fn InstallerPage() -> impl IntoView {
         let mut include = selected_options.get_untracked();
         if let Some(Ok(catalog)) = composition_catalog.get_untracked() {
             let selected = selected_distribution_profiles.get_untracked();
-            include.extend(catalog.distribution_profiles.into_iter()
-                .filter(|profile| selected.contains(&profile.id))
-                .flat_map(|profile| profile.optional_roots));
+            include.extend(
+                catalog
+                    .distribution_profiles
+                    .into_iter()
+                    .filter(|profile| selected.contains(&profile.id))
+                    .flat_map(|profile| profile.optional_roots),
+            );
         }
         include.sort();
         include.dedup();

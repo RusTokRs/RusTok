@@ -297,6 +297,7 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
         principal: serde_json::from_str(&owner).expect("owner principal"),
         can_manage_modules: false,
     };
+    ensure_publication_stage_witness_fixture_schema(&database).await;
     let status = service
         .publish_request_status_snapshot("request-1", Some(&owner_actor))
         .await

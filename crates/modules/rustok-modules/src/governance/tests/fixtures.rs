@@ -286,6 +286,18 @@ pub(crate) async fn registry_authority_fixture(
     .unwrap()
 }
 
+/// The shared pass projection correlates all three origin tables even in a
+/// narrow fixture. Empty unused origin tables must not manufacture evidence.
+pub(crate) async fn ensure_publication_stage_witness_fixture_schema(database: &DatabaseConnection) {
+    for table in [
+        "registry_publish_build_staging",
+        "registry_publish_external_staging",
+        "registry_publish_alloy_staging",
+    ] {
+        database.execute_unprepared(&format!("CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL)")).await.unwrap();
+    }
+}
+
 /// Narrow SQLite owner fixtures must model the same attachment history as an
 /// actual upload. The fixture schema omits unrelated delivery fields in some
 /// tests; supply those fields and an exact receipt rather than faking a
@@ -297,6 +309,7 @@ pub(crate) async fn seed_attachment_generation_fixture(
     request_revision: i64,
 ) {
     assert!(attachment_revision > 1 && request_revision >= attachment_revision);
+    ensure_publication_stage_witness_fixture_schema(database).await;
     let columns = database
         .query_all_raw(Statement::from_string(
             sea_orm::DbBackend::Sqlite,

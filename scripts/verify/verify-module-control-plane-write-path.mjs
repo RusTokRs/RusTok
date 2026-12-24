@@ -2321,6 +2321,10 @@ try {
     !alloyOwnerSource.includes("author_signature_evidence_replay") ||
     !alloyOwnerSource.includes("current_author_signature_sql") ||
     !alloyOwnerSource.includes("current_build_attestation_sql") ||
+    !alloyOwnerSource.includes("current_publication_stage_revision_sql") ||
+    !alloyOwnerSource.includes("require_publication_stage_witness") ||
+    !alloyOwnerSource.includes("stage_receipt_already_exists") ||
+    !alloyOwnerSource.includes("require_marketplace_approval_replay") ||
     !alloyOwnerSource.includes("current_platform_admission_sql") ||
     !alloyOwnerSource.includes("published_admission_matches_sql") ||
     alloyOwnerSource.includes("admission.created_at >= request.submitted_at") ||

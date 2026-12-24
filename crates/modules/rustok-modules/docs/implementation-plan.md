@@ -1126,6 +1126,11 @@ Still outside the owner boundary:
   to the immutable ledger; admission history is keyed by request and evidence
   digest with one contract per committed stage. Published release reads bind
   to the admission evidence digest recorded in the immutable artifact contract.
+  The final approval and owner-owned follow-up pass events bind the exact
+  current attachment and committed stage revision; a historical pass without
+  this witness projects as blocked. Migration 000348 guards staging and
+  approval receipts against replacement. A replay of final publication must
+  reauthorize and prove the original approval against the release contract.
   marketplace approval cannot enter through a transport evidence command: the
   owner emits it only in the atomic final-publication transaction for the
   canonical staged artifact SHA-256. A build-service attestation also bypasses

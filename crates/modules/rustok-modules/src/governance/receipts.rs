@@ -627,6 +627,104 @@ pub(crate) fn current_publication_stage_exists_sql(
     )
 }
 
+/// The exact committed stage's successor within its current attachment.
+pub(crate) fn current_publication_stage_revision_sql(
+    origin: ModulePublicationArtifactOrigin,
+    request: &str,
+) -> String {
+    let table = publication_stage_table(origin);
+    let current = current_publication_stage_sql(origin, "witness_stage", request);
+    format!(
+        "(SELECT witness_stage.expected_revision + 1 FROM {table} witness_stage WHERE {current})"
+    )
+}
+
+/// Owner proof read under the request lock. A stage revision is an existing
+/// command successor, not a new counter; absent/ambiguous history fails closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PublicationStageWitness {
+    pub(crate) attachment_revision: i64,
+    pub(crate) stage_revision: i64,
+    pub(crate) request_revision: i64,
+}
+
+pub(crate) async fn require_publication_stage_witness(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    request_id: &str,
+) -> Result<PublicationStageWitness, ModuleGovernanceError> {
+    let mark = backend.placeholder(1);
+    let request = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT artifact_origin FROM registry_publish_requests WHERE id = {mark}"),
+            vec![request_id.to_string().into()],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+    let origin = ModulePublicationArtifactOrigin::parse(&required_column::<String>(
+        &request,
+        "artifact_origin",
+    )?)
+    .ok_or(ModuleGovernanceError::PublishRequestArtifactOriginUnclassified)?;
+    let row = tx.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT r.revision, {} AS attachment_revision, {} AS stage_revision FROM registry_publish_requests r WHERE r.id = {mark}", current_attachment_revision_sql("r"), current_publication_stage_revision_sql(origin,"r")),
+        vec![request_id.to_string().into()],
+    )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestNotFound)?;
+    let attachment_revision = row
+        .try_get::<Option<i64>>("", "attachment_revision")
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestArtifactAttachmentUnproven)?;
+    let stage_revision = row
+        .try_get::<Option<i64>>("", "stage_revision")
+        .map_err(store_error)?
+        .ok_or(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)?;
+    Ok(PublicationStageWitness {
+        attachment_revision,
+        stage_revision,
+        request_revision: required_column(&row, "revision")?,
+    })
+}
+
+/// Avoid INSERT OR REPLACE/ON CONFLICT side effects for an existing stage
+/// receipt. A fresh staging command must use the currently locked revision.
+pub(crate) async fn stage_receipt_already_exists(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    origin: ModulePublicationArtifactOrigin,
+    request_id: &str,
+    idempotency_key: uuid::Uuid,
+    expected_revision: i64,
+    current_revision: i64,
+) -> Result<bool, ModuleGovernanceError> {
+    let table = publication_stage_table(origin);
+    let exists = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT id FROM {table} WHERE request_id = {} AND idempotency_key = {}",
+                backend.placeholder(1),
+                backend.placeholder(2)
+            ),
+            vec![
+                request_id.to_string().into(),
+                backend.uuid_value(idempotency_key),
+            ],
+        ))
+        .await
+        .map_err(store_error)?
+        .is_some();
+    if !exists && expected_revision != current_revision {
+        return Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: expected_revision,
+            current: current_revision,
+        });
+    }
+    Ok(exists)
+}
+
 /// Fresh staging and a stage retry must both belong to the current
 /// attachment generation, including identical-byte resubmissions.
 pub(crate) fn require_current_attachment_for_stage(

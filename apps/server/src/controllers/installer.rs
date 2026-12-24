@@ -1582,11 +1582,26 @@ mod tests {
         assert_eq!(profiles.len(), 3);
         assert!(profiles[0].optional_roots.is_empty());
         assert_eq!(profiles[1].optional_roots.len(), 17);
-        assert!(profiles[1].optional_roots.iter().any(|slug| slug == "page_builder"));
+        assert!(
+            profiles[1]
+                .optional_roots
+                .iter()
+                .any(|slug| slug == "page_builder")
+        );
         assert!(profiles[1].optional_roots.iter().any(|slug| slug == "blog"));
-        assert!(profiles[1].optional_roots.iter().any(|slug| slug == "forum"));
+        assert!(
+            profiles[1]
+                .optional_roots
+                .iter()
+                .any(|slug| slug == "forum")
+        );
         assert_eq!(profiles[2].optional_roots.len(), 5);
-        assert!(profiles[2].optional_roots.iter().any(|slug| slug == "digital_key"));
+        assert!(
+            profiles[2]
+                .optional_roots
+                .iter()
+                .any(|slug| slug == "digital_key")
+        );
         assert!(!profiles[2].optional_roots.iter().any(|slug| slug == "blog"));
     }
 

@@ -243,10 +243,13 @@ pub(crate) async fn canonical_marketplace_artifact_contract(
         checksum_sha256,
     )
     .await?;
+    let witness =
+        super::receipts::require_publication_stage_witness(transaction, backend, request_id)
+            .await?;
     let approval = transaction.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT evidence_reference FROM registry_publication_evidence WHERE request_id = {} AND authority = 'marketplace_approval' AND subject_digest_sha256 = {} AND evidence_digest_sha256 = {}", mark(1), mark(2), mark(3)),
-        vec![request_id.to_string().into(), checksum_sha256.to_string().into(), approval_evidence_digest.to_string().into()],
+        format!("SELECT evidence_reference FROM registry_publication_evidence WHERE request_id = {} AND authority = 'marketplace_approval' AND subject_digest_sha256 = {} AND evidence_digest_sha256 = {} AND attachment_revision = {} AND stage_revision = {} AND recorded_request_revision = {}", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6)),
+        vec![request_id.to_string().into(), checksum_sha256.to_string().into(), approval_evidence_digest.to_string().into(), witness.attachment_revision.into(), witness.stage_revision.into(), witness.request_revision.checked_add(1).ok_or(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval)?.into()],
     )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval)?;
     if !is_sha256_hex(approval_evidence_digest) {
         return Err(ModuleGovernanceError::PublishRequestMissingMarketplaceApproval);

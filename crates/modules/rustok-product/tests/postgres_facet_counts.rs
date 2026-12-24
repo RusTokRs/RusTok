@@ -684,7 +684,7 @@ async fn run_storefront_population_checks() -> Result<(), Box<dyn std::error::Er
             product(1), product(3), product(5), product(6), product(7), TENANT_B_PRODUCT,
         )).await?;
         let context = PortContext::new(TENANT_A.to_string(), PortActor::service("brand-facet-fixture"),
-            "en-US", Uuid::new_v4().to_string());
+            "en-US", Uuid::new_v4().to_string()).with_deadline(std::time::Duration::from_secs(5));
         let request = StorefrontCatalogFacetsRequest {
             brand_id: Some(brand),
             locale: Some("en-US".into()),

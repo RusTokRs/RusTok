@@ -252,10 +252,16 @@ workflows run on relevant main-branch and PR file changes or manual dispatch:
   scripts change.
 
 The same jobs run within full CI through `workflow_call`, without duplicating
-their commands. Doctor's observation-only selected repository corpus runs on
-scheduled or manually dispatched main CI. Its focused
-[Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate is separate
-from full CI and only evaluates new findings on relevant Rust/manifest PRs;
+their commands. [Doctor Acceptance](../../.github/workflows/doctor-acceptance.yml)
+can also be dispatched independently (Actions → RusToK Doctor Acceptance
+→ Run workflow, main). It runs the complete locked Doctor package tests,
+the observation-only selected repository corpus on main, and the PR-base
+selector tests; it does not start the rest of platform CI. Full CI calls
+the same workflow and still requires its success. The standalone workflow
+also runs when its own definition changes on main, not on ordinary source
+pushes or PRs. The focused
+[Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate remains
+separate and only evaluates new findings on relevant Rust/manifest PRs;
 the full Doctor test suite is not repeated on the PR gate.
 [Repository Hardening](../../.github/workflows/hardening-gates.yml),
 [Ecommerce Hardening](../../.github/workflows/ecommerce-hardening.yml),
@@ -364,8 +370,16 @@ daily at 06:37 UTC and on manual dispatch. The distinct
 1024-byte enum variant size (strict compatibility thresholds are 32, 4096,
 16, 1000 and 4096 respectively). It also requests targeted diagnostics for
 potentially lossy casts, fallible `From`, oversized futures, forgotten
-destructors and undocumented unsafe blocks. These selected warnings are
-visible in the uploaded compiler log; unrelated compiler/strict lint failures
+destructors and undocumented unsafe blocks. It also enables six opt-in
+Clippy diagnostics for shapes delegated by Doctor to the compiler ecosystem:
+`map_err_ignore`, `format_push_string`, `mutex_atomic`, `mutex_integer`,
+`or_fun_call` and `needless_collect`. These are review warnings, not
+new blocking policy; deliberate error redaction, coordinated mutex state
+and intentional allocations require owner judgment. The broad
+`unused_results` and `let_underscore_must_use` checks remain explicit
+opt-in captures rather than workspace-wide review noise. See the
+[verified overlap register](../standards/logic-hygiene-patterns.md#verified-compiler-overlap).
+These selected warnings are visible in the uploaded compiler log; unrelated compiler/strict lint failures
 still fail the review run. There is no broad lint cap, auto-fix or
 `continue-on-error`. The strict profile is not weakened. Promote diagnostics
 to errors individually after triaging representative results; do not enable
