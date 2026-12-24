@@ -206,7 +206,10 @@ mod tests {
         for (key, expected) in [
             ("forum.categories.overviewRootCount", "Root category: 1"),
             ("forum.categories.overviewTotalCount", "Total: 1 category"),
-            ("forum.categories.overviewSubcategoryCount", "Subcategory: 1"),
+            (
+                "forum.categories.overviewSubcategoryCount",
+                "Subcategory: 1",
+            ),
             ("forum.categories.overviewTopicCount", "Topic: 1"),
             ("forum.categories.overviewReplyCount", "Reply: 1"),
         ] {
