@@ -7527,3 +7527,83 @@ impl std::fmt::Debug for TokenRequest {
 }"#;
     assert!(selected(rest, shadowed).is_empty());
 }
+
+#[test]
+fn auth_crypto_owner_review_targets_rehash_dimensions_and_rng_failure() {
+    let path = Path::new("crates/modules/rustok-auth/src/credentials.rs");
+    let old = r#"pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
+    let Some((parsed, params)) = parse_bounded_password_hash(password_hash) else { return true; };
+    if parsed.algorithm.as_str() != "argon2id" { return true; }
+    if parsed.version != Some(0x13) { return true; }
+    params.m_cost() < Params::DEFAULT_M_COST
+        || params.t_cost() < Params::DEFAULT_T_COST
+        || params.p_cost() < Params::DEFAULT_P_COST
+}
+"#;
+    let digest =
+        "        || params.output_len().is_none_or(|len| len < Params::DEFAULT_OUTPUT_LEN)\n";
+    let salt = "        || parsed.salt.as_ref().is_none_or(|salt| salt.len() < Salt::RECOMMENDED_LENGTH)\n";
+    let check = |source: &str| {
+        rustok_doctor::scan_source(path, source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-PHC-REHASH-DIMENSIONS")
+            .collect::<Vec<_>>()
+    };
+    let with = |extra: &str| format!("{}{extra}}}\n", old.strip_suffix("}\n").unwrap());
+    let both = check(old);
+    assert_eq!(both.len(), 1);
+    assert!(both[0].rule_name.contains("Salt And Digest"));
+    let missing_salt = check(&with(digest));
+    assert_eq!(missing_salt.len(), 1);
+    assert!(missing_salt[0].rule_name.contains("Omits Salt"));
+    let missing_digest = check(&with(salt));
+    assert_eq!(missing_digest.len(), 1);
+    assert!(missing_digest[0].rule_name.contains("Omits Digest"));
+    assert!(check(&with(&format!("{digest}{salt}"))).is_empty());
+    assert!(check(&with("        || owner_checks(&parsed, &params)\n")).is_empty());
+    assert!(
+        check(&old.replace(
+            "    params.m_cost()",
+            "    if alternate_check() { return true; }\n    params.m_cost()"
+        ))
+        .is_empty()
+    );
+    assert!(check(&old.replace("return true; }", "return false; }")).is_empty());
+    assert!(
+        rustok_doctor::scan_source(Path::new("src/credentials.rs"), old)
+            .iter()
+            .all(|f| f.pattern_id != "P-AUTH-PHC-REHASH-DIMENSIONS")
+    );
+    assert!(
+        both.iter()
+            .chain(&missing_salt)
+            .chain(&missing_digest)
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+
+    let rng = r#"use rand_core::{OsRng, RngCore};
+pub fn generate_refresh_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+"#;
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(path, source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-REFRESH-RNG-FAILURE")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(rng).len(), 1);
+    assert_eq!(
+        selected(&rng.replace("OsRng.fill_bytes", "rand_core::OsRng.fill_bytes")).len(),
+        1
+    );
+    assert!(
+        selected(&rng.replace("rand_core::{OsRng, RngCore}", "other::{OsRng, RngCore}")).is_empty()
+    );
+    assert!(selected(&rng.replace("OsRng.fill_bytes(&mut bytes);", "OsRng.try_fill_bytes(&mut bytes).map_err(|_| AuthError::RefreshTokenGenerationFailed)?;")).is_empty());
+    assert!(selected(&rng.replace("generate_refresh_token", "test_rng")).is_empty());
+    assert!(selected(&rng.replace("[0u8; 32]", "[0u8; 16]")).is_empty());
+}

@@ -31,6 +31,7 @@ enum RuleScope {
 #[serde(rename_all = "snake_case")]
 pub enum SecurityFamily {
     Authorization,
+    Cryptography,
     MemorySafety,
     Ffi,
     Injection,
@@ -45,6 +46,7 @@ impl SecurityFamily {
     pub fn label(self) -> &'static str {
         match self {
             Self::Authorization => "authorization",
+            Self::Cryptography => "cryptography",
             Self::MemorySafety => "memory_safety",
             Self::Ffi => "ffi",
             Self::Injection => "injection",
@@ -134,6 +136,12 @@ pub(crate) mod rule {
     rules! {
         ANTI_SWALLOW = "P-ANTI-SWALLOW" => Source, CodeQuality,
         ATOMIC_BACKPRESSURE = "P-ATOMIC-BACKPRESSURE" => Source, CodeQuality,
+        AUTH_PHC_REHASH_DIMENSIONS = "P-AUTH-PHC-REHASH-DIMENSIONS" => Source, ContractReview; Cryptography, PotentialVulnerability,
+            "The recognized Auth password rehash decision checks Argon2 costs but omits one or both credential-strength dimensions.",
+            "Verify decoded salt length and digest output length against issuance targets; preserve supported legacy verification and upgrade on successful login.",
+        AUTH_REFRESH_RNG_FAILURE = "P-AUTH-REFRESH-RNG-FAILURE" => Source, ContractReview; Cryptography, PotentialVulnerability,
+            "The recognized Auth refresh-token generator uses the panic-capable OS RNG fill rather than the fallible operation.",
+            "Propagate a typed entropy-source failure before issuing a credential; preserve the nonzero 256-bit token and canonical wire format.",
         BATCH_QUERY = "P-BATCH-QUERY" => Source, CodeQuality,
         BLOCKING_IO_IN_ASYNC = "P-BLOCKING-IO-IN-ASYNC" => Source, CodeQuality,
         BOUNDED_OWNER_FACTS = "P-BOUNDED-OWNER-FACTS" => Source, ContractReview; InformationExposure, PotentialVulnerability,

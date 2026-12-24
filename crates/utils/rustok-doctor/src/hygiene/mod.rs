@@ -1338,6 +1338,9 @@ fn scan_crate_source_observed(
         }
         if !scan.test_file && !scan.build_file {
             ast_findings.extend(ast::secret_debug::scan(path, &parsed));
+            if path.ends_with(Path::new("crates/modules/rustok-auth/src/credentials.rs")) {
+                ast_findings.extend(ast::auth_crypto::scan(&parsed));
+            }
         }
         let map = map_ast_evidence
             .then(|| crate::dataflow::SourceMap::new(content, &parsed))

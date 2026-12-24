@@ -1076,6 +1076,62 @@ failures). On 410 real server files, inclusive JSON remains byte-identical
 and xtask acceptance are left to the maintainer. D07.5 broader secret-flow,
 crypto/randomness and owner-review gaps remain open.
 
+### D07.5: credential-strength lifecycle and RNG failure — 2026-12-24
+
+Added the `cryptography` primary security family and two narrow
+nonblocking source contract reviews for the canonical Auth credentials
+owner, without adding a cryptographic analyzer:
+
+- Promoted existing `P-AUTH-PHC-REHASH-DIMENSIONS`. The recognized
+  classifier admits the bounded PHC parser, canonical algorithm/version
+  rejection, and exact OR-chain of cost, digest-length and salt-length
+  predicates. The rule distinguishes missing salt, digest or both.
+  Unknown alternative guard/control shapes abstain; a rehash decision
+  is not the same as rejecting an otherwise verifiable legacy hash.
+- Added `P-AUTH-REFRESH-RNG-FAILURE` for the historical direct
+  `rand_core::OsRng.fill_bytes` call on the recognized 32-byte refresh
+  buffer before hexadecimal encoding. It is a panic/failure-propagation
+  review, not a claim of weak OS randomness or a generally complete
+  entropy test. Other RNG APIs, aliases and control flow remain review.
+
+**Historical and independent evidence:** owner correction
+`7a0b75546b638fef50a9233161556a8597167aff` adds both missing rehash
+dimensions, and `f148fa6f62e4c82e94822c4d3b68d9a5877d5c09` replaces
+panic-capable RNG fill with typed failure propagation. The previous Doctor
+had no observations for these IDs; the candidate reports exactly one
+in each historical parent and zero in the corresponding corrected files.
+Four mutations of current owner source (remove salt, remove digest, remove
+both, restore direct infallible RNG fill) each yield one expected review.
+
+A standalone control used the actual workspace Argon2 0.6.0 and
+password-hash 0.6.1 parser/parameter types with the exact old and fixed
+classifier bodies. Five synthetic PHC length combinations demonstrate
+that three weaker admitted credentials were missed by the earlier
+classifier and correctly selected for upgrade by the fixed one, while
+two current/stronger combinations remain untouched. No password hashing
+or real credentials were involved. The same control compiled the exact
+historical RNG generator with rand_core 0.6.4; that release's OS RNG
+implementation panics when its fallible fill returns an error. Strict
+standard Clippy accepted both old implementations; no actual OS entropy
+failure was induced. CodeQL's
+[weak-sensitive-data-hashing query](https://codeql.github.com/codeql-query-help/rust/rust-weak-sensitive-data-hashing/)
+covers weak algorithms for sensitive data, whereas these checks concern
+Auth's established lifecycle and RNG failure contract. CodeQL was not
+run on owner source in this checkpoint; no alert count is asserted.
+
+**Verification:** focused library and CLI tests, four security CLI
+regressions, scoped Clippy/fmt, and standalone synthetic classifier test
+passed. Previous versus candidate inclusive hygiene reports remain
+byte-identical on the actual Auth source (87 Rust files / 33 findings)
+and server (410 Rust files / 129 findings), both without parse failures.
+Catalog changes are precisely the existing owner-review promotion and
+new RNG contract ID: 222 native / 12 compiler / 602 owner-review becomes
+224 / 12 / 601. Security coverage is 36 IDs across ten families, no
+new gate or CI trigger. Full package and xtask acceptance remain with
+the maintainer. D07.5 still has broader cryptography/secret-flow and
+owner-review gaps; neither a clean scan nor strong algorithm choice
+proves complete credential safety.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

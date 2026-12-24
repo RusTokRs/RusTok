@@ -7679,3 +7679,57 @@ impl std::fmt::Debug for ConnectorAckToken {
     );
     assert_eq!(report["findings"][0]["line"], 6);
 }
+
+#[test]
+fn auth_crypto_owner_review_is_advisory_and_classified() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-auth/src/credentials.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-auth/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use rand_core::{OsRng, RngCore};
+pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
+    let Some((parsed, params)) = parse_bounded_password_hash(password_hash) else { return true; };
+    if parsed.algorithm.as_str() != "argon2id" { return true; }
+    if parsed.version != Some(0x13) { return true; }
+    params.m_cost() < Params::DEFAULT_M_COST
+        || params.t_cost() < Params::DEFAULT_T_COST
+        || params.p_cost() < Params::DEFAULT_P_COST
+}
+pub fn generate_refresh_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+"#,
+    )
+    .unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert!(!report["findings"].as_array().unwrap().iter().any(|f| {
+        f["pattern_id"] == "P-AUTH-PHC-REHASH-DIMENSIONS"
+            || f["pattern_id"] == "P-AUTH-REFRESH-RNG-FAILURE"
+    }));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let profiles = report["security_rules"].as_object().unwrap();
+    for id in ["P-AUTH-PHC-REHASH-DIMENSIONS", "P-AUTH-REFRESH-RNG-FAILURE"] {
+        assert_eq!(profiles[id]["family"], "cryptography");
+        assert_eq!(profiles[id]["evidence_level"], "potential_vulnerability");
+        let matches = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["pattern_id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["confidence"], "heuristic");
+        assert_eq!(
+            matches[0]["content"],
+            "[source evidence omitted in security review]"
+        );
+    }
+}

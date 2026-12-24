@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 33 source diagnostics and one optional compiler
+The current map contains 35 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -111,6 +111,16 @@ independently rather than warning on an outer wrapper. Redacting wrappers,
 unrelated types, conditional declarations, aliases, shadowed/multi-statement
 builders and other formatter flows remain outside this narrow source review.
 See the canonical catalog for precise owner contracts and limitations.
+
+The cryptography family includes two advisory Auth owner contracts:
+`P-AUTH-PHC-REHASH-DIMENSIONS` detects the recognized password rehash
+classifier when its canonical cost predicate omits the salt or digest
+strength target. `P-AUTH-REFRESH-RNG-FAILURE` detects the historical
+panic-capable OS RNG operation in the canonical 32-byte refresh-token
+generator. Both recognize narrow supported owner shapes and abstain
+on alternate control/data flow. No general cryptographic safety,
+entropy or password strength proof is claimed; established ecosystem
+scanners continue to run separately.
 
 ## Selecting files
 
