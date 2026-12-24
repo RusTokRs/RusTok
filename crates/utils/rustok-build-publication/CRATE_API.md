@@ -16,15 +16,15 @@ Key responsibilities:
 To eliminate ambient credentials and secret sprawl in worker processes:
 1. **Digest-Pinned Broker Execution**:
    - The credential broker program must be an absolute, regular, non-symlink file matching its pre-configured SHA-256 hash (`validate_fixed_program`).
-   - Broker execution runs in an isolated subprocess with `env_clear()`, standard streams piped or nulled, and `kill_on_drop(true)`. Its pipe I/O and process exit share one deadline, without a detached reader.
+   - Broker execution uses the shared exact Linux native child owner, a cleared environment and bounded pipes. One deadline covers spawn, pipe I/O, non-reaping exit observation and final reap, without detached reader tasks. Forced or uncertain settlement cannot authorize credentials.
 2. **Short-Lived Ephemeral Leases**:
-   - `RegistryCredentialLease` holds in-memory credentials bounded by `MAX_CREDENTIAL_LEASE_SECONDS` (15 minutes). It retains the verified registry and repository, and checks both when providing OCI authentication or staging Cosign credentials.
+   - `RegistryCredentialLease` holds in-memory credentials bounded by `MAX_CREDENTIAL_LEASE_SECONDS` (15 minutes). It retains the verified registry and repository, and checks both when providing OCI authentication or staging Cosign credentials. Fractional time and the original monotonic ceiling bound validity; observed expiry or clock failure is sticky. `ensure_valid_for` checks the remaining operation budget.
    - Generates temporary, single-use `config.json` directories (`0700` permission on Unix) for Cosign authentication, owned by the signer and cleaned on completion, error or cancellation.
-   - `Debug` implementation redacts password strings (`<redacted>`).
+   - `Debug` implementation redacts both username and password (`<redacted>`).
 
 ## 3. Cosign Signing & In-Toto Attestation Normalization
 
-- **Process environment**: Only a private Docker configuration and the signer's private home are supplied. The home provides writable Sigstore TUF cache storage across the signer's calls; the calls serialize access within their existing execution deadline. Host home, credentials and trust-policy overrides are not inherited.
+- **Process environment**: Only a private Docker configuration and the signer's private home are supplied. The home provides writable Sigstore TUF storage across successful calls; the calls serialize access within their original execution deadline. The cache generation is taken out of its slot before launch; only timely successful settlement returns it. Interrupted generations cannot be reused. The executable and full remaining credential lifetime are checked again after the lock and staging. Host home, credentials and trust-policy overrides are not inherited.
 - **KMS-Only Key Policy**: Rejects local raw private keys or file paths; requires explicit URI schemes (`awskms://`, `azurekms://`, `gcpkms://`, `hashivault://`).
 - **Registry evidence layout**: Signing and attestation select the OCI tag-based evidence format explicitly. The signature command selects the tag-based referrers mode so the owner can resolve `sha256-<subject>.sig`. Cosign may require a bundle output with its signing configuration; it writes to the same private working directory and is removed instead of becoming a receipt or trust input. Deployment must pin a Cosign binary supporting these flags. Moving to bundle-only evidence requires migrating receipt discovery and verification together.
 - **Standardized Attestation Predicates**:
@@ -53,11 +53,11 @@ To eliminate ambient credentials and secret sprawl in worker processes:
    - Malformed SLSA statements or invalid CycloneDX JSON rejected immediately before calling Cosign.
    - Process spawn, I/O pipe, and exit status failures map to explicit, typed `RegistryCredentialError` or `CosignSigningError`.
 3. **State Transition Integrity**:
-   - Subprocesses managed with `kill_on_drop(true)` to prevent zombie processes on task cancellation.
+   - Subprocesses managed by the shared Linux native child owner, with non-reaping group observation, bounded forced stop and independent abandonment reap. Cancellation is not proof of termination.
    - One directory guard attempts cleanup on success, error and task cancellation; a process killed without running destructors cannot guarantee cleanup.
 4. **Side-Effect Completeness**:
    - One private working directory per Cosign invocation is created in system temp with a random UUID and restrictive Unix permissions (`0700` directory, `0600` input files).
-   - Clean unlinking prevents credential persistence across build jobs.
+   - Best-effort private directory unlinking reduces credential sprawl; failures are logged. Escaped descendants, open descriptors, host loss and registry/KMS effects are not certified by local process settlement.
 5. **Algorithmic Correctness**:
    - Strict SHA-256 streaming verification of binaries before launch.
    - Safe deadline remaining calculation preventing negative underflow.

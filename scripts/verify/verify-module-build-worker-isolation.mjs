@@ -360,14 +360,27 @@ try {
   }
 
   const signing = fs.readFileSync(signingPath, 'utf8');
+  const commandStart = signing.indexOf('fn command(&self, docker_config: &Path, trust_home: &Path)');
+  const commandEnd = signing.indexOf('async fn run_command(', commandStart);
+  const signerEnvironment = commandStart >= 0 && commandEnd > commandStart
+    ? signing.slice(commandStart, commandEnd)
+    : '';
+  const cacheTake = signing.indexOf('let trust_home = match cache.take()');
+  const ownedRun = signing.indexOf('run_cosign(&mut command, deadline).await?', cacheTake);
+  const cacheReturn = signing.indexOf('*cache = Some(trust_home)', ownedRun);
   if (
     !signing.includes('CosignArtifactSigner') ||
-    !signing.includes('.env_clear()') ||
+    !signerEnvironment.includes('.env_clear()') ||
     !signing.includes('write_cosign_docker_config(&artifact.registry, &artifact.repository)') ||
-    !signing.includes('.env("DOCKER_CONFIG", docker_config)') ||
-    !signing.includes('.env(COSIGN_HOME_ENV, self.trust_home.path())')
+    !signerEnvironment.includes('.env("DOCKER_CONFIG", docker_config)') ||
+    !signerEnvironment.includes('.env(COSIGN_HOME_ENV, trust_home)') ||
+    signerEnvironment.split('.env(').length !== 3 ||
+    signerEnvironment.includes('.envs(') ||
+    !signing.includes('self.command(docker_config.path(), trust_home.path())') ||
+    !signing.includes('OwnedNativeChild::spawn(command)') ||
+    cacheTake < 0 || ownedRun <= cacheTake || cacheReturn <= ownedRun
   ) {
-    fail('Cosign signing must clear its environment and use only the private Docker configuration and trust home');
+    fail('Cosign signing must own its process, clear its environment, use only private inputs, and return its cache only after settlement');
   }
 
   console.log('[verify-module-build-worker-isolation] worker isolation boundaries verified');

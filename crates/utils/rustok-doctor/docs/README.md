@@ -42,8 +42,15 @@ The current map contains 53 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
-are contract-review only. All other executable and owner-review entries
-remain outside the initial selection, not certified safe. Library callers
+are contract-review only. The security coverage report also includes a
+deterministic primary-family summary: source, compiler, contract-review,
+potential-vulnerability and review-candidate rule counts. JSON exposes
+these as `families` and the excluded executable counts as
+`unclassified_source_rules` and `unclassified_compiler_rules`, alongside
+`unclassified_owner_review_patterns`. The selected and excluded counts
+reconcile exactly with the ordinary catalog. These are counts of rules,
+not findings, risks, proof or code coverage. All other executable and
+owner-review entries remain outside the selection, not certified safe. Library callers
 can use `security_family(pattern_id)` or `security_profile(pattern_id)` on
 existing findings; nothing changes the core scanner or findings returned
 by the library.

@@ -117,7 +117,12 @@ copy of each manifest by its locally computed digest before returning its
 identity; the signing input is never obtained by rereading a tag.
 
 Registry authentication is a short-lived repository lease acquired through
-the shared `rustok-build-publication` credential boundary. The publisher signs
+the shared `rustok-build-publication` credential boundary. The publication
+entry points retain one absolute deadline; the broker minimum uses only its
+remaining budget plus the configured safety margin. Before each artifact,
+referrer, signature and signature-lookup operation, the actual lease must
+cover that remaining deadline. Cosign uses the same absolute deadline rather
+than resetting its timeout after artifact publication. The publisher signs
 only the exact digest-pinned native artifact with the shared KMS-only Cosign
 adapter and resolves the resulting signature manifest to a digest-pinned
 identity. Broker and Cosign programs are re-hashed before each invocation,

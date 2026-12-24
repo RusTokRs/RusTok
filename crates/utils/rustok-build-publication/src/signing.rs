@@ -1,18 +1,19 @@
 use std::{
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     time::Duration,
 };
 
 use rustok_modules::{COSIGN_OCI_TAGGED_EVIDENCE_FLAG, OciArtifactReference};
 use thiserror::Error;
 use tokio::{
-    process::Command,
     sync::Mutex,
     time::{Instant, timeout_at},
 };
 
 use crate::credentials::{
     CosignWorkDirectory, RegistryCredentialError, RegistryCredentialLease, validate_fixed_program,
+    validate_publication_process_host,
 };
 
 /// Fixed predicate classes emitted by the publication boundary. Arbitrary
@@ -39,9 +40,10 @@ pub struct CosignArtifactSigner {
     program: PathBuf,
     program_digest: String,
     key_reference: String,
-    trust_home: CosignWorkDirectory,
-    // Do not run multiple TUF updaters against the same cache at once.
-    command_lock: Mutex<()>,
+    // Take the cache out of its slot before a launch. Cancellation, timeout
+    // or failed settlement drops that generation; the next invocation can
+    // never use a directory that an abandoned updater may still access.
+    trust_home: Mutex<Option<CosignWorkDirectory>>,
 }
 
 impl std::fmt::Debug for CosignArtifactSigner {
@@ -72,6 +74,7 @@ impl CosignArtifactSigner {
         program_digest: String,
         key_reference: String,
     ) -> Result<Self, String> {
+        validate_publication_process_host()?;
         validate_fixed_program(&program, &program_digest, "Cosign program")?;
         if !is_kms_key_reference(&key_reference) {
             return Err("Cosign key reference must use an approved KMS provider URI".to_string());
@@ -82,41 +85,63 @@ impl CosignArtifactSigner {
             program,
             program_digest,
             key_reference,
-            trust_home,
-            command_lock: Mutex::new(()),
+            trust_home: Mutex::new(Some(trust_home)),
         })
     }
 
     pub fn is_ready(&self) -> bool {
-        validate_fixed_program(&self.program, &self.program_digest, "Cosign program").is_ok()
+        validate_publication_process_host().is_ok()
+            && validate_fixed_program(&self.program, &self.program_digest, "Cosign program").is_ok()
             && is_kms_key_reference(&self.key_reference)
-            && self.trust_home.path().is_dir()
     }
 
-    fn command(&self, docker_config: &Path) -> Command {
+    fn command(&self, docker_config: &Path, trust_home: &Path) -> Command {
         let mut command = Command::new(&self.program);
         command
             .env_clear()
             .env("DOCKER_CONFIG", docker_config)
             // Sigstore TUF defaults to a cache relative to the user's home.
-            .env(COSIGN_HOME_ENV, self.trust_home.path())
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
+            .env(COSIGN_HOME_ENV, trust_home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         command
     }
 
     async fn run_command(
         &self,
-        command: &mut Command,
+        artifact: &OciArtifactReference,
+        credentials: &RegistryCredentialLease,
         deadline: Instant,
+        configure: impl FnOnce(&mut Command, &CosignWorkDirectory) -> Result<(), CosignSigningError>,
     ) -> Result<(), CosignSigningError> {
         ensure_signing_time(deadline)?;
-        let _cache_guard = timeout_at(deadline, self.command_lock.lock())
+        let mut cache = timeout_at(deadline, self.trust_home.lock())
             .await
             .map_err(|_| CosignSigningError::TimedOut)?;
-        run_cosign(command, deadline).await
+        // A ready lock can win a timeout poll after the deadline. Stage
+        // credentials only after the actual admission and check the budget
+        // against their original expiry, not merely current validity.
+        ensure_signing_authority(credentials, deadline)?;
+        validate_publication_process_host().map_err(CosignSigningError::Unavailable)?;
+        let docker_config =
+            credentials.write_cosign_docker_config(&artifact.registry, &artifact.repository)?;
+        let trust_home = match cache.take() {
+            Some(home) if home.is_usable() => home,
+            _ => CosignWorkDirectory::create()
+                .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?,
+        };
+        let mut command = self.command(docker_config.path(), trust_home.path());
+        configure(&mut command, &docker_config)?;
+        // File staging and hashing count against the original deadline. A
+        // queued caller must never rely on a pre-lock binary or lease check.
+        validate_fixed_program(&self.program, &self.program_digest, "Cosign program")
+            .map_err(CosignSigningError::Unavailable)?;
+        ensure_signing_authority(credentials, deadline)?;
+        run_cosign(&mut command, deadline).await?;
+        ensure_signing_authority(credentials, deadline)?;
+        *cache = Some(trust_home);
+        Ok(())
     }
 
     pub async fn sign(
@@ -129,39 +154,32 @@ impl CosignArtifactSigner {
             .await
     }
 
-    pub(crate) async fn sign_until(
+    pub async fn sign_until(
         &self,
         artifact: &OciArtifactReference,
         credentials: &RegistryCredentialLease,
         deadline: Instant,
     ) -> Result<(), CosignSigningError> {
-        ensure_signing_time(deadline)?;
-        if !self.is_ready() {
-            return Err(CosignSigningError::Unavailable(
-                "Cosign deployment identity changed".to_string(),
-            ));
-        }
         artifact
             .validate()
             .map_err(|_| CosignSigningError::Rejected)?;
-        let docker_config =
-            credentials.write_cosign_docker_config(&artifact.registry, &artifact.repository)?;
-        let mut command = self.command(docker_config.path());
-        command
-            .args([
-                "sign",
-                "--yes",
-                COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
-                "--registry-referrers-mode=legacy",
-                "--key",
-                &self.key_reference,
-            ])
-            // Modern Cosign still needs a bundle output when using its signing
-            // config, even when the registry representation is tag-based.
-            .arg("--bundle")
-            .arg(docker_config.path().join("signature.bundle.json"))
-            .arg(artifact.canonical());
-        self.run_command(&mut command, deadline).await
+        self.run_command(artifact, credentials, deadline, |command, directory| {
+            command
+                .args([
+                    "sign",
+                    "--yes",
+                    COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
+                    "--registry-referrers-mode=legacy",
+                    "--key",
+                    &self.key_reference,
+                ])
+                // Modern Cosign still needs a bundle output for tag-based evidence.
+                .arg("--bundle")
+                .arg(directory.path().join("signature.bundle.json"))
+                .arg(artifact.canonical());
+            Ok(())
+        })
+        .await
     }
 
     /// Creates one signed in-toto attestation for the exact artifact subject.
@@ -198,37 +216,32 @@ impl CosignArtifactSigner {
         deadline: Instant,
     ) -> Result<(), CosignSigningError> {
         ensure_signing_time(deadline)?;
-        if !self.is_ready() {
-            return Err(CosignSigningError::Unavailable(
-                "Cosign deployment identity changed".to_string(),
-            ));
-        }
         artifact
             .validate()
             .map_err(|_| CosignSigningError::Rejected)?;
         let normalized_predicate = normalize_cosign_predicate(predicate, predicate_bytes)?;
-        let docker_config =
-            credentials.write_cosign_docker_config(&artifact.registry, &artifact.repository)?;
-        let predicate_path = docker_config
-            .write_file("predicate.json", &normalized_predicate)
-            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-        let mut command = self.command(docker_config.path());
-        command
-            .args([
-                "attest",
-                "--yes",
-                COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
-                "--key",
-                &self.key_reference,
-                "--type",
-                predicate.cosign_type(),
-                "--predicate",
-            ])
-            .arg(&predicate_path)
-            .arg("--bundle")
-            .arg(docker_config.path().join("attestation.bundle.json"))
-            .arg(artifact.canonical());
-        self.run_command(&mut command, deadline).await
+        self.run_command(artifact, credentials, deadline, |command, directory| {
+            let predicate_path = directory
+                .write_file("predicate.json", &normalized_predicate)
+                .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
+            command
+                .args([
+                    "attest",
+                    "--yes",
+                    COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
+                    "--key",
+                    &self.key_reference,
+                    "--type",
+                    predicate.cosign_type(),
+                    "--predicate",
+                ])
+                .arg(&predicate_path)
+                .arg("--bundle")
+                .arg(directory.path().join("attestation.bundle.json"))
+                .arg(artifact.canonical());
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -245,18 +258,56 @@ fn ensure_signing_time(deadline: Instant) -> Result<(), CosignSigningError> {
     Ok(())
 }
 
+fn ensure_signing_authority(
+    credentials: &RegistryCredentialLease,
+    deadline: Instant,
+) -> Result<(), CosignSigningError> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .ok_or(CosignSigningError::TimedOut)?;
+    credentials.ensure_valid_for(remaining)?;
+    ensure_signing_time(deadline)
+}
+
 async fn run_cosign(command: &mut Command, deadline: Instant) -> Result<(), CosignSigningError> {
-    // Validate again after staging: don't launch Cosign on an expired budget.
     ensure_signing_time(deadline)?;
-    let status = timeout_at(deadline, command.status())
-        .await
-        .map_err(|_| CosignSigningError::TimedOut)?
-        .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-    ensure_signing_time(deadline)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(CosignSigningError::Rejected)
+    validate_publication_process_host().map_err(CosignSigningError::Unavailable)?;
+    #[cfg(any(unix, windows))]
+    {
+        use rustok_runtime::native_process::OwnedNativeChild;
+        let mut child = timeout_at(deadline, OwnedNativeChild::spawn(command))
+            .await
+            .map_err(|_| CosignSigningError::TimedOut)?
+            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
+        let error = match timeout_at(deadline, child.wait()).await {
+            Ok(Ok(status)) => {
+                ensure_signing_time(deadline)?;
+                if status.code().is_none() {
+                    return Err(CosignSigningError::Unavailable(
+                        "Cosign terminated by signal".into(),
+                    ));
+                }
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(CosignSigningError::Rejected)
+                };
+            }
+            Ok(Err(error)) => CosignSigningError::Unavailable(error.to_string()),
+            Err(_) => CosignSigningError::TimedOut,
+        };
+        child.terminate().await.map_err(|cleanup| {
+            CosignSigningError::Unavailable(format!("Cosign settlement unconfirmed: {cleanup}"))
+        })?;
+        Err(error)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _command = command;
+        Err(CosignSigningError::Unavailable(
+            "unsupported publication process host".into(),
+        ))
     }
 }
 
@@ -313,8 +364,8 @@ fn normalize_cosign_predicate(
 }
 
 fn is_kms_key_reference(value: &str) -> bool {
-    let value = value.trim();
-    !value.is_empty()
+    value.trim() == value
+        && !value.is_empty()
         && !value.chars().any(char::is_whitespace)
         && ["awskms://", "azurekms://", "gcpkms://", "hashivault://"]
             .iter()
@@ -339,17 +390,24 @@ mod tests {
             program: "fixture-cosign".into(),
             program_digest: String::new(),
             key_reference: "awskms://fixture".into(),
-            trust_home: CosignWorkDirectory::create().expect("private trust home"),
-            command_lock: tokio::sync::Mutex::new(()),
+            trust_home: tokio::sync::Mutex::new(Some(
+                CosignWorkDirectory::create().expect("private trust home"),
+            )),
         };
-        let home = signer.trust_home.path().to_owned();
+        let home = signer
+            .trust_home
+            .try_lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .path()
+            .to_owned();
         let first = CosignWorkDirectory::create().expect("first command directory");
         let second = CosignWorkDirectory::create().expect("second command directory");
         for directory in [&first, &second] {
             assert_ne!(directory.path(), home);
-            let command = signer.command(directory.path());
+            let command = signer.command(directory.path(), &home);
             let explicit_env: BTreeMap<OsString, Option<OsString>> = command
-                .as_std()
                 .get_envs()
                 .map(|(key, value)| (key.to_owned(), value.map(Into::into)))
                 .collect();
@@ -369,6 +427,207 @@ mod tests {
         assert!(!home.exists());
     }
 
+    #[cfg(target_os = "linux")]
+    mod actual_commands {
+        use super::*;
+        use crate::credentials::{CosignWorkDirectory, fixture_lease};
+        use rustok_modules::OciArtifactReference;
+        use sha2::{Digest, Sha256};
+        use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+
+        struct Fixture {
+            directory: CosignWorkDirectory,
+            signer: CosignArtifactSigner,
+            artifact: OciArtifactReference,
+        }
+
+        impl Fixture {
+            fn new() -> Self {
+                let directory = CosignWorkDirectory::create().unwrap();
+                let root = directory.path().display();
+                let script = format!(
+                    r#"#!/bin/sh
+printf '%s\n%s\n' "$HOME" "$DOCKER_CONFIG" >> '{root}/observed'
+if test -f '{root}/residual'; then (sleep 2; touch '{root}/late') & exit 0; fi
+if test -f '{root}/block'; then sleep 2; touch '{root}/late'; fi
+"#
+                );
+                let program = directory.write_file("cosign", script.as_bytes()).unwrap();
+                fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+                let signer = CosignArtifactSigner::new(
+                    program,
+                    format!("sha256:{}", hex::encode(Sha256::digest(script.as_bytes()))),
+                    "awskms://fixture".into(),
+                )
+                .unwrap();
+                let artifact = OciArtifactReference {
+                    registry: "registry.example".into(),
+                    repository: "rustok/modules".into(),
+                    digest: format!("sha256:{}", "a".repeat(64)),
+                };
+                Self {
+                    directory,
+                    signer,
+                    artifact,
+                }
+            }
+
+            fn observed(&self) -> Vec<PathBuf> {
+                fs::read_to_string(self.directory.path().join("observed"))
+                    .map(|text| text.lines().map(PathBuf::from).collect())
+                    .unwrap_or_default()
+            }
+        }
+
+        #[tokio::test]
+        async fn cosign_reuses_only_observed_clean_cache_and_unlinks_credentials() {
+            let fixture = Fixture::new();
+            let lease = fixture_lease(Duration::from_secs(30));
+            for _ in 0..2 {
+                fixture
+                    .signer
+                    .sign(&fixture.artifact, &lease, Duration::from_secs(5))
+                    .await
+                    .unwrap();
+            }
+            let observed = fixture.observed();
+            assert_eq!(observed.len(), 4);
+            assert_eq!(observed[0], observed[2]);
+            assert_ne!(observed[1], observed[3]);
+            assert!(observed[0].is_dir());
+            assert!(!observed[1].exists());
+            assert!(!observed[3].exists());
+        }
+
+        #[tokio::test]
+        async fn cancellation_revokes_cache_generation_before_next_sign() {
+            let fixture = Fixture::new();
+            let lease = fixture_lease(Duration::from_secs(30));
+            fs::write(fixture.directory.path().join("block"), b"wait").unwrap();
+            let mut signing = Box::pin(fixture.signer.sign(
+                &fixture.artifact,
+                &lease,
+                Duration::from_secs(5),
+            ));
+            tokio::select! {
+                result = &mut signing => panic!("fixture did not stay running: {result:?}"),
+                result = tokio::time::timeout(Duration::from_secs(3), async {
+                    while fixture.observed().len() < 2 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }) => result.unwrap(),
+            }
+            drop(signing);
+            let old = fixture.observed();
+            assert!(fixture.signer.trust_home.try_lock().unwrap().is_none());
+            assert!(!old[1].exists());
+            fs::remove_file(fixture.directory.path().join("block")).unwrap();
+            fixture
+                .signer
+                .sign(&fixture.artifact, &lease, Duration::from_secs(5))
+                .await
+                .unwrap();
+            let observed = fixture.observed();
+            assert_eq!(observed.len(), 4);
+            assert_ne!(observed[0], observed[2]);
+            assert!(!observed[3].exists());
+            tokio::time::sleep(Duration::from_millis(2200)).await;
+            assert!(!fixture.directory.path().join("late").exists());
+        }
+
+        #[tokio::test]
+        async fn timeout_does_not_return_the_cache_generation() {
+            let fixture = Fixture::new();
+            let lease = fixture_lease(Duration::from_secs(30));
+            fs::write(fixture.directory.path().join("block"), b"wait").unwrap();
+            assert!(matches!(
+                fixture
+                    .signer
+                    .sign(&fixture.artifact, &lease, Duration::from_millis(750))
+                    .await,
+                Err(CosignSigningError::TimedOut)
+            ));
+            assert!(fixture.signer.trust_home.try_lock().unwrap().is_none());
+            let observed = fixture.observed();
+            assert_eq!(observed.len(), 2);
+            assert!(!observed[1].exists());
+        }
+
+        #[tokio::test]
+        async fn zero_exit_with_residual_updater_cannot_reuse_cache() {
+            let fixture = Fixture::new();
+            let lease = fixture_lease(Duration::from_secs(30));
+            fs::write(fixture.directory.path().join("residual"), b"wait").unwrap();
+            assert!(matches!(
+                fixture
+                    .signer
+                    .sign(&fixture.artifact, &lease, Duration::from_secs(5))
+                    .await,
+                Err(CosignSigningError::Unavailable(_))
+            ));
+            assert!(fixture.signer.trust_home.try_lock().unwrap().is_none());
+            let observed = fixture.observed();
+            assert_eq!(observed.len(), 2);
+            assert!(!observed[1].exists());
+        }
+
+        #[tokio::test]
+        async fn queued_sign_rechecks_binary_and_credential_authority() {
+            let fixture = Fixture::new();
+            let lease = fixture_lease(Duration::from_secs(30));
+            let lock = fixture.signer.trust_home.lock().await;
+            let mut future = Box::pin(fixture.signer.sign(
+                &fixture.artifact,
+                &lease,
+                Duration::from_secs(5),
+            ));
+            tokio::select! {
+                result = &mut future => panic!("queued sign finished: {result:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(30)) => {}
+            }
+            fs::write(&fixture.signer.program, b"#!/bin/sh\nexit 0\n").unwrap();
+            drop(lock);
+            assert!(matches!(
+                future.await,
+                Err(CosignSigningError::Unavailable(_))
+            ));
+            assert!(fixture.observed().is_empty());
+
+            let fixture = Fixture::new();
+            let lease = fixture_lease(Duration::from_millis(100));
+            let lock = fixture.signer.trust_home.lock().await;
+            let mut future = Box::pin(fixture.signer.sign(
+                &fixture.artifact,
+                &lease,
+                Duration::from_secs(5),
+            ));
+            tokio::select! {
+                result = &mut future => panic!("queued sign finished: {result:?}"),
+                _ = tokio::time::sleep(Duration::from_millis(150)) => {}
+            }
+            drop(lock);
+            assert!(matches!(
+                future.await,
+                Err(CosignSigningError::Credential(_))
+            ));
+            assert!(fixture.observed().is_empty());
+        }
+
+        #[tokio::test]
+        async fn valid_but_insufficient_lease_cannot_launch_cosign() {
+            let fixture = Fixture::new();
+            let lease = fixture_lease(Duration::from_secs(1));
+            assert!(matches!(
+                fixture
+                    .signer
+                    .sign(&fixture.artifact, &lease, Duration::from_secs(5))
+                    .await,
+                Err(CosignSigningError::Credential(_))
+            ));
+            assert!(fixture.observed().is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn expired_deadline_is_rejected_before_starting_cosign() {
         let deadline = signing_deadline(std::time::Duration::ZERO).expect("deadline");
@@ -376,7 +635,7 @@ mod tests {
             ensure_signing_time(deadline),
             Err(CosignSigningError::TimedOut)
         ));
-        let mut command = tokio::process::Command::new("rustok-test-missing-cosign");
+        let mut command = std::process::Command::new("rustok-test-missing-cosign");
         assert!(matches!(
             run_cosign(&mut command, deadline).await,
             Err(CosignSigningError::TimedOut)
@@ -389,6 +648,19 @@ mod tests {
             signing_deadline(std::time::Duration::MAX),
             Err(CosignSigningError::Rejected)
         ));
+    }
+
+    #[test]
+    fn kms_reference_must_be_canonical_and_nonempty() {
+        assert!(super::is_kms_key_reference("awskms://fixture"));
+        for invalid in [
+            " awskms://fixture",
+            "awskms://fixture ",
+            "awskms://",
+            "file://fixture",
+        ] {
+            assert!(!super::is_kms_key_reference(invalid));
+        }
     }
 
     #[test]

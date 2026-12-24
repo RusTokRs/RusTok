@@ -93,7 +93,7 @@ fn job_config_validation_invariants() {
     assert!(config.validate_fields().is_err());
 }
 
-fn sample_publisher_config() -> StaticDistributionPublisherConfig {
+pub(crate) fn sample_publisher_config() -> StaticDistributionPublisherConfig {
     let root = std::env::current_dir().expect("current dir");
     StaticDistributionPublisherConfig {
         contract: "rustok.static_distribution.publisher_config".to_string(),

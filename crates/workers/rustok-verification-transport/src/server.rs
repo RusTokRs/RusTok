@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustok_modules::{TrustVerificationRequest, TrustVerifier};
+use rustok_modules::{TrustVerificationError, TrustVerificationRequest, TrustVerifier};
 use rustok_worker_transport::WorkerAdmission;
 use tonic::{Request, Response, Status};
 
@@ -57,17 +57,28 @@ where
         let _permit = self.admission.acquire().await?;
         let request: TrustVerificationRequest =
             serde_json::from_slice(&request.into_inner().trust_verification_request_json)
-                .map_err(|error| Status::invalid_argument(error.to_string()))?;
+                .map_err(|_| Status::invalid_argument("verification request JSON is invalid"))?;
         let decision = self
             .verifier
             .verify(request)
             .await
-            .map_err(|error| Status::failed_precondition(error.to_string()))?;
-        let payload =
-            serde_json::to_vec(&decision).map_err(|error| Status::internal(error.to_string()))?;
+            .map_err(map_verify_error)?;
+        let payload = serde_json::to_vec(&decision)
+            .map_err(|_| Status::internal("verification response could not be encoded"))?;
         Ok(Response::new(VerifyResponse {
             trust_verification_decision_json: payload,
         }))
+    }
+}
+
+fn map_verify_error(error: TrustVerificationError) -> Status {
+    match error {
+        TrustVerificationError::InvalidRequest(_) => {
+            Status::failed_precondition("verification request was rejected")
+        }
+        TrustVerificationError::Unavailable(_) => {
+            Status::unavailable("trust verification is unavailable")
+        }
     }
 }
 
@@ -116,13 +127,13 @@ mod tests {
 
     fn test_descriptor() -> ModuleArtifactDescriptor {
         serde_json::from_value(serde_json::json!({
-            "schema_version": 1,
-            "slug": "test-pkg",
+            "schema_version": rustok_modules::MODULE_ARTIFACT_DESCRIPTOR_SCHEMA_VERSION,
+            "slug": "test_pkg",
             "version": "1.0.0",
             "payload_kind": "wasm_component",
             "module_kind": "optional",
-            "runtime_abi": "wasm32-wasip2",
-            "platform_compatibility": "any",
+            "runtime_abi": "rustok:module/runtime@1",
+            "platform_compatibility": "*",
             "entrypoint": "test.wasm",
             "artifact_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         }))
@@ -178,7 +189,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_verify_rejection() {
+    async fn test_verify_unavailable() {
         let verifier = Arc::new(MockVerifier { admitted: false });
         let admission = WorkerAdmission::new(10, std::time::Duration::from_secs(5)).unwrap();
         let service = VerificationGrpcService::new(verifier, admission);
@@ -204,6 +215,38 @@ mod tests {
             .await
             .expect_err("should return error status");
 
-        assert_eq!(status.code(), tonic::Code::FailedPrecondition);
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+    }
+    #[tokio::test]
+    async fn malformed_framing_does_not_expose_request_contents() {
+        let verifier = Arc::new(MockVerifier { admitted: true });
+        let admission = WorkerAdmission::new(10, std::time::Duration::from_secs(5)).unwrap();
+        let service = VerificationGrpcService::new(verifier, admission);
+        let status = service
+            .verify(Request::new(VerifyRequest {
+                trust_verification_request_json: b"\"private-fixture\"".to_vec(),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(status.code(), tonic::Code::InvalidArgument);
+        assert_eq!(status.message(), "verification request JSON is invalid");
+    }
+
+    #[test]
+    fn domain_errors_retain_category_without_internal_diagnostics() {
+        for (error, code) in [
+            (
+                TrustVerificationError::InvalidRequest("internal request details".into()),
+                tonic::Code::FailedPrecondition,
+            ),
+            (
+                TrustVerificationError::Unavailable("internal provider details".into()),
+                tonic::Code::Unavailable,
+            ),
+        ] {
+            let status = map_verify_error(error);
+            assert_eq!(status.code(), code);
+            assert!(!status.message().contains("internal"));
+        }
     }
 }

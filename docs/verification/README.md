@@ -397,9 +397,33 @@ references remain checked even for subdirectory actions. The structural
 actionlint gate does not yet imply complete shell/Python script lint
 coverage. The scheduled [dependency workflow](../../.github/workflows/dependencies.yml)
 runs RustSec, dependency-policy checks, the exception-expiry verifier and
-outdated dependency reporting independently. Do not suppress advisory
-reports without documented evidence in the existing
+outdated dependency reporting independently. Its scheduled/manual RustSec
+matrix discovers every tracked `Cargo.lock` with a tracked colocated
+`Cargo.toml` (including standalone workspaces). Each matrix job runs
+cargo-audit 0.22.2 from that lockfile root without compiling or installing
+the project, with fresh advisory/index data. Discovery failures fail the
+workflow; one vulnerable root does not cancel other audits. The audit
+logs source SHA, lockfile checksum, tool/version, database revision and
+exit status. Unavailable yanked-crate checks fail rather than being
+reported as complete. The existing root exception policy remains in
+force, but a new standalone audit configuration requires extending the
+exception verifier before admission. Cargo-deny, outdated and the full
+CI aggregate's audit remain scoped to the central workspace; standalone
+license/source policy is distinct from lockfile advisory coverage.
+Do not suppress advisory reports without documented evidence in the existing
 [exception register](../security/advisory-exceptions.md).
+
+To run the same independent audit from a repository root or standalone
+lockfile directory with the pinned tool installed:
+
+```bash
+repo=$(git rev-parse --show-toplevel)
+bash "$repo/scripts/ci/audit-cargo-lockfile.sh"
+```
+
+The dependency workflow remains weekly and manually dispatchable, with no
+new push or pull-request trigger. No automatic updates or builds are
+performed for separately tracked dormant/optional targets.
 
 The [npm Dependency Audit workflow](../../.github/workflows/npm-dependencies.yml)
 discovers tracked package-lock.json roots, then audits each without

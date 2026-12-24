@@ -88,7 +88,7 @@ Credential and signing process handling is owned by the shared current-only
 `rustok-build-publication` crate. Both executable digests are checked at
 construction, readiness, and every invocation. The former worker-local broker
 and signer modules were removed atomically; there is no alternate framing or
-fallback execution path.
+fallback execution path. Shared publication command execution requires Linux to observe the original cooperative process group. Broker output is accepted only after joined bounded I/O and confirmed settlement; the original monotonic credential ceiling cannot be extended by a clock step.
 
 The worker validates the configured publication target at construction even
 when it is instantiated without environment loading. It rechecks the acquired
@@ -104,7 +104,7 @@ dispatcher to use the mTLS remote worker after readiness verification. The
 transport readiness response must use the worker-owned hardened OCI-job probe,
 not an unconditional success. The same verifier requires the fixed Cosign
 command to clear its environment and receive only the temporary private Docker
-configuration and private Sigstore cache home.
+configuration and private Sigstore cache home, retaining a cache generation only after timely successful signer settlement.
 
 Cosign receives the verified, digest-pinned artifact reference only after OCI
 publication. Its KMS-provider identity is deployment-owned and must be scoped
@@ -117,8 +117,7 @@ signature to another repository. It then resolves Cosign's
 standard `sha256-<subject>.sig` OCI manifest tag to a digest-pinned receipt. The
 tag is only a registry lookup mechanism, never an identity exposed to the
 control plane. The same in-memory lease is written only to a private temporary
-Docker configuration for the fixed Cosign process and is removed immediately
-after it exits.
+Docker configuration for the fixed Cosign process and removed best-effort on return or cancellation. A cancelled or failed signer cannot share its old cache with a successor. Local process settlement does not prove registry/KMS quiescence.
 
 `RUSTOK_MODULE_BUILD_DEPENDENCY_MATERIALIZER` is optional for deployments that
 accept only `network_policy: denied`. When configured, it must be an absolute,

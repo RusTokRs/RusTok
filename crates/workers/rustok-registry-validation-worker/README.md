@@ -36,7 +36,7 @@ deployment-owned broker, fetches and revalidates the digest-pinned OCI package,
 and calls the isolated trust verifier through readiness-gated mTLS. Only then
 does it record the immutable build-service attestation and platform-admission
 contract through owner operations. Registry credentials and trust roots are not
-exposed to the server, Alloy, MCP, AI, or module runtime.
+exposed to the server, Alloy, MCP, AI, or module runtime. The shared publication broker and Cosign require Linux process-group observation; the lease is bounded by the original monotonic ceiling and exact wire expiry. Interrupted signers cannot reuse an old trust-cache generation. These local observations do not prove external OCI/KMS quiescence.
 
 It has no HTTP server dependency and does not use a server-local background
 task. Configure `RUSTOK_INSTANCE_ROOT`, its database connection, storage driver

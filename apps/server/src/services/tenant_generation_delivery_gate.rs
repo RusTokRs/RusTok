@@ -217,6 +217,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+    use rustok_cache::CacheDeploymentMode;
     use rustok_core::events::MemoryTransport;
     use rustok_events::DomainEvent;
     use rustok_modules::{ModuleEffectivePolicyCache, PolicyCacheReadStamp};
@@ -409,7 +410,7 @@ mod tests {
         let gate = TenantGenerationDeliveryGate::with_runtime_link(
             Arc::new(downstream),
             ServerRuntimeContextLink::attached(&ctx),
-            CacheService::from_url(None),
+            CacheService::from_mode(CacheDeploymentMode::Memory, None),
         );
         ctx.shared_insert(gate.clone());
         drop(ctx);
@@ -431,7 +432,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_effective_policy_cache_is_invalidated_before_downstream_delivery() {
-        let cache = CacheService::from_url(None);
+        let cache = CacheService::from_mode(CacheDeploymentMode::Memory, None);
         let ctx = context().await;
         let policy_cache = ModuleEffectivePolicyCache::new();
         ctx.shared_insert(policy_cache.clone());
@@ -454,7 +455,7 @@ mod tests {
 
     #[tokio::test]
     async fn policy_cache_invalidation_is_not_repeated_for_downstream_retries() {
-        let cache = CacheService::from_url(None);
+        let cache = CacheService::from_mode(CacheDeploymentMode::Memory, None);
         let ctx = context().await;
         let policy_cache = ModuleEffectivePolicyCache::new();
         ctx.shared_insert(policy_cache.clone());
@@ -482,7 +483,7 @@ mod tests {
 
     #[tokio::test]
     async fn unrelated_cache_subscriber_cannot_satisfy_the_tenant_listener_gate() {
-        let cache = CacheService::from_url(None);
+        let cache = CacheService::from_mode(CacheDeploymentMode::Memory, None);
         let _unrelated = cache
             .invalidations()
             .subscribe_local_channel("unrelated.cache.channel");
@@ -500,7 +501,7 @@ mod tests {
 
     #[tokio::test]
     async fn canonical_local_listener_allows_downstream_delivery() {
-        let cache = CacheService::from_url(None);
+        let cache = CacheService::from_mode(CacheDeploymentMode::Memory, None);
         let ctx = context().await;
         crate::services::tenant_cache_generation::start_tenant_cache_generation_listener(
             &ctx,
@@ -520,7 +521,7 @@ mod tests {
     #[cfg(feature = "mod-pages")]
     #[tokio::test]
     async fn pages_rotation_precedes_downstream_retry_and_async_listener_is_duplicate_safe() {
-        let cache = CacheService::from_url(None);
+        let cache = CacheService::from_mode(CacheDeploymentMode::Memory, None);
         let ctx = context().await;
         crate::services::tenant_cache_generation::start_tenant_cache_generation_listener(
             &ctx,

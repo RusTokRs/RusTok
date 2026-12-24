@@ -641,6 +641,15 @@ struct SecurityRuleEntry {
     contract_review: bool,
 }
 
+#[derive(Default, Serialize)]
+struct SecurityFamilyCounts {
+    source_rules: usize,
+    compiler_rules: usize,
+    contract_review_rules: usize,
+    potential_vulnerability_rules: usize,
+    review_candidate_rules: usize,
+}
+
 #[derive(Serialize)]
 struct SecurityCatalogReport {
     catalog: &'static str,
@@ -649,6 +658,9 @@ struct SecurityCatalogReport {
     compiler_rules: usize,
     contract_review_rules: usize,
     unclassified_owner_review_patterns: usize,
+    unclassified_source_rules: usize,
+    unclassified_compiler_rules: usize,
+    families: BTreeMap<&'static str, SecurityFamilyCounts>,
     patterns: BTreeMap<&'static str, SecurityRuleEntry>,
 }
 
@@ -668,21 +680,38 @@ pub(crate) fn run_security(
         compiler_rules: 0,
         contract_review_rules: 0,
         unclassified_owner_review_patterns: all.owner_review,
+        unclassified_source_rules: 0,
+        unclassified_compiler_rules: 0,
+        families: BTreeMap::new(),
         patterns: BTreeMap::new(),
     };
     for rule in rule::ACTIVE {
         let Some(profile) = rule.security else {
             continue;
         };
+        let family = report.families.entry(profile.family.label()).or_default();
         match rule.coverage {
-            Coverage::Source => report.source_rules += 1,
-            Coverage::Compiler => report.compiler_rules += 1,
+            Coverage::Source => {
+                report.source_rules += 1;
+                family.source_rules += 1;
+            }
+            Coverage::Compiler => {
+                report.compiler_rules += 1;
+                family.compiler_rules += 1;
+            }
             Coverage::OwnerReview => {
                 return Err("Non-executable security rule in the active registry".to_owned());
             }
         }
         let contract_review = rule.scope == RuleScope::ContractReview;
         report.contract_review_rules += usize::from(contract_review);
+        family.contract_review_rules += usize::from(contract_review);
+        match profile.evidence_level {
+            SecurityEvidenceLevel::PotentialVulnerability => {
+                family.potential_vulnerability_rules += 1
+            }
+            SecurityEvidenceLevel::ReviewCandidate => family.review_candidate_rules += 1,
+        }
         report.patterns.insert(
             rule.id,
             SecurityRuleEntry {
@@ -692,6 +721,8 @@ pub(crate) fn run_security(
             },
         );
     }
+    report.unclassified_source_rules = all.source_rules - report.source_rules;
+    report.unclassified_compiler_rules = all.compiler_rules - report.compiler_rules;
     if json {
         serde_json::to_writer_pretty(&mut *stdout, &report).map_err(crate::report::output_error)?;
         writeln!(stdout).map_err(crate::report::output_error)?;
@@ -704,10 +735,24 @@ pub(crate) fn run_security(
         .map_err(crate::report::output_error)?;
         writeln!(
             stdout,
-            "{} owner-review catalog patterns remain unclassified by this executable projection.",
+            "Outside this security projection: {} source rules, {} compiler rules, {} owner-review catalog patterns (not assessed for security by this selection).",
+            report.unclassified_source_rules,
+            report.unclassified_compiler_rules,
             report.unclassified_owner_review_patterns
         )
         .map_err(crate::report::output_error)?;
+        for (name, counts) in report.families {
+            writeln!(
+                stdout,
+                "{name}: {} source, {} compiler, {} contract review; {} potential vulnerability, {} review candidate (rule counts)",
+                counts.source_rules,
+                counts.compiler_rules,
+                counts.contract_review_rules,
+                counts.potential_vulnerability_rules,
+                counts.review_candidate_rules
+            )
+            .map_err(crate::report::output_error)?;
+        }
         for (id, entry) in report.patterns {
             let label = if entry.coverage == Coverage::Compiler {
                 "compiler"

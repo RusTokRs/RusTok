@@ -16,7 +16,7 @@ use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
     ResolvedRequestLocale, TenantContext, TenantContextExtension,
 };
-use rustok_cache::CacheService;
+use rustok_cache::{CacheDeploymentMode, CacheService};
 use rustok_channel::{ChannelModule, ChannelResponse, ChannelService, CreateChannelInput};
 use rustok_core::{EventTransport, MigrationSource, ReliabilityLevel, SecurityContext};
 use rustok_events::{DomainEvent, EventEnvelope};
@@ -205,7 +205,7 @@ async fn production_native_storefront_reads_channel_and_unpublish_before_relay()
     let fixture = create_reviewed_published_page(&db, event_bus.clone(), tenant_id).await?;
     let events = publication_events(&db, tenant_id, fixture.page_id).await?;
 
-    let cache = CacheService::from_url(None);
+    let cache = CacheService::from_mode(CacheDeploymentMode::Memory, None);
     let runtime_ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
     start_tenant_cache_generation_listener(&runtime_ctx, cache.clone()).await?;
 

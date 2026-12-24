@@ -284,7 +284,12 @@ in the [static promotion review boundary](./2026-07-22-static-promotion-review-b
 a single-use claim/attempt is not reusable after interrupted execution, and
 receipt replay requires the exact observed launcher settlement digest. Nested
 separate process groups and provider effects remain outside this proof.
-Unix failure signaling keeps the
+The publication credential broker and Cosign share this Linux process owner.
+Credential pipe EOF is joined with non-reaping exit observation before final
+reap. Interrupting a signer cannot release its TUF directory for reuse by a
+new updater; only timely successful settlement with current credentials
+restores a cache generation. The original publication deadline and original
+credential lifetime remain separate upper bounds. Unix failure signaling keeps the
 original leader pinned; Linux additionally checks cooperative membership.
 Other Unix and Windows do not establish full tree quiescence. Force intent is sticky before signaling and invalidates clean
 evidence even if the original leader returned zero. The watchdog never

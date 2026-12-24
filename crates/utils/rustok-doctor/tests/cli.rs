@@ -7587,6 +7587,97 @@ fn security_coverage_lists_only_explicit_executable_categories() {
 }
 
 #[test]
+fn security_coverage_reconciles_every_rule_with_family_and_full_catalog() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let full = doctor(&root, &["coverage", "--json"]);
+    let security = doctor(&root, &["coverage", "--security", "--json"]);
+    assert!(full.status.success() && security.status.success());
+    let full: Value = serde_json::from_slice(&full.stdout).unwrap();
+    let security: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert!(full.get("families").is_none());
+    let patterns = security["patterns"].as_object().unwrap();
+    let all = full["patterns"].as_object().unwrap();
+
+    let mut expected = std::collections::BTreeMap::<&str, [u64; 5]>::new();
+    let mut excluded = [0u64; 3];
+    for (id, coverage) in all {
+        let Some(entry) = patterns.get(id) else {
+            let index = match coverage.as_str().unwrap() {
+                "source" => 0,
+                "compiler" => 1,
+                "owner_review" => 2,
+                other => panic!("unknown coverage {other}"),
+            };
+            excluded[index] += 1;
+            continue;
+        };
+        assert_eq!(entry["coverage"], *coverage, "{id}");
+        let counts = expected
+            .entry(entry["family"].as_str().unwrap())
+            .or_default();
+        match coverage.as_str().unwrap() {
+            "source" => counts[0] += 1,
+            "compiler" => counts[1] += 1,
+            other => panic!("unexpected selected coverage {other}"),
+        }
+        counts[2] += u64::from(entry["contract_review"].as_bool().unwrap());
+        match entry["evidence_level"].as_str().unwrap() {
+            "potential_vulnerability" => counts[3] += 1,
+            "review_candidate" => counts[4] += 1,
+            other => panic!("unknown evidence level {other}"),
+        }
+    }
+    let fields = [
+        "source_rules",
+        "compiler_rules",
+        "contract_review_rules",
+        "potential_vulnerability_rules",
+        "review_candidate_rules",
+    ];
+    let families = security["families"].as_object().unwrap();
+    assert_eq!(families.len(), expected.len());
+    for (family, counts) in &expected {
+        for (field, count) in fields.iter().zip(counts) {
+            assert_eq!(families[*family][*field], *count, "{family}: {field}");
+        }
+    }
+    for (field, count) in [
+        "unclassified_source_rules",
+        "unclassified_compiler_rules",
+        "unclassified_owner_review_patterns",
+    ]
+    .iter()
+    .zip(excluded)
+    {
+        assert_eq!(security[*field], count, "{field}");
+    }
+    for index in 0..3 {
+        assert_eq!(
+            security[fields[index]],
+            expected.values().map(|counts| counts[index]).sum::<u64>()
+        );
+    }
+    assert_eq!(
+        patterns.len() as u64 + excluded.iter().sum::<u64>(),
+        all.len() as u64
+    );
+
+    let human = doctor(&root, &["coverage", "--security"]);
+    assert!(human.status.success());
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains(&format!(
+        "Outside this security projection: {} source rules, {} compiler rules, {} owner-review catalog patterns",
+        excluded[0], excluded[1], excluded[2]
+    )));
+    for (family, counts) in expected {
+        assert!(human.contains(&format!(
+            "{family}: {} source, {} compiler, {} contract review; {} potential vulnerability, {} review candidate (rule counts)",
+            counts[0], counts[1], counts[2], counts[3], counts[4]
+        )));
+    }
+}
+
+#[test]
 fn secret_debug_owner_review_is_advisory_and_redacted() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
