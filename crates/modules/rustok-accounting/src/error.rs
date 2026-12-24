@@ -43,6 +43,26 @@ pub enum AccountingError {
 
 pub type AccountingResult<T> = Result<T, AccountingError>;
 
+impl From<rustok_accounting_ports::JournalValidationError> for AccountingError {
+    fn from(error: rustok_accounting_ports::JournalValidationError) -> Self {
+        use rustok_accounting_ports::JournalValidationError as E;
+        match error {
+            E::InvariantViolation(message) => Self::InvariantViolation(message),
+            E::Validation(message) => Self::Validation(message),
+            E::InvalidCurrency(message) => Self::InvalidCurrency(message),
+            E::UnbalancedTransaction {
+                debit_total_minor,
+                credit_total_minor,
+                currency_code,
+            } => Self::UnbalancedTransaction {
+                debit_total_minor,
+                credit_total_minor,
+                currency_code,
+            },
+        }
+    }
+}
+
 impl From<AccountingError> for PortError {
     fn from(error: AccountingError) -> Self {
         use AccountingError::*;

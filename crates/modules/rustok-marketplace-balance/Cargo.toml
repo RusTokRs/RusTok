@@ -22,7 +22,7 @@ server = [
     "migrations",
     "dep:chrono",
     "dep:hex",
-    "dep:rustok-accounting",
+    "dep:rustok-accounting-ports",
     "dep:rustok-marketplace-balance-ports",
     "dep:rustok-api",
     "dep:rustok-marketplace-commission-ports",
@@ -39,7 +39,7 @@ server = [
 async-trait = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
-rustok-accounting = { workspace = true, optional = true }
+rustok-accounting-ports = { workspace = true, optional = true }
 rustok-marketplace-balance-ports = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
@@ -54,6 +54,7 @@ utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-accounting = { workspace = true, features = ["server"] }
 tokio.workspace = true
 
 [[test]]

@@ -10,7 +10,7 @@
 
 //! FBA Bridge connecting Marketplace Seller Escrow Ledger transactions to General Ledger journal entries.
 
-use rustok_accounting::{
+use rustok_accounting_ports::{
     AccountingJournalPort, JournalPostingItem, JournalTransactionResponse,
     PostJournalTransactionInput, PostingDirection, validate_transaction_balance,
 };

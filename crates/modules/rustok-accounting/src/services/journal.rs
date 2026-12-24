@@ -10,8 +10,10 @@ use rustok_accounting_ports::{
     AccountingDocumentPostingPort, LINKED_CHARGEBACK_OPERATION, LINKED_REFUND_OPERATION,
     LinkedChargebackRequest, LinkedRefundRequest, LinkedSettlementRequest,
 };
+use rustok_accounting_ports::{
+    AccountingJournalReadPort, AccountingJournalRuntime, normalize_journal_currency,
+};
 use rustok_api::{PortActorKind, PortContext, PortError, manifest_hash::hash_manifest};
-use rustok_core::money::normalize_currency_code;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait, Value};
 use uuid::Uuid;
 
@@ -326,6 +328,22 @@ impl AccountingJournalService {
     }
 }
 
+pub fn in_process_accounting_journal_runtime(db: DatabaseConnection) -> AccountingJournalRuntime {
+    let service = Arc::new(AccountingJournalService::new(db));
+    AccountingJournalRuntime::new(service.clone(), service)
+}
+
+#[async_trait]
+impl AccountingJournalReadPort for AccountingJournalService {
+    async fn read_transaction(
+        &self,
+        context: PortContext,
+        id: Uuid,
+    ) -> Result<JournalTransactionResponse, PortError> {
+        AccountingJournalService::read_transaction(self, context, id).await
+    }
+}
+
 pub fn in_process_document_posting_port(
     db: DatabaseConnection,
 ) -> Arc<dyn AccountingDocumentPostingPort> {
@@ -505,9 +523,7 @@ impl AccountingJournalPort for AccountingJournalService {
 }
 
 pub(super) fn currency(value: &str) -> AccountingResult<String> {
-    normalize_currency_code(value).map_err(|_| {
-        AccountingError::InvalidCurrency("Expected a three-letter currency code".into())
-    })
+    normalize_journal_currency(value).map_err(AccountingError::from)
 }
 
 fn trim_optional(value: &mut Option<String>) {

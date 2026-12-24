@@ -1,101 +1,12 @@
 use crate::error::{AccountingError, AccountingResult};
-use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+pub use rustok_accounting_ports::{MAX_TRANSACTION_LINES, PostingDirection};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PostingDirection {
-    Debit,
-    Credit,
-}
-
-impl PostingDirection {
-    #[inline]
-    pub fn is_debit(&self) -> bool {
-        matches!(self, Self::Debit)
-    }
-
-    #[inline]
-    pub fn is_credit(&self) -> bool {
-        matches!(self, Self::Credit)
-    }
-
-    /// Reverses the posting direction (Debit -> Credit, Credit -> Debit).
-    /// Used for storno and balance reversals.
-    #[inline]
-    pub fn reverse(&self) -> Self {
-        match self {
-            Self::Debit => Self::Credit,
-            Self::Credit => Self::Debit,
-        }
-    }
-}
-
-pub const MAX_TRANSACTION_LINES: usize = 1000;
-
-/// Validates that within a single journal transaction:
-/// 1. The transaction contains at least two postings (at least one debit and one credit).
-/// 2. For every currency involved, total debits equal total credits.
-/// 3. All posting amounts are strictly positive integers in currency minor units.
-/// 4. Currency codes use canonical platform normalization.
-/// 5. The total line count does not exceed MAX_TRANSACTION_LINES.
+/// Native compatibility wrapper; validation itself is shared with portable consumers.
 pub fn validate_transaction_balance<'a, I>(lines: I) -> AccountingResult<()>
 where
     I: IntoIterator<Item = (&'a str, PostingDirection, i64)>,
 {
-    use rustok_core::money::normalize_currency_code;
-    use std::collections::BTreeMap;
-
-    let mut line_count: usize = 0;
-    // currency -> (debit_sum, credit_sum)
-    let mut sums: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-
-    for (currency, direction, amount) in lines {
-        let currency = normalize_currency_code(currency).map_err(|_| {
-            AccountingError::InvalidCurrency("Expected a three-letter currency code".into())
-        })?;
-        if amount <= 0 {
-            return Err(AccountingError::Validation(
-                "Posting amount must be strictly positive".into(),
-            ));
-        }
-        line_count += 1;
-        if line_count > MAX_TRANSACTION_LINES {
-            return Err(AccountingError::Validation(format!(
-                "Journal transaction lines exceed maximum allowed of {MAX_TRANSACTION_LINES}"
-            )));
-        }
-        let entry = sums.entry(currency).or_insert((0, 0));
-        match direction {
-            PostingDirection::Debit => {
-                entry.0 = entry.0.checked_add(amount).ok_or_else(|| {
-                    AccountingError::InvariantViolation("Debit sum overflow".into())
-                })?;
-            }
-            PostingDirection::Credit => {
-                entry.1 = entry.1.checked_add(amount).ok_or_else(|| {
-                    AccountingError::InvariantViolation("Credit sum overflow".into())
-                })?;
-            }
-        }
-    }
-
-    if line_count < 2 {
-        return Err(AccountingError::Validation(
-            "Journal transaction must contain at least two postings (at least one debit and one credit)".to_string(),
-        ));
-    }
-    for (currency, (debits, credits)) in sums {
-        if debits != credits {
-            return Err(AccountingError::UnbalancedTransaction {
-                debit_total_minor: debits,
-                credit_total_minor: credits,
-                currency_code: currency,
-            });
-        }
-    }
-
-    Ok(())
+    rustok_accounting_ports::validate_transaction_balance(lines).map_err(AccountingError::from)
 }
 
 #[cfg(test)]

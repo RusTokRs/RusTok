@@ -65,10 +65,10 @@ impl AccountType {
     }
 }
 
-pub const MAX_ACCOUNT_CODE_LEN: usize = 64;
+pub use rustok_accounting_ports::{
+    MAX_ACCOUNT_CODE_LEN, MAX_CURRENCY_CODE_LEN, MIN_CURRENCY_CODE_LEN,
+};
 pub const MAX_ACCOUNT_NAME_LEN: usize = 255;
-pub const MIN_CURRENCY_CODE_LEN: usize = 3;
-pub const MAX_CURRENCY_CODE_LEN: usize = 10;
 
 /// Canonical Chart of Accounts standard synthetic accounts across RusToK finance.
 pub mod standard_accounts {
