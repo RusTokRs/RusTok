@@ -157,6 +157,7 @@ pub struct ModuleValidationStageReportCommand {
     pub stage_key: String,
     pub status: String,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason_code: Option<String>,
     pub requeue: bool,
 }

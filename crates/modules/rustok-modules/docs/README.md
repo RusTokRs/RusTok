@@ -1957,6 +1957,13 @@ authenticated principal and privilege fact, while the owner locks the current
 binding and permits either `modules.manage` or that bound owner before writing
 the immutable audit fact. No server owner/release SeaORM model remains in the
 production path.
+All current origin-selected validation gates are `owner_evidence`: their
+projection is non-runnable and does not advertise manual or remote reason codes.
+Manual report previews and fresh writes cannot complete them. The live manual
+report envelope requires the caller-reviewed revision and non-nil idempotency
+key; the owner locks the request and checks current review authority before
+replaying historical exact receipts. The response reports the committed status,
+not a newer stage attempt. Local CLI diagnostics never become publication evidence.
 Validation enqueue, manual validation-stage reporting, and every live decision
 (approve, reject, request changes, hold, resume) likewise return that exact
 owner status projection after their command. HTTP no longer reconstructs

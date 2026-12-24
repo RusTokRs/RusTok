@@ -66,11 +66,15 @@ pub(crate) struct RegistryOwnerTransferHttpRequest {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct RegistryValidationStageHttpRequest {
+    #[serde(
+        rename = "expectedRequestRevision",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) expected_request_revision: Option<i64>,
     pub(crate) schema_version: u32,
     pub(crate) dry_run: bool,
     pub(crate) stage: String,
     pub(crate) status: String,
-    pub(crate) detail: Option<String>,
     pub(crate) reason_code: Option<String>,
     pub(crate) requeue: bool,
 }

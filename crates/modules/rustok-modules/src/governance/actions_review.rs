@@ -652,7 +652,7 @@ impl SeaOrmModuleGovernanceService {
 /// Check the authority against its current persisted owner binding while
 /// holding the exact request lock. A transferred owner cannot finish or replay
 /// a review based only on an earlier host authorization snapshot.
-async fn authorize_publish_request_review(
+pub(crate) async fn authorize_publish_request_review(
     tx: &DatabaseTransaction,
     backend: SupportedBackend,
     request_id: &str,

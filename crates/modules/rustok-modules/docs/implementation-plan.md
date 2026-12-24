@@ -1153,10 +1153,14 @@ Still outside the owner boundary:
   request transition, while an exact terminal redelivery remains idempotent.
   Platform-build, external-prebuilt, and Alloy-authored staging use the same
   request CAS and return the resulting owner revision for the next command.
+  All current origin-selected stages project `owner_evidence` rather than
+  runnable manual/remote work. The manual report boundary rejects new reports
+  for these stages, and the host does not replace the caller-reviewed revision.
+  Live review authority is checked before historical receipt replay.
   Manual validation-stage reports and requeues use the same CAS and one
   platform-scoped `ModuleCommandContext`; an immutable receipt rejects an
-  idempotency reuse with changed actor, trace, correlation, stage, status,
-  reason, or requeue evidence. Remote claim and expired-lease requeue advance
+  idempotency reuse with changed actor, reviewed revision, stage, status,
+  reason, or requeue evidence; original trace and correlation remain audit facts. Remote claim and expired-lease requeue advance
   the request revision inside their owner
   transactions; the claim returns that revision and a terminal runner result
   must present it before its stage transition can commit. Lease heartbeat only

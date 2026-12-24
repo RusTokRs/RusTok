@@ -135,25 +135,27 @@ fn build_owner_transfer_registry_request_with_dry_run(
 pub(crate) fn build_validation_stage_registry_request(
     preview: &ModuleValidationStageDryRunPreview,
 ) -> RegistryValidationStageHttpRequest {
-    build_validation_stage_registry_request_with_dry_run(preview, true)
+    build_validation_stage_registry_request_with_dry_run(preview, true, None)
 }
 
 pub(crate) fn build_live_validation_stage_registry_request(
     preview: &ModuleValidationStageDryRunPreview,
+    expected_revision: i64,
 ) -> RegistryValidationStageHttpRequest {
-    build_validation_stage_registry_request_with_dry_run(preview, false)
+    build_validation_stage_registry_request_with_dry_run(preview, false, Some(expected_revision))
 }
 
 fn build_validation_stage_registry_request_with_dry_run(
     preview: &ModuleValidationStageDryRunPreview,
     dry_run: bool,
+    expected_request_revision: Option<i64>,
 ) -> RegistryValidationStageHttpRequest {
     RegistryValidationStageHttpRequest {
+        expected_request_revision,
         schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
         dry_run,
         stage: preview.stage.clone(),
         status: preview.status.clone(),
-        detail: preview.detail.clone(),
         reason_code: preview.reason_code.clone(),
         requeue: preview.requeue,
     }

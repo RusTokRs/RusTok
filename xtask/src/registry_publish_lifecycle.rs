@@ -17,7 +17,6 @@ pub(crate) fn publish_via_registry_live(
     approval_auth_token: Option<&str>,
     approve_reason: Option<String>,
     approve_reason_code: Option<String>,
-    confirm_manual_review: bool,
 ) -> Result<String> {
     let create_endpoint = format!("{}/v2/catalog/publish", registry_url.trim_end_matches('/'));
     let create_request = build_live_publish_registry_request(preview);
@@ -144,13 +143,6 @@ pub(crate) fn publish_via_registry_live(
             "Independent reviewer is not authorized to approve the exact reviewed publish request"
         );
     }
-    let readiness = run_publish_follow_up_stages_if_needed(
-        registry_url,
-        preview,
-        readiness,
-        approval_auth_token,
-        confirm_manual_review,
-    )?;
     if readiness.approval_override_required
         && (approve_reason.as_deref().is_none_or(str::is_empty)
             || approve_reason_code.as_deref().is_none_or(str::is_empty))
@@ -161,24 +153,15 @@ pub(crate) fn publish_via_registry_live(
             .filter(|stage| !stage.status.eq_ignore_ascii_case("passed"))
             .map(|stage| format!("{} ({})", stage.key, stage.status))
             .collect::<Vec<_>>();
-        let security_policy_hint = if publish_status_stage_requires_action(
-            &readiness,
-            "security_policy_review",
-        ) {
-            "; rerun with --confirm-manual-review to complete the local security/policy review path, or provide explicit approve override fields"
-        } else {
-            ""
-        };
         anyhow::bail!(
-            "Registry publish request '{}' still has non-passed follow-up stages [{}]; rerun with --approve-reason and --approve-reason-code <{}> or mark the remaining stages as passed first{}",
+            "Registry publish request '{}' still has non-passed follow-up stages [{}]; rerun with --approve-reason and --approve-reason-code <{}> or complete the origin-specific owner evidence first",
             readiness.request_id,
             pending_stages.join(", "),
             if readiness.approval_override_reason_codes.is_empty() {
                 REGISTRY_APPROVE_OVERRIDE_REASON_CODES.join("|")
             } else {
                 readiness.approval_override_reason_codes.join("|")
-            },
-            security_policy_hint
+            }
         );
     }
 

@@ -3,6 +3,7 @@ use super::*;
 pub(crate) fn validation_stage_via_registry_dry_run(
     registry_url: &str,
     preview: &ModuleValidationStageDryRunPreview,
+    auth_token: &str,
 ) -> Result<String> {
     let endpoint = format!(
         "{}/v2/catalog/publish/{}/stages",
@@ -11,22 +12,30 @@ pub(crate) fn validation_stage_via_registry_dry_run(
     );
     let request = build_validation_stage_registry_request(preview);
 
-    post_registry_json(&endpoint, &request)
+    let response: serde_json::Value =
+        post_registry_json_parsed(&endpoint, &request, Some(auth_token))?;
+    pretty_json(&response)
 }
 
 pub(crate) fn validation_stage_via_registry_live(
     registry_url: &str,
     preview: &ModuleValidationStageDryRunPreview,
     auth_token: &str,
+    expected_revision: i64,
+    idempotency_key: &str,
 ) -> Result<String> {
     let endpoint = format!(
         "{}/v2/catalog/publish/{}/stages",
         registry_url.trim_end_matches('/'),
         preview.request_id
     );
-    let request = build_live_validation_stage_registry_request(preview);
-    let response: RegistryMutationHttpResponse =
-        post_registry_json_parsed(&endpoint, &request, Some(auth_token))?;
+    let request = build_live_validation_stage_registry_request(preview, expected_revision);
+    let response: RegistryMutationHttpResponse = post_registry_json_with_idempotency_parsed(
+        &endpoint,
+        &request,
+        Some(auth_token),
+        Some(idempotency_key),
+    )?;
     if !response.accepted {
         anyhow::bail!(
             "Registry validation stage update was not accepted: {}",
@@ -34,6 +43,13 @@ pub(crate) fn validation_stage_via_registry_live(
         );
     }
 
+    if response.request_id.as_deref() != Some(preview.request_id.as_str())
+        || response.status.as_deref() != Some(preview.status.as_str())
+    {
+        anyhow::bail!(
+            "Registry validation-stage receipt does not match the submitted report; inspect status and retry with the same key"
+        );
+    }
     pretty_json(&response)
 }
 

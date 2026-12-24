@@ -2212,7 +2212,7 @@ try {
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_validation_stage_report_operations",
     ) ||
-    !/report_validation_stage\([\s\S]*?request\.requeue,\s*command_context,/s.test(
+    !/report_validation_stage\(\s*&request_id,\s*&authority,\s*request,\s*command_context,\s*expected_revision,?\s*\)/s.test(
       registryHttpController,
     )
   ) {
@@ -2231,7 +2231,7 @@ try {
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_validation_job_enqueue_operations",
     ) ||
-    !/\.validate_publish_request\(\s*&request_id,\s*&authority,\s*command_context,?\s*\)/s.test(
+    !/\.validate_publish_request\(\s*&request_id,\s*&authority,\s*command_context,\s*expected_revision,\s*request\.retry_rejected,?\s*\)/s.test(
       registryHttpController,
     )
   ) {
@@ -2247,7 +2247,7 @@ try {
       "CREATE TABLE registry_release_yank_operations",
     ) ||
     !registryPublicationMigration.includes("resulting_status = 'yanked'") ||
-    !/\.yank_release\(\s*&request\.slug,\s*&request\.version,\s*reason,\s*reason_code,\s*&authority,\s*command_context,/s.test(
+    !/\.yank_release\(\s*&request\.slug,\s*&request\.version,\s*expected_revision,\s*\(reason,\s*reason_code\),\s*&authority,\s*command_context,/s.test(
       registryHttpController,
     )
   ) {
@@ -2264,7 +2264,7 @@ try {
     !registryPublicationMigration.includes(
       "CREATE TABLE registry_owner_transfer_operations",
     ) ||
-    !/\.transfer_registry_slug_owner\(\s*&request\.slug,[\s\S]*?&authority,\s*command_context,/s.test(
+    !/\.transfer_registry_slug_owner\(\s*&request\.slug,\s*&new_owner,\s*expected_revision,\s*\(reason,\s*reason_code\),\s*&authority,\s*command_context,/s.test(
       registryHttpController,
     )
   ) {

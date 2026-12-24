@@ -124,7 +124,7 @@ pub(crate) fn derive_governance_validation_stages(
     let mut snapshots = Vec::new();
     for required_stage in required_stages {
         if let Some(row) = latest_by_key.get(required_stage.key) {
-            snapshots.push(map_governance_validation_stage_row(row)?);
+            snapshots.push(map_governance_validation_stage_row(row, *required_stage)?);
             continue;
         }
 
@@ -148,7 +148,7 @@ pub(crate) fn derive_governance_validation_stages(
                     _ => "queued",
                 });
             snapshots.push(governance_validation_stage_snapshot(
-                required_stage.key,
+                *required_stage,
                 if status.eq_ignore_ascii_case("pending") {
                     "queued"
                 } else {
@@ -169,7 +169,7 @@ pub(crate) fn derive_governance_validation_stages(
 
         if matches!(request.snapshot.status.as_str(), "approved" | "published") {
             snapshots.push(governance_validation_stage_snapshot(
-                required_stage.key,
+                *required_stage,
                 "queued",
                 governance_gate_detail(required_stage.key),
                 0,
@@ -189,10 +189,10 @@ pub(crate) fn derive_governance_validation_stages(
 
 pub(crate) fn map_governance_validation_stage_row(
     row: &QueryResult,
+    stage: PublicationFollowUpStage,
 ) -> Result<ModuleGovernanceValidationStageSnapshot, ModuleGovernanceError> {
-    let key: String = required_column(row, "stage_key")?;
     Ok(governance_validation_stage_snapshot(
-        &key,
+        stage,
         &required_column::<String>(row, "status")?,
         &required_column::<String>(row, "detail")?,
         required_column(row, "attempt_number")?,
@@ -203,7 +203,7 @@ pub(crate) fn map_governance_validation_stage_row(
 }
 
 pub(crate) fn governance_validation_stage_snapshot(
-    key: &str,
+    stage: PublicationFollowUpStage,
     status: &str,
     detail: &str,
     attempt_number: i32,
@@ -211,6 +211,8 @@ pub(crate) fn governance_validation_stage_snapshot(
     started_at: Option<String>,
     finished_at: Option<String>,
 ) -> ModuleGovernanceValidationStageSnapshot {
+    let key = stage.key;
+    let owner_evidence = stage.runner_kind == "owner_evidence";
     ModuleGovernanceValidationStageSnapshot {
         key: key.to_string(),
         status: status.to_string(),
@@ -219,20 +221,28 @@ pub(crate) fn governance_validation_stage_snapshot(
         updated_at,
         started_at,
         finished_at,
-        execution_mode: governance_stage_execution_mode(key).to_string(),
-        runnable: matches!(
-            key,
-            "compile_smoke" | "targeted_tests" | "security_policy_review"
-        ),
-        requires_manual_confirmation: key == "security_policy_review",
-        allowed_terminal_reason_codes: REGISTRY_VALIDATION_STAGE_REASON_CODES
-            .iter()
-            .map(|value| (*value).to_string())
-            .collect(),
-        suggested_pass_reason_code: governance_stage_pass_reason_code(key).map(str::to_string),
-        suggested_failure_reason_code: governance_stage_failure_reason_code(key)
+        execution_mode: stage.runner_kind.to_string(),
+        runnable: !owner_evidence,
+        requires_manual_confirmation: stage.runner_kind == "manual_review",
+        allowed_terminal_reason_codes: if owner_evidence {
+            Vec::new()
+        } else {
+            REGISTRY_VALIDATION_STAGE_REASON_CODES
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect()
+        },
+        suggested_pass_reason_code: (!owner_evidence)
+            .then(|| governance_stage_pass_reason_code(key))
+            .flatten()
             .map(str::to_string),
-        suggested_blocked_reason_code: governance_stage_blocked_reason_code(key)
+        suggested_failure_reason_code: (!owner_evidence)
+            .then(|| governance_stage_failure_reason_code(key))
+            .flatten()
+            .map(str::to_string),
+        suggested_blocked_reason_code: (!owner_evidence)
+            .then(|| governance_stage_blocked_reason_code(key))
+            .flatten()
             .map(str::to_string),
     }
 }
@@ -894,14 +904,6 @@ pub(crate) fn governance_gate_detail(key: &str) -> &'static str {
             "Security and policy review await exact origin-specific owner evidence."
         }
         _ => "External follow-up gate is still pending.",
-    }
-}
-
-pub(crate) fn governance_stage_execution_mode(key: &str) -> &'static str {
-    match key {
-        "security_policy_review" => "manual_review",
-        "compile_smoke" | "targeted_tests" => "remote",
-        _ => "external",
     }
 }
 

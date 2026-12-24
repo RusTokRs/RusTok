@@ -303,6 +303,7 @@ fn validation_stage_report_normalizes_transport_values_inside_owner() {
         stage_key: " TARGETED_TESTS ".to_string(),
         status: " PASSED ".to_string(),
         actor_principal: serde_json::json!({ "kind": "user", "id": actor_id }),
+        actor_can_manage_modules: true,
         reason_code: Some(" TEST_FAILURE ".to_string()),
         requeue: false,
     }
@@ -616,4 +617,91 @@ async fn postgres_remote_heartbeat_cannot_revive_lease_after_row_lock_wait() {
         .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn manual_stage_report_checks_current_owner_before_receipt_and_rejects_new_owner_evidence_report()
+ {
+    let database = Database::connect("sqlite::memory:").await.unwrap();
+    database.execute_unprepared(
+        "CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, artifact_origin TEXT NOT NULL);
+         CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL);
+         CREATE TABLE registry_validation_stage_report_operations (request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL, idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL, correlation_id TEXT NOT NULL, actor_principal TEXT NOT NULL, stage_key TEXT NOT NULL, status TEXT NOT NULL, reason_code TEXT NULL, requeue BOOLEAN NOT NULL);
+         INSERT INTO registry_publish_requests VALUES ('request-1', 'sample-module', '1.0.0', 5, 'approved', 'platform_built');"
+    ).await.unwrap();
+    let actor_id = Uuid::new_v4();
+    let key = Uuid::new_v4();
+    let actor =
+        serde_json::json!({"kind":"user","user_id":actor_id,"subject":format!("user:{actor_id}")});
+    let command = ModuleValidationStageReportCommand {
+        request_id: "request-1".into(),
+        expected_revision: 4,
+        context: ModuleCommandContext {
+            actor_id,
+            tenant_id: None,
+            trace_id: "test:manual-stage".into(),
+            correlation_id: key,
+            idempotency_key: key,
+        },
+        stage_key: "compile_smoke".into(),
+        status: "running".into(),
+        actor_principal: actor.clone(),
+        actor_can_manage_modules: false,
+        reason_code: None,
+        requeue: false,
+    };
+    let service = SeaOrmModuleGovernanceService::new(database.clone());
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_validation_stage_report_operations VALUES ('request-1', 4, ?, ?, 'test:manual-stage', ?, ?, 'compile_smoke', 'running', NULL, false)",
+        [key.to_string().into(), actor_id.to_string().into(), key.to_string().into(), actor.to_string().into()]
+    )).await.unwrap();
+    assert_eq!(
+        service.report_validation_stage(command.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestReviewUnauthorized)
+    );
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO registry_module_owners VALUES ('sample-module', ?)",
+            [actor.to_string().into()],
+        ))
+        .await
+        .unwrap();
+    // Historical exact receipt remains read-only, even though its revision is stale.
+    service
+        .report_validation_stage(command.clone())
+        .await
+        .unwrap();
+    let mut fresh = command.clone();
+    fresh.context.idempotency_key = Uuid::new_v4();
+    assert_eq!(
+        service.report_validation_stage(fresh.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestRevisionConflict {
+            expected: 4,
+            current: 5
+        })
+    );
+    fresh.expected_revision = 5;
+    assert_eq!(
+        service.report_validation_stage(fresh).await,
+        Err(
+            ModuleGovernanceError::OwnerEvidenceValidationStageCannotBeReported(
+                "compile_smoke".into()
+            )
+        )
+    );
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE registry_module_owners SET owner_principal = ?",
+            [serde_json::json!({"kind":"user","user_id":Uuid::new_v4()})
+                .to_string()
+                .into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        service.report_validation_stage(command).await,
+        Err(ModuleGovernanceError::PublishRequestReviewUnauthorized)
+    );
 }

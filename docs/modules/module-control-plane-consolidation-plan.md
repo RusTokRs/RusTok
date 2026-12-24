@@ -586,10 +586,16 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   evidence commands now use the same CAS: a newly recorded immutable fact
   advances the aggregate, while an exact replay returns the locked revision.
   The platform evidence producer chains the source, build-evidence, and
-  admission revisions. Manual validation-stage reports/requeues use the same
+  admission revisions. The origin-selected validation-stage projection now exposes
+  `owner_evidence` and non-runnable status for every current publication profile;
+  no current gate can be completed by an operator report or local Cargo run.
+  The manual report boundary rejects owner-evidence previews and fresh writes,
+  requires the caller-reviewed revision and live review authority before receipt
+  replay, and returns the committed report status rather than a newer attempt.
+  Manual validation-stage reports/requeues use the same
   CAS and one platform-scoped `ModuleCommandContext`; their durable receipt
-  rejects any idempotency reuse with changed actor, trace, correlation, stage,
-  status, reason, or requeue evidence. Remote claim and expired-lease requeue
+  rejects any idempotency reuse with changed actor, reviewed revision, stage,
+  status, reason, or requeue evidence; original trace and correlation remain audit facts. Remote claim and expired-lease requeue
   advance the aggregate, and the
   claim carries the resulting revision which a terminal result must present.
   Heartbeat only renews an existing operational lease. All current

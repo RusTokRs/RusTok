@@ -21,7 +21,11 @@ pub(crate) fn module_publish_command(args: &[String]) -> Result<()> {
     };
     let approve_reason = approve_reason_argument(&args[1..]);
     let approve_reason_code = approve_reason_code_argument(&args[1..])?;
-    let confirm_manual_review = manual_review_confirmation_argument(&args[1..]);
+    if manual_review_confirmation_argument(&args[1..]) {
+        anyhow::bail!(
+            "Publication stages require origin-specific owner evidence; --confirm-manual-review cannot complete them"
+        );
+    }
     let live_registry_url = if dry_run {
         None
     } else {
@@ -68,7 +72,6 @@ pub(crate) fn module_publish_command(args: &[String]) -> Result<()> {
             approval_auth_token.as_deref(),
             approve_reason,
             approve_reason_code,
-            confirm_manual_review,
         )?;
         println!("{payload}");
     }

@@ -872,6 +872,8 @@ pub struct RegistryAuthorSignatureEvidenceRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegistryValidationStageReportRequest {
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]

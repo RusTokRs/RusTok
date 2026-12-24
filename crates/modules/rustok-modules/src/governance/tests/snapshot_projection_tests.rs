@@ -327,6 +327,13 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
     assert_eq!(status.validation_stages.len(), 1);
     assert_eq!(status.validation_stages[0].key, "security_policy_review");
     assert_eq!(status.validation_stages[0].status, "failed");
+    assert_eq!(status.validation_stages[0].execution_mode, "owner_evidence");
+    assert!(!status.validation_stages[0].runnable);
+    assert!(
+        status.validation_stages[0]
+            .allowed_terminal_reason_codes
+            .is_empty()
+    );
     assert_eq!(
         status
             .governance_actions

@@ -364,12 +364,7 @@ fn build_validation_stage_registry_request_serializes_requeue_contract() {
             .and_then(serde_json::Value::as_bool),
         Some(true)
     );
-    assert_eq!(
-        request_body
-            .get("detail")
-            .and_then(serde_json::Value::as_str),
-        Some("Waiting for external rerun.")
-    );
+    assert!(request_body.get("detail").is_none());
     assert_eq!(
         request_body
             .get("dry_run")
@@ -390,9 +385,12 @@ fn build_live_validation_stage_registry_request_turns_off_dry_run() {
         requeue: false,
     };
 
-    let request_body = serde_json::to_value(build_live_validation_stage_registry_request(&preview))
-        .expect("live stage request should serialize");
+    let request_body =
+        serde_json::to_value(build_live_validation_stage_registry_request(&preview, 7))
+            .expect("live stage request should serialize");
 
+    assert_eq!(request_body["expectedRequestRevision"], 7);
+    assert!(request_body.get("detail").is_none());
     assert_eq!(
         request_body
             .get("dry_run")
@@ -408,7 +406,7 @@ fn build_live_validation_stage_registry_request_turns_off_dry_run() {
 }
 
 #[test]
-fn build_validation_stage_registry_request_preserves_null_detail() {
+fn build_validation_stage_registry_request_omits_removed_detail_and_revision() {
     let preview = ModuleValidationStageDryRunPreview {
         action: "validation_stage".to_string(),
         request_id: "rpr_null".to_string(),
@@ -422,16 +420,8 @@ fn build_validation_stage_registry_request_preserves_null_detail() {
     let request_body = serde_json::to_value(build_validation_stage_registry_request(&preview))
         .expect("stage request should serialize");
 
-    assert!(
-        request_body.get("detail").is_some(),
-        "stage request keeps explicit detail field for API contract stability"
-    );
-    assert!(
-        request_body
-            .get("detail")
-            .is_some_and(serde_json::Value::is_null),
-        "detail should serialize as null when operator omitted it"
-    );
+    assert!(request_body.get("detail").is_none());
+    assert!(request_body.get("expectedRequestRevision").is_none());
 }
 
 #[test]
@@ -559,7 +549,7 @@ fn module_stage_command_live_requires_auth_token() {
 }
 
 #[test]
-fn module_stage_run_command_live_requires_auth_token() {
+fn module_stage_run_command_rejects_registry_delivery() {
     let _cwd_guard = WorkspaceRootGuard::enter();
     let args = vec![
         "blog".to_string(),
@@ -570,12 +560,12 @@ fn module_stage_run_command_live_requires_auth_token() {
     ];
 
     let error = module_stage_run_command(&args)
-        .expect_err("live stage-run should require auth token before any network call");
+        .expect_err("local diagnostic must reject registry delivery");
 
     assert!(
         error
             .to_string()
-            .contains("Live module stage-run requires --auth-token <token>")
+            .contains("module stage-run is a local diagnostic only")
     );
 }
 

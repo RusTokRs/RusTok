@@ -1214,6 +1214,21 @@ async fn report_validation_stage(
             .await
             .map_err(map_registry_governance_error)?
             .ok_or(Error::NotFound)?;
+        if !snapshot.authorization.can_review {
+            return Err(Error::Forbidden(
+                "Registry validation stage reporting requires review authority".into(),
+            ));
+        }
+        let stage = snapshot
+            .validation_stages
+            .iter()
+            .find(|stage| stage.key.eq_ignore_ascii_case(request.stage.trim()))
+            .ok_or_else(|| {
+                Error::BadRequest("Unknown validation stage for this publish request".into())
+            })?;
+        if !stage.runnable {
+            return Err(Error::BadRequest("Validation stage requires origin-specific owner evidence; manual reports are not supported".into()));
+        }
         let mut warnings = Vec::new();
         let normalized_status = request.status.trim().to_ascii_lowercase();
         if matches!(normalized_status.as_str(), "passed" | "failed" | "blocked")
@@ -1257,15 +1272,14 @@ async fn report_validation_stage(
                 "Registry validation stage reporting requires authentication".into(),
             )
         })?;
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let result = RegistryGovernanceService::new(ctx.db_clone())
         .report_validation_stage(
             &request_id,
             &authority,
-            &request.stage,
-            &request.status,
-            request.reason_code.as_deref(),
-            request.requeue,
+            request,
             command_context,
+            expected_revision,
         )
         .await
         .map_err(map_registry_governance_error)?;
@@ -1277,7 +1291,7 @@ async fn report_validation_stage(
             dry_run: false,
             accepted: true,
             request_id: Some(result.status.request.id.clone()),
-            status: Some(result.stage.status),
+            status: Some(result.stage_status),
             slug: result.status.request.slug,
             version: result.status.request.version,
             warnings: Vec::new(),
@@ -3154,7 +3168,7 @@ fn validate_validation_stage_report_request(
         )));
     }
 
-    if request.requeue && status != "queued" {
+    if request.requeue != (status == "queued") {
         return Err(Error::BadRequest(
             "Registry validation stage requeue requires status='queued'".to_string(),
         ));
@@ -3674,6 +3688,33 @@ mod marketplace_registry_tests {
         assert_eq!(
             super::required_registry_expected_revision(request.expected_request_revision)
                 .expect("reviewed revision"),
+            7
+        );
+    }
+
+    #[test]
+    fn manual_stage_report_decodes_reviewed_revision_and_rejects_ambiguous_queue() {
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!(0),
+            serde_json::json!(i64::MAX),
+        ] {
+            let request: super::RegistryValidationStageReportRequest = serde_json::from_value(serde_json::json!({
+                "stage": "compile_smoke", "status": "running", "expectedRequestRevision": invalid
+            })).expect("report payload");
+            assert!(
+                super::required_registry_expected_revision(request.expected_request_revision)
+                    .is_err()
+            );
+        }
+        let request: super::RegistryValidationStageReportRequest =
+            serde_json::from_value(serde_json::json!({
+                "stage": "compile_smoke", "status": "queued", "expectedRequestRevision": 7
+            }))
+            .expect("report payload");
+        assert!(super::validate_validation_stage_report_request(&request).is_err());
+        assert_eq!(
+            super::required_registry_expected_revision(request.expected_request_revision).unwrap(),
             7
         );
     }

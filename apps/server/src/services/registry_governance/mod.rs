@@ -1,7 +1,6 @@
 use anyhow::{Context, anyhow};
 use rustok_modules::{
-    ModuleControlPlane, ModuleGovernancePublishRequestStatusSnapshot,
-    ModuleGovernanceValidationStageSnapshot, SeaOrmModuleGovernanceService,
+    ModuleControlPlane, ModuleGovernancePublishRequestStatusSnapshot, SeaOrmModuleGovernanceService,
 };
 use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
@@ -145,7 +144,7 @@ pub struct RegistryValidationQueueResult {
 #[derive(Debug, Clone)]
 pub struct RegistryValidationStageReportResult {
     pub status: ModuleGovernancePublishRequestStatusSnapshot,
-    pub stage: ModuleGovernanceValidationStageSnapshot,
+    pub stage_status: String,
 }
 
 #[derive(Debug, Clone)]

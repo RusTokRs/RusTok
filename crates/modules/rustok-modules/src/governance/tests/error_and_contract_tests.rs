@@ -165,7 +165,7 @@ fn follow_up_stage_contract_is_selected_by_artifact_origin() {
 #[test]
 fn lifecycle_stage_metadata_is_derived_only_by_the_owner_contract() {
     let compile = governance_validation_stage_snapshot(
-        "compile_smoke",
+        PLATFORM_BUILT_FOLLOW_UP_STAGES[0],
         "queued",
         "waiting",
         0,
@@ -173,16 +173,13 @@ fn lifecycle_stage_metadata_is_derived_only_by_the_owner_contract() {
         None,
         None,
     );
-    assert_eq!(compile.execution_mode, "remote");
-    assert!(compile.runnable);
+    assert_eq!(compile.execution_mode, "owner_evidence");
+    assert!(!compile.runnable);
     assert!(!compile.requires_manual_confirmation);
-    assert_eq!(
-        compile.suggested_failure_reason_code.as_deref(),
-        Some("build_failure")
-    );
+    assert_eq!(compile.suggested_failure_reason_code.as_deref(), None);
 
     let security = governance_validation_stage_snapshot(
-        "security_policy_review",
+        EXTERNAL_PREBUILT_FOLLOW_UP_STAGES[0],
         "queued",
         "waiting",
         0,
@@ -190,27 +187,18 @@ fn lifecycle_stage_metadata_is_derived_only_by_the_owner_contract() {
         None,
         None,
     );
-    assert_eq!(security.execution_mode, "manual_review");
-    assert!(security.runnable);
-    assert!(security.requires_manual_confirmation);
-    assert_eq!(
-        security.suggested_pass_reason_code.as_deref(),
-        Some("manual_review_complete")
-    );
-    assert_eq!(
-        security.allowed_terminal_reason_codes,
-        REGISTRY_VALIDATION_STAGE_REASON_CODES
-            .iter()
-            .map(|value| (*value).to_string())
-            .collect::<Vec<_>>()
-    );
+    assert_eq!(security.execution_mode, "owner_evidence");
+    assert!(!security.runnable);
+    assert!(!security.requires_manual_confirmation);
+    assert_eq!(security.suggested_pass_reason_code.as_deref(), None);
+    assert!(security.allowed_terminal_reason_codes.is_empty());
 }
 
 #[test]
 fn lifecycle_actions_fail_closed_for_unpassed_approval_gates() {
     let request = governance_request_snapshot("approved", "platform_built");
     let validation_stages = vec![governance_validation_stage_snapshot(
-        "compile_smoke",
+        PLATFORM_BUILT_FOLLOW_UP_STAGES[0],
         "failed",
         "failed",
         1,

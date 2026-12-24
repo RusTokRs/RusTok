@@ -433,8 +433,8 @@ pub fn approval_override_warning_lines(
             "{}: {}.",
             tr(
                 locale,
-                "Fill both Reason and Reason code before approving, or mark the remaining stages as passed first",
-                "Перед approve заполните и Reason, и Reason code, либо сначала переведите оставшиеся stages в passed"
+                "Fill both Reason and Reason code before approving, or complete the remaining origin-specific owner evidence first",
+                "Перед approve заполните Reason и Reason code либо завершите необходимые проверки владельца"
             ),
             REGISTRY_APPROVE_OVERRIDE_REASON_CODES.join(", ")
         ),
@@ -453,17 +453,7 @@ pub fn validation_stage_runner_xtask_hint(
     request_id: &str,
     stage_key: &str,
 ) -> String {
-    if stage_key.eq_ignore_ascii_case("security_policy_review") {
-        format!(
-            "cargo xtask module stage-run {} {} {} --confirm-manual-review --detail \"Manual security/policy review completed.\" --registry-url <registry-url> --auth-token <token>",
-            module_slug, request_id, stage_key
-        )
-    } else {
-        format!(
-            "cargo xtask module stage-run {} {} {} --registry-url <registry-url> --auth-token <token>",
-            module_slug, request_id, stage_key
-        )
-    }
+    format!("cargo xtask module stage-run {module_slug} {request_id} {stage_key} --dry-run")
 }
 
 pub fn registry_mutation_result_summary(result: &RegistryMutationResult, locale: Locale) -> String {
@@ -1368,14 +1358,10 @@ pub fn registry_operator_command_lines(
     {
         for stage in validation_stages {
             if validation_stage_has_local_xtask_runner(&stage.key) {
-                let mut command =
-                    validation_stage_runner_xtask_hint(&module.slug, &request.id, &stage.key);
-                command.push_str(" --dry-run");
-                lines.push(command);
-            } else {
-                lines.push(format!(
-                    "cargo xtask module stage {} {} <queued|running|passed|failed|blocked> --dry-run",
-                    request.id, stage.key
+                lines.push(validation_stage_runner_xtask_hint(
+                    &module.slug,
+                    &request.id,
+                    &stage.key,
                 ));
             }
         }
@@ -1534,39 +1520,6 @@ pub fn registry_live_api_action_lines(
             xtask_hint: None,
             write_path: true,
         });
-        for stage in validation_stages {
-            lines.push(RegistryLiveApiActionHint {
-                endpoint: format!("POST /v2/catalog/publish/{}/stages", request.id),
-                authority: registry_review_authority_label(owner_binding, locale),
-                note: Some(
-                    tr(
-                        locale,
-                        "Persist external follow-up validation stage state without changing publish approval semantics.",
-                        "Сохранить состояние внешнего follow-up validation stage без изменения publish approval semantics.",
-                    )
-                    .to_string(),
-                ),
-                body_hint: Some(format!(
-                    "{{ \"schema_version\": 1, \"dry_run\": false, \"stage\": \"{}\", \"status\": \"passed\", \"detail\": \"External validation recorded by operator.\", \"reason_code\": \"{}\", \"requeue\": false }}",
-                    stage.key,
-                    if stage.key.eq_ignore_ascii_case("security_policy_review") {
-                        "manual_review_complete"
-                    } else {
-                        "local_runner_passed"
-                    }
-                )),
-                header_hint: Some(bearer_header_hint()),
-                xtask_hint: Some(if validation_stage_has_local_xtask_runner(&stage.key) {
-                    validation_stage_runner_xtask_hint(&module.slug, &request.id, &stage.key)
-                } else {
-                    format!(
-                        "cargo xtask module stage {} {} passed --detail \"External validation recorded by operator.\" --registry-url <registry-url> --auth-token <token>",
-                        request.id, stage.key
-                    )
-                }),
-                write_path: true,
-            });
-        }
     } else if status_eq(&request.status, "validating") {
         lines.push(RegistryLiveApiActionHint {
             endpoint: format!("GET /v2/catalog/publish/{}", request.id),
@@ -2821,11 +2774,51 @@ mod tests {
     }
 
     #[test]
-    fn validation_stage_runner_hint_requires_auth_token() {
+    fn validation_stage_runner_hint_is_local_diagnostic_only() {
         let hint = validation_stage_runner_xtask_hint("example-module", "req_123", "compile_smoke");
 
-        assert!(hint.contains("--registry-url <registry-url>"));
-        assert!(hint.contains("--auth-token <token>"));
+        assert!(hint.contains("--dry-run"));
+        assert!(!hint.contains("--registry-url"));
+        assert!(!hint.contains("--auth-token"));
+    }
+
+    #[test]
+    fn owner_evidence_gate_never_advertises_manual_stage_writer() {
+        let module = sample_module();
+        let request = sample_request("approved", Some("user:publisher"));
+        let stages = [RegistryValidationStageLifecycle {
+            key: "security_policy_review".into(),
+            status: "queued".into(),
+            detail: "Awaiting exact owner evidence".into(),
+            attempt_number: 1,
+            updated_at: String::new(),
+            started_at: None,
+            finished_at: None,
+            execution_mode: "owner_evidence".into(),
+            runnable: false,
+            requires_manual_confirmation: false,
+            allowed_terminal_reason_codes: Vec::new(),
+            suggested_pass_reason_code: None,
+            suggested_failure_reason_code: None,
+            suggested_blocked_reason_code: None,
+        }];
+        let hints = registry_live_api_action_lines(
+            &module,
+            Some(&request),
+            None,
+            None,
+            &stages,
+            Locale::En,
+        );
+        assert!(!hints.iter().any(|hint| hint.endpoint.ends_with("/stages")));
+        let commands =
+            registry_operator_command_lines(&module, Some(&request), None, None, &stages);
+        assert!(
+            commands
+                .iter()
+                .any(|hint| hint.contains("stage-run") && hint.ends_with("--dry-run"))
+        );
+        assert!(!commands.iter().any(|hint| hint.contains("module stage ")));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Validation stage reporting and remote stage completion.
 
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, Statement, Value};
 
+use super::actions_review::authorize_publish_request_review;
 use super::helpers::*;
 use super::receipts::*;
 use super::receipts_reviews::*;
@@ -16,9 +17,7 @@ impl SeaOrmModuleGovernanceService {
         command: ModuleValidationStageReportCommand,
     ) -> Result<(), ModuleGovernanceError> {
         let command = command.normalized()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         crate::backend::set_platform_scope(&tx)
@@ -38,6 +37,14 @@ impl SeaOrmModuleGovernanceService {
             requeue: command.requeue,
         };
         lock_publish_request(&tx, backend, &command.request_id).await?;
+        authorize_publish_request_review(
+            &tx,
+            backend,
+            &command.request_id,
+            &command.actor_principal,
+            command.actor_can_manage_modules,
+        )
+        .await?;
         if validation_stage_report_replay(&tx, backend, &receipt).await? {
             tx.commit().await.map_err(store_error)?;
             return Ok(());

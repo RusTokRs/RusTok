@@ -43,13 +43,13 @@ pub(crate) fn print_module_usage() {
     println!("  cargo xtask module validate [slug]");
     println!("  {MODULE_TEST_USAGE}");
     println!(
-        "  cargo xtask module stage-run <slug> <request-id> <stage> [--dry-run] [--registry-url <url>] [--auth-token <token>] [--detail <text>] [--confirm-manual-review]"
+        "  cargo xtask module stage-run <slug> <request-id> <stage> [--dry-run] [--detail <text>] (local diagnostic only)"
     );
     println!(
         "  cargo xtask module runner <runner-id> [--dry-run] [--once] [--registry-url <url>] [--runner-token <token>] [--poll-interval-ms <ms>] [--heartbeat-interval-ms <ms>] [--confirm-manual-review]"
     );
     println!(
-        "  cargo xtask module publish <slug> [--dry-run] [--registry-url <url>] [--auth-token <token>] [--auto-approve --approve-auth-token <independent-reviewer-token>] [--approve-reason <text>] [--approve-reason-code <code>] [--confirm-manual-review]"
+        "  cargo xtask module publish <slug> [--dry-run] [--registry-url <url>] [--auth-token <token>] [--auto-approve --approve-auth-token <independent-reviewer-token>] [--approve-reason <text>] [--approve-reason-code <code>]"
     );
     println!(
         "  cargo xtask module request-changes <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>"
@@ -61,7 +61,7 @@ pub(crate) fn print_module_usage() {
         "  cargo xtask module resume <request-id> [--dry-run] [--registry-url <url>] --auth-token <token> --reason <text> --reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>"
     );
     println!(
-        "  cargo xtask module stage <request-id> <stage> <status> [--dry-run] [--detail <text>] [--reason-code <code>] [--registry-url <url>] [--auth-token <token>] [--requeue]"
+        "  cargo xtask module stage <request-id> <stage> <status> [--dry-run] [--reason-code <code>] [--registry-url <url>] [--auth-token <token>] [--expected-revision <revision>] [--idempotency-key <uuid>] [--requeue]"
     );
     println!(
         "  cargo xtask module owner-transfer <slug> <new-owner-user-id> [--dry-run] [--reason <text>] [--reason-code <code> --expected-revision <reviewed-revision> --idempotency-key <uuid>] [--registry-url <url>] [--auth-token <token>]"
@@ -189,25 +189,16 @@ pub(crate) fn module_stage_run_command(args: &[String]) -> Result<()> {
     }
 
     let dry_run = args.iter().skip(3).any(|arg| arg == "--dry-run");
-    let registry_url = registry_url_argument(&args[3..]);
-    let auth_token = auth_token_argument(&args[3..]);
-    let live_registry_url = if dry_run {
-        None
-    } else {
-        Some(registry_url.clone().with_context(
-            || "Live module stage-run requires --registry-url or RUSTOK_MODULE_REGISTRY_URL",
-        )?)
-    };
-    let live_auth_token = if dry_run {
-        None
-    } else {
-        Some(auth_token.with_context(|| {
-            format!(
-                "Live module stage-run requires --auth-token <token> or {}",
-                MODULE_AUTH_TOKEN_ENV
-            )
-        })?)
-    };
+    if args[3..].iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--registry-url" | "--auth-token" | "--confirm-manual-review"
+        )
+    }) {
+        anyhow::bail!(
+            "module stage-run is a local diagnostic only; registry publication requires origin-specific owner evidence"
+        );
+    }
     let manifest_path = manifest_path();
     let manifest = load_manifest_from(&manifest_path)?;
     let workspace_manifest = load_workspace_manifest()?;
@@ -216,32 +207,23 @@ pub(crate) fn module_stage_run_command(args: &[String]) -> Result<()> {
         .get(slug)
         .with_context(|| format!("Unknown module slug '{slug}'"))?;
     let preview = build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
-    let plan = build_module_validation_stage_run_preview(
+    let mut plan = build_module_validation_stage_run_preview(
         &preview,
         request_id,
         &stage,
         detail_argument(&args[3..]),
     )?;
-    let confirm_manual_review = manual_review_confirmation_argument(&args[3..]);
 
+    plan.action = "local_validation_diagnostic".to_string();
+    plan.requires_manual_confirmation = false;
     if dry_run {
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
     }
 
-    if plan.requires_manual_confirmation && !confirm_manual_review {
-        anyhow::bail!(
-            "module stage-run '{}' requires --confirm-manual-review before persisting a passed security/policy review",
-            plan.stage
-        );
+    for command in &plan.commands {
+        run_command(command)?;
     }
-    let live_registry_url = live_registry_url
-        .as_deref()
-        .with_context(|| "Live module stage-run requires resolved registry URL")?;
-    let live_auth_token = live_auth_token
-        .as_deref()
-        .with_context(|| "Live module stage-run requires resolved auth token")?;
-    run_validation_stage_plan_via_registry(live_registry_url, &plan, live_auth_token)?;
     println!("{}", serde_json::to_string_pretty(&plan)?);
     Ok(())
 }

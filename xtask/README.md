@@ -51,6 +51,8 @@ cargo xtask module owner-transfer <slug> <new-owner-user-id> --dry-run --auth-to
 cargo xtask module yank <slug> <version> --dry-run --auth-token <token> --reason <text> --reason-code <code>
 ```
 
+`module stage-run` is a local diagnostic: it does not contact the registry or report publication evidence. Current origin-selected validation gates require owner evidence; `module publish --auto-approve` cannot mark those gates passed using a local review. A historical manual report retry uses `module stage` with the original `--expected-revision` and `--idempotency-key` and structured reason code, not free-text detail.
+
 Use `--dry-run` first for commands that would contact the registry or mutate publish lifecycle state. For live `request-changes`, `hold` and `resume`, inspect the exact request status with `GET /v2/catalog/publish/{request_id}`, then supply `--expected-revision <reviewed-revision>` and `--idempotency-key <non-nil-uuid>`. Retain both values for an uncertain retry of the same decision; a new review must use a new key. The CLI does not substitute a newly fetched revision.
 The live publish orchestration supplies distinct idempotency UUIDs to creation,
 artifact upload, validation and approval. Validation reads and verifies the exact
