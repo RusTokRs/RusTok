@@ -57,6 +57,8 @@ job controls.
   executable, not a mutable rustup selector or source-provided wrapper).
 - `RUSTOK_MODULE_BUILD_CARGO_DIGEST` (the exact lowercase SHA-256 digest of
   that executable, also required of the launched job's Cargo).
+- `RUSTOK_MODULE_BUILD_RUSTC` (absolute pinned compiler executable used by metadata and the job).
+- `RUSTOK_MODULE_BUILD_RUSTC_DIGEST` (exact lowercase SHA-256 of rustc).
 - `RUSTOK_MODULE_BUILD_CARGO_HOME` (an absolute non-symlink deployment-owned
   Cargo cache directory).
 - `RUSTOK_MODULE_BUILD_WASM_TOOLS` (an absolute non-symlink image-owned
@@ -194,7 +196,7 @@ request-scoped source/output/target/home paths, the fixed
 a verified `CARGO_HOME`, and
 `CARGO_NET_OFFLINE=true`. The launcher must independently verify the exact Cargo digest in the pinned
 OCI job image before use and invoke that fixed executable. The exposed
-`RUSTOK_MODULE_BUILD_OCI_JOB_RECEIPT_PROTOCOL_VERSION` is 6. The job must
+`RUSTOK_MODULE_BUILD_OCI_JOB_RECEIPT_PROTOCOL_VERSION` is 7. The job must
 not clear or override offline mode. Cargo homes containing config or
 credential files are rejected. The worker uses a fixed image-owned workdir,
 caps aggregate stdout/stderr by the request output limit while reading it,
@@ -243,8 +245,8 @@ delete them merely because a gRPC call returned or a lease expired.
 
 The owner never replaces a running claim, even after expiry. The read-only
 recovery RPC requires a matching local receipt and does not start tools or
-create a workspace. The local scope v3 rejects legacy unbound receipts.
-OCI receipt v6 and materializer receipt v3 require the fence digest through
+create a workspace. The local scope v4 rejects receipts from older cache/tool contracts.
+OCI receipt v7 and materializer receipt v3 require the fence digest through
 `RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST` and
 `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_EXECUTION_FENCE_DIGEST` respectively.
 The digest uses SHA-256 over NUL-delimited domain
@@ -260,17 +262,17 @@ sweeper for started attempts.
 
 Before the worker accepts any terminal result, the launched job must write the
 regular non-symlink `oci-job-receipt.json` file in its output directory. Its
-bounded JSON object contains `protocol_version: 6`, `request_id`,
+bounded JSON object contains `protocol_version: 7`, `request_id`,
 `source_digest`, `scenario_digest`, `attempt`, `dependency_lock_digest`,
 `toolchain_digest`, `wit_digest`, `component_target`, `cargo_digest`, `request_digest`,
-`execution_fence_digest`, `runtime`, `image_digest`, and a bounded opaque `job_id`. The worker requires
+`execution_fence_digest`, `cargo_cache_digest`, `rustc_digest`, `runtime`, `image_digest`, and a bounded opaque `job_id`. The worker requires
 those values to equal the immutable request, its exact canonical request JSON,
 the exact execution fence, and its fixed
-gVisor/Kata, image and Cargo digest configuration; a missing, oversized, symlinked,
+gVisor/Kata, image, Cargo, rustc and exact verified cold cache digest configuration; a missing, oversized, symlinked,
 malformed, unknown-field-bearing, or mismatched receipt is a transport failure
-and is never accepted as build evidence. The launcher must be updated to v6
+and is never accepted as build evidence. The launcher must be updated to v7
 coordinately with this worker and the optional v3 materializer. No legacy
-receipt is accepted. Local terminal replay also binds the configured Cargo,
+receipt is accepted. Local terminal replay also binds the configured Cargo, rustc,
 wasm-tools and materializer digests; reconcile stored older attempt scopes
 rather than running their external commands again.
 
@@ -438,7 +440,62 @@ Metadata and build use job-private HOME and CARGO_TARGET_DIR paths
 separate from source and cache. The worker checks source-tree Cargo configuration
 through ancestors immediately before metadata and launcher invocation, reads
 policy manifests/lockfile through bounded retained file handles, and rechecks
-Cargo home structure after metadata. This is not proof that a remote
-materializer has stopped or that its cache package content is cryptographically
-verified against every locked dependency; those provider/cache-freeze proofs
-remain open.
+Cargo home structure after metadata. A fresh metadata home and a second cold build home are now imported from
+lock-verified archive inputs, not the materializer unpacked tree. This is not
+proof that a remote materializer has stopped or the OCI launcher mounted the
+exact checked input; provider/cache-freeze proofs remain open.
+
+
+### Verified cold Cargo cache (current worker contract)
+
+The prewarmed default Cargo home and scoped materializer output are input
+providers, not execution caches. The worker accepts the crates.io sparse
+registry layout (one unambiguous index.crates.io-<16 lowercase hex> directory).
+The current authoring owner selects crates.io with Git disabled. Git checkouts,
+alternate registries and unsupported/ambiguous layouts require a separate
+verified importer; the current worker fails closed as infrastructure uncertainty.
+
+For each registry package in the verified Cargo.lock, the worker streams its
+exact name/version archive through a retained regular-file handle into a fresh
+metadata-cargo-home, hashing actual bytes and comparing the lock checksum. It
+rejects symlinks, linked files, missing archives and unbounded gzip/tar
+expansion. It checks package paths and identity, manifest dependency policy,
+build scripts and native links before host Cargo sees them. Only the required
+sparse-index records and a fixed crates.io config.json are copied; provider
+registry/src, git databases, Cargo configuration, credentials, executables and
+lock/scratch state never enter the metadata home. Index records are bounded
+data, not cryptographic proof of feature metadata supplied by a registry.
+
+The resolved metadata package identities and edges must be a subset of the
+exact verified lock graph; ambiguous short dependency identities, unknown
+packages/edges, malformed source and target/manifest paths outside the package
+root are rejected. The pinned Cargo invocation receives the pinned absolute
+rustc through RUSTC, not a PATH lookup; rustc --version must match the requested
+toolchain. Cargo and rustc digests are checked before execution.
+
+After metadata, the worker reconstructs build-cargo-home from only the original
+verified input manifest, rehashes every copied byte, and refuses additions or
+changes. In particular, even metadata's unpacked registry/src is discarded as
+input to the build. Source copies, retained scoped materializer output,
+metadata home and the reserved compressed/expanded build inputs share the
+request's local input budget; per-archive expansion and entry ceilings also
+apply. Whole-job disk quotas and physical provider settlement are separate
+deployment requirements.
+
+OCI receipt v7 requires cargo_cache_digest and rustc_digest. The input cache
+digest is lowercase SHA-256 over the byte concatenation of:
+- ASCII domain rustok.module.build.offline-cache.v1, followed by one NUL;
+- the textual dependency_lock_digest, followed by one NUL;
+- for each admitted file in lexicographic relative POSIX path order: big-endian
+  u64 UTF-8 path length, path bytes, big-endian u64 byte length, then the ASCII
+  sha256:<lowercase hex> file digest.
+
+The launcher receives RUSTOK_MODULE_BUILD_CARGO_CACHE_DIGEST and
+RUSTOK_MODULE_BUILD_RUSTC_DIGEST (and the pinned RUSTC path). It must independently
+verify the complete initial cold-home tree and tool digests before executing
+Cargo with offline/locked constraints, reject extra files and links, and report
+the independently checked digest in the receipt. It must physically isolate the
+verified inputs from materializer and other jobs, using private writable scratch
+as required by Cargo. A receipt alone is not provider mount or quiescence proof.
+Stop/drain the previous worker and launcher before the v7/v4 cutover; reconcile
+older unresolved local receipts rather than replaying their execution.

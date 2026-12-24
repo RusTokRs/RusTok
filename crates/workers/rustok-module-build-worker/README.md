@@ -5,9 +5,9 @@ builds. It exposes the owner-owned module build protocol only over mTLS gRPC,
 then delegates each build to a fixed deployment-owned OCI job launcher using a
 required gVisor or Kata runtime. Startup and readiness also require a bounded,
 deployment-owned isolation attestation matching that runtime and the pinned
-image. The launcher, Cargo, wasm-tools and configured dependency materializer
+image. The launcher, Cargo, rustc, wasm-tools and configured dependency materializer
 are pinned by SHA-256 and rehashed at construction, readiness, and immediately
-before invocation. The OCI terminal receipt binds the Cargo digest; deployment evidence must
+before invocation. The OCI terminal receipt binds Cargo, rustc and the exact cold Cargo-home digest; deployment evidence must
 still demonstrate that it enforces the attested job controls. The server and
 module runtime never invoke Cargo through this package.
 
@@ -34,7 +34,12 @@ request. A scoped network materializer receives only its separate dependency sou
 copy; the final job source is freshly extracted from the exact CAS after
 preparation. Two source copies and scoped cache share the local input byte
 budget. Cargo metadata and the launcher use private HOME and target paths,
-with project configuration and cache structure rechecked before launch. CAS,
+with project configuration and cache structure rechecked before launch. Only
+lock-checksummed crates.io archives and the needed sparse-index records are
+imported into a fresh metadata home. Unpacked provider sources and git data
+are never copied. A second fresh build home is reconstructed from the exact
+verified inputs after metadata; its digest and the pinned rustc are bound to
+OCI receipt v7. CAS,
 writable workspace and default Cargo home must be disjoint.
 The private attempt root stores a bounded, create-only terminal
 result receipt; exact completed retries replay it rather than relaunching.
@@ -59,14 +64,14 @@ externally started workspaces even after a terminal result; deployment must
 reconcile and reclaim bounded ephemeral storage without discarding an
 unsettled attempt or permitting duplicate work. Linux is required; stop old
 workers and reconcile their bare request-ID directories before adopting the
-new attempt layout. Configure the new Cargo/wasm-tools/materializer digests,
-update the launcher to OCI receipt v6 and optional materializer to receipt v3
+new attempt layout. Configure the new Cargo/rustc/wasm-tools/materializer digests,
+update the launcher to OCI receipt v7 and optional materializer to receipt v3
 coordinately; old local result scopes must be reconciled, not replayed with
 new tool pins. The deployment must protect tool paths and ancestors; digest
 checks are not an atomic exec-by-descriptor guarantee. Linux procfs is
 required for exact file-handle reopening. The dependency materializer must mount only its own source/cache subtree,
 never the final build job or attempt root. Read-only source/cache mounting,
-content verification of resolved cached dependencies, actual remote cache freeze, process containment, gVisor/Kata/provider
+immutable OCI copy/mount of the verified cold cache, independently authenticated sparse-index features, whole-job filesystem quotas, actual remote cache freeze, process containment, gVisor/Kata/provider
 execution and physical settlement remain separate deployment evidence.
 
 See [local documentation](./docs/README.md) and the
@@ -80,3 +85,10 @@ response carry the same owner-issued execution fence. Recovery never reserves a
 workspace or invokes any external program. An exact local terminal receipt
 may settle the original claim after expiry; absence, corruption or a legacy
 unbound receipt requires reconciliation, never automatic redispatch.
+
+
+The current executable offline-cache profile is crates.io sparse registry only,
+matching the source-authoring owner. Git and alternate registry sources may be
+represented by policy, but cannot be imported without an independently
+verified provider; the worker returns infrastructure uncertainty rather than
+pretending they are verified. The offline materializer's receipt remains v3.

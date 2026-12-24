@@ -63,7 +63,7 @@ The worker initializes exclusively via `OciJobBuildWorker::from_env(request_time
 
 - **Local execution and retry:** Linux exact process-group ownership, one original deadline, joined stdin and combined bounded stdout/stderr, and no detached readers. The worker replays only a complete local terminal result bound to the exact request digest after owner validation; missing receipts are unavailable. Local replay is not a distributed ledger or remote job termination proof.
 1. **Zero Attestation-Free Initialization**: Worker constructor and readiness gate reload and verify the isolation attestation before every build request.
-2. **Immutable Digest Pinning**: Configured launcher, Cargo, wasm-tools, optional materializer, cosign, credential broker and container images must match their SHA-256 digests. OCI receipt v6 binds Cargo and the execution fence digest; materializer receipt v3 binds the exact request/attempt and execution fence digests.
+2. **Immutable Digest Pinning**: Configured launcher, Cargo, rustc, wasm-tools, optional materializer, cosign, credential broker and container images must match their SHA-256 digests. OCI receipt v7 binds Cargo, rustc, the execution fence and exact cold-cache digest; materializer receipt v3 binds the exact request/attempt and execution fence digests.
 3. **No Direct Cargo Network Egress**: Cargo operates exclusively with `--offline` and `CARGO_NET_OFFLINE=true`.
 4. **Strict Job Workspace Isolation**: Create-only request/attempt workspaces retain unresolved external work; there is no destructive RAII Drop. Output files are accessed through the original directory descriptor, reject links/special files, and are byte bounded. WIT receives verified bytes by stdin; publication receives the sealed finalized descriptor.
 5. **No Secret or Database Leakage**: Worker attestation strictly validates `!tenant_database_access` and `!general_platform_secret_access`.
@@ -104,3 +104,17 @@ toward the local input/cache budget. Metadata and execution use private HOME
 and target paths; project configuration and cache structure are rechecked
 before launch. Deployment still owns actual mount isolation, whole-job
 quotas, dependency-content verification and cache immutability.
+
+
+### Verified offline dependency input
+
+The worker imports only exact lock-checksummed crates.io archives and required
+sparse-index records into a fresh metadata home, bounds archive expansion and
+preflights package manifests before host Cargo. Metadata identifies only locked
+packages and edges. Cargo receives a separately pinned absolute rustc with
+an exact requested version. The worker constructs another fresh build home
+from the unchanged verified files; metadata's unpacked source is never copied.
+The v7 OCI receipt must bind the independently verified complete initial
+cache digest and rustc digest. The current importer refuses Git/custom registry
+inputs as unverified infrastructure, not terminal policy denial. Deployment
+must independently prove actual mount immutability and remote settlement.

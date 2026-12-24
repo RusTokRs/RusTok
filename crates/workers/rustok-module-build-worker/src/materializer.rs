@@ -192,7 +192,7 @@ fn prepare_empty_cache(path: &Path) -> Result<(), DependencyMaterializationError
 pub(crate) fn validate_materialized_cache(
     path: &Path,
     maximum_bytes: u64,
-) -> Result<(), DependencyMaterializationError> {
+) -> Result<u64, DependencyMaterializationError> {
     crate::policy::validate_offline_cargo_home(path)
         .map_err(DependencyMaterializationError::Internal)?;
     let mut pending = vec![path.to_path_buf()];
@@ -253,7 +253,7 @@ pub(crate) fn validate_materialized_cache(
             }
         }
     }
-    Ok(())
+    Ok(bytes)
 }
 
 #[cfg(all(test, unix))]

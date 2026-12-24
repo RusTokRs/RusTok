@@ -192,3 +192,24 @@ and scoped cache structure again before launch. The materializer must not mount
 the attempt root or final job. External mount/quiescence guarantees,
 cryptographic cache-content verification and whole-job quota proof remain
 deployment obligations.
+
+
+## Verified offline dependency inputs (2026-12-24)
+
+The scoped materializer and prewarmed cache are input providers, not execution
+authority. The worker imports only crates.io sparse-index records and exact
+lock-checksummed compressed archives into a fresh private metadata home. It
+bounds archive expansion and checks each package manifest before invoking host
+Cargo. Metadata identifies exact locked package versions, sources and edges.
+A separate cold build home is reconstructed from the unchanged verified input
+manifest, never from metadata's unpacked registry source or provider git data.
+Git/custom registries need a separate independently verified importer; current
+authoring already chooses crates.io and disables Git.
+
+The pinned Cargo process receives the separately pinned absolute rustc with
+an exact requested version. OCI receipt v7 binds the independently checked
+rustc and initial cold-cache digests; local receipt scope v4 prevents older
+unbound local-result replay. Materializer receipt v3 remains unchanged.
+Drain previous deployments before coordinated worker/launcher cutover.
+Real launcher/cache mount and package feature-metadata trust, remote
+quiescence and complete filesystem quotas remain deployment obligations.

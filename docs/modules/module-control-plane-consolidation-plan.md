@@ -2476,7 +2476,7 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   bounded immutable-request-matching OCI receipt, including its opaque job ID,
   fixed image digest, build attempt, source scenario digest, dependency-lock
   digest, toolchain digest, WIT digest, exact component target and Cargo
-  executable SHA-256 and exact owner execution fence (receipt v6), and a
+  executable Cargo/rustc SHA-256, cold cache digest and exact owner execution fence (receipt v7), and a
   domain-separated digest of the exact request JSON delivered to the launcher,
   before the worker accepts its terminal result. The receipt schema rejects
   unknown fields, so a launcher cannot smuggle unreviewed controls into
@@ -2489,7 +2489,7 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   not a mutable pathname. Publication consumes the sealed worker-finalized
   descriptor value, never the mutable diagnostic file. Local result scope
   includes the pinned Cargo, wasm-tools and optional materializer identities.
-  Deployment must update the launcher v6 and materializer v3 together,
+  Deployment must update the launcher v7 and materializer v3 together,
   protect image tools/ancestors, and provide Linux procfs; descriptor-relative
   output access does not prove whole-tree or provider quiescence.
   Startup and
@@ -4820,3 +4820,18 @@ one local input budget. Metadata runs with private home/target and source
 configuration/cache checks are repeated before launch. External mount and
 cache-freeze proofs, locked cached package-content verification and whole-job
 disk quotas remain open.
+
+
+### Verified offline cache and compiler follow-up (2026-12-24)
+
+The dynamic worker now imports only Cargo.lock-checksummed crates.io archives
+and necessary sparse-index records into a new metadata home. Expansion,
+canonical paths, package manifest policy, exact resolved lock identities and
+edges, and retained input budgets are checked. Metadata uses an explicit
+digest-pinned rustc with the requested version. The worker creates a second
+cold build home from the exact verified file manifest, excluding all unpacked
+metadata/provider sources and mutable Cargo state. OCI receipt v7 binds rustc
+and initial cache digest; local receipt scope v4 rejects older unbound receipts.
+The current authoring profile uses crates.io; Git/alternate registries remain
+unverified infrastructure. Actual OCI mounts, index feature metadata trust,
+provider quiescence and complete disk quota enforcement still require evidence.

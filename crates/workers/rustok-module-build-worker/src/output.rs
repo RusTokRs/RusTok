@@ -1,5 +1,6 @@
 //! Descriptor-relative build output access. The worker opens the directory
 //! before any external build tool starts and never follows a job-selected link.
+use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -98,6 +99,120 @@ impl OutputDirectory {
         Ok(bytes)
     }
 
+    /// Traverse one retained child directory; intermediate symlinks are
+    /// never followed when importing a dependency-cache file.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn child(&self, name: &str) -> Result<Self, OutputError> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let name = valid_leaf(name)?;
+        // SAFETY: the retained parent and NUL-terminated leaf outlive openat.
+        let fd = unsafe {
+            libc::openat(
+                self.directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY
+                    | libc::O_DIRECTORY
+                    | libc::O_NOFOLLOW
+                    | libc::O_CLOEXEC
+                    | libc::O_NONBLOCK,
+            )
+        };
+        if fd < 0 {
+            return Err(classify(io::Error::last_os_error()));
+        }
+        // SAFETY: successful openat returns a separately owned descriptor.
+        let directory = unsafe { File::from_raw_fd(fd) };
+        Ok(Self {
+            directory: Arc::new(directory),
+        })
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn child(&self, _name: &str) -> Result<Self, OutputError> {
+        Err(OutputError::Unavailable(io::ErrorKind::Unsupported))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn names(&self, maximum: usize) -> Result<Vec<String>, OutputError> {
+        use std::os::fd::AsRawFd;
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(format!("/proc/self/fd/{}", self.directory.as_raw_fd()))
+            .map_err(classify)?
+        {
+            if names.len() >= maximum {
+                return Err(OutputError::ResourceLimit);
+            }
+            names.push(
+                entry
+                    .map_err(classify)?
+                    .file_name()
+                    .into_string()
+                    .map_err(|_| OutputError::Invalid)?,
+            );
+        }
+        names.sort_unstable();
+        Ok(names)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn names(&self, _maximum: usize) -> Result<Vec<String>, OutputError> {
+        Err(OutputError::Unavailable(io::ErrorKind::Unsupported))
+    }
+
+    /// Stream from the exact checked inode to a create-only private file,
+    /// hashing the bytes actually copied and bounding both bytes and time.
+    pub(crate) fn stream_to(
+        &self,
+        name: &str,
+        destination: &mut impl Write,
+        maximum_bytes: u64,
+        deadline: tokio::time::Instant,
+    ) -> Result<(u64, String), OutputError> {
+        let mut file = self.open_leaf(name, false)?;
+        let before = file.metadata().map_err(classify)?;
+        if !is_private_regular(&before) || before.len() == 0 {
+            return Err(OutputError::Invalid);
+        }
+        if before.len() > maximum_bytes {
+            return Err(OutputError::ResourceLimit);
+        }
+        let mut bytes = 0_u64;
+        let mut digest = Sha256::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            if tokio::time::Instant::now() >= deadline {
+                return Err(OutputError::ResourceLimit);
+            }
+            let probe = usize::try_from(maximum_bytes.saturating_sub(bytes).saturating_add(1))
+                .unwrap_or(usize::MAX)
+                .min(buffer.len());
+            let count = file.read(&mut buffer[..probe]).map_err(classify)?;
+            if count == 0 {
+                break;
+            }
+            bytes = bytes
+                .checked_add(count as u64)
+                .ok_or(OutputError::ResourceLimit)?;
+            if bytes > maximum_bytes {
+                return Err(OutputError::ResourceLimit);
+            }
+            destination.write_all(&buffer[..count]).map_err(classify)?;
+            digest.update(&buffer[..count]);
+        }
+        let after = file.metadata().map_err(classify)?;
+        if !is_private_regular(&after)
+            || bytes != before.len()
+            || !same_observed_version(&before, &after)
+        {
+            return Err(OutputError::Invalid);
+        }
+        Ok((bytes, format!("sha256:{}", hex::encode(digest.finalize()))))
+    }
+
+    pub(crate) fn open_checked(&self, name: &str) -> Result<File, OutputError> {
+        self.open_leaf(name, false)
+    }
+
     pub(crate) fn write_new(&self, name: &str, bytes: &[u8]) -> Result<(), OutputError> {
         let mut file = self.open_leaf(name, true)?;
         if !is_private_regular(&file.metadata().map_err(classify)?) {
@@ -113,21 +228,8 @@ impl OutputDirectory {
 
     #[cfg(target_os = "linux")]
     fn open_leaf(&self, name: &str, create: bool) -> Result<File, OutputError> {
-        use std::{
-            ffi::CString,
-            os::fd::{AsRawFd, FromRawFd},
-            path::Component,
-        };
-        // Only one exact filename, never absolute paths, "..", or descendants.
-        let mut parts = Path::new(name).components();
-        if !matches!(parts.next(), Some(Component::Normal(_)))
-            || parts.next().is_some()
-            || name.contains('/')
-            || name.contains('\\')
-        {
-            return Err(OutputError::Invalid);
-        }
-        let name = CString::new(name).map_err(|_| OutputError::Invalid)?;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let name = valid_leaf(name)?;
         let flags = libc::O_NOFOLLOW
             | libc::O_CLOEXEC
             | if create {
@@ -182,6 +284,20 @@ impl OutputDirectory {
     fn open_leaf(&self, _name: &str, _create: bool) -> Result<File, OutputError> {
         Err(OutputError::Unavailable(io::ErrorKind::Unsupported))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn valid_leaf(name: &str) -> Result<std::ffi::CString, OutputError> {
+    use std::path::Component;
+    let mut parts = Path::new(name).components();
+    if !matches!(parts.next(), Some(Component::Normal(_)))
+        || parts.next().is_some()
+        || name.contains('/')
+        || name.contains('\\')
+    {
+        return Err(OutputError::Invalid);
+    }
+    std::ffi::CString::new(name).map_err(|_| OutputError::Invalid)
 }
 
 // A regular file linked elsewhere is not exclusive job output. Do not read

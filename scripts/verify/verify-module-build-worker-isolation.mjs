@@ -245,14 +245,20 @@ try {
     !jobLauncher.includes('general_platform_secret_access') ||
     !jobLauncher.includes('materialize_dependency_source(request, workspace)') ||
     !jobLauncher.includes('validate_cache_root(cargo_metadata.default_cargo_home())') ||
-    !jobLauncher.includes('validate_materialized_cache(&cache, cache_budget)') ||
+    !jobLauncher.includes('stage_metadata_home(') ||
+    !jobLauncher.includes('stage_build_home(') ||
+    !jobLauncher.includes('validate_materialized_cache(') ||
     !jobLauncher.includes('reject_cargo_config(source.source_dir())') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_REQUEST_DIGEST') ||
     !jobLauncher.includes('OciJobRuntime') ||
     !jobLauncher.includes('verify_oci_job_receipt') ||
     !jobLauncher.includes('oci-job-receipt.json') ||
-    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 6;') ||
+    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 7;') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_RUSTC_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_CACHE_DIGEST') ||
+    !jobLauncher.includes('"cargo_cache_digest"') ||
+    !jobLauncher.includes('"rustc_digest"') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST') ||
     !jobLauncher.includes('"execution_fence_digest"') ||
     !jobLauncher.includes('async fn recover_completed(') ||
@@ -279,6 +285,28 @@ try {
     !jobLauncher.includes('&self.isolation_attestation_path')
   ) {
     fail('worker execution must not expose an attestation-free constructor or bypass readiness revalidation');
+  }
+  const offlineCache = fs.readFileSync(path.join(workerRoot, 'src/offline_cache.rs'), 'utf8');
+  const dependencyPolicy = fs.readFileSync(path.join(workerRoot, 'src/policy.rs'), 'utf8');
+  for (const marker of [
+    'CRATES_IO_LOCK_SOURCE',
+    'file.digest != expected_digest',
+    'inspect_crate(',
+    'inspect_cached_manifest',
+    'stage_build_home(',
+    'self.verify_home(build_home, deadline)',
+    'real_cargo_metadata_uses_only_checked_cold_cache',
+    'rustok.module.build.offline-cache.v1',
+  ]) {
+    if (!offlineCache.includes(marker)) fail('offline cache proof missing ' + marker);
+  }
+  for (const marker of [
+    'read_verified_lock(source_dir, request)',
+    'locked.packages.contains_key(&identity)',
+    '!expected.contains(target)',
+    '.env("RUSTC", self.rustc.path())',
+  ]) {
+    if (!dependencyPolicy.includes(marker)) fail('metadata or lock proof missing ' + marker);
   }
   const processOwner = fs.readFileSync(processOwnerPath, 'utf8');
   if (

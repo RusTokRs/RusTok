@@ -16127,6 +16127,7 @@ name = "rustok-module-build-worker"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "flate2",
  "hex",
  "libc",
  "oci-distribution",
@@ -16137,9 +16138,11 @@ dependencies = [
  "rustok-runtime",
  "rustok-sandbox",
  "rustok-worker-transport",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "toml",

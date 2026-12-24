@@ -1,0 +1,919 @@
+//! Import only lock-checksummed archives and sparse-index records into a
+//! fresh Cargo home. Neither a prewarmed cache nor a materializer's unpacked
+//! registry/git sources are execution authority.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::Path,
+};
+
+use rustok_modules::ModuleBuildDependencyPolicy;
+use sha2::{Digest, Sha256};
+use tokio::time::Instant;
+
+use crate::{OutputDirectory, OutputError, policy::LockedGraph};
+
+const CRATES_IO_LOCK_SOURCE: &str = "registry+https://github.com/rust-lang/crates.io-index";
+const SPARSE_INDEX_PREFIX: &str = "index.crates.io-";
+const INDEX_CONFIG: &[u8] =
+    br#"{"dl":"https://static.crates.io/crates","api":"https://crates.io"}"#;
+const MAX_INDEX_RECORD_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_DIRECTORY_ENTRIES: usize = 65_536;
+const MAX_PACKAGE_EXPANDED_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_PACKAGE_ENTRIES: usize = 32_768;
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CacheError {
+    #[error("offline Cargo cache evidence unavailable or inconsistent")]
+    Unverified,
+    #[error("offline Cargo cache resource limit exceeded")]
+    ResourceLimit,
+    #[error("locked dependency manifest violates dependency policy")]
+    DependencyPolicyDenied,
+    #[error("locked dependency build script denied")]
+    BuildScriptDenied,
+    #[error("locked dependency native link denied")]
+    NativeLinkDenied,
+}
+
+impl From<OutputError> for CacheError {
+    fn from(error: OutputError) -> Self {
+        match error {
+            OutputError::ResourceLimit => Self::ResourceLimit,
+            _ => Self::Unverified,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CacheFile {
+    bytes: u64,
+    digest: String,
+}
+
+/// The complete list of files that may be admitted into a fresh build home.
+/// Sorted keys are portable, slash-separated relative paths.
+#[derive(Debug)]
+pub(crate) struct CacheSnapshot {
+    lock_digest: String,
+    files: BTreeMap<String, CacheFile>,
+    bytes: u64,
+    expanded_bytes: u64,
+}
+
+impl CacheSnapshot {
+    fn new(lock_digest: &str) -> Self {
+        Self {
+            lock_digest: lock_digest.to_owned(),
+            files: BTreeMap::new(),
+            bytes: 0,
+            expanded_bytes: 0,
+        }
+    }
+
+    fn insert(&mut self, path: String, file: CacheFile, limit: u64) -> Result<(), CacheError> {
+        let bytes = self
+            .bytes
+            .checked_add(file.bytes)
+            .ok_or(CacheError::ResourceLimit)?;
+        if bytes
+            .checked_add(self.expanded_bytes)
+            .is_none_or(|total| total > limit)
+        {
+            return Err(CacheError::ResourceLimit);
+        }
+        if self.files.insert(path, file).is_some() {
+            return Err(CacheError::Unverified);
+        }
+        self.bytes = bytes;
+        Ok(())
+    }
+
+    fn remaining(&self, budget: u64) -> u64 {
+        budget.saturating_sub(self.bytes.saturating_add(self.expanded_bytes))
+    }
+
+    /// Canonical digest of the exact initial files, not Cargo's later mutable
+    /// scratch state. The external launcher independently verifies it before
+    /// allowing Cargo to unpack/use the cache.
+    pub(crate) fn digest(&self) -> String {
+        let mut hash = Sha256::new();
+        hash.update(b"rustok.module.build.offline-cache.v1\0");
+        hash.update(self.lock_digest.as_bytes());
+        hash.update([0]);
+        for (path, file) in &self.files {
+            hash.update((path.len() as u64).to_be_bytes());
+            hash.update(path.as_bytes());
+            hash.update(file.bytes.to_be_bytes());
+            hash.update(file.digest.as_bytes());
+        }
+        format!("sha256:{}", hex::encode(hash.finalize()))
+    }
+
+    /// Create a second, clean build home from the already imported metadata
+    /// cache. Metadata's unpacked sources, global-cache database and lock files
+    /// are intentionally not copied.
+    pub(crate) fn stage_build_home(
+        &self,
+        metadata_home: &Path,
+        build_home: &Path,
+        budget: u64,
+        deadline: Instant,
+    ) -> Result<(), CacheError> {
+        if self
+            .bytes
+            .checked_add(self.expanded_bytes)
+            .is_none_or(|total| total > budget)
+        {
+            return Err(CacheError::ResourceLimit);
+        }
+        let source = OutputDirectory::open(metadata_home)?;
+        create_home(build_home)?;
+        let mut copied = 0_u64;
+        for (path, expected) in &self.files {
+            let actual = copy_file(
+                &source,
+                build_home,
+                path,
+                budget.saturating_sub(copied),
+                deadline,
+            )?;
+            if &actual != expected {
+                return Err(CacheError::Unverified);
+            }
+            copied = copied
+                .checked_add(actual.bytes)
+                .ok_or(CacheError::ResourceLimit)?;
+        }
+        if copied != self.bytes {
+            return Err(CacheError::Unverified);
+        }
+        // Verify that the exact initial tree still has no extra files/dirs
+        // and that every byte matches the imported manifest.
+        self.verify_home(build_home, deadline)
+    }
+
+    fn verify_home(&self, home: &Path, deadline: Instant) -> Result<(), CacheError> {
+        let mut directories = BTreeSet::new();
+        for path in self.files.keys() {
+            for parent in Path::new(path)
+                .ancestors()
+                .skip(1)
+                .filter(|part| !part.as_os_str().is_empty())
+            {
+                directories.insert(parent.to_str().ok_or(CacheError::Unverified)?.to_owned());
+            }
+        }
+        let mut pending = vec![(String::new(), OutputDirectory::open(home)?)];
+        let mut observed = BTreeSet::new();
+        let mut observed_dirs = BTreeSet::new();
+        let mut bytes = 0_u64;
+        while let Some((prefix, directory)) = pending.pop() {
+            for name in directory.names(MAX_DIRECTORY_ENTRIES)? {
+                if Instant::now() >= deadline {
+                    return Err(CacheError::ResourceLimit);
+                }
+                let path = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                if let Some(expected) = self.files.get(&path) {
+                    let (length, digest) =
+                        directory.stream_to(&name, &mut io::sink(), expected.bytes, deadline)?;
+                    if length != expected.bytes
+                        || digest != expected.digest
+                        || !observed.insert(path)
+                    {
+                        return Err(CacheError::Unverified);
+                    }
+                    bytes = bytes.checked_add(length).ok_or(CacheError::ResourceLimit)?;
+                } else if directories.contains(&path) && observed_dirs.insert(path.clone()) {
+                    pending.push((path, directory.child(&name)?));
+                } else {
+                    return Err(CacheError::Unverified);
+                }
+            }
+        }
+        if observed.len() != self.files.len() || observed_dirs != directories || bytes != self.bytes
+        {
+            return Err(CacheError::Unverified);
+        }
+        Ok(())
+    }
+}
+
+/// Import only the current supported crates.io sparse registry format.
+/// Other sources, including Git checkouts, cannot be attributed to a
+/// checksum-verified registry archive and fail closed. The public authoring
+/// owner already selects only crates.io with Git disabled.
+pub(crate) fn stage_metadata_home(
+    provider_home: &Path,
+    metadata_home: &Path,
+    lock_digest: &str,
+    locked: &LockedGraph,
+    policy: &ModuleBuildDependencyPolicy,
+    budget: u64,
+    deadline: Instant,
+) -> Result<CacheSnapshot, CacheError> {
+    // Keep both private Cargo homes within the retained-input budget, including
+    // possible unpacking of every checked dependency in each home.
+    let budget = budget / 2;
+    let mut snapshot = CacheSnapshot::new(lock_digest);
+    let mut archives = BTreeMap::new();
+    let mut names = BTreeSet::new();
+    for (package, evidence) in &locked.packages {
+        let Some(source) = &package.source else {
+            continue;
+        };
+        if source != CRATES_IO_LOCK_SOURCE {
+            return Err(CacheError::Unverified);
+        }
+        let checksum = evidence.checksum.as_ref().ok_or(CacheError::Unverified)?;
+        let name = format!("{}-{}.crate", package.name, package.version);
+        if archives
+            .insert(name, (package, format!("sha256:{checksum}")))
+            .is_some()
+        {
+            return Err(CacheError::Unverified);
+        }
+        names.insert(package.name.to_ascii_lowercase());
+    }
+    crate::policy::validate_offline_cargo_home(provider_home)
+        .map_err(|_| CacheError::Unverified)?;
+    create_home(metadata_home)?;
+    if archives.is_empty() {
+        return Ok(snapshot);
+    }
+    let provider = OutputDirectory::open(provider_home)?;
+    let index = provider.child("registry")?.child("index")?;
+    let candidates = index
+        .names(MAX_DIRECTORY_ENTRIES)?
+        .into_iter()
+        .filter(|name| {
+            name.strip_prefix(SPARSE_INDEX_PREFIX)
+                .is_some_and(|suffix| {
+                    suffix.len() == 16
+                        && suffix
+                            .bytes()
+                            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                })
+        })
+        .collect::<Vec<_>>();
+    let [index_dir] = candidates.as_slice() else {
+        return Err(CacheError::Unverified);
+    };
+    // The pinned Cargo selects the matching index-id. Unsupported/ambiguous
+    // prior layouts cannot be adopted by guessing a different source.
+    index.child(index_dir)?;
+    provider
+        .child("registry")?
+        .child("cache")?
+        .child(index_dir)?;
+    for (archive, (package, expected_digest)) in archives {
+        let path = format!("registry/cache/{index_dir}/{archive}");
+        let file = copy_file(
+            &provider,
+            metadata_home,
+            &path,
+            snapshot.remaining(budget),
+            deadline,
+        )?;
+        if file.digest != expected_digest {
+            return Err(CacheError::Unverified);
+        }
+        snapshot.insert(path.clone(), file, budget)?;
+        let expanded = inspect_crate(
+            metadata_home,
+            &path,
+            package,
+            policy,
+            snapshot.remaining(budget).min(MAX_PACKAGE_EXPANDED_BYTES),
+            deadline,
+        )?;
+        snapshot.expanded_bytes = snapshot
+            .expanded_bytes
+            .checked_add(expanded)
+            .ok_or(CacheError::ResourceLimit)?;
+    }
+    for name in names {
+        let path = format!(
+            "registry/index/{index_dir}/.cache/{}",
+            sparse_index_path(&name)
+        );
+        let file = copy_file(
+            &provider,
+            metadata_home,
+            &path,
+            snapshot.remaining(budget).min(MAX_INDEX_RECORD_BYTES),
+            deadline,
+        )?;
+        snapshot.insert(path, file, budget)?;
+    }
+    // No provider-selected HTTP endpoint or config is carried into Cargo.
+    let path = format!("registry/index/{index_dir}/config.json");
+    if INDEX_CONFIG.len() as u64 > snapshot.remaining(budget) {
+        return Err(CacheError::ResourceLimit);
+    }
+    let mut config = create_file(metadata_home, &path)?;
+    config
+        .write_all(INDEX_CONFIG)
+        .map_err(|_| CacheError::Unverified)?;
+    config.sync_all().map_err(|_| CacheError::Unverified)?;
+    snapshot.insert(
+        path,
+        CacheFile {
+            bytes: INDEX_CONFIG.len() as u64,
+            digest: format!("sha256:{}", hex::encode(Sha256::digest(INDEX_CONFIG))),
+        },
+        budget,
+    )?;
+    Ok(snapshot)
+}
+
+fn sparse_index_path(name: &str) -> String {
+    // Lock names have been validated as nonempty ASCII crate names.
+    match name.len() {
+        1 => format!("1/{name}"),
+        2 => format!("2/{name}"),
+        3 => format!("3/{}/{name}", &name[..1]),
+        _ => format!("{}/{}/{name}", &name[..2], &name[2..4]),
+    }
+}
+
+fn create_home(path: &Path) -> Result<(), CacheError> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path).map_err(|_| CacheError::Unverified)
+}
+
+fn create_file(root: &Path, relative: &str) -> Result<File, CacheError> {
+    let path = root.join(relative);
+    let parent = path.parent().ok_or(CacheError::Unverified)?;
+    fs::create_dir_all(parent).map_err(|_| CacheError::Unverified)?;
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| CacheError::Unverified)
+}
+
+fn copy_file(
+    root: &OutputDirectory,
+    destination: &Path,
+    relative: &str,
+    maximum: u64,
+    deadline: Instant,
+) -> Result<CacheFile, CacheError> {
+    let parts = relative.split('/').collect::<Vec<_>>();
+    let (name, parents) = parts.split_last().ok_or(CacheError::Unverified)?;
+    let mut directory = root.clone();
+    for part in parents {
+        directory = directory.child(part)?;
+    }
+    let mut target = create_file(destination, relative)?;
+    let (bytes, digest) = directory.stream_to(name, &mut target, maximum, deadline)?;
+    target.sync_all().map_err(|_| CacheError::Unverified)?;
+    Ok(CacheFile { bytes, digest })
+}
+
+/// Cargo metadata can unpack crate archives on the host. Bound expansion
+/// before allowing Cargo to see them, and reject links/special entries and
+/// noncanonical paths. No archive is extracted by this inspection routine.
+fn inspect_crate(
+    home: &Path,
+    relative: &str,
+    package: &crate::policy::LockedPackageId,
+    policy: &ModuleBuildDependencyPolicy,
+    limit: u64,
+    deadline: Instant,
+) -> Result<u64, CacheError> {
+    let package_root = format!("{}-{}", package.name, package.version);
+    let manifest_path = format!("{package_root}/Cargo.toml");
+    let build_script_path = format!("{package_root}/build.rs");
+    let parts = relative.split('/').collect::<Vec<_>>();
+    let (name, parents) = parts.split_last().ok_or(CacheError::Unverified)?;
+    let mut dir = OutputDirectory::open(home)?;
+    for part in parents {
+        dir = dir.child(part)?;
+    }
+    let file = dir.open_checked(name)?;
+    let decoded = flate2::read::MultiGzDecoder::new(file);
+    let mut bounded = BoundedExpansion {
+        decoded,
+        limit,
+        bytes: 0,
+        exceeded: false,
+        deadline,
+    };
+    let parsed = (|| -> Result<(), CacheError> {
+        let mut archive = tar::Archive::new(&mut bounded);
+        let mut nodes = BTreeMap::<String, bool>::new();
+        let mut explicit = BTreeSet::new();
+        let mut manifest = None;
+        let mut has_build_script = false;
+        for entry in archive.entries().map_err(|_| CacheError::Unverified)? {
+            let mut entry = entry.map_err(|_| CacheError::Unverified)?;
+            let kind = entry.header().entry_type().as_byte();
+            let is_directory = kind == b'5';
+            if !is_directory && !matches!(kind, 0 | b'0') {
+                return Err(CacheError::Unverified);
+            }
+            let size = entry.size();
+            if size > limit || (is_directory && size != 0) {
+                return Err(CacheError::ResourceLimit);
+            }
+            let path_bytes = entry.path_bytes();
+            let path = std::str::from_utf8(&path_bytes).map_err(|_| CacheError::Unverified)?;
+            let path = if is_directory {
+                path.strip_suffix('/').unwrap_or(path)
+            } else {
+                path
+            };
+            if path.len() > 2048
+                || path.contains(['\\', ':'])
+                || path.chars().any(char::is_control)
+                || path
+                    .split('/')
+                    .any(|part| part.is_empty() || matches!(part, "." | ".."))
+                || path.split('/').next() != Some(package_root.as_str())
+                || (!is_directory && path == package_root)
+                || !explicit.insert(path.to_owned())
+            {
+                return Err(CacheError::Unverified);
+            }
+            for ancestor in Path::new(path)
+                .ancestors()
+                .skip(1)
+                .filter(|ancestor| !ancestor.as_os_str().is_empty())
+            {
+                let ancestor = ancestor.to_str().ok_or(CacheError::Unverified)?;
+                if !*nodes.entry(ancestor.to_owned()).or_insert(true) {
+                    return Err(CacheError::Unverified);
+                }
+                if nodes.len() > MAX_PACKAGE_ENTRIES {
+                    return Err(CacheError::ResourceLimit);
+                }
+            }
+            if nodes
+                .insert(path.to_owned(), is_directory)
+                .is_some_and(|prior| !prior || !is_directory)
+            {
+                return Err(CacheError::Unverified);
+            }
+            if nodes.len() > MAX_PACKAGE_ENTRIES {
+                return Err(CacheError::ResourceLimit);
+            }
+            if !is_directory && path == build_script_path {
+                has_build_script = true;
+            }
+            let is_manifest = !is_directory && path == manifest_path;
+            let observed = if is_manifest {
+                if size > 1024 * 1024 {
+                    return Err(CacheError::ResourceLimit);
+                }
+                let mut bytes = Vec::new();
+                let observed = entry
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| CacheError::Unverified)? as u64;
+                manifest = Some(bytes);
+                observed
+            } else {
+                io::copy(&mut entry, &mut io::sink()).map_err(|_| CacheError::Unverified)?
+            };
+            if observed != size {
+                return Err(CacheError::Unverified);
+            }
+        }
+        let manifest = manifest.ok_or(CacheError::Unverified)?;
+        // The compressed bytes already matched the immutable lock checksum.
+        // Deny forbidden author-declared policy here, before host Cargo runs.
+        crate::policy::inspect_cached_manifest(
+            &manifest,
+            &package.name,
+            &package.version,
+            has_build_script,
+            policy,
+        )
+        .map_err(|error| match error {
+            crate::policy::SourcePolicyError::DependencyPolicyDenied => {
+                CacheError::DependencyPolicyDenied
+            }
+            crate::policy::SourcePolicyError::BuildScriptDenied => CacheError::BuildScriptDenied,
+            crate::policy::SourcePolicyError::NativeLinkDenied => CacheError::NativeLinkDenied,
+            crate::policy::SourcePolicyError::Internal(_) => CacheError::Unverified,
+        })?;
+        Ok(())
+    })();
+    // The tar iterator stops at its terminator. Drain the bounded gzip
+    // stream too so appended members and malformed trailers cannot hide.
+    let result = parsed.and_then(|_| {
+        let mut trailing = [0_u8; 8192];
+        loop {
+            let count = bounded
+                .read(&mut trailing)
+                .map_err(|_| CacheError::Unverified)?;
+            if count == 0 {
+                break Ok(());
+            }
+            if trailing[..count].iter().any(|byte| *byte != 0) {
+                break Err(CacheError::Unverified);
+            }
+        }
+    });
+    if bounded.exceeded {
+        return Err(CacheError::ResourceLimit);
+    }
+    result?;
+    Ok(bounded.bytes)
+}
+
+struct BoundedExpansion<R> {
+    decoded: R,
+    limit: u64,
+    bytes: u64,
+    exceeded: bool,
+    deadline: Instant,
+}
+
+impl<R: Read> Read for BoundedExpansion<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if Instant::now() >= self.deadline || self.exceeded {
+            self.exceeded = true;
+            return Err(io::Error::other("crate expansion budget exceeded"));
+        }
+        let probe = usize::try_from(self.limit.saturating_sub(self.bytes).saturating_add(1))
+            .unwrap_or(usize::MAX)
+            .min(buffer.len());
+        let count = self.decoded.read(&mut buffer[..probe])?;
+        let Some(bytes) = self.bytes.checked_add(count as u64) else {
+            self.exceeded = true;
+            return Err(io::Error::other("crate expansion budget exceeded"));
+        };
+        if bytes > self.limit {
+            self.exceeded = true;
+            return Err(io::Error::other("crate expansion budget exceeded"));
+        }
+        self.bytes = bytes;
+        Ok(count)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::{policy::read_verified_lock, runner::tests::fixture_request};
+    use flate2::{Compression, write::GzEncoder};
+    use std::path::PathBuf;
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "rustok-verified-cargo-cache-{}",
+                uuid::Uuid::new_v4()
+            ));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    const MANIFEST: &[u8] = b"[package]\nname = \"hex\"\nversion = \"1.2.3\"\n";
+    fn crate_archive(contents: &[u8], link: bool) -> Vec<u8> {
+        let encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        let mut tar = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(contents.len() as u64);
+        header.set_cksum();
+        tar.append_data(&mut header, "hex-1.2.3/Cargo.toml", contents)
+            .unwrap();
+        if link {
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(0o777);
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            header.set_cksum();
+            tar.append_link(&mut header, "hex-1.2.3/link", "../escape")
+                .unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap()
+    }
+
+    fn fixture_archive(root: &Fixture, archive: &[u8]) -> (LockedGraph, String) {
+        let checksum = hex::encode(Sha256::digest(archive));
+        let lock = format!(
+            r#"
+version = 4
+[[package]]
+name = "module"
+version = "1.0.0"
+dependencies = ["hex"]
+[[package]]
+name = "hex"
+version = "1.2.3"
+source = "{CRATES_IO_LOCK_SOURCE}"
+checksum = "{checksum}"
+"#
+        );
+        let source = root.path("source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("Cargo.lock"), &lock).unwrap();
+        let mut request = fixture_request();
+        request.dependency_policy.lock_digest =
+            format!("sha256:{}", hex::encode(Sha256::digest(lock.as_bytes())));
+        let locked = read_verified_lock(&source, &request).unwrap();
+        let provider = root.path("provider");
+        fs::create_dir_all(provider.join("registry/cache/index.crates.io-1949cf8c6b5b557f"))
+            .unwrap();
+        fs::create_dir_all(
+            provider.join("registry/index/index.crates.io-1949cf8c6b5b557f/.cache/3/h"),
+        )
+        .unwrap();
+        fs::write(
+            provider.join("registry/cache/index.crates.io-1949cf8c6b5b557f/hex-1.2.3.crate"),
+            archive,
+        )
+        .unwrap();
+        fs::write(
+            provider.join("registry/index/index.crates.io-1949cf8c6b5b557f/.cache/3/h/hex"),
+            b"sparse record fixture",
+        )
+        .unwrap();
+        (locked, request.dependency_policy.lock_digest)
+    }
+
+    fn cache_policy() -> ModuleBuildDependencyPolicy {
+        fixture_request().dependency_policy
+    }
+
+    fn deadline() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(15)
+    }
+
+    #[test]
+    fn registry_import_excludes_preunpacked_sources_and_rechecks_every_staged_byte() {
+        let root = Fixture::new();
+        let archive = crate_archive(MANIFEST, false);
+        let (locked, lock_digest) = fixture_archive(&root, &archive);
+        let provider = root.path("provider");
+        fs::create_dir_all(
+            provider.join("registry/src/index.crates.io-1949cf8c6b5b557f/hex-1.2.3"),
+        )
+        .unwrap();
+        fs::write(
+            provider.join("registry/src/index.crates.io-1949cf8c6b5b557f/hex-1.2.3/Cargo.toml"),
+            b"substituted manifest",
+        )
+        .unwrap();
+        fs::create_dir(provider.join("git")).unwrap();
+        fs::write(provider.join("git/payload"), b"ignored").unwrap();
+        let metadata = root.path("metadata");
+        let snapshot = stage_metadata_home(
+            &provider,
+            &metadata,
+            &lock_digest,
+            &locked,
+            &cache_policy(),
+            1024 * 1024,
+            deadline(),
+        )
+        .unwrap();
+        assert!(!metadata.join("registry/src").exists());
+        assert!(!metadata.join("git").exists());
+        assert_eq!(snapshot.files.len(), 3);
+        assert!(snapshot.expanded_bytes > 0);
+        let digest = snapshot.digest();
+        assert!(digest.starts_with("sha256:"));
+        // Simulated Cargo metadata unpacking must not become build input.
+        fs::create_dir_all(metadata.join("registry/src/attacker")).unwrap();
+        fs::write(
+            metadata.join("registry/src/attacker/source.rs"),
+            b"not trusted",
+        )
+        .unwrap();
+        let build = root.path("build");
+        snapshot
+            .stage_build_home(&metadata, &build, 1024 * 1024, deadline())
+            .unwrap();
+        assert!(!build.join("registry/src").exists());
+        snapshot.verify_home(&build, deadline()).unwrap();
+        fs::write(build.join("extra"), b"not part of proof").unwrap();
+        assert!(snapshot.verify_home(&build, deadline()).is_err());
+        let record =
+            metadata.join("registry/index/index.crates.io-1949cf8c6b5b557f/.cache/3/h/hex");
+        fs::write(record, b"substituted index").unwrap();
+        assert!(
+            snapshot
+                .stage_build_home(
+                    &metadata,
+                    &root.path("second-build"),
+                    1024 * 1024,
+                    deadline()
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn wrong_registry_archive_or_symlink_is_not_policy_evidence() {
+        let root = Fixture::new();
+        let archive = crate_archive(MANIFEST, false);
+        let (locked, lock_digest) = fixture_archive(&root, &archive);
+        let provider = root.path("provider");
+        let file = provider.join("registry/cache/index.crates.io-1949cf8c6b5b557f/hex-1.2.3.crate");
+        fs::write(&file, b"tampered").unwrap();
+        assert!(matches!(
+            stage_metadata_home(
+                &provider,
+                &root.path("metadata-a"),
+                &lock_digest,
+                &locked,
+                &cache_policy(),
+                1024 * 1024,
+                deadline()
+            ),
+            Err(CacheError::Unverified)
+        ));
+        fs::remove_file(&file).unwrap();
+        let outside = root.path("outside");
+        fs::write(&outside, archive).unwrap();
+        std::os::unix::fs::symlink(outside, &file).unwrap();
+        assert!(matches!(
+            stage_metadata_home(
+                &provider,
+                &root.path("metadata-b"),
+                &lock_digest,
+                &locked,
+                &cache_policy(),
+                1024 * 1024,
+                deadline()
+            ),
+            Err(CacheError::Unverified)
+        ));
+    }
+
+    #[test]
+    fn checked_checksum_does_not_authorize_a_link_or_unbounded_expansion() {
+        let link = Fixture::new();
+        let (locked, digest) = fixture_archive(&link, &crate_archive(MANIFEST, true));
+        assert!(matches!(
+            stage_metadata_home(
+                &link.path("provider"),
+                &link.path("metadata"),
+                &digest,
+                &locked,
+                &cache_policy(),
+                1024 * 1024,
+                deadline()
+            ),
+            Err(CacheError::Unverified)
+        ));
+        let expansion = Fixture::new();
+        let archive = crate_archive(&vec![b'x'; 256 * 1024], false);
+        let (locked, digest) = fixture_archive(&expansion, &archive);
+        assert!(matches!(
+            stage_metadata_home(
+                &expansion.path("provider"),
+                &expansion.path("metadata"),
+                &digest,
+                &locked,
+                &cache_policy(),
+                32 * 1024,
+                deadline()
+            ),
+            Err(CacheError::ResourceLimit)
+        ));
+    }
+
+    #[test]
+    fn immutable_cached_manifest_cannot_redirect_host_cargo_to_a_path_dependency() {
+        for manifest in [
+            b"[package]\nname = \"other\"\nversion = \"1.2.3\"\n".as_slice(),
+            b"[package]\nname = \"hex\"\nversion = \"1.2.3\"\n[dependencies]\nattack = { path = \"../../outside\" }\n".as_slice(),
+        ] {
+            let root = Fixture::new();
+            let (locked, digest) = fixture_archive(&root, &crate_archive(manifest, false));
+            assert!(matches!(stage_metadata_home(&root.path("provider"), &root.path("metadata"), &digest, &locked, &cache_policy(), 1024 * 1024, deadline()), Err(CacheError::DependencyPolicyDenied)));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires real Cargo/rustc and an existing crates.io sparse cache with hex 0.4.3"]
+    async fn real_cargo_metadata_uses_only_checked_cold_cache() {
+        let root = Fixture::new();
+        let provider = fs::canonicalize(std::env::var("RUSTOK_TEST_CARGO_HOME").unwrap()).unwrap();
+        let cargo = fs::canonicalize(std::env::var("RUSTOK_TEST_CARGO").unwrap()).unwrap();
+        let rustc = fs::canonicalize(std::env::var("RUSTOK_TEST_RUSTC").unwrap()).unwrap();
+        let version_output = std::process::Command::new(&rustc)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(version_output.status.success());
+        let version = std::str::from_utf8(&version_output.stdout)
+            .unwrap()
+            .split_ascii_whitespace()
+            .nth(1)
+            .unwrap();
+        let archive = fs::read(
+            provider.join("registry/cache/index.crates.io-1949cf8c6b5b557f/hex-0.4.3.crate"),
+        )
+        .unwrap();
+        let checksum = hex::encode(Sha256::digest(&archive));
+        let lock = format!(
+            r#"version = 4
+[[package]]
+name = "module"
+version = "1.0.0"
+dependencies = ["hex"]
+[[package]]
+name = "hex"
+version = "0.4.3"
+source = "{CRATES_IO_LOCK_SOURCE}"
+checksum = "{checksum}"
+"#
+        );
+        for path in ["source/src", "home", "target"] {
+            fs::create_dir_all(root.path(path)).unwrap();
+        }
+        let source = root.path("source");
+        fs::write(source.join("Cargo.toml"), b"[package]\nname = \"module\"\nversion = \"1.0.0\"\nedition = \"2024\"\n[dependencies]\nhex = \"=0.4.3\"\n").unwrap();
+        fs::write(source.join("src/lib.rs"), b"pub fn answer() {}").unwrap();
+        fs::write(source.join("Cargo.lock"), &lock).unwrap();
+        let mut request = fixture_request();
+        request.toolchain.rust_toolchain = version.to_owned();
+        request.dependency_policy.lock_digest =
+            format!("sha256:{}", hex::encode(Sha256::digest(lock.as_bytes())));
+        let locked = read_verified_lock(&source, &request).unwrap();
+        let metadata = root.path("metadata");
+        let build = root.path("build");
+        let budget = 64 * 1024 * 1024;
+        let snapshot = stage_metadata_home(
+            &provider,
+            &metadata,
+            &request.dependency_policy.lock_digest,
+            &locked,
+            &request.dependency_policy,
+            budget,
+            deadline(),
+        )
+        .unwrap();
+        let inspector = crate::CargoMetadataInspector::new(
+            cargo.clone(),
+            format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(fs::read(cargo).unwrap()))
+            ),
+            rustc.clone(),
+            format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(fs::read(rustc).unwrap()))
+            ),
+            provider,
+        )
+        .unwrap();
+        inspector
+            .inspect(
+                &source,
+                &request,
+                &metadata,
+                &root.path("home"),
+                &root.path("target"),
+                deadline(),
+            )
+            .await
+            .unwrap();
+        assert!(metadata.join("registry/src").exists());
+        let retained = crate::materializer::validate_materialized_cache(&metadata, budget).unwrap();
+        snapshot
+            .stage_build_home(&metadata, &build, budget - retained, deadline())
+            .unwrap();
+        assert!(!build.join("registry/src").exists());
+        inspector
+            .inspect(
+                &source,
+                &request,
+                &build,
+                &root.path("home"),
+                &root.path("target"),
+                deadline(),
+            )
+            .await
+            .unwrap();
+    }
+}

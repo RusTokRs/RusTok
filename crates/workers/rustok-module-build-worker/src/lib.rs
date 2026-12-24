@@ -2,6 +2,7 @@
 
 pub mod artifact;
 pub mod materializer;
+mod offline_cache;
 mod output;
 pub mod policy;
 mod process;

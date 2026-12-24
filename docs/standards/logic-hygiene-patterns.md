@@ -7444,3 +7444,21 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
 - **Verification:** opened_archive_is_not_replaced_between_hash_and_extraction,
   exact_stream_bounds_include_every_terminator_byte,
   dependency_source_and_final_build_source_are_independently_materialized.
+
+
+### P-BUILD-COLD-CARGO-CACHE — resolved identities do not verify cached source
+
+- **Observed defect:** A shared/materialized Cargo home could contain modified
+  registry/src files or configuration while Cargo.lock remained fixed. Host
+  cargo metadata with cleared environment also failed to locate rustc. The
+  previous lock check accepted ambiguous dependency names and ignored resolved
+  graph edges.
+- **Remediation:** Import only lock-checksummed compressed registry inputs and
+  bounded sparse-index data through retained handles; validate expansion,
+  manifests, exact package identities and edges; use separate fresh metadata
+  and cold build homes, pin the compiler and cache digest, and fail closed
+  on unsupported or mismatched input. Do not equate a launcher receipt with
+  proven immutable external mounts.
+- **Verification:** registry_import_excludes_preunpacked_sources_and_rechecks_every_staged_byte,
+  immutable_cached_manifest_cannot_redirect_host_cargo_to_a_path_dependency,
+  real_cargo_metadata_uses_only_checked_cold_cache.
