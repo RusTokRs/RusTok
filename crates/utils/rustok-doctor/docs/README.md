@@ -36,7 +36,14 @@ descendant symlinks or descend into `target`, `node_modules` or `.git`.
 Explicitly selected roots keep their existing semantics. Results are
 deduplicated and sorted by path; directory and entry errors are operational
 failures with path context, not omissions. Directory depth no longer
-multiplies open directory handles or recursive call frames.
+multiplies open directory handles or recursive call frames. A shared
+32 MiB filesystem selection budget charges each unique selected relative
+(or explicitly absolute) path and target record, as well as each pending
+directory path and slot until enumeration finishes. The budget spans every
+root of `--all` and multi-crate scans. Over-limit selections return exit 2
+before source reading or report writes, not an incomplete selection.
+These are accounted path/slot sizes rather than exact allocator overhead;
+Git selection and expanded Git metadata have separate admission concerns.
 Hygiene workers dynamically claim the next file when idle, using a lazy Git
 batch reader per worker and thread-local cloned regex handles that share
 compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and

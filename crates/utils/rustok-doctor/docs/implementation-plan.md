@@ -2236,6 +2236,59 @@ rule, dependency, owner/Product scan/change, full package/workspace tests
 or manual full CI dispatch. D09 remains open for aggregate selection
 storage and high-worker active allocation costs.
 
+### D09: bound filesystem selection retention — 2026-12-24
+
+Input main `0e0de3033471bff7dbe75be2a996c1997735334d`. Source and
+completed-report budgets run after filesystem discovery. A wide
+selection of tiny or empty Rust files below a long shared directory
+prefix could consume memory retaining path text before any source
+admission. Reproduce with 15,000 empty Rust files below one directory
+of roughly 3,250 bytes. The old hotspots entry point attempts to retain
+all selected paths and aborts at a 64 MiB virtual address-space cap;
+at larger limits it completes. This is a selection/resource defect,
+not an owner code finding.
+
+Introduce shared 32 MiB filesystem selection accounting across explicit
+paths, default/module, multi-crate and workspace roots. Charge each
+unique selected path and target record slot before retaining it; also
+charge pending/current directory path bytes and slots until enumeration
+finishes. Release directory reservations after enumeration, preserve
+deduplication, sorted output, descendant exclusions and the prior
+single-directory descriptor contract. A rejected admission exits 2
+before source reading or opening any report destination, with no
+partial selection. The accounted payload model does not bound exact
+allocator overhead, temporary conversion, Git selection/metadata or
+process RSS.
+
+Same-input locked Debug hotspots replay (virtual address-space cap and
+wait4 peak RSS KiB):
+
+| Cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 64 MiB | abort / 53,804 | 2 / 41,144 |
+| 96 MiB | 0 / 57,444 | 2 / 41,276 |
+| 128 MiB | 0 / 57,432 | 2 / 41,040 |
+| 384 MiB | 0 / 57,432 | 2 / 40,984 |
+
+The candidate consistently rejects the over-limit selection with an
+explicit budget error and no stdout, even for summary/ranking modes.
+A Linux CLI regression uses 5,400 files each under two roots: one root
+alone fits and ranks successfully, while the combined workspace
+selection rejects on both hygiene and hotspots with existing report
+destinations untouched. A unit test covers exact-limit admission,
+pending-directory accounting and release, deduplication, and multiple
+roots sharing one budget. Those two new tests, seven hotspots controls,
+deep-directory descriptor control and two crate-selection controls
+passed (12 targeted tests). Locked warnings-denied Doctor Clippy,
+formatting, remediation/architecture checks and strict delta pass.
+Three changed Rust files, six baseline matches, zero new findings or
+parse failures, identical 1/4-worker JSON. Seven earlier non-Product
+selections preserve 1,172 scanned/ranked files, 319 hygiene findings,
+and 257,960/165,150 hygiene/hotspots JSON bytes. No new dependency, rule,
+owner/Product scan/change, manual full CI or full package/workspace
+tests. D09 remains open for aggregate Git selection and high-worker
+active costs.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

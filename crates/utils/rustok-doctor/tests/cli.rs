@@ -4527,6 +4527,53 @@ fn strict_mode_rejects_multiline_include() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn filesystem_selection_budget_is_shared_across_roots_before_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let chain = vec!["d".repeat(12); 248].join("/");
+    for owner in ["crates", "apps"] {
+        let path = root.join(owner).join(&chain);
+        fs::create_dir_all(&path).unwrap();
+        for i in 0..5400 {
+            fs::write(path.join(format!("file_{i:05}.rs")), "").unwrap();
+        }
+    }
+    // Each root fits independently, but their combined selected paths do
+    // not. No source reading or report destination may happen on overflow.
+    let output = doctor(
+        root,
+        &["hotspots", "--path", "crates", "--top", "1", "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["selected_files"], 5400);
+    let csv = root.join("report.csv");
+    fs::write(&csv, "previous report\n").unwrap();
+    for args in [
+        &[
+            "--all",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ][..],
+        &["hotspots", "--all", "--json"][..],
+    ] {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("filesystem selection exceeds 33554432 byte budget")
+        );
+    }
+    assert_eq!(fs::read_to_string(csv).unwrap(), "previous report\n");
+    assert!(!root.join("report.md").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn deep_discovery_does_not_hold_ancestor_directory_descriptors() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

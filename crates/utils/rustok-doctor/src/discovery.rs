@@ -617,20 +617,76 @@ fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
     }
 }
 
+// Selection precedes source and report admission. Bound the accounted
+// retained path payloads even when every eventual source is tiny or empty.
+const MAX_FILESYSTEM_SELECTION_BYTES: usize = 32 * 1024 * 1024;
+
+pub(crate) struct FilesystemSelection {
+    paths: BTreeSet<PathBuf>,
+    limit: usize,
+    remaining: usize,
+}
+
+impl Default for FilesystemSelection {
+    fn default() -> Self {
+        Self::new(MAX_FILESYSTEM_SELECTION_BYTES)
+    }
+}
+
+impl FilesystemSelection {
+    fn new(limit: usize) -> Self {
+        Self {
+            paths: BTreeSet::new(),
+            limit,
+            remaining: limit,
+        }
+    }
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), String> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| format!("filesystem selection exceeds {} byte budget", self.limit))?;
+        Ok(())
+    }
+
+    fn select(&mut self, root: &Path, path: &Path) -> Result<(), String> {
+        let relative = path.strip_prefix(root).unwrap_or(path);
+        if !self.paths.contains(relative) {
+            // Account target slots, not just PathBuf, for the later Vec.
+            let bytes = std::mem::size_of::<Target>().saturating_add(relative.as_os_str().len());
+            self.reserve(bytes)?;
+            self.paths.insert(relative.to_path_buf());
+        }
+        Ok(())
+    }
+
+    fn pending_bytes(path: &Path) -> usize {
+        std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len())
+    }
+
+    pub(crate) fn into_targets(self) -> Vec<Target> {
+        self.paths
+            .into_iter()
+            .map(|path| Target { path, blob: None })
+            .collect()
+    }
+}
+
 pub(crate) fn walk(
     root: &Path,
     path: &Path,
-    targets: &mut BTreeSet<PathBuf>,
+    selection: &mut FilesystemSelection,
 ) -> Result<(), String> {
     if path.is_file() {
         if is_rust_file(path) {
-            targets.insert(path.strip_prefix(root).unwrap_or(path).to_path_buf());
+            selection.select(root, path)?;
         }
         return Ok(());
     }
     // Keep only pending paths, not a chain of live ReadDir/DirEntry
-    // handles or recursive call frames. Discovery order is reconciled by
-    // the caller's BTreeSet, independently of directory enumeration order.
+    // handles or recursive call frames. The selection set preserves order.
+    selection.reserve(FilesystemSelection::pending_bytes(path))?;
     let mut pending = vec![path.to_path_buf()];
     while let Some(directory) = pending.pop() {
         let entries = fs::read_dir(&directory)
@@ -646,12 +702,16 @@ pub(crate) fn walk(
                     entry.file_name().to_str(),
                     Some("target" | "node_modules" | ".git")
                 ) {
+                    selection.reserve(FilesystemSelection::pending_bytes(&path))?;
                     pending.push(path);
                 }
             } else if file_type.is_file() && is_rust_file(&path) {
-                targets.insert(path.strip_prefix(root).unwrap_or(&path).to_path_buf());
+                selection.select(root, &path)?;
             }
         }
+        // The current directory is still retained while its children are
+        // enumerated; release its reservation only after enumeration ends.
+        selection.remaining += FilesystemSelection::pending_bytes(&directory);
     }
     Ok(())
 }
@@ -1081,6 +1141,44 @@ impl Drop for GitBlobBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filesystem_selection_budget_charges_unique_targets_and_pending_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("a.rs");
+        std::fs::write(&file, "").unwrap();
+        let target_bytes = std::mem::size_of::<Target>() + "a.rs".len();
+        let directory_bytes = FilesystemSelection::pending_bytes(root);
+        let mut exact = FilesystemSelection::new(target_bytes + directory_bytes);
+        walk(root, root, &mut exact).unwrap();
+        assert_eq!(exact.remaining, directory_bytes);
+        walk(root, &file, &mut exact).unwrap();
+        assert_eq!(exact.remaining, directory_bytes);
+        assert_eq!(exact.into_targets()[0].path, Path::new("a.rs"));
+
+        let mut insufficient = FilesystemSelection::new(target_bytes + directory_bytes - 1);
+        assert!(
+            walk(root, root, &mut insufficient)
+                .unwrap_err()
+                .contains("filesystem selection exceeds")
+        );
+        let mut too_small = FilesystemSelection::new(directory_bytes - 1);
+        assert!(
+            walk(root, root, &mut too_small)
+                .unwrap_err()
+                .contains("filesystem selection exceeds")
+        );
+        let mut across_roots = FilesystemSelection::new(target_bytes);
+        walk(root, &file, &mut across_roots).unwrap();
+        let second = root.join("b.rs");
+        std::fs::write(&second, "").unwrap();
+        assert!(
+            walk(root, &second, &mut across_roots)
+                .unwrap_err()
+                .contains("filesystem selection exceeds")
+        );
+    }
 
     #[test]
     fn bounded_git_stream_admits_exact_binary_records_and_rejects_extra_byte() {

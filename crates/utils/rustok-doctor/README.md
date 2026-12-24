@@ -134,6 +134,12 @@ walk, retaining pending paths rather than an open directory handle per
 ancestor. Descendant symlinks and `target`, `node_modules`, and `.git`
 directories are not traversed; selected Rust paths remain sorted. Discovery
 errors stop the command instead of emitting a partial selection.
+Filesystem selection shares a 32 MiB accounted budget across all selected
+roots, covering unique selected target records and their owned path bytes
+plus pending/current directory paths. Directory reservations are released
+after enumeration. Exhaustion fails before scanning or report output;
+duplicates do not consume additional target budget. This is separate
+from Git selection and is not a process-memory ceiling.
 Git metadata queries admit up to 32 MiB of stdout and 1 MiB of stderr
 per command. Both pipes are captured concurrently; an overflow terminates
 and reaps the command and returns exit 2 without a partial selection or
