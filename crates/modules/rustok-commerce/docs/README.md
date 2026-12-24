@@ -42,6 +42,24 @@ Product catalog port fixture uses the existing `flex-ports` contracts. Order
 uses Flex for attached custom fields, and the shared schema prerequisite remains. The migration replay/rollback regression is source-only
 until compilation and execution are verified.
 
+## Native Collection membership integrity
+
+The Commerce-owned manual membership table uses a mandatory tenant identity and
+composite foreign keys to both the Collection and Product parent, preserving the
+native hard-delete cascade. The append-only migration
+[`m20261224_000001_enforce_collection_membership_tenant`](../src/migrations/m20261224_000001_enforce_collection_membership_tenant.rs)
+preserves valid positions and timestamps, rejects corrupt legacy associations
+without discarding rows, and follows Product's existing tenant identity migration.
+PostgreSQL and SQLite are supported by this native fence; no cross-database cascade
+or remote atomicity is implied.
+
+The bounded membership query is a non-serving native comparison over already
+admitted Product candidates in one borrowed PostgreSQL snapshot. The existing
+Distribution comparison is its only in-tree consumer; it recomputes membership
+before sorting, pagination and exact count. There is no mounted membership writer
+or materialized membership serving projection. Do not publish a speculative port
+or emit a new lifecycle event for an absent consumer.
+
 ## Capability classification gap
 
 Current composition makes Fulfillment a static Commerce dependency. The accepted

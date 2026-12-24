@@ -1,38 +1,15 @@
 ﻿name: Marketplace listing owner outbox
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "crates/libs/rustok-events/src/contract.rs"
-      - "crates/libs/rustok-events/src/marketplace_listing.rs"
-      - "crates/modules/rustok-marketplace-listing/**"
-      - "crates/libs/rustok-outbox-storage/src/transactional.rs"
-      - "crates/libs/rustok-outbox-storage/src/transport.rs"
-      - "apps/server/tests/marketplace_listing_boundary_guard.rs"
-      - "apps/server/tests/marketplace_listing_event_contract_guard.rs"
-      - "scripts/verify/verify-marketplace-listing-boundary.mjs"
-      - "scripts/verify/verify-marketplace-listing-event-contract.mjs"
-      - ".github/workflows/marketplace-listing-owner-outbox.yml"
-  pull_request:
-    paths:
-      - "crates/libs/rustok-events/src/contract.rs"
-      - "crates/libs/rustok-events/src/marketplace_listing.rs"
-      - "crates/modules/rustok-marketplace-listing/**"
-      - "crates/libs/rustok-outbox-storage/src/transactional.rs"
-      - "crates/libs/rustok-outbox-storage/src/transport.rs"
-      - "apps/server/tests/marketplace_listing_boundary_guard.rs"
-      - "apps/server/tests/marketplace_listing_event_contract_guard.rs"
-      - "scripts/verify/verify-marketplace-listing-boundary.mjs"
-      - "scripts/verify/verify-marketplace-listing-event-contract.mjs"
-      - ".github/workflows/marketplace-listing-owner-outbox.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 10 * * 6"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:

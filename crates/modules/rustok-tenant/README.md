@@ -90,3 +90,11 @@ lifecycle uses deactivation, while cross-owner physical deletion remains a
 separate owner-coordinated maintenance capability. Pre-cutover deleted IDs
 and privileged DDL/restore are outside this guarantee. Regression source is
 authored; migration execution remains pending.
+
+
+## Portable owner contracts
+
+The [Tenant ports package](ports/README.md) publishes the original tenant read
+projection and revisioned locale policy. The runtime reexports those same types
+and composes their native implementations. No database dependency is present in
+the portable package. Deployment requirements remain unchanged.

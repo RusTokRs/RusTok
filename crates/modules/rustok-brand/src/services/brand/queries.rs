@@ -23,7 +23,8 @@ use super::{
     repository::{assemble_brand_dto, assemble_brand_list, load_translations},
 };
 
-const STOREFRONT_BRAND_DIRECTORY_LIMIT: u64 = 24;
+const STOREFRONT_BRAND_DIRECTORY_LIMIT: u64 =
+    rustok_brand_ports::STOREFRONT_BRAND_DIRECTORY_LIMIT as u64;
 const STOREFRONT_BRAND_SEARCH_BYTES: usize = 128;
 
 fn brand_directory_pattern(search: &str) -> String {

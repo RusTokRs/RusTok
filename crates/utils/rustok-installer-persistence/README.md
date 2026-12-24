@@ -179,6 +179,10 @@ Recovery maintenance uses separate `rustok.core_recovery_maintenance` and
 `rustok.core_recovery_target_rehearsal` signatures. The rehearsal must test
 the exact retained candidate on a distinct restored database, and the owner
 approval callback compares its signed journal digest with the current primary.
+Recovery maintenance, worker, traffic and ingress adapters submit verified
+commands to Modules; the Modules owner opens and fences the actual
+authorization transaction and passes it to the authorizer callback. The
+operator-facing adapter does not accept an unrelated caller transaction.
 This adapter records a decision only; it never dispatches or restores.
 
 `CoreUpdateLaunch::verify_for_launch` accepts only the distinct

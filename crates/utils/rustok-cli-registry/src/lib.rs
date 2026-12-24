@@ -62,6 +62,11 @@ impl SelectedDistributionRegistry {
     }
 }
 
+/// Offline compiler-selected owner identity shared with the native server.
+pub fn selected_composition_identity() -> rustok_distribution::CompositionIdentity {
+    rustok_distribution::composition_identity()
+}
+
 pub fn selected_distribution_registry(
     runtime: &RuntimeComposition,
 ) -> SelectedDistributionRegistry {

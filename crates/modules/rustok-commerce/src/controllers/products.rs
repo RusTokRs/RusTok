@@ -133,11 +133,11 @@ fn product_port_http_policy(
         ),
     };
     if let Some((message, code, _)) =
-        rustok_product::error::inventory_deletion_public_failure(error)
+        rustok_product_ports::inventory_error::inventory_deletion_public_failure(error)
     {
         (status, code, message, "inventory_deletion_refusal")
     } else if let Some((message, code, _)) =
-        rustok_product::error::inventory_quantity_public_failure(error)
+        rustok_product_ports::inventory_error::inventory_quantity_public_failure(error)
     {
         (status, code, message, "inventory_quantity_refusal")
     } else {
@@ -187,11 +187,11 @@ fn product_error_policy(error: &CommerceError) -> AdminProductHttpPolicy {
             "state_conflict",
         ),
         CommerceError::InventoryDeletionBlocked(blocker) => product_port_http_policy(
-            &rustok_product::error::inventory_deletion_port_error(blocker),
+            &rustok_product_ports::inventory_error::inventory_deletion_port_error(blocker),
             "commerce_admin_product_failed",
         ),
         CommerceError::InventoryQuantityBlocked(blocker) => product_port_http_policy(
-            &rustok_product::error::inventory_quantity_port_error(blocker),
+            &rustok_product_ports::inventory_error::inventory_quantity_port_error(blocker),
             "commerce_admin_product_failed",
         ),
         CommerceError::Core(error) => {
@@ -393,8 +393,10 @@ pub(crate) fn map_admin_product_port_error(
         ),
     };
     let (status, code, message, error_kind, retryable) =
-        if rustok_product::error::inventory_deletion_public_failure(&error).is_some()
-            || rustok_product::error::inventory_quantity_public_failure(&error).is_some()
+        if rustok_product_ports::inventory_error::inventory_deletion_public_failure(&error)
+            .is_some()
+            || rustok_product_ports::inventory_error::inventory_quantity_public_failure(&error)
+                .is_some()
         {
             let (status, code, message, kind) =
                 product_port_http_policy(&error, "commerce_admin_product_failed");
@@ -874,13 +876,14 @@ mod core_product_policy_tests {
 #[cfg(test)]
 mod deletion_errors {
     use super::*;
-    use rustok_product::ProductInventoryDeletionBlocker;
+    use rustok_product_ports::ProductInventoryDeletionBlocker;
 
     #[test]
     fn deletion_domain_and_port_http_policies_agree_without_provider_text() {
         for reason in ProductInventoryDeletionBlocker::ALL {
             let domain = product_error_policy(&CommerceError::InventoryDeletionBlocked(reason));
-            let mut port = rustok_product::error::inventory_deletion_port_error(&reason);
+            let mut port =
+                rustok_product_ports::inventory_error::inventory_deletion_port_error(&reason);
             port.message = "private-provider-details".into();
             port.retryable = true;
             let wire = product_port_http_policy(&port, "commerce_admin_product_failed");
@@ -899,7 +902,7 @@ mod deletion_errors {
 
     #[test]
     fn mismatched_deletion_code_keeps_the_actual_dependency_http_class() {
-        let mut error = rustok_product::error::inventory_deletion_port_error(
+        let mut error = rustok_product_ports::inventory_error::inventory_deletion_port_error(
             &ProductInventoryDeletionBlocker::HistoryPresent,
         );
         error.kind = PortErrorKind::Unavailable;
@@ -914,13 +917,14 @@ mod deletion_errors {
 #[cfg(test)]
 mod quantity_errors {
     use super::*;
-    use rustok_product::ProductInventoryQuantityBlocker;
+    use rustok_product_ports::ProductInventoryQuantityBlocker;
 
     #[test]
     fn quantity_http_domain_and_port_use_fixed_copy_and_exact_owner_kind() {
         for reason in ProductInventoryQuantityBlocker::ALL {
             let domain = product_error_policy(&CommerceError::InventoryQuantityBlocked(reason));
-            let mut port = rustok_product::error::inventory_quantity_port_error(&reason);
+            let mut port =
+                rustok_product_ports::inventory_error::inventory_quantity_port_error(&reason);
             port.message = "private-provider-details".into();
             port.retryable = true;
             let wire = product_port_http_policy(&port, "commerce_admin_product_failed");
@@ -939,7 +943,7 @@ mod quantity_errors {
 
     #[test]
     fn quantity_http_mismatched_kind_preserves_unknown_storage_outcome() {
-        let mut port = rustok_product::error::inventory_quantity_port_error(
+        let mut port = rustok_product_ports::inventory_error::inventory_quantity_port_error(
             &ProductInventoryQuantityBlocker::InsufficientStock,
         );
         port.kind = PortErrorKind::Unavailable;
@@ -947,8 +951,6 @@ mod quantity_errors {
         let wire = product_port_http_policy(&port, "commerce_admin_product_failed");
         assert_eq!(wire.0, StatusCode::SERVICE_UNAVAILABLE);
         assert!(!wire.2.contains("private-provider-details"));
-        assert!(!rustok_product::product_catalog_command_error_is_terminal(
-            &port
-        ));
+        assert!(!rustok_product_ports::product_catalog_command_error_is_terminal(&port));
     }
 }

@@ -6,34 +6,7 @@ use crate::services::catalog_schema_service::attribute_validation::{
     attribute_validation_public_message, attribute_validation_rule_of,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProductPublicError {
-    pub message: &'static str,
-    pub code: &'static str,
-    pub retryable: bool,
-    pub correlation_id: Uuid,
-}
-
-impl ProductPublicError {
-    pub fn internal() -> Self {
-        Self {
-            message: "Product operation could not be completed safely",
-            code: "PRODUCT_OPERATION_FAILED",
-            retryable: false,
-            correlation_id: Uuid::new_v4(),
-        }
-    }
-}
-
-impl std::fmt::Display for ProductPublicError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "{} (code: {}; reference: {})",
-            self.message, self.code, self.correlation_id
-        )
-    }
-}
+pub use rustok_product_ports::ProductPublicError;
 
 struct ProductOwnerErrorFacts {
     error_variant: &'static str,

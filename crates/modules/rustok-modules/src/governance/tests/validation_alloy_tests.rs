@@ -52,6 +52,7 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
                 request_id TEXT NOT NULL, locale TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_alloy_staging (\
+                expected_revision INTEGER NOT NULL DEFAULT 2, \
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, source_digest TEXT NOT NULL, \
                 descriptor JSON NOT NULL, descriptor_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
              )",
@@ -132,6 +133,7 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
             .await
             .expect("Alloy stage fixture");
 
+    seed_attachment_generation_fixture(&database, "request-alloy-validation", 2, 3).await;
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     database.execute_unprepared("UPDATE registry_publish_requests SET status = 'rejected' WHERE id = 'request-alloy-validation'").await.unwrap();
     let stale = service
@@ -210,6 +212,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 descriptor JSON NULL, lineage JSON NULL, created_at TEXT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL, subject_digest_sha256 TEXT NOT NULL,\
                 evidence_reference TEXT NOT NULL, signature_digest_sha256 TEXT NULL, evidence_digest_sha256 TEXT NOT NULL, created_at TEXT NOT NULL\
              )",
@@ -219,6 +222,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 details JSON NOT NULL, created_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publish_platform_admissions (\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL,\
                 request_id TEXT PRIMARY KEY, registry_id TEXT NOT NULL, repository TEXT NOT NULL,\
                 manifest_digest TEXT NOT NULL, payload_digest TEXT NOT NULL, descriptor_digest TEXT NOT NULL,\
                 descriptor JSON NOT NULL, runtime_kind TEXT NOT NULL, signature_reference TEXT NOT NULL,\
@@ -237,7 +241,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
              (id, request_id, slug, version, checksum_sha256, status, artifact_origin) VALUES \
              ('parent-release', 'parent-request', 'tax_rule', '1.0.0', \
               'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'active', 'alloy_authored')",
-        "INSERT INTO registry_module_release_artifacts (release_id) VALUES ('parent-release')",
+        "INSERT INTO registry_module_release_artifacts (release_id,request_id,artifact) VALUES ('parent-release','parent-request','{\"evidence\":[{\"kind\":\"platform_admission\",\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}')",
         "INSERT INTO registry_publish_platform_admissions \
              (request_id, registry_id, repository, manifest_digest, payload_digest, descriptor_digest, \
               descriptor, runtime_kind, signature_reference, signature_digest, provenance_reference, \
@@ -267,11 +271,12 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
     };
     let alloy_tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
+    seed_attachment_generation_fixture(&database, "request-fork", 2, 2).await;
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     service
         .stage_alloy_authored(ModuleAlloyAuthoredStageCommand {
             request_id: "request-fork".to_string(),
-            expected_revision: 1,
+            expected_revision: 2,
             context: ModuleCommandContext {
                 actor_id,
                 tenant_id: Some(alloy_tenant_id),
@@ -332,10 +337,10 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 "INSERT INTO registry_publish_platform_admissions \
                  (request_id, registry_id, repository, manifest_digest, payload_digest, descriptor_digest, \
                   descriptor, runtime_kind, signature_reference, signature_digest, provenance_reference, \
-                  provenance_digest, sbom_reference, sbom_digest, admission_reference, admission_digest) \
+                  provenance_digest, sbom_reference, sbom_digest, admission_reference, admission_digest, attachment_revision, stage_revision) \
                  VALUES ('request-fork', 'local', 'modules/tax_rule', ?, ?, ?, ?, 'rhai', \
                          'evidence://signature', ?, 'evidence://provenance', ?, 'evidence://sbom', ?, \
-                         'evidence://admission', ?)"
+                         'evidence://admission', ?, 2, 3)"
                     .to_string(),
                 vec![
                     format!("sha256:{}", "f".repeat(64)).into(),
@@ -352,15 +357,22 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
             ))
             .await
             .expect("admission fixture");
+    database.execute_unprepared(&format!("INSERT INTO registry_publication_evidence (id,request_id,authority,subject_digest_sha256,evidence_reference,evidence_digest_sha256,created_at,attachment_revision,stage_revision,recorded_request_revision) VALUES ('admission','request-fork','platform_admission','{}','evidence://admission','{}',datetime('now'),2,3,4)", "b".repeat(64), "4".repeat(64))).await.unwrap();
+    database
+        .execute_unprepared(
+            "UPDATE registry_publish_requests SET revision=4 WHERE id='request-fork'",
+        )
+        .await
+        .unwrap();
     for (authority, marker) in [("author_signature", '5'), ("marketplace_approval", '6')] {
         database
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Sqlite,
                     "INSERT INTO registry_publication_evidence \
                      (id, request_id, authority, subject_digest_sha256, evidence_reference, \
-                      signature_digest_sha256, evidence_digest_sha256, created_at) \
+                      signature_digest_sha256, evidence_digest_sha256, created_at, attachment_revision) \
                      VALUES (?, 'request-fork', ?, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'))"
+                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'), CASE WHEN ? = 'author_signature' THEN 2 ELSE NULL END)"
                         .to_string(),
                     vec![
                         format!("evidence-{authority}").into(),
@@ -368,6 +380,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                         authority.into(),
                         "f".repeat(64).into(),
                         marker.to_string().repeat(64).into(),
+                        authority.into(),
                     ],
                 ))
                 .await
@@ -391,7 +404,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
             "tax_rule",
             "1.1.0",
             ModulePublicationArtifactOrigin::AlloyAuthored,
-            &"b".repeat(64),
+            (&"b".repeat(64), &"6".repeat(64)),
         )
         .await,
         Err(ModuleGovernanceError::PublishRequestMissingCanonicalArtifactContract)
@@ -417,7 +430,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
         "tax_rule",
         "1.1.0",
         ModulePublicationArtifactOrigin::AlloyAuthored,
-        &"b".repeat(64),
+        (&"b".repeat(64), &"6".repeat(64)),
     )
     .await
     .expect("canonical fork contract");

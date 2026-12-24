@@ -1,6 +1,7 @@
 //! Prints the Cargo feature selection used by the native release build scripts.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     ffi::{OsStr, OsString},
     io::{self, Write},
@@ -10,7 +11,16 @@ use std::{
 use rustok_manifest::{load_modules_manifest, native_build, validate_modules_manifest};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let features = features(&std::env::args_os().skip(1).collect::<Vec<_>>())?;
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let [mode, manifest, server_cargo] = args.as_slice()
+        && mode == OsStr::new("installer")
+    {
+        let manifest = load_modules_manifest(Path::new(manifest))?;
+        let plan = installer_plan(&manifest, &std::fs::read_to_string(server_cargo)?)?;
+        serde_json::to_writer(io::stdout().lock(), &plan)?;
+        return Ok(());
+    }
+    let features = features(&args)?;
     writeln!(io::stdout().lock(), "{}", features.join(","))?;
     Ok(())
 }
@@ -22,7 +32,7 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
         [surface, manifest, cargo] if surface == OsStr::new("server") => (manifest, Some(cargo), false),
         [surface, manifest, cargo] if surface == OsStr::new("server-hydrate") => (manifest, Some(cargo), true),
         _ => return Err(
-            "usage: rustok-release-composition admin|admin-hydrate <modules.toml> | server|server-hydrate <modules.toml> <server Cargo.toml>"
+            "usage: rustok-release-composition admin|admin-hydrate <modules.toml> | server|server-hydrate|installer <modules.toml> <server Cargo.toml>"
                 .into(),
         ),
     };
@@ -63,6 +73,81 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
         if hydrate { "hydrate" } else { "csr" },
         installed,
     ))
+}
+
+/// The stock installer CLI supports four exact module sets. Never substitute
+/// the full CLI (or silently add modules) for a partial custom selection.
+fn installer_cli_features(
+    manifest: &rustok_manifest::ModulesManifest,
+) -> Result<Vec<&'static str>, Box<dyn Error>> {
+    let parse = rustok_manifest::parse_modules_manifest;
+    let core = parse(include_str!("../../../../../modules.browser-smoke.toml"))?;
+    let content = parse(include_str!("../../../../../modules.content.toml"))?;
+    let digital = parse(include_str!("../../../../../modules.digital-case.toml"))?;
+    let mut combined = content.modules.clone();
+    combined.extend(digital.modules.clone());
+    let selected: BTreeSet<_> = manifest.modules.keys().collect();
+    let choices = [
+        (&core.modules, vec![]),
+        (&content.modules, vec!["content"]),
+        (&digital.modules, vec!["digital-case"]),
+        (&combined, vec!["content", "digital-case"]),
+    ];
+    for (expected, features) in choices {
+        if selected != expected.keys().collect() {
+            continue;
+        }
+        // Bind the stock provider's compilation to its reviewed owner paths;
+        // alternate sources cannot be linked by this bootstrap builder.
+        for (slug, spec) in &manifest.modules {
+            let owner = &expected[slug];
+            if spec.crate_name != owner.crate_name
+                || spec.source != owner.source
+                || spec.path != owner.path
+                || spec.required != owner.required
+                || spec.runtime != owner.runtime
+                || spec.git.is_some()
+                || spec.rev.is_some()
+                || spec.features.as_ref().is_some_and(|features| !features.is_empty())
+            {
+                return Err(format!("Installer build owner mismatch for {slug}").into());
+            }
+        }
+        return Ok(features);
+    }
+    Err("No exact stock installer CLI for this composition; use the reviewed custom provider flow".into())
+}
+
+fn installer_plan(
+    manifest: &rustok_manifest::ModulesManifest,
+    server_cargo: &str,
+) -> Result<serde_json::Value, Box<dyn Error>> {
+    validate_modules_manifest(manifest)?;
+    let cli = installer_cli_features(manifest)?;
+    let build = manifest.build.as_ref().ok_or("Installer build topology is missing")?;
+    let target = build.target.as_deref().ok_or("Installer target is missing")?;
+    let profile = build.profile.as_deref().ok_or("Installer build profile is missing")?;
+    let server = build.server.as_ref().ok_or("Installer server topology is missing")?;
+    let embed_admin = server.embed_admin.unwrap_or(false);
+    let embed_storefront = server.embed_storefront.unwrap_or(false);
+    let features = reviewed_server_profile_features(
+        server_cargo,
+        |slug| manifest.modules.contains_key(slug),
+        embed_admin,
+        embed_storefront,
+        false,
+    )?;
+    Ok(serde_json::json!({
+        "schema_version": 1,
+        "target": target,
+        "profile": profile,
+        "embed_admin": embed_admin,
+        "embed_storefront": embed_storefront,
+        "server_features": features,
+        "installer_cli_features": cli,
+        "modules": manifest.modules.keys().collect::<Vec<_>>(),
+        "manifest_hash": rustok_manifest::compute_modules_manifest_hash(manifest)?,
+    }))
 }
 
 #[cfg(test)]
@@ -122,6 +207,29 @@ fn reviewed_server_profile_features(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_build_plan_requires_exact_named_cli_profiles() {
+        let parse = rustok_manifest::parse_modules_manifest;
+        let core = parse(include_str!("../../../../../modules.browser-smoke.toml")).unwrap();
+        let content = parse(include_str!("../../../../../modules.content.toml")).unwrap();
+        let digital = parse(include_str!("../../../../../modules.digital-case.toml")).unwrap();
+        assert!(installer_cli_features(&core).unwrap().is_empty());
+        assert_eq!(installer_cli_features(&content).unwrap(), ["content"]);
+        assert_eq!(installer_cli_features(&digital).unwrap(), ["digital-case"]);
+        let mut combined = content.clone();
+        combined.modules.extend(digital.modules.clone());
+        assert_eq!(installer_cli_features(&combined).unwrap(), ["content", "digital-case"]);
+        let server_cargo = include_str!("../../../../../apps/server/Cargo.toml");
+        let plan = installer_plan(&combined, server_cargo).unwrap();
+        assert_eq!(plan["installer_cli_features"], serde_json::json!(["content", "digital-case"]));
+        assert_eq!(plan["modules"].as_array().unwrap().len(), combined.modules.len());
+        combined.modules.remove("forum");
+        assert!(installer_cli_features(&combined).is_err());
+        let mut foreign = content;
+        foreign.modules.get_mut("blog").unwrap().path = Some("foreign/blog".to_owned());
+        assert!(installer_cli_features(&foreign).is_err());
+    }
 
     #[test]
     fn hydration_release_selection_is_explicit_and_keeps_reviewed_owners() {

@@ -17,9 +17,32 @@ type MockRequest = {
 };
 type MockState = { requests: MockRequest[] };
 
+test('assigned site root renders the exact locale published landing and scoped CSS', async ({ page }) => {
+  for (const [locale, title, blog, forum] of [
+    ['en', 'Published RusToK site demo', 'Read the blog', 'Visit the forum'],
+    ['ru', 'Опубликованная витрина RusToK', 'Читать блог', 'Перейти на форум'],
+  ]) {
+    const response = await page.goto(`/${locale}`, { waitUntil: 'domcontentloaded' });
+    expect(response?.status()).toBe(200);
+    const landing = page.getByTestId('published-site-home');
+    await expect(landing).toBeVisible();
+    await expect(landing.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(landing).toHaveCSS('color', 'rgb(10, 20, 30)');
+    await expect(page.locator('[data-fly-page-body="true"]')).toHaveAttribute('lang', locale);
+    await expect(landing.getByRole('link', { name: blog })).toHaveAttribute('href', '/modules/blog');
+    await expect(landing.getByRole('link', { name: forum })).toHaveAttribute('href', '/modules/forum');
+    const stylesheet = page.locator('style[data-fly-landing-styles="true"]');
+    const nonce = await stylesheet.evaluate((element) => (element as HTMLStyleElement).nonce);
+    expect(nonce).not.toBe('');
+    expect(response?.headers()['content-security-policy']).toContain(`'nonce-${nonce}'`);
+  }
+});
+
 test('Blog composes the published Page Builder homepage and the owner archive', async ({ page }) => {
-  const homepage = await page.goto('/en/blog', { waitUntil: 'domcontentloaded' });
+  const homepage = await page.goto('/en', { waitUntil: 'domcontentloaded' });
   expect(homepage?.status()).toBe(200);
+  await page.getByTestId('published-site-home').getByRole('link', { name: 'Read the blog' }).click();
+  await expect(page).toHaveURL(/\/en\/blog$/);
   // Production streaming may include a second, hidden copy of the landing.
   const published = page.getByRole('heading', { name: 'Published Blog smoke homepage', exact: true });
   await expect(published).toBeVisible();
@@ -29,6 +52,20 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   await expect(page).toHaveURL(/\/en\/blog\?view=archive$/);
   await expect(page.getByRole('heading', { name: 'Stories & Announcements', exact: true })).toBeVisible();
   await expect(published).toHaveCount(0);
+  const article = page.getByRole('heading', { name: 'Smoke platform article', exact: true });
+  await expect(article).toBeVisible();
+  // Shared authored entry preserves archive/filter queries across owner redirect.
+  await page.goto('/en/modules/blog?view=archive', { waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveURL(/\/en\/blog\?view=archive$/);
+  await expect(article).toBeVisible();
+});
+
+test('shared demo links lead to the live Forum owner feed', async ({ page }) => {
+  const homepage = await page.goto('/en', { waitUntil: 'domcontentloaded' });
+  expect(homepage?.status()).toBe(200);
+  await page.getByTestId('published-site-home').getByRole('link', { name: 'Visit the forum' }).click();
+  await expect(page).toHaveURL(/\/en\/modules\/forum$/);
+  await expect(page.getByText('Smoke community discussion', { exact: true })).toBeVisible();
 });
 
 test('production Next host hydrates a landing and hands purchase to Product for confirmation', async ({ page, request, baseURL }) => {

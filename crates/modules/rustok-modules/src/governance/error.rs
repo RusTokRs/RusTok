@@ -97,10 +97,6 @@ pub enum ModuleGovernanceError {
         "author-signature evidence requires a platform command context and bounded signature facts"
     )]
     InvalidAuthorSignatureEvidenceCommand,
-    #[error(
-        "marketplace-approval evidence requires a platform command context and actor principal"
-    )]
-    InvalidMarketplaceApprovalEvidenceCommand,
     #[error("build-service attestation requires one valid build-worker publication receipt")]
     InvalidBuildServiceAttestationCommand,
     #[error("platform admission requires one admitted immutable verification decision")]
@@ -161,6 +157,8 @@ pub enum ModuleGovernanceError {
     ReleaseYankUnauthorized,
     #[error("registry release-yank idempotency key was reused for a different immutable command")]
     ReleaseYankIdempotencyConflict,
+    #[error("registry governance revision conflict: expected {expected}, current {current}")]
+    RegistryGovernanceRevisionConflict { expected: i64, current: i64 },
     #[error("published release in status `{0}` cannot be yanked")]
     ReleaseCannotBeYanked(String),
     #[error("actor is not authorized to un-yank this published release")]
@@ -235,10 +233,16 @@ pub enum ModuleGovernanceError {
     PublishRequestCannotAttachArtifact(String),
     #[error("actor is not authorized to upload an artifact for this registry publish request")]
     PublishRequestArtifactUploadUnauthorized,
+    #[error("actor is not authorized to review this registry publish request")]
+    PublishRequestReviewUnauthorized,
+    #[error("actor is not authorized to enqueue validation for this registry publish request")]
+    PublishRequestValidationUnauthorized,
     #[error(
         "registry publish artifact replay does not match the already attached immutable artifact"
     )]
     PublishRequestArtifactReplayConflict,
+    #[error("current publish attachment has no exact durable generation receipt")]
+    PublishRequestArtifactAttachmentUnproven,
     #[error(
         "registry publish-artifact idempotency key was reused for a different immutable command"
     )]
@@ -283,6 +287,8 @@ pub enum ModuleGovernanceError {
         "registry publish request is missing pre-recorded marketplace approval evidence for its staged artifact"
     )]
     PublishRequestMissingMarketplaceApproval,
+    #[error("the effective publisher changed after marketplace approval was reviewed")]
+    PublishRequestPublisherConflict,
     #[error(
         "registry publish request has non-passed required validation stages and requires an approval override"
     )]
@@ -369,7 +375,6 @@ impl ModuleGovernanceError {
             | Self::InvalidPublishArtifactAttachCommand
             | Self::InvalidPublicationEvidenceCommand
             | Self::InvalidAuthorSignatureEvidenceCommand
-            | Self::InvalidMarketplaceApprovalEvidenceCommand
             | Self::InvalidPlatformPublicationEvidenceRequest
             | Self::InvalidAlloyPublicationEvidenceRequest
             | Self::InvalidBuildServiceAttestationCommand
@@ -397,6 +402,8 @@ impl ModuleGovernanceError {
             | Self::ReleaseUnyankUnauthorized
             | Self::OwnerTransferUnauthorized
             | Self::PublishRequestArtifactUploadUnauthorized
+            | Self::PublishRequestReviewUnauthorized
+            | Self::PublishRequestValidationUnauthorized
             | Self::RemoteValidationLeaseRunnerMismatch => {
                 ModuleGovernanceErrorCategory::PermissionDenied
             }
@@ -410,6 +417,7 @@ impl ModuleGovernanceError {
             | Self::OwnerAlreadyBound
             | Self::OwnerTransferIdempotencyConflict
             | Self::ReleaseYankIdempotencyConflict
+            | Self::RegistryGovernanceRevisionConflict { .. }
             | Self::ReleaseCannotBeYanked(_)
             | Self::ReleaseUnyankIdempotencyConflict
             | Self::ReleaseCannotBeUnyanked(_)
@@ -426,6 +434,7 @@ impl ModuleGovernanceError {
             | Self::PublishRequestCannotBePublished(_)
             | Self::PublishedRequestMissingRelease
             | Self::PublishRequestCannotAttachArtifact(_)
+            | Self::PublishRequestArtifactAttachmentUnproven
             | Self::PublishRequestArtifactReplayConflict
             | Self::PublishRequestArtifactIdempotencyConflict
             | Self::AuthorSignatureEvidenceIdempotencyConflict
@@ -444,6 +453,7 @@ impl ModuleGovernanceError {
             | Self::PublishRequestArtifactOriginUnclassified
             | Self::PublishRequestMissingAuthorSignature
             | Self::PublishRequestMissingMarketplaceApproval
+            | Self::PublishRequestPublisherConflict
             | Self::PublishRequestApprovalOverrideRequired
             | Self::PublishApprovalOverrideStageMismatch
             | Self::PublishRequestMissingCanonicalArtifactContract

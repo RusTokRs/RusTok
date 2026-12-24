@@ -7,69 +7,12 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use thiserror::Error;
 
-/// Regex pattern for valid slugs (lowercase alphanumeric with hyphens)
-static VALID_SLUG_PATTERN: Lazy<Regex> = Lazy::new(|| {
-    // INVARIANT: Static slug pattern is compile-time verified and constant.
-    Regex::new(r"^[a-z0-9][a-z0-9-]{0,62}$").expect("valid slug regex")
-});
-
 /// Regex pattern for valid UUIDs
 // INVARIANT: Static UUID regex pattern is compile-time verified and constant.
 static VALID_UUID_PATTERN: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
         .expect("valid UUID regex")
 });
-
-/// Reserved slugs that cannot be used as tenant identifiers
-const RESERVED_SLUGS: &[&str] = &[
-    // System endpoints
-    "api",
-    "admin",
-    "www",
-    "app",
-    "cdn",
-    "assets",
-    "static",
-    "health",
-    "metrics",
-    "docs",
-    "swagger",
-    // Common subdomains
-    "mail",
-    "smtp",
-    "pop",
-    "imap",
-    "ftp",
-    "sftp",
-    "ssh",
-    "vpn",
-    // Security-related
-    "auth",
-    "login",
-    "logout",
-    "register",
-    "signup",
-    "signin",
-    // Development
-    "dev",
-    "test",
-    "staging",
-    "prod",
-    "production",
-    "localhost",
-    // Database/cache
-    "db",
-    "database",
-    "cache",
-    "redis",
-    "postgres",
-    // Special
-    "root",
-    "system",
-    "internal",
-    "private",
-    "public",
-];
 
 /// Errors that can occur during tenant identifier validation
 #[derive(Debug, Error, Clone, PartialEq)]
@@ -139,29 +82,13 @@ impl TenantIdentifierValidator {
     /// assert!(TenantIdentifierValidator::validate_slug("tenant@123").is_err());
     /// ```
     pub fn validate_slug(raw: &str) -> Result<String, TenantValidationError> {
-        let sanitized = raw.trim().to_lowercase();
-
-        // Check for empty
-        if sanitized.is_empty() {
-            return Err(TenantValidationError::Empty);
-        }
-
-        // Check length
-        if sanitized.len() > 64 {
-            return Err(TenantValidationError::TooLong);
-        }
-
-        // Check pattern (alphanumeric + hyphens, must start with alphanumeric)
-        if !VALID_SLUG_PATTERN.is_match(&sanitized) {
-            return Err(TenantValidationError::InvalidCharacters);
-        }
-
-        // Check for reserved names
-        if RESERVED_SLUGS.contains(&sanitized.as_str()) {
-            return Err(TenantValidationError::Reserved(sanitized));
-        }
-
-        Ok(sanitized)
+        use rustok_api::tenant_slug::TenantSlugError;
+        rustok_api::tenant_slug::validate_tenant_slug(raw).map_err(|error| match error {
+            TenantSlugError::Empty => TenantValidationError::Empty,
+            TenantSlugError::TooLong => TenantValidationError::TooLong,
+            TenantSlugError::InvalidCharacters => TenantValidationError::InvalidCharacters,
+            TenantSlugError::Reserved(value) => TenantValidationError::Reserved(value),
+        })
     }
 
     /// Validates a UUID identifier

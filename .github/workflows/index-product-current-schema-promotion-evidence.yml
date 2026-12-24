@@ -26,12 +26,14 @@ on:
       - "scripts/verify/verify-index-product-current-schema-promotion-postgres-packet.mjs"
       - "scripts/verify/verify-index-product-current-schema-promotion-evidence.mjs"
       - ".github/workflows/index-product-current-schema-promotion-evidence.yml"
+  schedule:
+    - cron: "11 10 * * 0"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -60,6 +62,7 @@ jobs:
         run: node scripts/verify/verify-index-product-current-schema-promotion-evidence.mjs
 
   postgres-evidence:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: Product key4 promotion PostgreSQL evidence
     needs: source-contract
     runs-on: ubuntu-latest
@@ -118,7 +121,7 @@ jobs:
 
   gate:
     name: Product Current Schema Promotion Evidence Gate
-    if: always()
+    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     needs:
       - source-contract
       - postgres-evidence

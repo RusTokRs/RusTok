@@ -30,7 +30,8 @@ pub struct CommerceHttpRuntime {
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port:
         Option<std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
-    region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
+    tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+    region_read_port: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     order_compensation_port:
         Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
@@ -188,6 +189,7 @@ impl CommerceHttpRuntime {
             cart_storefront_port: cart_shipping_runtime.storefront_port(db.clone()),
             cart_shipping_runtime,
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
+            tenant_read: Some(rustok_tenant::in_process_tenant_storefront_binding(db.clone())),
             region_read_port: Some(rustok_region::in_process_region_read_port(db.clone())),
             inventory_availability_port: Some(inventory.availability_port()),
             checkout_inventory: Some(inventory),
@@ -438,7 +440,7 @@ Some(rustok_region::in_process_region_read_port(db.clone())),
 
     fn product_storefront_http_read_port(
         &self,
-    ) -> Option<std::sync::Arc<dyn rustok_product::ProductStorefrontHttpReadPort>> {
+    ) -> Option<std::sync::Arc<dyn rustok_product_ports::ProductStorefrontHttpReadPort>> {
         self.product_http_read_port.clone()
     }
 
@@ -612,13 +614,11 @@ impl CommerceHttpRuntime {
             ),
             shipment_projector.clone(),
         );
-        let selected_product_catalog_command_port = match runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>() {
-            Some(selected) => selected,
-            None => Some(runtime.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
-                .ok_or(CommerceControllerError::MissingHostDependency("ProductCatalogCommandRuntime"))?.command_port()),
-        };
+        let selected_product_catalog_command_port = runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()
+            .or_else(|| runtime.shared_get::<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>().map(Some))
+            .ok_or(CommerceControllerError::MissingHostDependency("ProductCatalogCommandPort"))?;
         let product_media_maintenance_port = runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>>()
-            .unwrap_or_else(|| runtime.shared_get::<rustok_product::ProductCatalogCommandRuntime>().and_then(|owner| owner.media_maintenance_port()));
+            .unwrap_or_else(|| runtime.shared_get::<std::sync::Arc<dyn rustok_product_ports::ProductMediaMaintenancePort>>());
         #[cfg(feature = "marketplace-financial")]
         let marketplace_financial_runtime = runtime
             .shared_get::<crate::MarketplaceFinancialRuntime>()
@@ -639,12 +639,11 @@ impl CommerceHttpRuntime {
             payment_compensation_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>(
                 ),
-            region_read_port: runtime
-                .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
+            tenant_read: crate::graphql_runtime::selected_tenant_read_from_host(runtime),
+            region_read_port: crate::graphql_runtime::selected_region_read_from_host(runtime),
             pricing_read_port: crate::graphql_runtime::selected_pricing_read_from_host(runtime),
-            stored_channel_admission: runtime
-                .shared_get::<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>(
-                ),
+            stored_channel_admission:
+                crate::storefront_channel::selected_channel_admission_from_host(runtime),
             event_bus,
             payment_provider_registry,
             fulfillment_provider_registry,

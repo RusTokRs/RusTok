@@ -136,7 +136,7 @@ impl CheckoutOrderStageExecutor {
         }
     }
 
-    pub(crate) fn with_stored_channel_admission(
+    pub fn with_stored_channel_admission(
         mut self,
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {

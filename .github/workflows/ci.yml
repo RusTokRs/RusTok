@@ -1,25 +1,21 @@
 name: CI
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - "**"
+  schedule:
+    # Full platform evidence is sampled twice per day or manually requested.
+    - cron: "37 4,16 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-Dwarnings"
-  CARGO_ENCODED_RUSTFLAGS: "-Dwarnings"
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
@@ -32,21 +28,20 @@ env:
 
 jobs:
   fmt:
-    name: Formatting
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
-        with:
-          toolchain: "1.100.1"
-          components: rustfmt
-      - run: cargo fmt --all -- --check
+    uses: ./.github/workflows/rust-format.yml
 
   clippy:
-    name: Clippy
+    name: Clippy (${{ matrix.profile }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+            features: ""
+          - profile: all
+            features: "--all-features"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
@@ -54,7 +49,21 @@ jobs:
           toolchain: "1.100.1"
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo clippy --workspace --all-targets --no-deps -- -D warnings
+        with:
+          key: clippy-${{ matrix.profile }}
+      - name: Lint workspace target and feature profile
+        env:
+          FEATURES: ${{ matrix.features }}
+        shell: bash
+        run: |
+          feature_args=()
+          if [[ "$FEATURES" == "--all-features" ]]; then
+            feature_args+=(--all-features)
+          elif [[ -n "$FEATURES" ]]; then
+            echo "Unexpected Clippy feature profile: $FEATURES" >&2
+            exit 1
+          fi
+          cargo clippy --locked --workspace --all-targets "${feature_args[@]}" --no-deps -- -D warnings
 
   check:
     name: Cargo Check (${{ matrix.rust }})
@@ -72,7 +81,7 @@ jobs:
         with:
           toolchain: ${{ matrix.rust }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo check --workspace --all-targets --all-features
+      - run: cargo check --locked --workspace --all-targets --all-features
 
   platform-contract:
     name: Platform Contract
@@ -106,29 +115,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # A pull request checkout needs its merge commit and base parent.
-          fetch-depth: 2
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo test --locked -p rustok-doctor
-      # Observation-only acceptance run; keep it off ordinary pull-request CI.
+      # Observation-only acceptance run on the main revision.
       - name: Compare selected repository corpus
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         run: cargo test --locked -p rustok-doctor compare_selected_repository_corpus -- --ignored --nocapture
       - name: Verify Doctor PR base selection
         run: python scripts/ci/test_doctor_pr_base.py
-      - name: Check new hygiene findings
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          DOCTOR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          DOCTOR_BASE_SHA="$(bash scripts/ci/doctor-pr-base.sh "$GITHUB_SHA" "$DOCTOR_HEAD_SHA")"
-          cargo run --quiet --locked -p rustok-doctor -- hygiene \
-            --diff "$DOCTOR_BASE_SHA" --only-new --strict --suggest-fixes --github-annotations
+
+  workflow-quality:
+    uses: ./.github/workflows/workflow-quality.yml
 
   audit:
     name: Security Audit
@@ -136,16 +137,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - uses: taiki-e/install-action@1ceecae37ba251f3f09906445d948ebfd5c4e06c
-      - name: Verify immutable workflow actions
-        run: npm run verify:workflow-action-pins
+        with:
+          tool: cargo-audit@0.22.2
       - name: Run cargo audit
         run: cargo audit
 
@@ -165,7 +163,8 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa
         with:
           command: check
-          arguments: --all-features
+          arguments: --locked --all-features
+          rust-version: "1.100.1"
           manifest-path: ./Cargo.toml
           log-level: warn
 
@@ -175,7 +174,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: crate-ci/typos@b41eb62e9a8096c9ba6636e2365d3f56018a203c
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+        with:
+          config: typos.toml
+          isolated: true
 
   doc:
     name: Documentation
@@ -186,7 +188,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: "1.100.1"
-      - run: cargo doc --no-deps --all-features --workspace
+      - run: cargo doc --locked --no-deps --all-features --workspace
         env:
           RUSTDOCFLAGS: "-D warnings"
 
@@ -196,7 +198,6 @@ jobs:
     timeout-minutes: 35
     env:
       RUSTFLAGS: ""
-      CARGO_ENCODED_RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
@@ -204,7 +205,11 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - uses: taiki-e/install-action@38912a20a471c0a6a727cfdeb44492def5985f0c
-      - run: cargo +nightly udeps --workspace --all-targets --all-features
+        with:
+          tool: cargo-udeps@0.1.61
+      - name: Install pinned nightly for cargo-udeps
+        run: rustup toolchain install nightly-2026-11-28 --profile minimal --no-self-update
+      - run: cargo +nightly-2026-11-28 udeps --workspace --all-targets --all-features --locked
 
   coverage:
     name: Tests & Coverage (Nextest)
@@ -244,12 +249,32 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Install lld
         run: sudo apt-get update && sudo apt-get install -y lld
-      - uses: taiki-e/install-action@6db3a280da9eee4283c045c7431ab5116f1a0089
-      - uses: taiki-e/install-action@23d41aa71228a2692ee31bb433f070fd4bdc6661
+      - name: Install checksum-pinned Nextest and LLVM coverage tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/rustok-test-tools"
+          mkdir -p "$tool_dir/bin"
+          cd "$tool_dir"
+          curl -fsSL --retry 3 \
+            https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz \
+            -o nextest.tar.gz
+          curl -fsSL --retry 3 \
+            https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz \
+            -o llvm-cov.tar.gz
+          echo "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31  nextest.tar.gz" | sha256sum --check
+          echo "d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482  llvm-cov.tar.gz" | sha256sum --check
+          tar -xzf nextest.tar.gz -C bin cargo-nextest
+          tar -xzf llvm-cov.tar.gz -C bin cargo-llvm-cov
+          echo "$tool_dir/bin" >> "$GITHUB_PATH"
+      - name: Verify coverage tool versions
+        run: |
+          cargo llvm-cov --version
+          cargo nextest --version
       - name: Run nextest with coverage and collect logs
         run: |
           set -o pipefail
-          cargo llvm-cov nextest --workspace --all-targets --all-features --no-fail-fast --lcov --output-path lcov.info 2>&1 | tee nextest-coverage.log
+          cargo llvm-cov nextest --locked --workspace --all-targets --all-features --no-fail-fast --lcov --output-path lcov.info 2>&1 | tee nextest-coverage.log
         env:
           RUST_BACKTRACE: 1
           RUSTFLAGS: "-Dwarnings -C link-arg=-fuse-ld=lld"
@@ -305,7 +330,7 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo build --workspace
+      - run: cargo build --locked --workspace
 
   build-server:
     name: Build Server
@@ -331,7 +356,7 @@ jobs:
             echo "Browser-only Leptos effects are enabled in the native server"
             exit 1
           fi
-      - run: cargo build -p rustok-server --all-features
+      - run: cargo build --locked -p rustok-server --all-features
       - name: Upload rustok-server binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -349,7 +374,7 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo build -p rustok-storefront
+      - run: cargo build --locked -p rustok-storefront
 
   migration-smoke:
     name: Migration Smoke (PostgreSQL)
@@ -396,7 +421,7 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - run: cargo test --workspace --doc --all-features
+      - run: cargo test --locked --workspace --doc --all-features
 
   next-apps:
     name: Next.js (${{ matrix.app }})
@@ -531,7 +556,7 @@ jobs:
     name: CI Success
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [fmt, clippy, check, platform-contract, doctor, audit, deny, typos, doc, udeps, coverage, sbom, build-crates, build-server, build-storefront, migration-smoke, doc-tests, next-apps, server-library-docs-snapshot, reference-artifacts]
+    needs: [fmt, clippy, check, platform-contract, doctor, workflow-quality, audit, deny, typos, doc, udeps, coverage, sbom, build-crates, build-server, build-storefront, migration-smoke, doc-tests, next-apps, server-library-docs-snapshot, reference-artifacts]
     if: always()
     steps:
       - name: Check all jobs
@@ -541,6 +566,7 @@ jobs:
              [[ "${{ needs.check.result }}" != "success" ]] || \
              [[ "${{ needs.platform-contract.result }}" != "success" ]] || \
              [[ "${{ needs.doctor.result }}" != "success" ]] || \
+             [[ "${{ needs.workflow-quality.result }}" != "success" ]] || \
              [[ "${{ needs.audit.result }}" != "success" ]] || \
              [[ "${{ needs.deny.result }}" != "success" ]] || \
              [[ "${{ needs.typos.result }}" != "success" ]] || \

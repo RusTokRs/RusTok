@@ -47,7 +47,9 @@
   - `BlueprintNotFound(String)`: Specified blueprint package cannot be resolved.
   - `Io(std::io::Error)`: Filesystem IO errors.
 - **Pagination Boundary Compliance:** Blog category and forum queries request max bounded items (e.g., `per_page: 100`) to guarantee complete tenant inspection and eliminate pagination clipping during idempotency checks.
-- **System Author Bootstrap:** When security context lacks an author ID (system context in CLI/installer), a deterministic bootstrap author ID is generated from `tenant_id`, ensuring valid author foreign keys.
+- **Author admission:** Authored content requires a non-nil real actor identity; the installer supplies its verified administrator and GraphQL supplies the authenticated tenant-bound user.
+- **Homepage assignment:** One published page can declare `assign_as_homepage`; exact localized Fly bodies are saved and published through Pages, then assigned via Channel CAS only when unassigned.
+- **Selected taxonomy:** Blog and Forum import fail before writes without their canonical selected taxonomy provider.
 
 ---
 
@@ -55,7 +57,7 @@
 
 - **Transactional Event Bus Integration:** Entity operations emit outbox events via `TransactionalEventBus`, ensuring transactional consistency between database mutations and outbox publishing.
 - **Single Tenant Context:** Import is executed within the scope of a single tenant, with read checks and writes operating against the configured connection pool.
-- **Safe Re-execution:** Blueprints can be safely executed multiple times concurrently or sequentially against the same tenant; existing entities are skipped and reported in `skipped_existing`.
+- **Safe Re-execution:** Sequential retries skip existing content and preserve operator assignments. Concurrent writers may conflict at an owner revision or uniqueness boundary; retry from a fresh observation rather than overriding.
 
 ---
 

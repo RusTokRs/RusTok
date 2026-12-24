@@ -416,3 +416,15 @@ the same ID. Browser storage is tab-scoped. Custom
 unsupported stores fail closed for editable SSR rendering. This contract does
 not cover all direct-write clients, restore/lifecycle operations, or Dioxus
 host parity.
+
+### Direct static landing prevalidation and receipt read
+
+Consumers may use `PageService::validate_static_publish_source` to reject
+invalid standalone authored landing input before external orchestration writes.
+The helper calls the same static sanitizer but is not a reviewed publication,
+runtime materialization, or artifact receipt. The publish command repeats every
+authoritative gate. `PageService::current_reviewed_publish_receipt` reads a
+tenant/page-scoped idempotency receipt under publish authorization and checks
+the current published version and timestamp. It grants no mutation authority,
+does not authorize a follow-up Channel assignment, and returns false for an
+unrelated draft or superseded publication.

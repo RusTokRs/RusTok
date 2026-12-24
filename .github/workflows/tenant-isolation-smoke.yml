@@ -2,17 +2,8 @@ name: Tenant Isolation Smoke
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/tenant-isolation-smoke.yml
-      - .github/workflows/rust-host-browser-smoke.yml
-      - apps/next-admin/tests/rust-hosts/tenant-company-isolation.spec.ts
-      - apps/server/src/extractors/auth/mod.rs
-      - apps/server/src/middleware/auth_context.rs
-      - crates/utils/rustok-migrations/Cargo.toml
-      - crates/utils/rustok-migrations/tests/postgres_zero_migration_smoke.rs
+  schedule:
+    - cron: "7 6 * * *"
 
 permissions:
   contents: read

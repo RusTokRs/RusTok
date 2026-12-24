@@ -1,0 +1,158 @@
+name: Content Demo Native Pilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: content-demo-native-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  CARGO_INCREMENTAL: 0
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  native-demo:
+    name: Signed fixture Content with demo off and on
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Require main fixture dispatch
+        run: test "$GITHUB_REF" = refs/heads/main
+
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+
+      - name: Ensure disposable PostgreSQL tooling
+        run: |
+          set -euo pipefail
+          pg_bin=/usr/lib/postgresql/16/bin
+          if [[ ! -x "$pg_bin/initdb" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-16
+          fi
+          for tool in initdb pg_ctl pg_dump pg_restore createdb; do
+            test -x "$pg_bin/$tool"
+          done
+          printf 'RUSTOK_PILOT_PG_BIN=%s\n' "$pg_bin" >> "$GITHUB_ENV"
+
+      - name: Build and verify the exact Content server and CLI
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum modules.content.toml | cut -d' ' -f1)
+          python3 scripts/build/prepare-installer-build.py \
+            --manifest modules.content.toml --manifest-sha256 "$digest" \
+            --target-dir "$RUNNER_TEMP/content-build" --discard-intermediates \
+            --output-dir "$RUNNER_TEMP/content-pair"
+          test -s "$RUNNER_TEMP/content-pair/unsigned-build-evidence.json"
+
+      - name: Link the independent controller, agent and PostgreSQL fixture
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/content-ops"
+          cargo build --locked --release --target-dir "$target" \
+            -p rustok-artifact-node-controller -p rustok-artifact-node-agent
+          cargo test --locked --release --target-dir "$target" \
+            -p rustok-installer-persistence --no-default-features \
+            --test postgres_base_distribution_import --no-run \
+            --message-format=json-render-diagnostics > "$RUNNER_TEMP/fixture-messages.jsonl"
+          fixture=$(python3 - "$RUNNER_TEMP/fixture-messages.jsonl" <<'PY'
+          import json, pathlib, sys
+          executables = [
+              event["executable"] for line in pathlib.Path(sys.argv[1]).read_text().splitlines()
+              if (event := json.loads(line)).get("reason") == "compiler-artifact"
+              and event.get("executable")
+              and event["target"]["name"] == "postgres_base_distribution_import"
+              and "test" in event["target"]["kind"]
+          ]
+          if len(executables) != 1 or not pathlib.Path(executables[0]).is_file():
+              raise SystemExit("expected exactly one linked PostgreSQL test binary")
+          print(executables[0])
+          PY
+          )
+          printf 'RUSTOK_PREPARED_CORE_TEST_CONTROLLER=%s\n' "$target/release/rustok-artifact-node-controller" >> "$GITHUB_ENV"
+          printf 'RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY=%s\n' "$target/release/rustok-artifact-node-agent" >> "$GITHUB_ENV"
+          printf 'RUSTOK_PILOT_TEST_BINARY=%s\n' "$fixture" >> "$GITHUB_ENV"
+
+      - name: Provision isolated mTLS test identities
+        run: |
+          set -euo pipefail
+          umask 077
+          tls="$RUNNER_TEMP/content-demo-tls"
+          mkdir -m 0700 "$tls"
+          cd "$tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 \
+            -subj '/CN=RusToK disposable test CA' -keyout ca.key -out ca.crt \
+            -addext 'basicConstraints=critical,CA:TRUE' \
+            -addext 'keyUsage=critical,keyCertSign,cRLSign'
+          for identity in server allowed executor; do
+            openssl req -newkey rsa:2048 -nodes -sha256 -subj "/CN=$identity" \
+              -keyout "$identity.key" -out "$identity.csr"
+            if [[ "$identity" == server ]]; then
+              printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n' > leaf.ext
+            else
+              printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\n' > leaf.ext
+            fi
+            openssl x509 -req -sha256 -days 1 -in "$identity.csr" \
+              -CA ca.crt -CAkey ca.key -CAcreateserial -extfile leaf.ext -out "$identity.crt"
+          done
+          openssl verify -CAfile ca.crt -purpose sslserver -verify_hostname localhost server.crt
+          openssl verify -CAfile ca.crt -purpose sslclient allowed.crt executor.crt
+          for identity in allowed executor; do
+            fingerprint=$(openssl x509 -in "$identity.crt" -outform DER | sha256sum | cut -d' ' -f1)
+            printf 'sha256:%s\n' "$fingerprint" > "$identity.sha256"
+          done
+          if cmp -s allowed.sha256 executor.sha256; then
+            echo "Installer and executor certificates must differ" >&2
+            exit 1
+          fi
+          rm ca.key leaf.ext ./*.csr
+          printf 'RUSTOK_PILOT_TLS_DIR=%s\n' "$tls" >> "$GITHUB_ENV"
+
+      - name: Execute both independently signed Content installations
+        run: |
+          set -euo pipefail
+          umask 077
+          export RUSTOK_STOCK_INSTALL_CLI_BINARY="$RUNNER_TEMP/content-pair/rustok-cli"
+          python3 scripts/verify/verify-digital-keys-pilot.py \
+            --content-install-binary "$RUNNER_TEMP/content-pair/rustok-server" --content-demo \
+            --pg-bin "$RUSTOK_PILOT_PG_BIN" --managed-lease-test "$RUSTOK_PILOT_TEST_BINARY" \
+            --native-tls-fixture "$RUSTOK_PILOT_TLS_DIR" | tee "$RUNNER_TEMP/content-pilot.log"
+
+      - name: Retain only bounded fixture evidence
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/content-demo-evidence"
+          mkdir -m 0700 "$evidence"
+          cp "$RUNNER_TEMP/content-pair/unsigned-build-evidence.json" "$evidence/"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/source-commit.txt"
+          grep -Fx 'PASS: Content demo off verified through anonymous public homepage, Blog and Forum' "$RUNNER_TEMP/content-pilot.log" > "$evidence/results.txt"
+          grep -Fx 'PASS: Content demo on verified through anonymous public homepage, Blog and Forum' "$RUNNER_TEMP/content-pilot.log" >> "$evidence/results.txt"
+          grep -Fx 'PASS: independent Content installations with demo off and on' "$RUNNER_TEMP/content-pilot.log" >> "$evidence/results.txt"
+
+      - name: Archive Content fixture evidence (not release admission)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: content-demo-native-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/content-demo-evidence
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove disposable TLS identities and raw diagnostics
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/content-demo-tls"
+          rm -f -- "$RUNNER_TEMP/content-pilot.log" "$RUNNER_TEMP/fixture-messages.jsonl"

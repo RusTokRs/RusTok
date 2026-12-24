@@ -4,8 +4,34 @@ use uuid::Uuid;
 
 pub const MAX_PRICE_RESOLUTION_VARIANTS: usize = rustok_product_ports::MAX_VARIANT_IDENTITY_BATCH;
 
+/// Optional compare-and-set precondition for the exact canonical price tier.
+/// Absent is distinct from an unconditional command. Match checks take place
+/// under the same SKU/price-list locks as the write, not at a preflight read.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ExpectedPriceState {
+    Absent,
+    Present {
+        amount: Decimal,
+        compare_at_amount: Option<Decimal>,
+    },
+}
+
+/// The observed operational list policy, excluding localized copy. This is
+/// a state comparison, not a monotonic revision/ABA token.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExpectedPriceListState {
+    pub list_type: String,
+    pub channel_id: Option<Uuid>,
+    pub channel_slug: Option<String>,
+    pub rule_kind: Option<String>,
+    pub adjustment_percent: Option<Decimal>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UpsertVariantPriceRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_price: Option<ExpectedPriceState>,
     pub variant_id: Uuid,
     pub price_list_id: Option<Uuid>,
     pub currency_code: String,
@@ -19,6 +45,8 @@ pub struct UpsertVariantPriceRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetPriceListScopeRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_list: Option<ExpectedPriceListState>,
     pub price_list_id: Uuid,
     pub channel_id: Option<Uuid>,
     pub channel_slug: Option<String>,
@@ -26,6 +54,8 @@ pub struct SetPriceListScopeRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ApplyVariantDiscountRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_price: Option<ExpectedPriceState>,
     pub variant_id: Uuid,
     pub price_list_id: Option<Uuid>,
     pub currency_code: String,
@@ -36,6 +66,8 @@ pub struct ApplyVariantDiscountRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SetPriceListPercentageRuleRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_list: Option<ExpectedPriceListState>,
     pub price_list_id: Uuid,
     pub adjustment_percent: Option<Decimal>,
     pub fallback_locale: Option<String>,

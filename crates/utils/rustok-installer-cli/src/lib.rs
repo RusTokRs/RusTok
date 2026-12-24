@@ -14,8 +14,9 @@ use rustok_events_module::runtime_publisher;
 use rustok_installer::{
     AdminBootstrap, DEFAULT_INSTALL_LOCK_TTL_SECS, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, DatabaseConfig, DatabaseEngine,
-    InstallApplyOptions, InstallDeploymentPort, InstallEnvironment, InstallEventDelivery,
-    InstallPlan, InstallProfile, InstallTopology, InstallTopologyMode, MAX_INSTALL_LOCK_TTL_SECS,
+    InstallApplyOptions, InstallDemoOutcome, InstallDemoPort, InstallDeploymentPort,
+    InstallEnvironment, InstallEventDelivery, InstallExecutionError, InstallPlan, InstallProfile,
+    InstallTopology, InstallTopologyMode, InstallVerificationOutcome, MAX_INSTALL_LOCK_TTL_SECS,
     ModuleSelection, SecretMode, SecretRef, SecretValue, SeedExecutionRequest, SeedProfile,
     SeedTenantRequest, SeedUserRequest, TenantBootstrap, bind_instance_placement,
     build_install_lock_owner, execute_install_apply, execute_seed_profile,
@@ -1098,19 +1099,47 @@ impl CommandProvider for InstallerCommandProvider {
             ));
         }
 
+        let profile = option(options, "profile")
+            .as_deref()
+            .map(SeedProfile::parse_cli_value)
+            .transpose()
+            .map_err(input)?
+            .unwrap_or(SeedProfile::Dev);
+        // Demo environments provision the built-in demonstration by default;
+        // local/test profiles keep explicit opt-in and production is rejected above.
+        let starter_name = option(options, "starter").or_else(|| {
+            (seed_environment == InstallEnvironment::Demo && profile == SeedProfile::Dev)
+                .then(|| "default".to_owned())
+        });
+        let starter_name = match starter_name.as_deref() {
+            Some("default") => Some("default"),
+            Some("none") | None => None,
+            Some(name) => return Err(input(format!("Unknown starter blueprint: {name}"))),
+        };
+
+        let registry = rustok_distribution::build_registry();
+        let enabled_modules = csv_option(options, "enable_modules");
+        let disabled_modules = csv_option(options, "disable_modules");
+        ModuleSelection {
+            enable: enabled_modules.clone(),
+            disable: disabled_modules.clone(),
+        }
+        .validate_admitted(
+            |slug| registry.contains(slug),
+            |slug| registry.is_core(slug),
+        )
+        .map_err(input)?;
+
         if request.dry_run {
-            let profile = option(options, "profile")
-                .as_deref()
-                .map(SeedProfile::parse_cli_value)
-                .transpose()
-                .map_err(input)?
-                .unwrap_or(SeedProfile::Dev);
             return Ok(CommandOutcome::success(
                 "Seed profile validated; dry run does not mutate state.",
             )
             .with_data(serde_json::json!({
                 "environment": seed_environment.as_str(),
                 "profile": profile,
+                "starter": starter_name,
+                "enabled_modules": enabled_modules,
+                "disabled_modules": disabled_modules,
             })));
         }
 
@@ -1119,32 +1148,12 @@ impl CommandProvider for InstallerCommandProvider {
             .require_host()
             .map_err(|error| failed(error.to_string()))?;
         let db = db_clone(host);
-        let profile = option(options, "profile")
-            .as_deref()
-            .map(SeedProfile::parse_cli_value)
-            .transpose()
-            .map_err(input)?
-            .unwrap_or(SeedProfile::Dev);
         let password = option(options, "password")
             .or_else(|| environment("SEED_ADMIN_PASSWORD"))
             .or_else(|| environment("SUPERADMIN_PASSWORD"))
             .ok_or_else(|| {
                 input("seed apply requires --password, SEED_ADMIN_PASSWORD, or SUPERADMIN_PASSWORD")
             })?;
-        let demo_customer_password = if profile == SeedProfile::Dev {
-            Some(
-                option(options, "demo_customer_password")
-                    .or_else(|| environment("SEED_DEMO_CUSTOMER_PASSWORD"))
-                    .or_else(|| environment("DEMO_CUSTOMER_PASSWORD"))
-                    .ok_or_else(|| {
-                        input(
-                            "dev seed apply requires --demo-customer-password, SEED_DEMO_CUSTOMER_PASSWORD, or DEMO_CUSTOMER_PASSWORD",
-                        )
-                    })?,
-            )
-        } else {
-            None
-        };
         let tenant = SeedTenantRequest {
             name: option(options, "tenant_name").unwrap_or_else(|| "Demo Workspace".to_string()),
             slug: option(options, "tenant_slug").unwrap_or_else(|| "demo".to_string()),
@@ -1156,20 +1165,20 @@ impl CommandProvider for InstallerCommandProvider {
             name: option(options, "name").unwrap_or_else(|| "Super Admin".to_string()),
             password: password.clone(),
         });
-        let registry = rustok_distribution::build_registry();
-        let ports = SeaOrmInstallerBootstrapPorts::new(
-            db.clone(),
-            &registry,
-            profile.default_enabled_modules(),
-        );
+        let ports =
+            SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, enabled_modules.clone());
         let result = execute_seed_profile(
             SeedExecutionRequest {
-                profile,
+                profile: if profile.imports_demo_data() {
+                    SeedProfile::Minimal
+                } else {
+                    profile
+                },
                 tenant,
-                enabled_modules: profile.default_enabled_modules(),
-                disabled_modules: Vec::new(),
+                enabled_modules,
+                disabled_modules,
                 admin,
-                demo_customer_password,
+                demo_customer_password: None,
                 actor: "rustok-cli seed apply".to_string(),
                 seed_data_path: option(options, "seed_data_path"),
                 continue_on_content_error: option(options, "continue_on_content_error")
@@ -1189,24 +1198,26 @@ impl CommandProvider for InstallerCommandProvider {
         .await
         .map_err(failed)?;
 
-        let starter_name = option(options, "starter");
-        let starter_report = if let Some(starter_name) = starter_name {
-            let blueprint = if starter_name == "default" {
-                rustok_starter::default_starter()
-            } else {
-                return Err(input(format!(
-                    "Unknown starter blueprint: {}",
-                    starter_name
-                )));
-            };
-            let event_bus = runtime_publisher(host).await.map_err(failed)?;
-            let engine = rustok_starter::StarterEngine::new(db, event_bus);
-            let security = rustok_core::SecurityContext::system();
-            let report = engine
-                .import_blueprint(result.tenant.id, &security, &blueprint)
+        let starter_report = if starter_name.is_some() {
+            let enabled = ports
+                .enabled_modules(result.tenant.id)
                 .await
                 .map_err(failed)?;
-            Some(report)
+            let event_bus = runtime_publisher(host).await.map_err(failed)?;
+            let engine = starter_engine(host, event_bus);
+            let mut security = rustok_core::SecurityContext::system();
+            security.user_id = Some(
+                result
+                    .admin
+                    .as_ref()
+                    .ok_or_else(|| failed("starter import requires the provisioned administrator"))?
+                    .id,
+            );
+            let (eligible_modules, report) = engine
+                .import_enabled_defaults(result.tenant.id, &security, &enabled)
+                .await
+                .map_err(failed)?;
+            Some(serde_json::json!({"eligible_modules": eligible_modules, "report": report}))
         } else {
             None
         };
@@ -1236,6 +1247,13 @@ impl InstallerCommandProvider {
             )));
         }
         let plan = parse_install_plan(args)?;
+        let registry = rustok_distribution::build_registry();
+        plan.modules
+            .validate_admitted(
+                |slug| registry.contains(slug),
+                |slug| registry.is_core(slug),
+            )
+            .map_err(input)?;
         let report = rustok_installer::evaluate_preflight_with_host_capabilities(
             &plan,
             deployment_available,
@@ -1256,8 +1274,10 @@ impl InstallerCommandProvider {
             return Err(failed("installer preflight failed"));
         }
 
-        let registry = rustok_distribution::build_registry();
-        let ports = SeaOrmInstallerApplyPorts::new(&registry).with_deployment(deployment);
+        let importer = CliStarterDemoImporter;
+        let ports = SeaOrmInstallerApplyPorts::new(&registry)
+            .with_deployment(deployment)
+            .with_demo_importer(&importer);
         let output = execute_install_apply(&ports, plan, parse_apply_options(args)?)
             .await
             .map_err(failed)?;
@@ -1307,6 +1327,7 @@ impl InstallerCommandProvider {
             .or_else(|| option(options, "name"))
             .unwrap_or_else(|| "default".to_string());
         let file_path = option(options, "file");
+        let built_in = file_path.is_none();
 
         let blueprint = if let Some(path) = file_path {
             let content = tokio::fs::read_to_string(&path).await.map_err(|err| {
@@ -1352,20 +1373,108 @@ impl InstallerCommandProvider {
             .await
             .map_err(|err| failed(format!("Tenant `{}` not found: {}", tenant_slug, err)))?;
 
+        let email = option(options, "email")
+            .or_else(|| environment("SUPERADMIN_EMAIL"))
+            .unwrap_or_else(|| "admin@demo.local".to_owned());
+        let author_id =
+            rustok_installer_persistence::verify_installer_admin(&db, tenant.id, &email)
+                .await
+                .map_err(failed)?;
         let event_bus = runtime_publisher(host).await.map_err(failed)?;
-        let engine = rustok_starter::StarterEngine::new(db, event_bus);
-        let security = rustok_core::SecurityContext::system();
+        let engine = starter_engine(host, event_bus);
+        let mut security = rustok_core::SecurityContext::system();
+        security.user_id = Some(author_id);
 
-        let report = engine
-            .import_blueprint(tenant.id, &security, &blueprint)
-            .await
-            .map_err(failed)?;
+        let registry = rustok_distribution::build_registry();
+        let ports = SeaOrmInstallerBootstrapPorts::new(db, &registry, Vec::new());
+        let enabled = ports.enabled_modules(tenant.id).await.map_err(failed)?;
+        let report = if built_in {
+            let (_, report) = engine
+                .import_enabled_defaults(tenant.id, &security, &enabled)
+                .await
+                .map_err(failed)?;
+            report
+        } else {
+            if blueprint
+                .demo_owner_modules()
+                .iter()
+                .any(|module| !enabled.contains(module))
+            {
+                return Err(input(
+                    "Starter file includes content for a module not enabled for this tenant",
+                ));
+            }
+            engine
+                .import_blueprint(tenant.id, &security, &blueprint)
+                .await
+                .map_err(failed)?
+        };
 
         Ok(
             CommandOutcome::success("Starter blueprint imported successfully")
                 .with_data(serde_json::to_value(&report).map_err(failed)?),
         )
     }
+}
+
+struct CliStarterDemoImporter;
+
+#[async_trait::async_trait]
+impl InstallDemoPort<sea_orm::DatabaseConnection> for CliStarterDemoImporter {
+    fn supports_demo_import(&self) -> bool {
+        true
+    }
+
+    async fn import_demo(
+        &self,
+        runtime: &sea_orm::DatabaseConnection,
+        verified: &InstallVerificationOutcome,
+    ) -> Result<InstallDemoOutcome, InstallExecutionError> {
+        let (_, event_bus) = rustok_events_module::database_publisher(runtime)
+            .await
+            .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+        let host = rustok_runtime::HostRuntimeContext::new(runtime.clone());
+        let engine = starter_engine(&host, event_bus);
+        let mut security = rustok_core::SecurityContext::system();
+        security.user_id = Some(verified.admin_user_id);
+        let (eligible_modules, report) = engine
+            .import_enabled_defaults(verified.tenant_id, &security, &verified.enabled_modules)
+            .await
+            .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+        Ok(InstallDemoOutcome {
+            eligible_modules,
+            report: serde_json::to_value(report)
+                .map_err(|error| InstallExecutionError::new(error.to_string()))?,
+        })
+    }
+}
+
+fn starter_engine(
+    host: &rustok_runtime::HostRuntimeContext,
+    event_bus: rustok_core::events::TransactionalEventBus,
+) -> rustok_starter::StarterEngine {
+    let engine = rustok_starter::StarterEngine::new(db_clone(host), event_bus)
+        .with_runtime_taxonomy_ports(host);
+    #[cfg(any(feature = "content", feature = "full-distribution"))]
+    {
+        let registry = rustok_distribution::build_registry();
+        let mut engine = engine;
+        if registry.contains("blog") && registry.contains("taxonomy") {
+            let port = host.shared_get().unwrap_or_else(|| {
+                rustok_content_orchestration::in_process_blog_taxonomy_port(db_clone(host))
+            });
+            engine = engine.with_blog_taxonomy_port(port);
+        }
+        if registry.contains("forum") && registry.contains("taxonomy") {
+            let port = host.shared_get().unwrap_or_else(|| {
+                rustok_distribution::in_process_forum_taxonomy_port(db_clone(host))
+            });
+            engine = engine.with_forum_taxonomy_port(port);
+        }
+        engine
+    }
+    #[cfg(not(any(feature = "content", feature = "full-distribution")))]
+    engine
 }
 
 fn option(options: &serde_json::Value, name: &str) -> Option<String> {
@@ -1387,6 +1496,13 @@ fn install_preflight_command(
     deployment: &InstallerDeployment,
 ) -> CliCoreResult<CommandOutcome> {
     let plan = parse_install_plan(args)?;
+    let registry = rustok_distribution::build_registry();
+    plan.modules
+        .validate_admitted(
+            |slug| registry.contains(slug),
+            |slug| registry.is_core(slug),
+        )
+        .map_err(input)?;
     let report = rustok_installer::evaluate_preflight_with_host_capabilities(
         &plan,
         deployment.supports_distribution_deployment(),
@@ -1488,6 +1604,7 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
             .into_binding()
             .map_err(|_| input("base-distribution receipt could not be bound"))?,
     );
+    let (seed_profile, import_demo_data) = parse_install_seed_intent(options)?;
     Ok(InstallPlan {
         placement,
         environment: option(options, "environment")
@@ -1525,12 +1642,8 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
             disable: csv_option(options, "disable_modules"),
         },
         topology,
-        seed_profile: option(options, "seed_profile")
-            .as_deref()
-            .map(SeedProfile::parse_cli_value)
-            .transpose()
-            .map_err(input)?
-            .unwrap_or(SeedProfile::Dev),
+        seed_profile,
+        import_demo_data,
         secrets_mode: option(options, "secrets_mode")
             .as_deref()
             .map(SecretMode::parse_cli_value)
@@ -1556,6 +1669,43 @@ fn secret_option(
     Err(input(format!(
         "install command requires --{plaintext_name} or --{reference_name}"
     )))
+}
+
+fn parse_install_seed_intent(
+    options: &serde_json::Value,
+) -> CliCoreResult<(SeedProfile, bool)> {
+    let profile = option(options, "seed_profile")
+        .as_deref()
+        .map(SeedProfile::parse_cli_value)
+        .transpose()
+        .map_err(input)?;
+    let requested = options
+        .get("import_demo_data")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_bool()
+                .or_else(|| {
+                    value.as_str().and_then(|raw| match raw {
+                        "true" => Some(true),
+                        "false" => Some(false),
+                        _ => None,
+                    })
+                })
+                .ok_or_else(|| input("import_demo_data must be true or false"))
+        })
+        .transpose()?;
+    // Only an explicit opt-out conflicts with a legacy Dev profile.
+    // Content import can be selected alongside Minimal without Dev.
+    if profile == Some(SeedProfile::Dev) && requested == Some(false) {
+        return Err(input(
+            "legacy dev seed_profile conflicts with import_demo_data=false",
+        ));
+    }
+    Ok((
+        profile.unwrap_or(SeedProfile::Minimal),
+        requested.unwrap_or(false),
+    ))
 }
 
 fn csv_option(options: &serde_json::Value, name: &str) -> Vec<String> {
@@ -1588,7 +1738,7 @@ fn failed(error: impl std::fmt::Display) -> CliCoreError {
 }
 #[cfg(test)]
 mod tests {
-    use super::{RuntimeComposition, command_provider};
+    use super::{RuntimeComposition, SeedProfile, command_provider, parse_install_seed_intent};
     use rustok_cli_core::CommandRequest;
 
     fn signed_base_distribution_receipt(
@@ -1881,6 +2031,62 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE));
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE));
+    }
+
+    #[test]
+    fn install_demo_intent_is_independent_of_modules() {
+        for (options, expected) in [
+            (serde_json::json!({}), false),
+            (serde_json::json!({"enable_modules":"pages,blog"}), false),
+            (serde_json::json!({"import_demo_data":true}), true),
+            (
+                serde_json::json!({"import_demo_data":false,"enable_modules":"pages"}),
+                false,
+            ),
+        ] {
+            let (profile, demo) = parse_install_seed_intent(&options).unwrap();
+            assert_eq!(profile, SeedProfile::Minimal);
+            assert_eq!(demo, expected);
+        }
+        assert_eq!(
+            parse_install_seed_intent(
+                &serde_json::json!({"seed_profile":"minimal","import_demo_data":true})
+            )
+            .unwrap(),
+            (SeedProfile::Minimal, true)
+        );
+        assert_eq!(
+            parse_install_seed_intent(&serde_json::json!({"seed_profile":"dev"})).unwrap(),
+            (SeedProfile::Dev, false)
+        );
+        assert!(
+            parse_install_seed_intent(
+                &serde_json::json!({"import_demo_data": false, "seed_profile":"dev"})
+            )
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn demo_seed_selects_default_starter_only_in_demo_dev_profile() {
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        for (environment, profile, requested, expected) in [
+            ("demo", "dev", None, Some("default")),
+            ("local", "dev", None, None),
+            ("test", "dev", None, None),
+            ("demo", "minimal", None, None),
+            ("demo", "dev", Some("none"), None),
+            ("local", "dev", Some("default"), Some("default")),
+        ] {
+            let outcome = provider.execute(CommandRequest {
+                namespace: "seed".into(),
+                name: "apply".into(),
+                args: serde_json::json!({"options": {"environment": environment, "profile": profile, "starter": requested}}),
+                dry_run: true,
+            }).await.expect("seed dry-run without database");
+            assert_eq!(outcome.data["starter"].as_str(), expected);
+        }
     }
 
     #[tokio::test]

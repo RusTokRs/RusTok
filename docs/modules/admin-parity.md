@@ -111,8 +111,15 @@ independently of embedded or standalone Leptos results.
   parent scope replacement invalidates them. Registry governance remains a
   separate owner-contract surface, now sharing the Next workspace dispatch
   lease. Its exact detail/status reads fence UI confirmation and receipt
-  publication; transaction-time reviewed-revision CAS remains outstanding
-  for REST publish-decision endpoints.
+  publication. Both hosts now pass the reviewed revision and matching
+  idempotency key for reject, request-changes, hold and resume; the owner
+  evaluates live owner-binding authority, replay and CAS under lock.
+  Validation enqueue likewise carries the reviewed revision and explicit retry
+  intent; worker-failed requests are actionable only when the owner proves
+  durable failure evidence without manual rejection. Final approval forwards
+  the exact reviewed revision, effective publisher ID and UUID and admits only independent platform
+  reviewers; the owner records evidence and release atomically. Release/owner
+  reviewed-evidence fencing remains outstanding.
   Digital Keys also uses existing
   owner HTTP operations. Its Leptos journal still needs native parity
   before [dual-path acceptance](../UI/module-package-architecture.md).

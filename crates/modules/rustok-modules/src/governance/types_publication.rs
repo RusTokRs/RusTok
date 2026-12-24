@@ -20,6 +20,20 @@ pub enum ModulePublicationArtifactOrigin {
 }
 
 impl ModulePublicationArtifactOrigin {
+    pub(crate) const ALL: [Self; 3] = [
+        Self::PlatformBuilt,
+        Self::ExternalPrebuilt,
+        Self::AlloyAuthored,
+    ];
+
+    pub(crate) fn owner_evidence_pass_reason_code(self) -> &'static str {
+        match self {
+            Self::PlatformBuilt => "platform_build_evidence_passed",
+            Self::ExternalPrebuilt => "external_supply_chain_evidence_passed",
+            Self::AlloyAuthored => "alloy_sandbox_evidence_passed",
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::PlatformBuilt => "platform_built",
@@ -93,6 +107,10 @@ pub struct ModuleExternalPrebuiltStageCommand {
 pub struct ModuleExternalPrebuiltStageResult {
     pub staging_id: String,
     pub created: bool,
+    /// Current attachment generation proven by the owner.
+    pub attachment_revision: i64,
+    /// Immutable successor of this stage command, including on exact replay.
+    pub stage_revision: i64,
     /// Current publish-request aggregate revision after this command.
     pub request_revision: i64,
 }
@@ -171,6 +189,10 @@ pub fn alloy_publication_smoke_scenario_digest() -> String {
 pub struct ModuleAlloyAuthoredStageResult {
     pub staging_id: String,
     pub created: bool,
+    /// Current attachment generation proven by the owner.
+    pub attachment_revision: i64,
+    /// Immutable successor of this stage command, including on exact replay.
+    pub stage_revision: i64,
     /// Current publish-request aggregate revision after this command.
     pub request_revision: i64,
 }
@@ -205,6 +227,8 @@ pub struct ModuleGovernancePublishArtifactUploadSlot {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModulePublishArtifactAttachResult {
     pub request_id: String,
+    /// Immutable revision issued by this successful attachment operation.
+    pub attachment_revision: i64,
     pub artifact_storage_key: String,
     pub previous_storage_key: Option<String>,
     pub reuploaded_after_changes_requested: bool,
@@ -274,27 +298,16 @@ pub struct ModuleAuthorSignatureEvidenceCommand {
     pub actor_principal: serde_json::Value,
 }
 
-/// Authenticated marketplace review decision for the exact artifact currently
-/// attached to an approved publish request. The owner derives the subject,
-/// issuer, evidence reference, and policy revision; publication only verifies
-/// that this independent fact was recorded before it runs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ModuleMarketplaceApprovalEvidenceCommand {
-    pub request_id: String,
-    pub expected_revision: i64,
-    pub context: ModuleCommandContext,
-    /// Authenticated platform-wide module-management authority. Request or
-    /// slug ownership alone cannot issue marketplace approval.
-    pub actor_can_manage_modules: bool,
-    pub actor_principal: serde_json::Value,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModulePublicationEvidenceResult {
     pub evidence_id: String,
     pub recorded: bool,
-    /// Current publish-request aggregate revision. A newly recorded fact
-    /// advances it once; an exact idempotent replay returns it unchanged.
+    /// Exact attachment occurrence for author signatures and staged evidence.
+    pub attachment_revision: Option<i64>,
+    /// Exact consumed stage for build attestations and platform admissions.
+    pub stage_revision: Option<i64>,
+    /// Settled aggregate revision for the recorded fact or original operation
+    /// receipt, not a later status snapshot.
     pub request_revision: i64,
 }
 
@@ -332,6 +345,8 @@ pub struct ModulePublishedRhaiWorkspace {
 pub struct ModuleBuildServiceAttestationCommand {
     pub request_id: String,
     pub expected_revision: i64,
+    /// Exact committed stage consumed by this worker, including on replay.
+    pub stage_revision: i64,
     pub receipt: ModuleBuildPublicationReceipt,
     pub issuer_identity: String,
     pub policy_revision: String,
@@ -345,6 +360,7 @@ pub struct ModuleBuildServiceAttestationCommand {
 pub struct ModulePlatformAdmissionCommand {
     pub request_id: String,
     pub expected_revision: i64,
+    pub stage_revision: i64,
     pub registry_id: String,
     pub reference: OciArtifactReference,
     pub descriptor: crate::ModuleArtifactDescriptor,
@@ -372,6 +388,10 @@ pub struct ModulePublishPlatformBuildStageCommand {
 pub struct ModulePublishPlatformBuildStageResult {
     pub staging_id: String,
     pub created: bool,
+    /// Current attachment generation proven by the owner.
+    pub attachment_revision: i64,
+    /// Immutable successor of this stage command, including on exact replay.
+    pub stage_revision: i64,
     /// Current aggregate revision after this staging command. An exact
     /// idempotent replay returns the current locked revision without another
     /// aggregate transition.
@@ -385,6 +405,8 @@ pub struct ModulePublishPlatformBuildStageResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModulePlatformPublicationSource {
     pub request_id: String,
+    /// Exact committed stage of the current attachment.
+    pub stage_revision: i64,
     /// Revision captured with the source facts. The evidence producer must
     /// present it when it records the build-service attestation.
     pub request_revision: i64,
@@ -403,6 +425,7 @@ pub struct ModulePlatformPublicationSource {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleAlloyPublicationSource {
     pub request_id: String,
+    pub stage_revision: i64,
     /// Revision captured with the exact source receipt. The platform admission
     /// must present this value so a stale publication cannot overwrite a later
     /// owner transition.

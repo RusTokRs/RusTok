@@ -469,10 +469,16 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
             .create_publish_request(Self::create_command(&command)?)
             .await?;
         let actor_principal = author_principal(command.context.actor_id);
+        // Registry publication attachment and validation are platform-scoped.
+        // Keep the original tenant context for the exact completed build stage.
+        let registry_context = ModuleCommandContext {
+            tenant_id: None,
+            ..command.context.clone()
+        };
         let artifact_command = ModulePublishArtifactAttachCommand {
             request_id: request_id.clone(),
             expected_revision: 1,
-            context: command.context.clone(),
+            context: registry_context.clone(),
             actor_principal: actor_principal.clone(),
             actor_can_manage_modules: false,
             checksum_sha256: bundle_checksum_sha256.clone(),
@@ -480,10 +486,10 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
                 .map_err(|_| ModuleAuthoringPublishError::InvalidCommand)?,
             content_type: MODULE_PUBLISH_BUNDLE_CONTENT_TYPE.to_string(),
         };
-        let upload_slot = self
+        let attached = self
             .governance
-            .stage_publish_artifact_bytes(
-                &artifact_command,
+            .upload_publish_artifact_bytes(
+                artifact_command,
                 &self.storage,
                 bytes::Bytes::from(bundle),
             )
@@ -497,18 +503,11 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
                 }
                 other => ModuleAuthoringPublishError::Governance(other),
             })?;
-        let attached = self
-            .governance
-            .attach_publish_artifact(artifact_command)
-            .await?;
-        if attached.artifact_storage_key != upload_slot.artifact_storage_key {
-            return Err(ModuleAuthoringPublishError::BundleCollision);
-        }
         let stage = self
             .governance
             .stage_platform_build(ModulePublishPlatformBuildStageCommand {
                 request_id: request_id.clone(),
-                expected_revision: 2,
+                expected_revision: attached.attachment_revision,
                 context: command.context.clone(),
                 build_request_id: command.build_request_id,
                 actor_principal: actor_principal.clone(),
@@ -519,9 +518,12 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
             .governance
             .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
                 request_id: request_id.clone(),
-                expected_revision: stage.request_revision,
-                context: command.context.clone(),
+                // A stage retry returns the current aggregate revision;
+                // enqueue replay instead needs the original stage successor.
+                expected_revision: stage.stage_revision,
+                context: registry_context,
                 actor_principal,
+                actor_can_manage_modules: false,
                 allow_rejected_retry: false,
             })
             .await?;

@@ -177,7 +177,8 @@ async fn fetch_storefront_regions_server(
         );
         let regions = async {
             let port = runtime_ctx
-                .shared_get::<Arc<dyn RegionReadPort>>()
+                .shared_get::<Option<Arc<dyn RegionReadPort>>>()
+                .unwrap_or_else(|| runtime_ctx.shared_get::<Arc<dyn RegionReadPort>>())
                 .ok_or_else(|| {
                     PortError::unavailable(
                         "region.storefront_provider_missing",

@@ -108,7 +108,7 @@ async fn setup() -> (DatabaseConnection, CatalogService, CartService) {
     (
         db.clone(),
         catalog_fixture(&db, event_bus),
-        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone()).cart_service(db),
+        crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db),
     )
 }
 
@@ -126,15 +126,14 @@ async fn setup_checkout() -> (
     (
         db.clone(),
         catalog_fixture(&db, event_bus.clone()),
-        rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
-            .cart_service(db.clone()),
+        crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
         CheckoutService::new(
             db.clone(),
             event_bus.clone(),
+            rustok_tenant::in_process_tenant_storefront_binding(db.clone()),
             std::sync::Arc::new(rustok_region::RegionService::new(db.clone())),
             std::sync::Arc::new(
-                rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone())
-                    .cart_service(db.clone()),
+                crate::support::native_cart_shipping_runtime(db.clone()).cart_service(db.clone()),
             ),
             std::sync::Arc::new(rustok_inventory::InventoryService::new(
                 rustok_commerce::services::context::embedded_inventory_product_reference(
@@ -144,7 +143,10 @@ async fn setup_checkout() -> (
                 event_bus.clone(),
             )),
             Arc::new(catalog_fixture(&db, event_bus)),
-        ),
+        )
+        .with_stored_channel_admission(Some(
+            rustok_channel::ports::in_process_active_selection_port(db.clone()),
+        )),
         FulfillmentService::new(db),
     )
 }
@@ -553,7 +555,7 @@ fn build_schema_with_region_and_pricing_region(
     pricing_region: Option<Arc<dyn rustok_region::RegionReadPort>>,
 ) -> CommerceSchema {
     let event_bus = mock_transactional_event_bus();
-    let cart_shipping = rustok_commerce::graphql_runtime::native_cart_shipping_runtime(db.clone());
+    let cart_shipping = crate::support::native_cart_shipping_runtime(db.clone());
     // Explicit detached fixture composition. Product capabilities are no longer
     // manufactured by GraphQL merely because a host has no Product binding.
     let channel = Some(rustok_pricing::PricingChannelRuntime::from(
@@ -590,6 +592,9 @@ fn build_schema_with_region_and_pricing_region(
         .unwrap();
 
     let host = rustok_api::HostRuntimeContext::new(db.clone())
+        .with_shared_value(Some(rustok_tenant::in_process_tenant_storefront_binding(
+            db.clone(),
+        )))
         .with_shared_value(cart_shipping.clone())
         .with_shared_value(Some(product_read.read_port()))
         .with_shared_value(Some(product_read.storefront_detail_read_port()))
@@ -630,10 +635,9 @@ fn build_schema_with_region_and_pricing_region(
         .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
             db.clone(),
         ));
-    let host = match region {
-        Some(port) => host.with_shared_value(port),
-        None => host,
-    };
+    let host = host
+        .with_shared_value(rustok_region::in_process_region_read_port(db.clone()))
+        .with_shared_value(region);
     let mut builder = Schema::build(
         CommerceQuery,
         CommerceMutation::default(),

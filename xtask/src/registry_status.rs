@@ -1,36 +1,5 @@
 use super::*;
 
-pub(crate) fn run_publish_follow_up_stages_if_needed(
-    registry_url: &str,
-    preview: &ModulePublishDryRunPreview,
-    mut status: RegistryPublishStatusHttpResponse,
-    auth_token: &str,
-    confirm_manual_review: bool,
-) -> Result<RegistryPublishStatusHttpResponse> {
-    // Compile and test stages are owner-evidence gates. Only the immutable
-    // platform build result may complete them; this operator command must not
-    // translate an arbitrary local Cargo run into publication evidence.
-    if publish_status_stage_requires_action(&status, "security_policy_review")
-        && confirm_manual_review
-    {
-        let plan = build_module_validation_stage_run_preview(
-            preview,
-            &status.request_id,
-            "security_policy_review",
-            None,
-        )?;
-        run_validation_stage_plan_via_registry(registry_url, &plan, auth_token)?;
-        status = fetch_registry_publish_status_with_actor(
-            registry_url,
-            &status.request_id,
-            Some(auth_token),
-        )?;
-        ensure_publish_status_not_rejected(&status)?;
-    }
-
-    Ok(status)
-}
-
 pub(crate) fn fetch_registry_publish_status_with_actor(
     registry_url: &str,
     request_id: &str,
@@ -41,17 +10,6 @@ pub(crate) fn fetch_registry_publish_status_with_actor(
         registry_url.trim_end_matches('/')
     );
     get_registry_json_parsed(&endpoint, auth_token)
-}
-
-pub(crate) fn publish_status_stage_requires_action(
-    status: &RegistryPublishStatusHttpResponse,
-    stage_key: &str,
-) -> bool {
-    status
-        .validation_stages
-        .iter()
-        .find(|stage| stage.key.eq_ignore_ascii_case(stage_key))
-        .is_some_and(|stage| !stage.status.eq_ignore_ascii_case("passed"))
 }
 
 pub(crate) fn publish_status_action_available(

@@ -1596,6 +1596,8 @@ export type AppMessageKey =
   | 'modules.governance.release.unavailable'
   | 'modules-governance-request'
   | 'modules.governance.request'
+  | 'modules-governance-reviewed-publisher'
+  | 'modules.governance.reviewed.publisher'
   | 'modules-governance-status-error'
   | 'modules.governance.status.error'
   | 'modules-governance-status-mismatch'
@@ -5566,6 +5568,8 @@ export interface AppMessageArgs {
   'modules.governance.release.unavailable'?: Record<string, never>;
   'modules-governance-request'?: Record<string, never>;
   'modules.governance.request'?: Record<string, never>;
+  'modules-governance-reviewed-publisher'?: Record<string, never>;
+  'modules.governance.reviewed.publisher'?: Record<string, never>;
   'modules-governance-status-error'?: Record<string, never>;
   'modules.governance.status.error'?: Record<string, never>;
   'modules-governance-status-mismatch'?: Record<string, never>;
@@ -9537,6 +9541,8 @@ export interface AppMessages {
   'modules.governance.release.unavailable': Record<string, never>;
   'modules-governance-request': Record<string, never>;
   'modules.governance.request': Record<string, never>;
+  'modules-governance-reviewed-publisher': Record<string, never>;
+  'modules.governance.reviewed.publisher': Record<string, never>;
   'modules-governance-status-error': Record<string, never>;
   'modules.governance.status.error': Record<string, never>;
   'modules-governance-status-mismatch': Record<string, never>;

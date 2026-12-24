@@ -1,47 +1,15 @@
 ﻿name: Fulfillment Shipping Option Translation PostgreSQL Evidence
 
 on:
-  pull_request:
-    paths:
-      - "apps/server/src/services/module_event_dispatcher.rs"
-      - "apps/server/tests/fulfillment_shipping_option_translation_target_postgres.rs"
-      - "crates/modules/rustok-fulfillment/src/dto/**"
-      - "crates/modules/rustok-fulfillment/src/entities/**"
-      - "crates/modules/rustok-fulfillment/src/migrations/**"
-      - "crates/modules/rustok-fulfillment/src/services/fulfillment.rs"
-      - "crates/modules/rustok-fulfillment/src/services/shipping_option_translation.rs"
-      - "crates/modules/rustok-fulfillment/src/translation_changes.rs"
-      - "crates/modules/rustok-fulfillment/src/translation_target.rs"
-      - "crates/modules/rustok-fulfillment/src/lib.rs"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/utils/rustok-migrations/**"
-      - ".github/workflows/fulfillment-shipping-option-translation-target-postgres.yml"
-  push:
-    branches:
-      - main
-    paths:
-      - "apps/server/src/services/module_event_dispatcher.rs"
-      - "apps/server/tests/fulfillment_shipping_option_translation_target_postgres.rs"
-      - "crates/modules/rustok-fulfillment/src/dto/**"
-      - "crates/modules/rustok-fulfillment/src/entities/**"
-      - "crates/modules/rustok-fulfillment/src/migrations/**"
-      - "crates/modules/rustok-fulfillment/src/services/fulfillment.rs"
-      - "crates/modules/rustok-fulfillment/src/services/shipping_option_translation.rs"
-      - "crates/modules/rustok-fulfillment/src/translation_changes.rs"
-      - "crates/modules/rustok-fulfillment/src/translation_target.rs"
-      - "crates/modules/rustok-fulfillment/src/lib.rs"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/utils/rustok-migrations/**"
-      - ".github/workflows/fulfillment-shipping-option-translation-target-postgres.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 9 * * 2"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

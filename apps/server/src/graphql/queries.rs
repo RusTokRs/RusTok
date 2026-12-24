@@ -511,7 +511,9 @@ impl RootQuery {
             ctx.data::<ServerRuntimeContext>()?,
         )
         .map_err(|err| graphql_internal_error("Storefront module admission is unavailable", err))?;
-        let port = host.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>();
+        let port = host
+            .shared_get::<Option<std::sync::Arc<dyn ActiveChannelSelectionPort>>>()
+            .unwrap_or_else(|| host.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>());
         let context = PortContext::new(
             tenant.id.to_string(),
             PortActor::service("rustok-server.storefront-enabled-modules"),

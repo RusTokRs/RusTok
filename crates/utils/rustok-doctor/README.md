@@ -1,7 +1,10 @@
 # rustok-doctor
 
-`rustok-doctor` owns reusable repository hygiene diagnostics. The workspace
-`xtask` command and the standalone binary call the same library.
+`rustok-doctor` is a complementary repository hygiene and code-quality
+tool for RusToK. It focuses on actionable violations of stable
+platform-specific engineering contracts and agent-generated anti-patterns
+not adequately covered by established Rust tools. The workspace `xtask` command and the standalone binary call the
+same library.
 
 ```text
 cargo xtask doctor coverage
@@ -13,9 +16,28 @@ cargo xtask doctor hygiene --staged --strict
 cargo xtask doctor hotspots --all --top 20
 ```
 
-The live [implementation plan](docs/implementation-plan.md) tracks the approved
-shared data-flow and code-security redesign, verification checkpoints and next
-work. The behavior below describes the current implementation.
+The live [implementation plan](docs/implementation-plan.md) tracks
+verification, stabilization and evidence-backed extensions. The behavior
+below describes the current implementation.
+
+## Relationship to the Rust ecosystem
+
+Doctor is a supplement, not a replacement for the Rust compiler, Clippy,
+Cargo Audit/Cargo Deny, CodeQL or other established analyzers and
+verification tools. They may run independently; Doctor does not require
+their output to be consolidated into its reports. It retains optional
+compiler diagnostic imports where they add useful context. It is not a
+general-purpose type checker, borrow checker, static analysis or security
+engine.
+
+Before adding a native check or analysis mechanism, demonstrate a concrete
+RusToK witness and compare relevant existing tools on that witness and
+negative controls. If a tool already provides the signal, use that tool
+and avoid a competing rule or analysis engine. Keep Doctor-specific
+checks narrow, verifiable and distinct from owner tests/audits.
+The [ecosystem scope decision](docs/implementation-plan.md#scope-decision-complement-the-ecosystem--2026-12-24)
+governs future work; candidate external tools are not claimed as shipped
+integrations.
 
 ## Current scope: code quality, not business contracts
 
@@ -37,9 +59,9 @@ query, or a historical fix. Behavior that depends on a product policy,
 permission, business state, or an evolving owner contract belongs in
 owner review or owner tests, not in new Doctor diagnostics or gates.
 New or broadened native checks also need a concrete RusToK witness and a
-comparison with the pinned compiler and Clippy. Do not reimplement a
-supplied lint or formatting check; preserve useful external observations
-through optional diagnostic imports instead. See the
+comparison with the pinned compiler, Clippy and relevant established
+tools. Do not reimplement supplied analysis or lints. External tools can
+run separately; imports are optional where useful. See the
 [verified compiler overlap register](../../../docs/standards/logic-hygiene-patterns.md#verified-compiler-overlap)
 for exact lint names, tested cases, and what Doctor still owns.
 The ordinary `hygiene` report and its CI thresholds include only
@@ -89,8 +111,12 @@ Cargo manifests are limited to 1 MiB; an oversized required current or
 baseline manifest is an operational error rather than a guessed context.
 A separate 32 MiB accounted manifest-context budget covers retained
 normalized dependency names, record slots and paths, including temporary
-negative ancestor lookups. Current and baseline contexts share this budget;
-negative lookups are released at the end of each snapshot load. Exhaustion
+working-tree negative ancestor lookups. Current and baseline contexts share
+this budget; the temporary working-tree negative cache borrows ancestor
+paths directly from the selected source paths, charges only its reference
+slots, and is released when that load completes. Git snapshot manifests are selected by component-wise
+directory membership against borrowed, sorted target paths. They do not
+materialize speculative ancestor-manifest paths or cache absent entries. Exhaustion
 returns exit 2 before scanning or report output, not a partial dependency
 context. This is not an allocator or RSS ceiling.
 Native lexical/AST findings also have an independent 32 MiB accounted
@@ -113,29 +139,46 @@ findings meet a failure threshold.
 The worker pool claims the next selected file when idle instead of assigning
 fixed contiguous path groups. Each worker retains its own lazy Git reader
 and thread-local cloned regular-expression search caches, sharing compiled
-read-only patterns. Results and source failures are reconciled in original
-target order. Scans
-of up to 20 files remain serial, and `--threads` requests at most 32
-concurrent hygiene workers. Admitted source versions reserve a byte-weighted
+read-only patterns. Each batch child uses an independent 8 MiB Git delta-base
+cache setting (command-local, not a repository config edit). Results and
+source failures are reconciled in original target order. Scans of up to
+20 files remain serial; `--threads` is an upper bound with an effective
+four-worker ceiling. Admitted source versions reserve a byte-weighted
 512 KiB shared active-scan budget (16 KiB minimum weight; a larger source
-reserves the whole budget). At parallel worker counts, source versions at
-least 256 KiB use one persistent heavy AST lane; the requesting worker waits,
-so it does not add another simultaneous scan. This reduces repeated large
-thread-local allocations without changing source admission, rule output or
-report ordering. Waiting source buffers, regex caches, active finding
-materialization and retained result records have separate costs; even with
-the aggregate retention guard this is not an RSS/address-space cap.
+reserves the whole budget). A separate shared source-buffer budget of four
+maximum bounded reads (4 × (2 MiB + 1 byte)) reserves before read and
+shrinks to the admitted size. At parallel worker counts, source versions
+at least 256 KiB use one persistent heavy AST lane; the requesting worker
+waits, so it does not add another simultaneous scan. Baseline evidence is
+compacted into exact identity counts before the current version is read.
+These limits reduce avoidable retention without changing report ordering
+or source admission. Git's active delta reconstruction, mapped pack
+windows, allocator costs, regex caches, active finding materialization and
+retained report records have separate costs; none of these budgets is an
+RSS/address-space cap.
 Filesystem discovery for hygiene and hotspots uses an iterative directory
 walk, retaining pending paths rather than an open directory handle per
 ancestor. Descendant symlinks and `target`, `node_modules`, and `.git`
 directories are not traversed; selected Rust paths remain sorted. Discovery
 errors stop the command instead of emitting a partial selection.
+Filesystem selection shares a 32 MiB accounted budget across all selected
+roots, covering unique selected target records and their owned path bytes
+plus pending/current directory paths. Directory reservations are released
+after enumeration. Exhaustion fails before scanning or report output;
+duplicates do not consume additional target budget. This is separate
+from Git selection and is not a process-memory ceiling.
 Git metadata queries admit up to 32 MiB of stdout and 1 MiB of stderr
 per command. Both pipes are captured concurrently; an overflow terminates
 and reaps the command and returns exit 2 without a partial selection or
 report. A failed root-probe capture is not interpreted as a non-Git
 directory. These are Doctor-side capture limits, not bounds on Git's own
-memory or the expanded selected-path set.
+memory or the expanded selected-path set. Working-tree Git selection
+also shares a 32 MiB accounted path/record budget across tracked and
+untracked responses, initially changed manifest paths, baseline path
+pairs and selected targets from manifest expansion. Metadata streams
+are consumed separately rather than concatenated. Over-limit selection
+returns exit 2 before scanning or reports. Other expanded Git tree and
+staged metadata allocations remain separate resource costs.
 The scanner selects full files in Git modes and
 reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots
@@ -338,12 +381,14 @@ output or establish database range or endpoint reachability.
 
 ## Known Limitations / Pending Implementation
 
-- Active worker, allocator and thread-stack costs remain outside the
-  completed-report retention budget. The isolated 384 MiB address-space
-  stress replay is controlled at one/four workers, but higher worker counts
-  can still exhaust a tight address-space limit, even on clean input at the
-  maximum requested count. Use lower `--threads` values in constrained
-  environments; aggregate retention is not a hard process-memory quota.
+- Active worker, allocator, thread-stack and Git process costs remain outside
+  the completed-report retention budget. The isolated 384 MiB address-space
+  stress replay was controlled at one/four workers; the former higher-worker
+  ceiling could exhaust that limit even on clean input. The current
+  four-worker ceiling and command-local Git cache setting reduce measured
+  memory pressure, but do not guarantee a particular address-space limit.
+  Use lower `--threads` values in constrained environments; aggregate
+  retention is not a hard process-memory quota.
 
 Imported findings cover the selected files and the build's active targets,
 features, and enabled lints. The input provides the lines of emitted diagnostics

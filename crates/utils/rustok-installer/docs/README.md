@@ -18,8 +18,7 @@ The crate defines the common installer contract reused by:
 - SQLite is allowed only for `local`, `demo` and `test` scenarios.
 - Module selection controls tenant enablement and build/profile intent, but not
   physical exclusion of module-owned schema from the global `Migrator`.
-- `SeedProfile` owns its canonical default module set; host installers may only
-  apply explicit enable/disable overrides from the install plan.
+- `SeedProfile` selects sample-content intent, not module activation. The reviewed install plan supplies explicit module selection independently.
 - After deployment, the shared executor checks the verifier's effective
   module set against the applied seed selection. Every module selected for
   enablement must be available and every module selected for disablement
@@ -314,3 +313,75 @@ for ownership and rollout.
 - [Module architecture](../../../../docs/architecture/modules.md)
 - [Platform database schema](../../../../docs/architecture/database.md)
 - [Installer implementation plan](implementation-plan.md)
+
+
+### Demonstration data
+
+The installer allows explicit demo opt-in independently of admitted module
+selection and seed profile: the setup checkbox and CLI `--import-demo-data true`
+set the explicit `InstallPlan.import_demo_data` flag. The wire/CLI default is
+false in all environments. A fresh first-run browser wizard suggests the Demo
+environment, Content composition and a checked import box; the operator can
+clear it for an empty installation. The build must be reviewed before apply;
+changing presets does not change the demo choice, and entering Production
+clears the checkbox. A production installer may explicitly opt in under Minimal
+without weakening its secret, deployment, or administrator requirements. The
+legacy Dev seed profile is still rejected in production; older non-production
+Dev plans continue to request sample content. The redacted plan checksum
+binds the effective demo intent before any target writes. Seed and administrator
+stages do not enable unrequested modules or create a fixed-password
+demonstration principal.
+
+After the admitted distribution is deployed and the tenant, real administrator
+and effective modules are verified, the native demo adapter projects the
+built-in Starter onto exactly those enabled owners. The durable `demo` receipt
+records eligible owners and owner-level counts. An empty eligible set (e.g.
+Core or Digital builds with no content provider) is explicitly recorded as
+`no_supported_demo_content`. Missing owner providers or failed imports enter
+the existing RecoveryRequired state; no successful finalization is fabricated.
+This is not evidence of completed mount/recovery/cleanup or full physical build
+download; the outstanding preset and owner receipt gates remain open.
+
+
+### Named build inputs and the release hand-off
+
+The installer composition catalog exposes Core, Content and Digital Case from the
+checked-in native build inputs. Core membership is mandatory. Content and Digital
+Case may be combined; additional functional presets are independent explicit
+roots. The existing manifest owner resolves their union and validates package
+versions, dependencies, co-requisites and the requested build topology. The
+demo-data checkbox remains independent of every build choice.
+
+The preview provides the exact reviewed candidate manifest as TOML when the
+native build policy accepts it. Save this as a separate manifest and pass it to
+the existing release composition resolver via `RUSTOK_MODULES_MANIFEST`; do not
+overwrite the serving manifest. The setup wizard neither executes a shell nor
+publishes or admits a build. An independently authorized signed release must be
+built and bound to the host before Apply, and the wizard must review the exact
+admitted composition again. See [native build and release hand-off](../../../../docs/architecture/distribution-profiles.md#4-native-builds-and-the-installer-hand-off).
+
+
+#### Prepare the native artifact pair
+
+On a provisioned build host, save the exact exported TOML and copy the SHA-256
+displayed by the wizard. For the supported monolithic Core/Content/Digital Case
+combinations, run:
+
+```sh
+python3 scripts/build/prepare-installer-build.py \
+  --manifest /absolute/reviewed-modules.toml \
+  --manifest-sha256 "$REVIEWED_SHA256" \
+  --output-dir /absolute/new-prepared-build
+```
+
+Use `--plan-only` to check the input and resolve server and CLI features without
+linking. The real preparation requires the reviewed release target to match the
+build host. It builds the server and CLI separately with locked dependencies,
+checks their offline composition identities and the selected module membership,
+and records the exact staged bytes and artifact digests in
+`unsigned-build-evidence.json`. It never signs, publishes, writes the installer
+database, or declares an artifact admitted. The existing signed first-install
+controller must independently authorize and bind these artifacts before Apply.
+Embedded UI or arbitrary custom provider selections remain on the separately
+reviewed native release builders; this helper refuses to silently substitute a
+broader CLI.

@@ -14,6 +14,28 @@ pub struct StarterBlueprint {
     pub content: StarterContent,
 }
 
+impl StarterBlueprint {
+    /// Owners represented by this specific pack, not by the compiled build.
+    pub fn demo_owner_modules(&self) -> Vec<String> {
+        let content = &self.content;
+        [
+            (
+                "pages",
+                content
+                    .pages
+                    .as_ref()
+                    .is_some_and(|pages| !pages.is_empty()),
+            ),
+            ("blog", content.blog.is_some() || content.taxonomy.is_some()),
+            ("forum", content.forum.is_some()),
+            ("navigation", content.navigation.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(slug, included)| included.then(|| slug.to_owned()))
+        .collect()
+    }
+}
+
 fn default_locale() -> String {
     "ru".to_string()
 }
@@ -57,8 +79,20 @@ pub struct PageStarter {
     pub template: Option<String>,
     #[serde(default = "default_true")]
     pub publish: bool,
+    /// Bind the published page to the default channel site slot, if unassigned.
+    #[serde(default)]
+    pub assign_as_homepage: bool,
     #[serde(default)]
     pub channels: Option<Vec<String>>,
+    pub body: PageBodyStarter,
+    /// Additional exact-locale metadata and authored Fly bodies of the same page.
+    #[serde(default)]
+    pub translations: std::collections::BTreeMap<String, PageStarterTranslation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PageStarterTranslation {
+    pub title: String,
     pub body: PageBodyStarter,
 }
 

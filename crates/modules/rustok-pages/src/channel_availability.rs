@@ -16,7 +16,10 @@ pub struct PagesChannelAvailability(Option<Arc<dyn ActiveChannelSelectionPort>>)
 
 impl PagesChannelAvailability {
     pub fn from_host(host: &HostRuntimeContext) -> Self {
-        Self(host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
+        Self(
+            host.shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+                .unwrap_or_else(|| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()),
+        )
     }
 
     pub async fn for_request(

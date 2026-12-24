@@ -368,6 +368,7 @@ async fn postgres_migration_and_owner_behavior() {
             .await
             .expect("apply the shipped Brand migrations");
         install_outbox(&db).await;
+        assert_portable_brand_commands(&db).await;
         assert_migration_cycle(&db).await;
         db.close().await.expect("close isolated connection pool");
     })
@@ -1734,4 +1735,167 @@ async fn lifecycle_events_commit_with_brand_and_unavailable_writer_rolls_back() 
         })
     );
     assert_eq!(envelope.tenant_id(), tenant);
+}
+
+#[tokio::test]
+async fn portable_brand_commands_atomically_replay_and_keep_patch_states_distinct() {
+    let db = setup_test_db().await;
+    assert_portable_brand_commands(&db).await;
+}
+
+async fn assert_portable_brand_commands(db: &DatabaseConnection) {
+    use rustok_api::{Permission, PortActor, PortContext, PortErrorKind};
+    use rustok_brand_ports::{BrandCatalogReadPort, BrandCatalogWritePort};
+    use rustok_outbox_storage::entity::Column as EventColumn;
+    let owner = brand_writer(db.clone());
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let write = |key: &str| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "brand-test",
+        )
+        .with_claim(Permission::PRODUCTS_MANAGE.to_string())
+        .with_idempotency_key(key)
+        .with_deadline(std::time::Duration::from_secs(5))
+    };
+    let read = || {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("test"),
+            "en",
+            "brand-test",
+        )
+        .with_deadline(std::time::Duration::from_secs(2))
+    };
+    let input = CreateBrandInput {
+        slug: "public-brand".into(),
+        logo_media_id: None,
+        banner_media_id: None,
+        website_url: Some("https://example.com".into()),
+        is_active: Some(true),
+        metadata: None,
+        translations: vec![BrandTranslationInput {
+            locale: "en".into(),
+            name: "Original".into(),
+            description: None,
+        }],
+    };
+    let first = BrandCatalogWritePort::create_brand(&owner, write("create"), input.clone())
+        .await
+        .unwrap();
+    let replay = BrandCatalogWritePort::create_brand(&owner, write("create"), input.clone())
+        .await
+        .unwrap();
+    assert_eq!(first.id, replay.id);
+    assert_eq!(first.created_at, replay.created_at);
+    let mut modified = input.clone();
+    modified.slug = "different".into();
+    assert_eq!(
+        BrandCatalogWritePort::create_brand(&owner, write("create"), modified)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict
+    );
+    let patch = UpdateBrandInput {
+        website_url: Some(None),
+        ..Default::default()
+    };
+    let updated =
+        BrandCatalogWritePort::update_brand(&owner, write("update"), first.id, patch.clone())
+            .await
+            .unwrap();
+    assert!(updated.website_url.is_none());
+    assert_eq!(
+        BrandCatalogWritePort::update_brand(
+            &owner,
+            write("update"),
+            first.id,
+            UpdateBrandInput::default()
+        )
+        .await
+        .unwrap_err()
+        .kind,
+        PortErrorKind::Conflict
+    );
+    let duplicate = BrandCatalogWritePort::update_brand(&owner, write("update"), first.id, patch)
+        .await
+        .unwrap();
+    assert_eq!(duplicate.updated_at, updated.updated_at);
+    assert_eq!(
+        BrandCatalogReadPort::validate_brand_ids(&owner, read(), vec![first.id])
+            .await
+            .unwrap()
+            .brand_ids,
+        vec![first.id]
+    );
+    BrandCatalogWritePort::delete_brand(&owner, write("delete"), first.id)
+        .await
+        .unwrap();
+    // Receipt replay must not consult the now-absent Brand or recreate it.
+    BrandCatalogWritePort::delete_brand(&owner, write("delete"), first.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        BrandCatalogWritePort::create_brand(&owner, write("create"), input.clone())
+            .await
+            .unwrap()
+            .id,
+        first.id
+    );
+    assert!(
+        BrandCatalogReadPort::get_brand(&owner, read(), first.id, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let events = SysEvents::find()
+        .filter(EventColumn::TenantId.eq(tenant))
+        .all(db)
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 3, "one lifecycle event per new command");
+    for event in events {
+        let envelope: rustok_events::ContractEventEnvelope =
+            serde_json::from_value(event.payload).unwrap();
+        assert_eq!(envelope.actor_id(), Some(actor));
+    }
+    let no_claim = PortContext::new(
+        tenant.to_string(),
+        PortActor::user(actor.to_string()),
+        "en",
+        "denied",
+    )
+    .with_idempotency_key("denied")
+    .with_deadline(std::time::Duration::from_secs(5));
+    assert_eq!(
+        BrandCatalogWritePort::create_brand(&owner, no_claim, input.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Forbidden
+    );
+    let read_only = BrandService::new(db.clone());
+    let result =
+        BrandCatalogWritePort::create_brand(&read_only, write("outbox-failure"), input).await;
+    assert!(result.is_err());
+    assert!(
+        BrandCatalogReadPort::get_brand_by_slug(&owner, read(), "public-brand".into(), None)
+            .await
+            .unwrap()
+            .is_none(),
+        "event failure rolled back owner record"
+    );
+    assert_eq!(
+        SysEvents::find()
+            .filter(EventColumn::TenantId.eq(tenant))
+            .all(db)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
 }

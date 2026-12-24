@@ -115,8 +115,11 @@ Generated storefront navigation points to the effective Shop, Blog and Forum
 indexes for the active channel, delivery target and language. Short shopper URLs
 are a presentation choice; a built-in link does not depend on the legacy index
 redirect. Authored Navigation menu links and published Page Builder content stay
-under their respective owners and are not rewritten on read. Catalog and detail
-paths remain separate from section index links.
+under their respective owners and are not rewritten on read. The shared authored
+`/modules/blog` entry works on both storefront hosts: Next admits the Blog index
+for the locale/channel and redirects to its canonical `/blog` or configured
+section segment, preserving the query. Catalog and detail paths remain separate
+from section index links.
 
 The storefront uses `storefrontEnabledModules` in GraphQL and the equivalent
 native Leptos projection. Both intersect the tenant's effective module policy

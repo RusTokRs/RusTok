@@ -37,7 +37,7 @@ class StockInstallPilotTests(unittest.TestCase):
             "RUSTOK_NATIVE_FIRST_INSTALL_AGENT_BINARY": str(self.files["agent"]),
         }
 
-    def run_stock(self, fixture_output, profile="core"):
+    def run_stock(self, fixture_output, profile="core", demo_mode=None):
         with (
             patch.dict(os.environ, self.process_env, clear=True),
             patch.object(pilot, "run", return_value=fixture_output) as run,
@@ -46,7 +46,7 @@ class StockInstallPilotTests(unittest.TestCase):
             pilot.stock_install(
                 profile, self.files["core"], self.work, "postgres://fixture@127.0.0.1:1",
                 self.host_env, self.work, self.work / "test-binary", self.work,
-                other_server=self.files["digital_case"],
+                other_server=self.files["digital_case"], demo_mode=demo_mode,
             )
             return run.call_args
 
@@ -79,6 +79,42 @@ class StockInstallPilotTests(unittest.TestCase):
         call = self.run_stock(evidence + '\nContent Standard journal: ["m20250101_000000_bind_standard_scope_content"]',
                               "content")
         self.assertEqual(call.kwargs["env"]["RUSTOK_STOCK_INSTALL_PROFILE"], "content")
+
+    def test_content_demo_requires_exact_public_evidence_in_each_mode(self):
+        base = "\n".join((
+            STOCK_EVIDENCE, RECEIPT_EVIDENCE.replace("core", "content"),
+            CROSS_EVIDENCE.replace("core", "content"),
+            'Content Standard journal: ["m20250101_000000_bind_standard_scope_content"]',
+        ))
+        for mode in (False, True):
+            label = "on" if mode else "off"
+            with self.assertRaisesRegex(RuntimeError, f"did not verify Content demo {label}"):
+                self.run_stock(base, "content", mode)
+            call = self.run_stock(base + f"\nPASS: Content demo {label} verified through anonymous public homepage, Blog and Forum",
+                                  "content", mode)
+            self.assertEqual(call.kwargs["env"]["RUSTOK_STOCK_INSTALL_DEMO_MODE"], label)
+
+    def test_content_demo_runs_two_distinct_targets(self):
+        fixture = self.work / "test-binary"
+        fixture.touch()
+        args = [
+            str(SCRIPT), "--pg-bin", str(self.work),
+            "--content-install-binary", str(self.files["core"]), "--content-demo",
+            "--managed-lease-test", str(fixture), "--native-tls-fixture", str(self.work),
+        ]
+        with (
+            patch.object(pilot.sys, "argv", args),
+            patch.dict(os.environ, self.process_env, clear=True),
+            patch.object(pilot, "run_stock_profile") as run_profile,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            pilot.main()
+        first, second = run_profile.call_args_list
+        self.assertEqual(first.args[:2], ("content", self.files["core"]))
+        self.assertEqual(second.args[:2], ("content", self.files["core"]))
+        self.assertNotEqual(first.args[2], second.args[2])
+        self.assertIs(first.kwargs["demo_mode"], False)
+        self.assertIs(second.kwargs["demo_mode"], True)
 
     def test_stock_core_mode_requires_the_test_and_tls_fixtures(self):
         args = [str(SCRIPT), "--core-install-binary", str(self.files["core"])]

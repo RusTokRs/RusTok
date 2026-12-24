@@ -10,7 +10,7 @@ use rustok_cart::{
 use rustok_fulfillment::in_process_shipping_option_read_port;
 use rustok_fulfillment_ports::{ReadShippingOptionProjectionRequest, ShippingOptionReadPort};
 use rustok_inventory_ports::{InventoryAvailabilityRequest, InventoryReservationPort};
-use rustok_product::{
+use rustok_product_ports::{
     ProductCatalogReadPort, ProductProjectionRequest, VariantProductProjectionRequest,
 };
 use sea_orm::DatabaseConnection;
@@ -62,12 +62,14 @@ pub struct CheckoutPlanBuilder {
 impl CheckoutPlanBuilder {
     pub fn new(
         db: DatabaseConnection,
-        region_read_port: Arc<dyn rustok_region::RegionReadPort>,
+        tenant_read: rustok_tenant_ports::TenantStorefrontReadBinding,
+        region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     ) -> Self {
         Self::with_selected_region(
             db,
+            Some(tenant_read),
             Some(region_read_port),
             inventory_availability_port,
             product_catalog_read_port,
@@ -76,29 +78,28 @@ impl CheckoutPlanBuilder {
 
     pub(crate) fn with_selected_region(
         db: DatabaseConnection,
-        region_read_port: Option<Arc<dyn rustok_region::RegionReadPort>>,
+        tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
+        region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     ) -> Self {
         Self {
             db: db.clone(),
-            stored_channel_admission: Some(
-                rustok_channel::ports::in_process_active_selection_port(db.clone()),
-            ),
+            stored_channel_admission: None,
             inventory_availability_port,
             product_catalog_read_port,
             marketplace_snapshot_read_port: in_process_marketplace_cart_snapshot_read_port(
                 db.clone(),
             ),
             shipping_option_read_port: in_process_shipping_option_read_port(db.clone()),
-            context_service: StoreContextService::with_optional_region_read_port(
-                db,
+            context_service: StoreContextService::with_selected_ports(
+                tenant_read,
                 region_read_port,
             ),
         }
     }
 
-    pub(crate) fn with_stored_channel_admission(
+    pub fn with_stored_channel_admission(
         mut self,
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {
@@ -163,6 +164,19 @@ impl CheckoutPlanBuilder {
             return Err(CheckoutError::EmptyCart(cart.id));
         }
         super::checkout_catalog::variant_demands(cart)?;
+        if self
+            .context_service
+            .selected_tenant_read_binding()
+            .is_none()
+        {
+            return Err(CheckoutError::BoundaryFailure {
+                stage: "resolve_context",
+                kind: PortErrorKind::Unavailable,
+                code: "commerce.checkout_tenant_read_failed".into(),
+                message: "Checkout tenant context could not be resolved".into(),
+                retryable: true,
+            });
+        }
 
         let marketplace_snapshot_context = marketplace_snapshot_context(
             tenant_id,
@@ -205,6 +219,15 @@ impl CheckoutPlanBuilder {
             )
             .await
             .map_err(|error| match error {
+                super::StoreContextError::TenantBoundary {
+                    kind, retryable, ..
+                } => CheckoutError::BoundaryFailure {
+                    stage: "resolve_context",
+                    kind,
+                    code: "commerce.checkout_tenant_read_failed".into(),
+                    message: "Checkout tenant context could not be resolved".into(),
+                    retryable,
+                },
                 super::StoreContextError::RegionBoundary {
                     kind, retryable, ..
                 } => CheckoutError::BoundaryFailure {

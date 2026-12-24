@@ -129,9 +129,11 @@ async fn require_public_channel_enabled(ctx: &Context<'_>) -> Result<()> {
     let Some(request) = ctx.data_opt::<RequestContext>() else {
         return Ok(());
     };
-    let channels = ctx
-        .data_opt::<GraphqlRuntimeInputs>()
-        .and_then(|inputs| inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>());
+    let channels = ctx.data_opt::<GraphqlRuntimeInputs>().and_then(|inputs| {
+        inputs
+            .shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+            .unwrap_or_else(|| inputs.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
+    });
     let enabled = public_menu_channel_available(channels.as_deref(), tenant.id, request)
         .await
         .map_err(|error| {

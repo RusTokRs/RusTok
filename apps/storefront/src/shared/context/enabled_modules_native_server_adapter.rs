@@ -55,7 +55,11 @@ pub(crate) async fn list_enabled_modules() -> Result<Vec<String>, ServerFnError>
         .map_err(|_| ServerFnError::new("effective module policy verification timed out"))?
         .map_err(|_| ServerFnError::new("effective module policy is unavailable"))?
         .enabled_module_slugs();
-        let port = runtime.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>();
+        let port = runtime
+            .shared_get::<Option<std::sync::Arc<dyn ActiveChannelSelectionPort>>>()
+            .unwrap_or_else(|| {
+                runtime.shared_get::<std::sync::Arc<dyn ActiveChannelSelectionPort>>()
+            });
         let context = PortContext::new(
             tenant.id.to_string(),
             PortActor::service("rustok-storefront.enabled-modules"),

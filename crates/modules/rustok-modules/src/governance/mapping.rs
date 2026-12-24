@@ -3,6 +3,7 @@
 use sea_orm::QueryResult;
 
 use super::helpers::*;
+use super::validation_evidence::effective_validation_stage_status;
 use super::*;
 
 pub(crate) struct GovernanceRequestRow {
@@ -11,15 +12,11 @@ pub(crate) struct GovernanceRequestRow {
     pub(crate) approved_at: Option<String>,
 }
 
-pub(crate) struct GovernanceEventRow {
-    pub(crate) snapshot: ModuleGovernanceEventSnapshot,
-    pub(crate) details: serde_json::Value,
-}
-
 pub(crate) fn map_governance_owner_snapshot(
     row: &QueryResult,
 ) -> Result<ModuleGovernanceOwnerSnapshot, ModuleGovernanceError> {
     Ok(ModuleGovernanceOwnerSnapshot {
+        revision: positive_governance_revision(row)?,
         owner_principal: required_json_text(row, "owner_principal")?,
         bound_by_principal: required_json_text(row, "bound_by_principal")?,
         bound_at: required_timestamp(row, "bound_at")?,
@@ -70,6 +67,7 @@ pub(crate) fn map_governance_release_snapshot(
     row: &QueryResult,
 ) -> Result<ModuleGovernanceReleaseSnapshot, ModuleGovernanceError> {
     Ok(ModuleGovernanceReleaseSnapshot {
+        revision: positive_governance_revision(row)?,
         version: required_column(row, "version")?,
         status: required_column(row, "status")?,
         publisher_principal: required_json_text(row, "publisher_principal")?,
@@ -83,24 +81,20 @@ pub(crate) fn map_governance_release_snapshot(
 
 pub(crate) fn map_governance_event_row(
     row: &QueryResult,
-) -> Result<GovernanceEventRow, ModuleGovernanceError> {
+) -> Result<ModuleGovernanceEventSnapshot, ModuleGovernanceError> {
     let details = optional_json_text(row, "details")?.unwrap_or(serde_json::Value::Null);
-    Ok(GovernanceEventRow {
-        snapshot: ModuleGovernanceEventSnapshot {
-            id: required_column(row, "id")?,
-            event_type: required_column(row, "event_type")?,
-            actor_principal: required_json_text(row, "actor_principal")?,
-            publisher_principal: optional_json_text(row, "publisher_principal")?,
-            payload: governance_event_payload(&details),
-            created_at: required_timestamp(row, "created_at")?,
-        },
-        details,
+    Ok(ModuleGovernanceEventSnapshot {
+        id: required_column(row, "id")?,
+        event_type: required_column(row, "event_type")?,
+        actor_principal: required_json_text(row, "actor_principal")?,
+        publisher_principal: optional_json_text(row, "publisher_principal")?,
+        payload: governance_event_payload(&details),
+        created_at: required_timestamp(row, "created_at")?,
     })
 }
 
 pub(crate) fn derive_governance_validation_stages(
     latest_request: Option<&GovernanceRequestRow>,
-    recent_events: &[GovernanceEventRow],
     stage_rows: &[QueryResult],
 ) -> Result<Vec<ModuleGovernanceValidationStageSnapshot>, ModuleGovernanceError> {
     let Some(request) = latest_request else {
@@ -122,52 +116,13 @@ pub(crate) fn derive_governance_validation_stages(
     let mut snapshots = Vec::new();
     for required_stage in required_stages {
         if let Some(row) = latest_by_key.get(required_stage.key) {
-            snapshots.push(map_governance_validation_stage_row(row)?);
-            continue;
-        }
-
-        if let Some(event) = recent_events.iter().find(|event| {
-            matches!(
-                event.snapshot.event_type.as_str(),
-                "follow_up_gate_queued" | "follow_up_gate_passed" | "follow_up_gate_failed"
-            ) && event
-                .details
-                .get("stage_key")
-                .and_then(serde_json::Value::as_str)
-                == Some(required_stage.key)
-        }) {
-            let status = event
-                .details
-                .get("status")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(match event.snapshot.event_type.as_str() {
-                    "follow_up_gate_passed" => "passed",
-                    "follow_up_gate_failed" => "failed",
-                    _ => "queued",
-                });
-            snapshots.push(governance_validation_stage_snapshot(
-                required_stage.key,
-                if status.eq_ignore_ascii_case("pending") {
-                    "queued"
-                } else {
-                    status
-                },
-                event
-                    .details
-                    .get("detail")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_else(|| governance_gate_detail(required_stage.key)),
-                0,
-                event.snapshot.created_at.clone(),
-                None,
-                None,
-            ));
+            snapshots.push(map_governance_validation_stage_row(row, *required_stage)?);
             continue;
         }
 
         if matches!(request.snapshot.status.as_str(), "approved" | "published") {
             snapshots.push(governance_validation_stage_snapshot(
-                required_stage.key,
+                *required_stage,
                 "queued",
                 governance_gate_detail(required_stage.key),
                 0,
@@ -187,12 +142,21 @@ pub(crate) fn derive_governance_validation_stages(
 
 pub(crate) fn map_governance_validation_stage_row(
     row: &QueryResult,
+    stage: PublicationFollowUpStage,
 ) -> Result<ModuleGovernanceValidationStageSnapshot, ModuleGovernanceError> {
-    let key: String = required_column(row, "stage_key")?;
+    let recorded_status: String = required_column(row, "status")?;
+    let proven: bool = required_column(row, "owner_pass_proven")?;
+    let status = effective_validation_stage_status(stage, &recorded_status, proven);
+    let recorded_detail: String = required_column(row, "detail")?;
+    let detail = if status == "blocked" && recorded_status == "passed" {
+        "Historical stage pass has no matching origin-specific owner evidence."
+    } else {
+        &recorded_detail
+    };
     Ok(governance_validation_stage_snapshot(
-        &key,
-        &required_column::<String>(row, "status")?,
-        &required_column::<String>(row, "detail")?,
+        stage,
+        status,
+        detail,
         required_column(row, "attempt_number")?,
         required_timestamp(row, "updated_at")?,
         optional_timestamp(row, "started_at")?,
@@ -201,7 +165,7 @@ pub(crate) fn map_governance_validation_stage_row(
 }
 
 pub(crate) fn governance_validation_stage_snapshot(
-    key: &str,
+    stage: PublicationFollowUpStage,
     status: &str,
     detail: &str,
     attempt_number: i32,
@@ -209,6 +173,8 @@ pub(crate) fn governance_validation_stage_snapshot(
     started_at: Option<String>,
     finished_at: Option<String>,
 ) -> ModuleGovernanceValidationStageSnapshot {
+    let key = stage.key;
+    let owner_evidence = stage.runner_kind == "owner_evidence";
     ModuleGovernanceValidationStageSnapshot {
         key: key.to_string(),
         status: status.to_string(),
@@ -217,107 +183,56 @@ pub(crate) fn governance_validation_stage_snapshot(
         updated_at,
         started_at,
         finished_at,
-        execution_mode: governance_stage_execution_mode(key).to_string(),
-        runnable: matches!(
-            key,
-            "compile_smoke" | "targeted_tests" | "security_policy_review"
-        ),
-        requires_manual_confirmation: key == "security_policy_review",
-        allowed_terminal_reason_codes: REGISTRY_VALIDATION_STAGE_REASON_CODES
-            .iter()
-            .map(|value| (*value).to_string())
-            .collect(),
-        suggested_pass_reason_code: governance_stage_pass_reason_code(key).map(str::to_string),
-        suggested_failure_reason_code: governance_stage_failure_reason_code(key)
+        execution_mode: stage.runner_kind.to_string(),
+        runnable: !owner_evidence,
+        requires_manual_confirmation: stage.runner_kind == "manual_review",
+        allowed_terminal_reason_codes: if owner_evidence {
+            Vec::new()
+        } else {
+            REGISTRY_VALIDATION_STAGE_REASON_CODES
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect()
+        },
+        suggested_pass_reason_code: (!owner_evidence)
+            .then(|| governance_stage_pass_reason_code(key))
+            .flatten()
             .map(str::to_string),
-        suggested_blocked_reason_code: governance_stage_blocked_reason_code(key)
+        suggested_failure_reason_code: (!owner_evidence)
+            .then(|| governance_stage_failure_reason_code(key))
+            .flatten()
+            .map(str::to_string),
+        suggested_blocked_reason_code: (!owner_evidence)
+            .then(|| governance_stage_blocked_reason_code(key))
+            .flatten()
             .map(str::to_string),
     }
 }
 
 pub(crate) fn derive_governance_follow_up_gates(
-    latest_request: Option<&GovernanceRequestRow>,
-    recent_events: &[GovernanceEventRow],
     validation_stages: &[ModuleGovernanceValidationStageSnapshot],
-) -> Result<Vec<ModuleGovernanceGateSnapshot>, ModuleGovernanceError> {
-    if !validation_stages.is_empty() {
-        return Ok(validation_stages
-            .iter()
-            .map(|stage| ModuleGovernanceGateSnapshot {
-                key: stage.key.clone(),
-                status: if stage.status == "queued" {
-                    "pending".to_string()
-                } else {
-                    stage.status.clone()
-                },
-                detail: stage.detail.clone(),
-                updated_at: stage.updated_at.clone(),
-            })
-            .collect());
-    }
-
-    let Some(request) = latest_request else {
-        return Ok(Vec::new());
-    };
-    let origin = ModulePublicationArtifactOrigin::parse(&request.snapshot.artifact_origin)
-        .ok_or_else(|| {
-            ModuleGovernanceError::InvalidLifecycleArtifactOrigin(
-                request.snapshot.artifact_origin.clone(),
-            )
-        })?;
-    let mut gates = Vec::new();
-    for required_stage in publication_follow_up_stages(origin) {
-        if let Some(event) = recent_events.iter().find(|event| {
-            matches!(
-                event.snapshot.event_type.as_str(),
-                "follow_up_gate_queued" | "follow_up_gate_passed" | "follow_up_gate_failed"
-            ) && event
-                .details
-                .get("stage_key")
-                .and_then(serde_json::Value::as_str)
-                == Some(required_stage.key)
-        }) {
-            let status = event
-                .details
-                .get("status")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(match event.snapshot.event_type.as_str() {
-                    "follow_up_gate_passed" => "passed",
-                    "follow_up_gate_failed" => "failed",
-                    _ => "pending",
-                });
-            gates.push(ModuleGovernanceGateSnapshot {
-                key: required_stage.key.to_string(),
-                status: status.to_string(),
-                detail: event
-                    .details
-                    .get("detail")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_else(|| governance_gate_detail(required_stage.key))
-                    .to_string(),
-                updated_at: event.snapshot.created_at.clone(),
-            });
-        } else if matches!(request.snapshot.status.as_str(), "approved" | "published") {
-            gates.push(ModuleGovernanceGateSnapshot {
-                key: required_stage.key.to_string(),
-                status: "pending".to_string(),
-                detail: governance_gate_detail(required_stage.key).to_string(),
-                updated_at: request
-                    .validated_at
-                    .as_ref()
-                    .or(request.approved_at.as_ref())
-                    .cloned()
-                    .unwrap_or_default(),
-            });
-        }
-    }
-    Ok(gates)
+) -> Vec<ModuleGovernanceGateSnapshot> {
+    validation_stages
+        .iter()
+        .map(|stage| ModuleGovernanceGateSnapshot {
+            key: stage.key.clone(),
+            status: if stage.status == "queued" {
+                "pending".to_string()
+            } else {
+                stage.status.clone()
+            },
+            detail: stage.detail.clone(),
+            updated_at: stage.updated_at.clone(),
+        })
+        .collect()
 }
 
 pub(crate) fn derive_governance_request_actions(
     request: &ModuleGovernanceRequestSnapshot,
     authorization: &ModuleGovernanceRequestAuthorizationSnapshot,
     approval_override_required: bool,
+    rejected_retry_allowed: bool,
+    can_approve: bool,
 ) -> Vec<ModuleGovernanceAction> {
     let can_manage = authorization.can_manage;
     let can_review = authorization.can_review;
@@ -332,10 +247,13 @@ pub(crate) fn derive_governance_request_actions(
             false,
         ));
     }
-    if can_manage && matches!(request.status.as_str(), "artifact_uploaded" | "submitted") {
+    if can_manage
+        && (matches!(request.status.as_str(), "artifact_uploaded" | "submitted")
+            || (request.status == "rejected" && rejected_retry_allowed))
+    {
         actions.push(governance_action("validate", false, false, &[], false));
     }
-    if can_review && request.status == "approved" {
+    if can_approve && request.status == "approved" {
         actions.push(governance_action(
             "approve",
             approval_override_required,
@@ -347,6 +265,8 @@ pub(crate) fn derive_governance_request_actions(
             },
             false,
         ));
+    }
+    if can_review && request.status == "approved" {
         actions.push(governance_action(
             "request_changes",
             true,
@@ -462,6 +382,26 @@ pub(crate) fn governance_actor_can_transfer_owner(
         || principal_matches_governance_actor(Some(owner_principal), actor_principal)
 }
 
+pub(crate) fn governance_actor_can_approve_publication(
+    requested_by: &serde_json::Value,
+    publisher: Option<&serde_json::Value>,
+    effective_publisher: Option<&serde_json::Value>,
+    actor: &serde_json::Value,
+    actor_can_manage_modules: bool,
+) -> bool {
+    actor_can_manage_modules
+        && governance_principal_user_id(requested_by).is_some_and(|id| !id.trim().is_empty())
+        && publisher.is_none_or(|principal| {
+            governance_principal_user_id(principal).is_some_and(|id| !id.trim().is_empty())
+        })
+        && effective_publisher
+            .and_then(governance_principal_user_id)
+            .is_some_and(|id| !id.trim().is_empty())
+        && !principal_matches_governance_actor(Some(requested_by), actor)
+        && !principal_matches_governance_actor(publisher, actor)
+        && !principal_matches_governance_actor(effective_publisher, actor)
+}
+
 pub(crate) fn governance_actor_can_review_request(
     owner_binding: Option<&ModuleGovernanceOwnerSnapshot>,
     actor: Option<&ModuleGovernanceActorContext>,
@@ -486,17 +426,16 @@ pub(crate) fn governance_pending_stage_labels(
 }
 
 pub(crate) fn governance_rejected_request_can_retry(
-    latest_event_type: Option<&str>,
-    rejection_reason: Option<&str>,
+    validation_failed: bool,
+    manually_rejected: bool,
 ) -> bool {
-    matches!(latest_event_type, Some("validation_failed"))
-        || rejection_reason
-            .is_some_and(|reason| !reason.trim().starts_with("Governance rejection reason:"))
+    validation_failed && !manually_rejected
 }
 
 pub(crate) fn publish_request_next_action(
     request: &ModuleGovernanceRequestSnapshot,
     approval_override_required: bool,
+    rejected_retry_allowed: bool,
 ) -> Result<Option<ModuleGovernancePublishRequestNextAction>, ModuleGovernanceError> {
     if request.status == "approved" {
         if !approval_override_required {
@@ -532,7 +471,10 @@ pub(crate) fn publish_request_next_action(
         }
         "validating" => ModuleGovernancePublishRequestNextAction::PollStatus,
         "on_hold" => ModuleGovernancePublishRequestNextAction::Resume,
-        "rejected" => ModuleGovernancePublishRequestNextAction::RetryRejected,
+        "rejected" if rejected_retry_allowed => {
+            ModuleGovernancePublishRequestNextAction::RetryRejected
+        }
+        "rejected" => return Ok(None),
         "published" => return Ok(None),
         status => {
             return Err(ModuleGovernanceError::InvalidPublishRequestStatus(
@@ -866,14 +808,6 @@ pub(crate) fn governance_gate_detail(key: &str) -> &'static str {
     }
 }
 
-pub(crate) fn governance_stage_execution_mode(key: &str) -> &'static str {
-    match key {
-        "security_policy_review" => "manual_review",
-        "compile_smoke" | "targeted_tests" => "remote",
-        _ => "external",
-    }
-}
-
 pub(crate) fn governance_stage_pass_reason_code(key: &str) -> Option<&'static str> {
     match key {
         "compile_smoke" | "targeted_tests" => Some("local_runner_passed"),
@@ -962,4 +896,14 @@ mod principal_identity_tests {
             &actor_user
         ));
     }
+}
+
+fn positive_governance_revision(row: &QueryResult) -> Result<i64, ModuleGovernanceError> {
+    let revision: i64 = required_column(row, "revision")?;
+    if revision <= 0 {
+        return Err(ModuleGovernanceError::Store(
+            "Invalid registry governance revision".into(),
+        ));
+    }
+    Ok(revision)
 }

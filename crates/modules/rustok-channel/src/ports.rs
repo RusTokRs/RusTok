@@ -1,14 +1,13 @@
 use async_trait::async_trait;
+#[cfg(test)]
+use rustok_channel_ports::CHANNEL_ACTIVE_SELECTION_CLAIM;
 use rustok_channel_ports::{
     ActiveChannelOption, AdminChannelOption, CHANNEL_ACTIVE_IDENTITY_READ_CLAIM,
     CHANNEL_ADMIN_OPTIONS_READ_CLAIM, CHANNEL_LOCALE_PREFIX_READ_CLAIM,
     CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelActiveIdentityReadPort, ChannelAdminOptionsReadPort,
     ChannelLocalePrefixReadPort, ChannelPublicOptionsReadPort,
 };
-use rustok_channel_ports::{
-    ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
-    ChannelSelection, normalize_channel_selection_slug,
-};
+use rustok_channel_ports::{ActiveChannelSelection, ActiveChannelSelectionPort, ChannelSelection};
 use rustok_channel_ports::{
     CHANNEL_SECTION_ROUTES_READ_CLAIM, CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelSectionAliases,
     ChannelSectionRoutesReadPort, ChannelShopRoutes, ChannelShopRoutesReadPort,
@@ -18,7 +17,6 @@ use rustok_channel_ports::{
     ChannelIdentity, ChannelReferenceConnection, ChannelReferenceReadError,
     ChannelReferenceReadPort, ChannelWriteReferenceError, ChannelWriteReferencePort,
 };
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -382,11 +380,7 @@ impl ChannelAdminOptionsReadPort for crate::ChannelService {
     }
 }
 
-pub fn in_process_active_selection_port(
-    db: sea_orm::DatabaseConnection,
-) -> std::sync::Arc<dyn ActiveChannelSelectionPort> {
-    std::sync::Arc::new(crate::ChannelService::new(db))
-}
+pub use rustok_channel_embedded::in_process_active_selection_port;
 
 #[async_trait]
 impl ActiveChannelSelectionPort for crate::ChannelService {
@@ -395,90 +389,7 @@ impl ActiveChannelSelectionPort for crate::ChannelService {
         context: PortContext,
         selector: ChannelSelection,
     ) -> Result<ActiveChannelSelection, PortError> {
-        use crate::entities::channel;
-
-        context.require_read_semantics()?;
-        if context.actor.kind != rustok_api::PortActorKind::Service
-            || context.actor.id.trim().is_empty()
-            || !context
-                .claims
-                .iter()
-                .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
-        {
-            return Err(PortError::forbidden(
-                "channel.active_selection_forbidden",
-                "Active Channel selection requires the dedicated service grant",
-            ));
-        }
-        let tenant_id = parse_tenant_id(&context)?;
-        let budget = deadline_budget(&context);
-        let (id, slug) = match selector {
-            ChannelSelection::Id(id) => (Some(id), None),
-            ChannelSelection::Slug(slug) => (None, Some(normalize_channel_selection_slug(&slug)?)),
-            ChannelSelection::IdAndSlug { id, slug } => {
-                (Some(id), Some(normalize_channel_selection_slug(&slug)?))
-            }
-        };
-        if id.is_some_and(|id| id.is_nil()) || budget > std::time::Duration::from_secs(30) {
-            return Err(PortError::validation(
-                "channel.active_selection_invalid",
-                "Active Channel selection requires a non-nil ID and a deadline within 30 seconds",
-            ));
-        }
-
-        let query = channel::Entity::find()
-            .select_only()
-            .columns([channel::Column::Id, channel::Column::Slug])
-            .filter(channel::Column::TenantId.eq(tenant_id))
-            .filter(channel::Column::IsActive.eq(true));
-        let query = if let Some(id) = id {
-            query.filter(channel::Column::Id.eq(id))
-        } else if let Some(slug) = slug.as_deref() {
-            query.filter(channel::Column::Slug.eq(slug))
-        } else {
-            return Err(PortError::validation(
-                "channel.active_selection_invalid",
-                "Channel selector is required",
-            ));
-        };
-        let (id, stored_slug) = bounded_channel_read(
-            budget,
-            async { Ok(query.into_tuple::<(Uuid, String)>().one(&self.db).await?) },
-            project_channel_error,
-        )
-        .await?
-        .ok_or_else(|| {
-            PortError::not_found(
-                "channel.not_found",
-                "The selected channel is not available in this tenant",
-            )
-        })?;
-        if id.is_nil() {
-            return Err(PortError::invariant_violation(
-                "channel.projection_invalid",
-                "The Channel owner returned a nil channel ID",
-            ));
-        }
-        let canonical_slug = normalize_channel_selection_slug(&stored_slug).map_err(|_| {
-            PortError::invariant_violation(
-                "channel.projection_invalid",
-                "The Channel owner returned an invalid channel slug",
-            )
-        })?;
-        if slug
-            .as_ref()
-            .is_some_and(|requested| requested != &canonical_slug)
-        {
-            return Err(PortError::validation(
-                "channel.selector_mismatch",
-                "Channel ID and slug must identify the same channel",
-            ));
-        }
-        Ok(ActiveChannelSelection {
-            tenant_id,
-            id,
-            slug: canonical_slug,
-        })
+        rustok_channel_embedded::resolve_active_selection(&self.db, context, selector).await
     }
 }
 

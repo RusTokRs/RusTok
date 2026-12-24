@@ -8,6 +8,7 @@ use super::*;
 /// derives authorization from the durable release publisher and owner binding.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleReleaseYankCommand {
+    pub expected_revision: i64,
     pub slug: String,
     pub version: String,
     pub reason: String,
@@ -34,6 +35,7 @@ pub struct ModuleReleaseYankResult {
 /// Publication is insert-only and can never perform this transition.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleReleaseUnyankCommand {
+    pub expected_revision: i64,
     pub slug: String,
     pub version: String,
     pub reason: String,
@@ -54,6 +56,7 @@ pub struct ModuleReleaseUnyankResult {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleOwnerTransferCommand {
+    pub expected_revision: i64,
     pub slug: String,
     pub new_owner_principal: serde_json::Value,
     pub context: ModuleCommandContext,
@@ -72,6 +75,7 @@ pub struct ModulePublishRequestRejectCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason: String,
     pub reason_code: String,
 }
@@ -84,6 +88,7 @@ pub struct ModulePublishRequestChangesCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason: String,
     pub reason_code: String,
 }
@@ -95,6 +100,7 @@ pub struct ModulePublishRequestHoldCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason: String,
     pub reason_code: String,
 }
@@ -105,6 +111,7 @@ pub struct ModulePublishRequestResumeCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason: String,
     pub reason_code: String,
 }
@@ -128,9 +135,10 @@ pub struct ModulePublishRequestPublicationCommand {
     /// publication and durable audit correlation.
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
-    pub publisher_principal: serde_json::Value,
-    pub allow_owner_rebind: bool,
-    pub approval_override: Option<ModulePublishApprovalOverride>,
+    pub actor_can_manage_modules: bool,
+    pub expected_publisher_id: String,
+    pub reason: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 /// Authenticated host input for a manual validation-stage transition or a new
@@ -149,6 +157,7 @@ pub struct ModuleValidationStageReportCommand {
     pub stage_key: String,
     pub status: String,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason_code: Option<String>,
     pub requeue: bool,
 }
@@ -242,6 +251,7 @@ pub struct ModuleValidationJobEnqueueCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub allow_rejected_retry: bool,
 }
 

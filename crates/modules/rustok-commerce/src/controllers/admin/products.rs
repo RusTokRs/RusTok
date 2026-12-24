@@ -70,12 +70,12 @@ pub async fn list_products(
         .as_deref()
         .unwrap_or(request_context.locale.as_str())
         .to_string();
-    let list_query = rustok_product::AdminProductListQuery {
+    let list_query = rustok_product_ports::AdminProductListQuery {
         search: params.search,
         status: None,
         category_id: None,
-        sort_by: rustok_product::StorefrontProductSortBy::CreatedAt,
-        sort_direction: rustok_product::StorefrontProductSortDirection::Desc,
+        sort_by: rustok_product_ports::StorefrontProductSortBy::CreatedAt,
+        sort_direction: rustok_product_ports::StorefrontProductSortDirection::Desc,
         attribute_filters: Vec::new(),
     };
     let port_context = rustok_api::PortContext::new(
@@ -93,7 +93,7 @@ pub async fn list_products(
         .product_catalog_read_port()?
         .list_admin_products(
             port_context.clone(),
-            rustok_product::AdminProductsRequest {
+            rustok_product_ports::AdminProductsRequest {
                 locale: Some(locale),
                 fallback_locale: Some(tenant.default_locale.clone()),
                 query: list_query,
@@ -276,7 +276,7 @@ pub async fn show_product(
         .product_catalog_read_port()?
         .read_product_projection(
             port_context.clone(),
-            rustok_product::ProductProjectionRequest {
+            rustok_product_ports::ProductProjectionRequest {
                 product_id: id,
                 locale: Some(request_context.locale.clone()),
                 fallback_locale: Some(tenant.default_locale.clone()),

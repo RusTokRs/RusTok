@@ -783,8 +783,8 @@ def configure_smtp_readiness(config, smtp_port, smtp_ca):
 
 
 def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixture, *,
-                  other_server=None, stock_cli=None):
-    """Run only the signed stock CLI path; no host seed, demo or commerce simulation."""
+                  other_server=None, stock_cli=None, demo_mode=None):
+    """Run only the signed stock CLI path, optionally verifying its explicit Content demo choice."""
     if stock_cli is None:
         stock_cli = os.environ["RUSTOK_STOCK_INSTALL_CLI_BINARY"]
     controller = os.environ["RUSTOK_PREPARED_CORE_TEST_CONTROLLER"]
@@ -807,6 +807,10 @@ def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixtur
         RUSTOK_NATIVE_STARTUP_PROBE_TEST_BINARY=str(binary),
         RUSTOK_NATIVE_SERVING_TEST_ENV_FILE=str(fixture),
     )
+    if demo_mode is not None:
+        require(profile == "content" and type(demo_mode) is bool,
+                "demo comparison requires stock Content")
+        test_env["RUSTOK_STOCK_INSTALL_DEMO_MODE"] = "on" if demo_mode else "off"
     if other_server is not None:
         test_env["RUSTOK_STOCK_INSTALL_OTHER_PROFILE_SERVER"] = str(other_server)
     try:
@@ -833,11 +837,16 @@ def stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixtur
         require(len(journals) == 1 and json.loads(journals[0][len(prefix):]),
                 "stock installer fixture did not provide the Content migration journal")
         print(journals[0], flush=True)
+    if demo_mode is not None:
+        mode = "on" if demo_mode else "off"
+        evidence = f"PASS: Content demo {mode} verified through anonymous public homepage, Blog and Forum"
+        require(evidence in result.splitlines(), f"stock installer fixture did not verify Content demo {mode}")
+        print(evidence, flush=True)
     print(f"PASS: {profile} stock install apply, Active, and administrator login", flush=True)
 
 
 def run_stock_profile(profile, binary, work, pg_bin, pg_share, lease_test, tls_fixture, *,
-                      other_server=None, stock_cli=None):
+                      other_server=None, stock_cli=None, demo_mode=None):
     work.mkdir(mode=0o700)
     jwt = work / "jwt.json"
     run(sys.executable, ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
@@ -847,7 +856,7 @@ def run_stock_profile(profile, binary, work, pg_bin, pg_share, lease_test, tls_f
     with smtp_readiness_fixture(work) as (smtp_port, smtp_ca, _), postgres(pg_bin, pg_share, work) as db:
         configure_smtp_readiness(config, smtp_port, smtp_ca)
         stock_install(profile, binary, work, db, env, pg_bin, lease_test, tls_fixture,
-                      other_server=other_server, stock_cli=stock_cli)
+                      other_server=other_server, stock_cli=stock_cli, demo_mode=demo_mode)
 
 
 def core_readiness(binary, work, db, config, jwt, pg_bin, smtp_port, smtp_ca, smtp_enabled,
@@ -1196,7 +1205,11 @@ def main():
                         help="disposable certificate fixture for --managed-lease-test")
     parser.add_argument("--other-profile-server", type=Path,
                         help="also require rejection of a signed receipt for this other server build")
+    parser.add_argument("--content-demo", action="store_true",
+                        help="with --content-install-binary, compare two independently signed Content installs with the same modules and demo off/on")
     args = parser.parse_args()
+    if args.content_demo and not args.content_install_binary:
+        parser.error("--content-demo requires --content-install-binary")
     single_stock = {
         "core": args.core_install_binary,
         "digital_case": args.digital_case_install_binary,
@@ -1273,8 +1286,16 @@ def main():
             lease_test = args.managed_lease_test.resolve(strict=True)
             tls_fixture = args.native_tls_fixture.resolve(strict=True)
             for profile, binary, opposite, cli in stock_runs:
-                run_stock_profile(profile, binary, work / profile, pg_bin, args.pg_share,
-                                  lease_test, tls_fixture, other_server=opposite, stock_cli=cli)
+                if args.content_demo:
+                    for demo_mode in (False, True):
+                        suffix = "demo-on" if demo_mode else "demo-off"
+                        run_stock_profile(profile, binary, work / suffix, pg_bin, args.pg_share,
+                                          lease_test, tls_fixture, other_server=opposite, stock_cli=cli,
+                                          demo_mode=demo_mode)
+                    print("PASS: independent Content installations with demo off and on", flush=True)
+                else:
+                    run_stock_profile(profile, binary, work / profile, pg_bin, args.pg_share,
+                                      lease_test, tls_fixture, other_server=opposite, stock_cli=cli)
             if pair:
                 print("PASS: both stock installs and crossed receipts on separate PostgreSQL targets", flush=True)
             return

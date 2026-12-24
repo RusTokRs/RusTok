@@ -27,7 +27,7 @@
 - `TenantBootstrap`: `slug: String`, `name: String`.
 - `AdminBootstrap`: `email: String`, `password: SecretValue`.
 - `SeedProfile`: `None`, `Minimal`, `Dev`.
-  - Methods: `parse_cli_value(&str) -> Result<Self, String>`, `default_enabled_modules() -> Vec<String>`.
+  - Methods: `parse_cli_value(&str) -> Result<Self, String>`, `imports_demo_data() -> bool`.
 - `ModuleSelection`: `enable: Vec<String>`, `disable: Vec<String>`.
 - `InstallComposition`: `revision: String`, `hash: String`.
 - `InstallTopologyMode`: `Monolith`, `Distributed`.

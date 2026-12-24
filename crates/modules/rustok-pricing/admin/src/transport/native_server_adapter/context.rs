@@ -150,7 +150,8 @@ pub(crate) fn pricing_admin_write_context(
 const PRICING_ADMIN_WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Bound the wait even for a selected non-native writer. A lost response may
-/// have committed; without a durable receipt we must not invite an automatic retry.
+/// have committed; this legacy UI does not retain the invocation key across requests,
+/// so it must refresh rather than automatically issue a new command.
 #[cfg(feature = "ssr")]
 pub(crate) async fn pricing_admin_write_call<T>(
     future: impl std::future::Future<Output = Result<T, rustok_api::PortError>>,

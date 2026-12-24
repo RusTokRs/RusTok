@@ -30,6 +30,7 @@ pub enum InstallStep {
     Admin,
     Deploy,
     Verify,
+    Demo,
     Finalize,
     Rollback,
 }

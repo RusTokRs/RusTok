@@ -232,3 +232,17 @@ actor remain in the envelope. Only deletion requires acknowledged module
 delivery, because Product association cleanup is a required owner effect.
 The same canonical Rust generator updates the registry and sealed
 payload/envelope digests; root event representation is unchanged.
+
+## Price List operational policy (2026-12-24)
+
+`PriceListPolicyEvent` adds sealed v1 `pricing.price_list.scope_changed` and
+`pricing.price_list.rule_changed` facts carrying the exact Price List identity;
+the envelope supplies tenant/actor. Each rejects a nil list identity. The
+Pricing owner publishes these inside the policy mutation transaction; no
+existing root PriceUpdated shape or Index base-price cause is changed, and
+there is no invented required module consumer. Contextual quote consumers
+must re-read current owner state.
+
+Regenerated via `cargo run --locked --offline -p rustok-events --example event_contract_digests -- --write`.
+Root event/envelope digests are unchanged; sealed registry/payload/envelope
+digests reflect additive family registration.

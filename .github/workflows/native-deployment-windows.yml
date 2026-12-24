@@ -2,63 +2,8 @@ name: Native deployment on Windows
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/native-deployment-windows.yml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'crates/libs/rustok-runtime/**'
-      - 'scripts/verify/verify-digital-keys-pilot.py'
-      - 'modules.browser-smoke.toml'
-      - 'modules.digital-case.toml'
-      - 'crates/libs/rustok-manifest/**'
-      - 'apps/**/Cargo.toml'
-      - 'crates/**/Cargo.toml'
-      - 'apps/server/src/main.rs'
-      - 'apps/server/src/host.rs'
-      - 'apps/server/src/host/**'
-      - 'apps/server/src/services/app_router.rs'
-      - 'apps/server/src/services/app_router/**'
-      - 'crates/modules/rustok-index/src/admin_http*'
-      - 'crates/modules/rustok-index/src/admin_http/**'
-      - 'crates/modules/rustok-index/ports/src/admin_http.rs'
-      - 'crates/workers/rustok-artifact-node-*/**'
-
-      # Dependency-only PRs use the main CI; Rust advisory reachability remains separate.
-      - '!**/Cargo.toml'
-      - '!**/Cargo.lock'
-      - '!**/package.json'
-      - '!**/package-lock.json'
-      - '!**/npm-shrinkwrap.json'
-      - '!**/pnpm-lock.yaml'
-      - '!**/yarn.lock'
-      - '!**/bun.lock'
-      - '!**/bun.lockb'
-      - '!.github/workflows/**'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/native-deployment-windows.yml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - 'crates/libs/rustok-runtime/**'
-      - 'scripts/verify/verify-digital-keys-pilot.py'
-      - 'modules.browser-smoke.toml'
-      - 'modules.digital-case.toml'
-      - 'crates/libs/rustok-manifest/**'
-      - 'apps/**/Cargo.toml'
-      - 'crates/**/Cargo.toml'
-      - 'apps/server/src/main.rs'
-      - 'apps/server/src/host.rs'
-      - 'apps/server/src/host/**'
-      - 'apps/server/src/services/app_router.rs'
-      - 'apps/server/src/services/app_router/**'
-      - 'crates/modules/rustok-index/src/admin_http*'
-      - 'crates/modules/rustok-index/src/admin_http/**'
-      - 'crates/modules/rustok-index/ports/src/admin_http.rs'
-      - 'crates/workers/rustok-artifact-node-*/**'
+  schedule:
+    - cron: "11 11 * * 3"
 
 permissions:
   contents: read

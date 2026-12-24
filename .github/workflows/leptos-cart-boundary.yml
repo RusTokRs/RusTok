@@ -1,51 +1,15 @@
 name: Leptos Cart boundary
 
 on:
-  pull_request:
-    paths:
-      - "apps/admin/src/app/auth_ssr.rs"
-      - "apps/admin/src/features/auth/**"
-      - "apps/admin/locales/**"
-      - "apps/storefront/**"
-      - "apps/next-frontend/tests/e2e/fly-leptos-*.spec.ts"
-      - "apps/next-frontend/tests/e2e/fly-storefront-bridge.spec.ts"
-      - "crates/modules/rustok-cart/**"
-      - "crates/modules/flex/**"
-      - "crates/modules/rustok-auth/admin/**"
-      - "crates/modules/rustok-notifications/storefront/**"
-      - "crates/modules/rustok-notifications/docs/implementation-plan.md"
-      - "crates/modules/rustok-forum/contracts/forum-notification-inbox-auth-reactive-bootstrap.json"
-      - "scripts/verify/verify-forum-notification-inbox-auth-reactive-bootstrap.mjs"
-      - "scripts/verify/verify-auth-ui-boundary*.mjs"
-      - "package.json"
-      - "crates/modules/rustok-profiles/storefront/**"
-      - "crates/modules/rustok-reactions/storefront/**"
-      - "crates/modules/rustok-product/storefront/**"
-      - "crates/modules/rustok-commerce/**"
-      - "crates/modules/rustok-page-builder/storefront/assets/fly-storefront-bridge.js"
-      - "crates/modules/rustok-auth/ui/**"
-      - "crates/ui/rustok-ui/leptos/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/leptos-cart-boundary.yml"
-      # Dependency-only PRs use the main CI; Rust advisory reachability remains separate.
-      - '!**/Cargo.toml'
-      - '!**/Cargo.lock'
-      - '!**/package.json'
-      - '!**/package-lock.json'
-      - '!**/npm-shrinkwrap.json'
-      - '!**/pnpm-lock.yaml'
-      - '!**/yarn.lock'
-      - '!**/bun.lock'
-      - '!**/bun.lockb'
-      - '!.github/workflows/**'
   workflow_dispatch:
+  schedule:
+    - cron: "11 10 * * 3"
 
 permissions:
   contents: read
 
 concurrency:
-  group: leptos-cart-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

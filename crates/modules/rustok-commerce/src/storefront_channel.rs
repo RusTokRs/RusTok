@@ -12,8 +12,19 @@ use rustok_inventory::{
     is_metadata_visible_for_public_channel as inventory_metadata_visible_for_public_channel,
     normalize_public_channel_slug as inventory_normalize_public_channel_slug,
 };
+#[cfg(test)]
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
+
+type ActiveChannelRead = Arc<dyn ActiveChannelSelectionPort>;
+
+/// An explicit missing selection must not revive a legacy bare provider.
+pub(crate) fn selected_channel_admission_from_host(
+    host: &HostRuntimeContext,
+) -> Option<ActiveChannelRead> {
+    host.shared_get::<Option<ActiveChannelRead>>()
+        .unwrap_or_else(|| host.shared_get::<ActiveChannelRead>())
+}
 
 /// Public reads use the exact live Channel identity selected by the host.
 pub(crate) async fn public_channel_identity_available(
@@ -21,7 +32,7 @@ pub(crate) async fn public_channel_identity_available(
     tenant_id: Uuid,
     request: &RequestContext,
 ) -> Result<bool, PortError> {
-    let provider = host.and_then(|host| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>());
+    let provider = host.and_then(selected_channel_admission_from_host);
     public_channel_identity_available_with_port(provider.as_deref(), tenant_id, request).await
 }
 
@@ -217,6 +228,7 @@ async fn require_buyer_tenant_modules(
 /// Resolve saved Cart selectors, never the current page or a default channel. The pair is
 /// read-only: immutable Cart/checkpoint payloads keep their original representation.
 /// A timeout bounds waiting; it does not certify cancellation of the underlying DB query.
+#[cfg(test)]
 pub(crate) async fn resolve_cart_channel(
     db: &DatabaseConnection,
     context: &PortContext,
@@ -515,6 +527,14 @@ mod tests {
             locale: "en".into(),
             correlation_id: "admission-test".into(),
         };
+        let unavailable = host
+            .clone()
+            .with_shared_value::<Option<super::ActiveChannelRead>>(None);
+        let error = super::admit_storefront_cart_request(Some(&unavailable), tenant, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "commerce.cart_channel_state_unavailable");
+        assert!(error.retryable);
         assert!(
             super::admit_storefront_cart_request(Some(&host), tenant, &request)
                 .await

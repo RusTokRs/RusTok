@@ -73,9 +73,11 @@ async fn main() -> Result<()> {
         TransactionalEventBus::read_only(),
         runtime,
     )
-    .with_channel_runtime(Some(rustok_pricing::PricingChannelRuntime::from(
-        rustok_channel::ports::in_process_channel_reference_runtime(db),
-    )));
+    // This process serves read-only card prices. Only the selected active Channel
+    // identity is needed, not a reference reader or a write/lock participant.
+    .with_channel_selection(Some(
+        rustok_channel_embedded::in_process_active_selection_port(db),
+    ));
     let grpc = StorefrontCardPriceGrpcService::new(Arc::new(owner), &token, tenants)?.into_server();
     let listener = TcpListener::bind(bind)
         .await

@@ -1,9 +1,9 @@
 use rustok_installer::{
     InstallAdminOutcome, InstallAdminPort, InstallApplyOptions, InstallApplyOutput,
-    InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallExecutionError,
-    InstallExecutor, InstallPersistencePort, InstallPlan, InstallReceipt, InstallReceiptRecord,
-    InstallSchemaPort, InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
-    InstallVerificationOutcome, InstallVerificationPort,
+    InstallBootstrapPort, InstallDatabasePort, InstallDatabaseReady, InstallDemoOutcome,
+    InstallDemoPort, InstallExecutionError, InstallExecutor, InstallPersistencePort, InstallPlan,
+    InstallReceipt, InstallReceiptRecord, InstallSchemaPort, InstallSeedOutcome, InstallSeedPort,
+    InstallSessionRecord, InstallState, InstallVerificationOutcome, InstallVerificationPort,
 };
 use rustok_installer_persistence::{
     InstallerDeployment, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
@@ -234,7 +234,7 @@ impl InstallSeedPort<DatabaseConnection> for ServerInstallerPorts {
         SeaOrmInstallerBootstrapPorts::new(
             runtime.clone(),
             &self.registry,
-            plan.seed_profile.default_enabled_modules(),
+            plan.modules.enable.clone(),
         )
         .apply_seed_profile(plan, "installer")
         .await
@@ -253,10 +253,47 @@ impl InstallAdminPort<DatabaseConnection> for ServerInstallerPorts {
         SeaOrmInstallerBootstrapPorts::new(
             runtime.clone(),
             &self.registry,
-            plan.seed_profile.default_enabled_modules(),
+            plan.modules.enable.clone(),
         )
         .provision_admin(plan, tenant_id, password)
         .await
+    }
+}
+
+#[async_trait::async_trait]
+impl InstallDemoPort<DatabaseConnection> for ServerInstallerPorts {
+    fn supports_demo_import(&self) -> bool {
+        true
+    }
+
+    async fn import_demo(
+        &self,
+        runtime: &DatabaseConnection,
+        verified: &InstallVerificationOutcome,
+    ) -> Result<InstallDemoOutcome, InstallExecutionError> {
+        let (_, event_bus) = rustok_events_module::database_publisher(runtime)
+            .await
+            .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+        let engine = rustok_starter::StarterEngine::new(runtime.clone(), event_bus);
+        #[cfg(feature = "mod-blog")]
+        let engine = engine.with_blog_taxonomy_port(
+            rustok_content_orchestration::in_process_blog_taxonomy_port(runtime.clone()),
+        );
+        #[cfg(feature = "mod-forum")]
+        let engine = engine.with_forum_taxonomy_port(
+            rustok_distribution::in_process_forum_taxonomy_port(runtime.clone()),
+        );
+        let mut security = rustok_core::SecurityContext::system();
+        security.user_id = Some(verified.admin_user_id);
+        let (eligible_modules, report) = engine
+            .import_enabled_defaults(verified.tenant_id, &security, &verified.enabled_modules)
+            .await
+            .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+        Ok(InstallDemoOutcome {
+            eligible_modules,
+            report: serde_json::to_value(report)
+                .map_err(|error| InstallExecutionError::new(error.to_string()))?,
+        })
     }
 }
 

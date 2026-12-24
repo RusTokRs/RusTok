@@ -52,11 +52,13 @@ fn test_blueprint_serialization_roundtrip() {
                 title: "Landing Page".to_string(),
                 template: Some("fullwidth".to_string()),
                 publish: true,
+                assign_as_homepage: false,
                 channels: Some(vec!["web".to_string()]),
                 body: PageBodyStarter {
                     format: "grapesjs".to_string(),
                     document: serde_json::json!({ "components": [] }),
                 },
+                translations: Default::default(),
             }]),
             blog: Some(BlogStarter {
                 posts: vec![BlogPostStarter {

@@ -96,6 +96,7 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
              )",
         "CREATE TABLE registry_module_release_artifacts (release_id TEXT PRIMARY KEY, request_id TEXT NULL, artifact JSON NULL, descriptor JSON NULL, lineage JSON NULL)",
         "CREATE TABLE registry_publish_platform_admissions (\
+                attachment_revision INTEGER NULL, stage_revision INTEGER NULL, admission_digest TEXT NULL,\
                 request_id TEXT PRIMARY KEY, runtime_kind TEXT NOT NULL, registry_id TEXT, repository TEXT, manifest_digest TEXT, \
                 payload_digest TEXT, descriptor_digest TEXT, descriptor JSON, media_type TEXT\
              )",
@@ -184,9 +185,9 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
              (id, request_id, slug, version, checksum_sha256, status, artifact_origin) VALUES \
              ('parent-release', 'parent-request', 'sample_module', '1.0.0', \
               'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'active', 'alloy_authored')",
-        "INSERT INTO registry_module_release_artifacts (release_id) VALUES ('parent-release')",
-        "INSERT INTO registry_publish_platform_admissions (request_id, runtime_kind) \
-             VALUES ('parent-request', 'rhai')",
+        "INSERT INTO registry_module_release_artifacts (release_id,request_id,artifact) VALUES ('parent-release','parent-request','{\"evidence\":[{\"kind\":\"platform_admission\",\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}')",
+        "INSERT INTO registry_publish_platform_admissions (request_id, runtime_kind, admission_digest) \
+             VALUES ('parent-request', 'rhai', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')",
     ] {
         database
             .execute_raw(Statement::from_string(
@@ -197,9 +198,10 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
             .expect("Rhai parent fixture");
     }
 
+    seed_attachment_generation_fixture(&database, "request-1", 2, 2).await;
     let command = ModulePublishPlatformBuildStageCommand {
         request_id: "request-1".to_string(),
-        expected_revision: 1,
+        expected_revision: 2,
         context: ModuleCommandContext {
             actor_id,
             tenant_id: Some(tenant_id),
@@ -370,8 +372,8 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
         "INSERT INTO registry_module_release_artifacts VALUES ('native-candidate','request-1',?,?,?)",
         vec![Value::Json(Some(Box::new(serde_json::to_value(&artifact).unwrap()))), Value::Json(Some(Box::new(serde_json::to_value(&descriptor).unwrap()))), Value::Json(Some(Box::new(serde_json::to_value(&lineage).unwrap())))])).await.unwrap();
     database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-        "INSERT INTO registry_publish_platform_admissions (request_id,runtime_kind,registry_id,repository,manifest_digest,payload_digest,descriptor_digest,descriptor,media_type) VALUES ('request-1','wasm_component',?,?,?,?,?,?,?)",
-        vec![artifact.registry_id.clone().into(), artifact.repository.clone().into(), artifact.oci_manifest_digest.clone().into(), artifact.payload_digest.clone().into(), artifact.descriptor_digest.clone().into(), Value::Json(Some(Box::new(serde_json::to_value(&descriptor).unwrap()))), descriptor.payload_kind.oci_layer_media_type().into()])).await.unwrap();
+        "INSERT INTO registry_publish_platform_admissions (request_id,runtime_kind,registry_id,repository,manifest_digest,payload_digest,descriptor_digest,descriptor,media_type,admission_digest) VALUES ('request-1','wasm_component',?,?,?,?,?,?,?,?)",
+        vec![artifact.registry_id.clone().into(), artifact.repository.clone().into(), artifact.oci_manifest_digest.clone().into(), artifact.payload_digest.clone().into(), artifact.descriptor_digest.clone().into(), Value::Json(Some(Box::new(serde_json::to_value(&descriptor).unwrap()))), descriptor.payload_kind.oci_layer_media_type().into(), "d".repeat(64).into()])).await.unwrap();
     let tx = database.begin().await.unwrap();
     let pinned = crate::promotion::load_platform_build_evidence(&tx, "native-candidate")
         .await
@@ -419,4 +421,60 @@ fn platform_build_keeps_payload_and_oci_manifest_digests_distinct() {
         "sha256:not-a-digest",
         &receipt
     ));
+}
+
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema privileges"]
+async fn postgres_attachment_witness_is_sampled_after_request_lock_wait() {
+    let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+    let single = |url: String| async move {
+        let mut options = sea_orm::ConnectOptions::new(url);
+        options.max_connections(1).min_connections(1);
+        Database::connect(options).await.unwrap()
+    };
+    let owner = single(url.clone()).await;
+    let reader = single(url).await;
+    let schema = format!("attachment_lock_{}", Uuid::new_v4().simple());
+    owner.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET search_path TO {schema};
+        CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY, revision BIGINT NOT NULL, artifact_storage_key TEXT, artifact_checksum_sha256 TEXT, artifact_size BIGINT, artifact_content_type TEXT);
+        CREATE TABLE registry_publish_artifact_operations (request_id TEXT NOT NULL, expected_revision BIGINT NOT NULL, artifact_storage_key TEXT, checksum_sha256 TEXT, artifact_size BIGINT, content_type TEXT);
+        INSERT INTO registry_publish_requests VALUES ('r',2,'key','hash',4,'type');
+        INSERT INTO registry_publish_artifact_operations VALUES ('r',1,'key','hash',4,'type')")).await.unwrap();
+    reader
+        .execute_unprepared(&format!("SET search_path TO {schema}"))
+        .await
+        .unwrap();
+    let tx = owner.begin().await.unwrap();
+    lock_publish_request(&tx, SupportedBackend::Postgres, "r")
+        .await
+        .unwrap();
+    tx.execute_unprepared("UPDATE registry_publish_requests SET revision=4 WHERE id='r'; INSERT INTO registry_publish_artifact_operations VALUES ('r',3,'key','hash',4,'type')").await.unwrap();
+    let task = tokio::spawn(async move {
+        let tx = reader.begin().await.unwrap();
+        // This separate lock statement must finish before sampling the proof.
+        lock_publish_request(&tx, SupportedBackend::Postgres, "r")
+            .await
+            .unwrap();
+        let proof = current_attachment_revision_sql("r");
+        let row = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
+            format!("SELECT {proof} AS attachment_revision FROM registry_publish_requests r WHERE r.id='r'"))).await.unwrap().unwrap();
+        let revision = row.try_get::<i64>("", "attachment_revision").unwrap();
+        tx.commit().await.unwrap();
+        revision
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        !task.is_finished(),
+        "receipt observation must wait for the request lock"
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        task.await.unwrap(),
+        4,
+        "same-byte reupload changes the attachment generation"
+    );
+    owner
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
 }

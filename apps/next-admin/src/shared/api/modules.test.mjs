@@ -249,6 +249,7 @@ test('registry status and decisions preserve the request identity and replay key
   await api.fetchRegistryPublishRequestStatus(requestId, opts);
   await api.holdRegistryPublishRequest(
     requestId,
+    7,
     'reason',
     'security',
     false,
@@ -257,6 +258,7 @@ test('registry status and decisions preserve the request identity and replay key
   );
   await api.holdRegistryPublishRequest(
     requestId,
+    7,
     'reason',
     'security',
     false,
@@ -284,6 +286,7 @@ test('registry status and decisions preserve the request identity and replay key
   assert.deepEqual(JSON.parse(requests[1].body), {
     schema_version: 1,
     dry_run: false,
+    expectedRequestRevision: 7,
     reason: 'reason',
     reason_code: 'security'
   });
@@ -319,9 +322,10 @@ test('yank and unyank registry release post to their canonical REST endpoints wi
 
   await api.yankRegistryRelease(
     'mod-a',
+    7,
     '1.2.3',
     'vulnerability detected',
-    'cve_patch',
+    'security',
     false,
     opts,
     'yank-key'
@@ -329,9 +333,10 @@ test('yank and unyank registry release post to their canonical REST endpoints wi
 
   await api.unyankRegistryRelease(
     'mod-a',
+    8,
     '1.2.3',
     'false alarm resolved',
-    'reinstated',
+    'incident_resolved',
     false,
     opts,
     'unyank-key'
@@ -344,10 +349,11 @@ test('yank and unyank registry release post to their canonical REST endpoints wi
   assert.deepEqual(JSON.parse(requests[0].body), {
     schema_version: 1,
     dry_run: false,
+    expectedRevision: 7,
     slug: 'mod-a',
     version: '1.2.3',
     reason: 'vulnerability detected',
-    reason_code: 'cve_patch'
+    reason_code: 'security'
   });
 
   assert.equal(requests[1].url, '/api/rustok/registry/unyank');
@@ -357,10 +363,11 @@ test('yank and unyank registry release post to their canonical REST endpoints wi
   assert.deepEqual(JSON.parse(requests[1].body), {
     schema_version: 1,
     dry_run: false,
+    expectedRevision: 8,
     slug: 'mod-a',
     version: '1.2.3',
     reason: 'false alarm resolved',
-    reason_code: 'reinstated'
+    reason_code: 'incident_resolved'
   });
 });
 
@@ -398,6 +405,7 @@ test('registry signals the dispatched session on a marked 401 without replaying 
     await assert.rejects(
       api.holdRegistryPublishRequest(
         requestId,
+        7,
         undefined,
         undefined,
         false,

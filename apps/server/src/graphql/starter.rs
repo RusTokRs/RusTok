@@ -77,6 +77,11 @@ impl StarterMutation {
         let tenant = ctx.data::<TenantContext>().map_err(|_| {
             <FieldError as GraphQLError>::internal_error("Starter import is not configured")
         })?;
+        if auth.tenant_id != tenant.id || auth.user_id.is_nil() {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "Starter author is not bound to the tenant",
+            ));
+        }
         let db = ctx
             .data::<DatabaseConnection>()
             .map_err(|_| {
@@ -91,8 +96,26 @@ impl StarterMutation {
             ));
         }
 
+        let inputs = ctx
+            .data::<rustok_api::graphql::GraphqlRuntimeInputs>()
+            .map_err(|_| {
+                <FieldError as GraphQLError>::internal_error("Starter import is not configured")
+            })?;
+        let registry = inputs
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .ok_or_else(|| {
+                <FieldError as GraphQLError>::internal_error(
+                    "Starter module selection is unavailable",
+                )
+            })?;
+        let enabled =
+            crate::services::effective_module_policy::EffectiveModulePolicyService::list_enabled(
+                &db, &registry, tenant.id,
+            )
+            .await
+            .map_err(graphql_starter_internal_error)?;
         let blueprint = match starter_name {
-            "default" => rustok_starter::default_starter_for_build(),
+            "default" => rustok_starter::default_starter_for_enabled_modules(&enabled),
             _ => {
                 return Err(<FieldError as GraphQLError>::bad_user_input(
                     "Unknown starter blueprint",
@@ -107,7 +130,8 @@ impl StarterMutation {
             })?
             .clone();
 
-        let engine = rustok_starter::StarterEngine::new(db, event_bus);
+        let engine = rustok_starter::StarterEngine::new(db, event_bus)
+            .with_runtime_taxonomy_ports(inputs.host());
         let mut security = rustok_core::SecurityContext::system();
         security.user_id = Some(auth.user_id);
 

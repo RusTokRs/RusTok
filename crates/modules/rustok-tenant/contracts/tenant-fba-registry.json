@@ -11,8 +11,8 @@
       "operations": [
         "read_tenant"
       ],
-      "context": "crates/modules/rustok-tenant/src/ports.rs::PortContext",
-      "error": "crates/modules/rustok-tenant/src/ports.rs::PortError",
+      "context": "crates/modules/rustok-tenant/ports/src/lib.rs::PortContext",
+      "error": "crates/modules/rustok-tenant/ports/src/lib.rs::PortError",
       "idempotency_required": false,
       "deadline_required": true
     }

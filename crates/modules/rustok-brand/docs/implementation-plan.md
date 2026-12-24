@@ -41,6 +41,45 @@ Brand catalog, manufacturers, media presentation, and product associations.
 3. **Phase 3**: Finish and verify GraphQL/native parity and both admin clients. Commerce GraphQL and Leptos native adapters already exist. The native lint still reports admin transport/test placement and a missing Next.js package binding.
 4. **Phase 4**: SEO target registration and storefront brand landing pages (`/brands/:slug`).
 
+## Commerce selected public Brand boundary (2026-12-24)
+
+The existing [Brand ports package](../ports/README.md) now contains the seven
+catalog read capabilities and three receipt-bound writes. Commerce selected
+provider slots cover three storefront paths and six other query paths; no
+normal/build dependency on Brand runtime remains. Brand logo validation and
+DTOs are single canonical declarations. The host selects optional owner reads
+and writes (explicit absent slots are authoritative), Media authority and
+transactional event publication. Detached Commerce Product reference writes
+require explicit native binding rather than constructing Brand.
+
+The owner transaction atomically commits Brand, the lifecycle outbox and the
+shared owner-operation receipt. Admission precedes current owner/Media checks,
+so a completed create/update/delete replays even after deletion. A terminal
+failure is recorded only after awaited rollback; unknown outcomes remain
+retryable using the same key. Existing same-owner native calls share the
+transaction implementation but do not claim receipt-based retries. GraphQL's
+optional key maintains backward compatibility; keyless callers receive one
+invocation key, not cross-request replay. No storefront/SSR client cutover or
+remote transport claimed. Executed 25 scoped Rust tests (including the
+actual selected Commerce GraphQL owner against a disconnected Commerce DB,
+native Brand receipts and actor-bearing lifecycle events, Product reference
+regressions and portable nullable patch framing). The disposable PostgreSQL
+16.13 UTF-8 migration cycle ran the same new receipt scenario and native
+reference lock conflict; SQLite and PostgreSQL passed. 15 source guard
+regressions, Media presentation guard, Commerce storefront read guard, Relations/
+Bundles receipt guard, Product fallback guard, strict Brand FBA and the locked
+inventory matched. Three broad source guards fail identically against the
+pre-change `9462128745` sources (retired Channel denial string, old Payment
+port source layout, stale Inventory invocation trace); not Brand regressions.
+The initial grouped build also found an orphaned test-only table-creation call
+from retired Channel bindings; removed it without changing Channel policy.
+Locked default server/SSR `cargo check --lib` passed (8m40s incremental
+recheck). The incoming Channel timeout code also needed explicit optional
+Tokio dependencies in Forum, Navigation and Forum Storefront SSR; only the
+manifests were corrected, no UI behavior changed. The added server composition
+unit regression was authored but not executed separately; the selected
+Commerce GraphQL integration did execute.
+
 ## Release and Data Rollback Readiness
 
 - Runtime kind: Optional

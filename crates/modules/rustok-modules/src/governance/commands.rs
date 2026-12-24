@@ -11,7 +11,8 @@ use crate::marketplace_content::ModuleMarketplaceContentProjection;
 
 impl ModuleReleaseYankCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.slug.trim().is_empty()
+        if !(1..i64::MAX).contains(&self.expected_revision)
+            || self.slug.trim().is_empty()
             || self.version.trim().is_empty()
             || self.reason.trim().is_empty()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
@@ -29,7 +30,8 @@ impl ModuleReleaseYankCommand {
 
 impl ModuleReleaseUnyankCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.slug.trim().is_empty()
+        if !(1..i64::MAX).contains(&self.expected_revision)
+            || self.slug.trim().is_empty()
             || self.version.trim().is_empty()
             || self.reason.trim().is_empty()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
@@ -47,7 +49,8 @@ impl ModuleReleaseUnyankCommand {
 
 impl ModuleOwnerTransferCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.slug.trim().is_empty()
+        if !(1..i64::MAX).contains(&self.expected_revision)
+            || self.slug.trim().is_empty()
             || self.reason.trim().is_empty()
             || self.new_owner_principal.is_null()
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
@@ -165,40 +168,50 @@ pub(crate) fn valid_platform_registry_command_context(
 }
 
 impl ModulePublishRequestPublicationCommand {
+    pub(crate) fn normalized(mut self) -> Result<Self, ModuleGovernanceError> {
+        self.expected_publisher_id = self.expected_publisher_id.trim().to_ascii_lowercase();
+        self.reason = self
+            .reason
+            .take()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        self.reason_code = self
+            .reason_code
+            .take()
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty());
+        self.validate()?;
+        Ok(self)
+    }
+
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        let actor_id = self.context.actor_id.to_string();
         if self.request_id.trim().is_empty()
+            || self.request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
+            || self.request_id.chars().any(char::is_control)
             || !(1..i64::MAX).contains(&self.expected_revision)
-            || !self.actor_principal.is_object()
+            || self.expected_publisher_id.trim().is_empty()
+            || self.expected_publisher_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
+            || self.expected_publisher_id.chars().any(char::is_control)
             || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
-            || !self.publisher_principal.is_object()
-            || self.context.validate().is_err()
-            || self.context.tenant_id.is_some()
-            || !matches!(
-                governance_principal_user_id(&self.actor_principal),
-                Some(principal_actor_id) if principal_actor_id == actor_id.as_str()
-            )
         {
             return Err(ModuleGovernanceError::InvalidPublishRequestPublicationCommand);
         }
-        if let Some(override_evidence) = &self.approval_override {
-            if override_evidence.reason.trim().is_empty()
-                || override_evidence
-                    .validation_stages
-                    .as_array()
-                    .is_none_or(|stages| stages.is_empty())
-            {
-                return Err(ModuleGovernanceError::InvalidPublishApprovalOverride);
-            }
-            if !REGISTRY_APPROVE_OVERRIDE_REASON_CODES
-                .contains(&override_evidence.reason_code.as_str())
+        if !self.actor_can_manage_modules {
+            return Err(ModuleGovernanceError::PublishRequestMarketplaceApprovalUnauthorized);
+        }
+        match (&self.reason, &self.reason_code) {
+            (None, None) => {}
+            (Some(reason), Some(code))
+                if !reason.trim().is_empty()
+                    && REGISTRY_APPROVE_OVERRIDE_REASON_CODES.contains(&code.as_str()) => {}
+            (Some(_), Some(code))
+                if !REGISTRY_APPROVE_OVERRIDE_REASON_CODES.contains(&code.as_str()) =>
             {
                 return Err(
-                    ModuleGovernanceError::InvalidPublishApprovalOverrideReasonCode(
-                        override_evidence.reason_code.clone(),
-                    ),
+                    ModuleGovernanceError::InvalidPublishApprovalOverrideReasonCode(code.clone()),
                 );
             }
+            _ => return Err(ModuleGovernanceError::InvalidPublishApprovalOverride),
         }
         Ok(())
     }
@@ -563,9 +576,14 @@ impl ModulePublishArtifactAttachCommand {
         if self.request_id.trim().is_empty()
             || !(1..i64::MAX).contains(&self.expected_revision)
             || !is_sha256_hex(&self.checksum_sha256)
-            || self.artifact_size < 0
+            || self.request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
+            || self.request_id.trim() != self.request_id
+            || self.artifact_size <= 0
+            || self.artifact_size > crate::MODULE_PUBLISH_ARTIFACT_MAX_BYTES as i64
             || self.content_type.trim().is_empty()
-            || !valid_command_context_actor(&self.context, &self.actor_principal)
+            || self.content_type.len() > MAX_PLATFORM_ADMISSION_MEDIA_TYPE_BYTES
+            || self.content_type.trim() != self.content_type
+            || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
         {
             return Err(ModuleGovernanceError::InvalidPublishArtifactAttachCommand);
         }
@@ -612,44 +630,10 @@ impl ModuleAuthorSignatureEvidenceCommand {
     }
 }
 
-impl ModuleMarketplaceApprovalEvidenceCommand {
-    pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
-        if self.request_id.trim().is_empty()
-            || self.request_id.len() > MAX_PUBLICATION_REQUEST_ID_BYTES
-            || self.request_id.chars().any(char::is_control)
-            || !(1..i64::MAX).contains(&self.expected_revision)
-            || !valid_platform_registry_command_context(&self.context, &self.actor_principal)
-        {
-            return Err(ModuleGovernanceError::InvalidMarketplaceApprovalEvidenceCommand);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn publication_evidence(
-        &self,
-        subject_digest_sha256: String,
-        issuer_identity: String,
-    ) -> ModulePublicationEvidenceCommand {
-        ModulePublicationEvidenceCommand {
-            request_id: self.request_id.clone(),
-            expected_revision: self.expected_revision,
-            authority: ModulePublicationEvidenceAuthority::MarketplaceApproval,
-            evidence_reference: format!(
-                "registry://publish-requests/{}/marketplace-approval/{subject_digest_sha256}",
-                self.request_id
-            ),
-            subject_digest_sha256,
-            issuer_identity,
-            policy_revision: MARKETPLACE_APPROVAL_POLICY_REVISION.to_string(),
-            signature_digest_sha256: None,
-            actor_principal: self.actor_principal.clone(),
-        }
-    }
-}
-
 impl ModuleBuildServiceAttestationCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if !(1..i64::MAX).contains(&self.expected_revision)
+            || !(2..=self.expected_revision).contains(&self.stage_revision)
             || self.receipt.signature_authority != ModuleBuildSignatureAuthority::BuildService
         {
             return Err(ModuleGovernanceError::InvalidBuildServiceAttestationCommand);
@@ -695,6 +679,7 @@ impl ModuleBuildServiceAttestationCommand {
 impl ModulePlatformAdmissionCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if !(1..i64::MAX).contains(&self.expected_revision)
+            || !(2..=self.expected_revision).contains(&self.stage_revision)
             || crate::normalize_module_registry_id(&self.registry_id).as_deref()
                 != Some(self.registry_id.as_str())
         {

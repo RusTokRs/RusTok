@@ -219,9 +219,7 @@ requireText(effectivePrices, "snapshot.resolved_at", "owner snapshot time");
 for (const marker of [
   '#[path = "source/rustok_pricing_shim.rs"]',
   "mod rustok_pricing_shim;",
-  '#[path = "../query.rs"]',
-  "mod query_impl;",
-  "pub(crate) use query_impl::CommerceQuery;",
+  'include!("../query.rs");',
 ])
   requireText(
     safeSource,
@@ -233,7 +231,7 @@ requireText(
   "rustok_pricing_shim as rustok_pricing",
   "query module consumes canonical alias",
 );
-forbidText(safeSource, 'include!("../query.rs")', "no textual query inclusion");
+forbidText(safeSource, "mod query_impl;", "no disconnected alternate query module");
 requireText(
   pricingShim,
   "let retryable = self.error.retryable;",
@@ -244,7 +242,7 @@ for (const marker of [
   "use ::rustok_pricing_ports::PricingReadPort as OwnerPricingReadPort;",
   "pub(crate) trait PricingReadPort: Send + Sync",
   "inner: Arc<dyn OwnerPricingReadPort>",
-  "crate::graphql_runtime::selected_pricing_read_port(ctx, db, event_bus)",
+  "crate::graphql_runtime::selected_pricing_read_port(ctx)",
   "PricingQueryReadPort { inner }",
   "Arc<dyn PricingReadPort>",
 ])

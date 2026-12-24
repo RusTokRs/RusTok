@@ -1539,6 +1539,11 @@ target:
    infer broad Product catalog or broad Fulfillment parity from these narrow
    registrations.
 
+Focused PostgreSQL workflows for registered translation providers, policy and retention now run
+on staggered weekly schedules or manual dispatch (existing manual-only workflows stay manual).
+For promotion, dispatch against the exact intended revision and retain separate reviewed post-merge
+evidence; a periodic run for another SHA does not satisfy this requirement.
+
 Focused retained green evidence currently includes Translation Memory retention
 `33539223647`, Pages `page_metadata` `33545157694`, Navigation
 `navigation/menu` `33549035590`, Forum Category/Taxonomy cutover

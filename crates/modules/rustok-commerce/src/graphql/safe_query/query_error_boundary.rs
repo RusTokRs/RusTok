@@ -408,9 +408,12 @@ impl From<sea_orm::DbErr> for BoundaryError {
     }
 }
 
-impl From<rustok_product::CommerceError> for BoundaryError {
-    fn from(error: rustok_product::CommerceError) -> Self {
-        Self::Graphql(super::map_product_service_error(error, "commerce_query"))
+impl From<rustok_product_ports::ProductQueryInputError> for BoundaryError {
+    fn from(error: rustok_product_ports::ProductQueryInputError) -> Self {
+        Self::Graphql(super::map_product_query_input_error(
+            error,
+            "commerce_query",
+        ))
     }
 }
 

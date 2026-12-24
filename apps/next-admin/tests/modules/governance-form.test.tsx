@@ -100,6 +100,7 @@ function ownerModule(release = '1.0.0'): MarketplaceModule {
     registryLifecycle: {
       latestRequest: { id: requestId, revision: 7, status: 'validated' },
       latestRelease: {
+        revision: 7,
         version: release,
         status: 'published',
         publishedAt: '2026-12-01T00:00:00Z',
@@ -115,6 +116,7 @@ function status(revision = 7) {
   return {
     request_id: requestId,
     revision,
+    attachmentRevision: 1,
     slug: 'forum',
     version: '2.0.0',
     artifactOrigin: 'source',
@@ -125,6 +127,7 @@ function status(revision = 7) {
     followUpGates: [],
     validationStages: [],
     approvalOverrideRequired: false,
+    approvalPublisherId: null,
     approvalOverrideReasonCodes: [],
     governanceActions: [validatePolicy, rejectPolicy]
   };
@@ -280,6 +283,179 @@ test('governance rejects duplicate dispatch, retains exact key across panel remo
   }
 });
 
+test('worker-failure retry sends the reviewed rejected revision and explicit retry intent', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  let writes = 0;
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET')
+      return json({
+        ...status(9),
+        status: 'rejected',
+        accepted: false,
+        governanceActions: [validatePolicy]
+      });
+    writes++;
+    const command = JSON.parse(String(init?.body));
+    assert.equal(command.expectedRequestRevision, 9);
+    assert.equal(command.retryRejected, true);
+    assert.equal(command.dry_run, false);
+    assert.ok(new Headers(init?.headers).get('Idempotency-Key'));
+    return json(receipt('validate', false));
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    await act(async () => button(mount, 'Validate').click());
+    assert.equal(writes, 1);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('final approval forwards exact reviewed revision and key, without unrelated form data', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  const writes: Array<{ body: Record<string, unknown>; key: string }> = [];
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET')
+      return json({
+        ...status(9),
+        status: 'approved',
+        approvalPublisherId: '33333333-3333-4333-8333-333333333333',
+        governanceActions: [{ ...validatePolicy, key: 'approve' }]
+      });
+    writes.push({
+      body: JSON.parse(String(init?.body)),
+      key: new Headers(init?.headers).get('Idempotency-Key')!
+    });
+    return writes.length === 1
+      ? new Response('response lost', { status: 502 })
+      : json(receipt('approve', false));
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    await act(async () =>
+      setInput(mount.querySelector('textarea')!, 'unrelated old form reason')
+    );
+    await act(async () => button(mount, 'Approve').click());
+    await act(async () => button(mount, 'Approve').click());
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[0].body, {
+      schema_version: 1,
+      dry_run: false,
+      expectedRequestRevision: 9,
+      expectedPublisherId: '33333333-3333-4333-8333-333333333333'
+    });
+    assert.deepEqual(writes[1], writes[0]);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('approval refuses a changed publisher even with the same request revision', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  let publisherId = '33333333-3333-4333-8333-333333333333';
+  let writes = 0;
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET')
+      return json({
+        ...status(9),
+        status: 'approved',
+        approvalPublisherId: publisherId,
+        governanceActions: [{ ...validatePolicy, key: 'approve' }]
+      });
+    writes++;
+    return json(receipt('approve', false));
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    assert.match(mount.textContent!, /33333333-3333-4333-8333-333333333333/);
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    publisherId = '44444444-4444-4444-8444-444444444444';
+    await act(async () => button(mount, 'Approve').click());
+    assert.equal(writes, 0);
+    assert.match(mount.textContent!, /Registry request changed/);
+    assert.match(mount.textContent!, /44444444-4444-4444-8444-444444444444/);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('approval override submits the reviewed reason and reason code with the revision', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  let writes = 0;
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET')
+      return json({
+        ...status(10),
+        status: 'approved',
+        approvalOverrideRequired: true,
+        approvalPublisherId: '33333333-3333-4333-8333-333333333333',
+        approvalOverrideReasonCodes: ['manual_review_complete'],
+        governanceActions: [
+          {
+            key: 'approve',
+            destructive: false,
+            reasonRequired: true,
+            reasonCodeRequired: true,
+            reasonCodes: ['manual_review_complete']
+          }
+        ]
+      });
+    writes++;
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      schema_version: 1,
+      dry_run: false,
+      expectedRequestRevision: 10,
+      expectedPublisherId: '33333333-3333-4333-8333-333333333333',
+      reason: 'manual review',
+      reason_code: 'manual_review_complete'
+    });
+    return json(receipt('approve', false));
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    await act(async () =>
+      setInput(
+        mount.querySelector<HTMLInputElement>('input[placeholder^="e.g."]')!,
+        'manual_review_complete'
+      )
+    );
+    await act(async () =>
+      setInput(mount.querySelector('textarea')!, 'manual review')
+    );
+    await act(async () => button(mount, 'Approve').click());
+    assert.equal(writes, 1);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
 test('destructive confirmation is invalidated when reviewed request revision changes', async () => {
   const mount = document.createElement('div');
   document.body.append(mount);
@@ -291,6 +467,7 @@ test('destructive confirmation is invalidated when reviewed request revision cha
   fetchHandler = async (_input, init) => {
     if (init?.method === 'GET') return json(status(revision));
     writes++;
+    assert.equal(JSON.parse(String(init?.body)).expectedRequestRevision, 8);
     return json(receipt('reject', false));
   };
   try {
@@ -322,6 +499,52 @@ test('destructive confirmation is invalidated when reviewed request revision cha
   }
 });
 
+test('review retry retains its original revision and UUID, while a new reviewed revision gets a new UUID', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  let revision = 7;
+  const writes: Array<{ revision: number; key: string }> = [];
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET') return json(status(revision));
+    writes.push({
+      revision: JSON.parse(String(init?.body)).expectedRequestRevision,
+      key: new Headers(init?.headers).get('Idempotency-Key')!
+    });
+    if (writes.length === 2) revision = 8;
+    return new Response('response lost', { status: 502 });
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    await act(async () =>
+      setInput(
+        mount.querySelector<HTMLInputElement>('input[placeholder^="e.g."]')!,
+        'security'
+      )
+    );
+    await act(async () =>
+      setInput(mount.querySelector('textarea')!, 'reviewed reason')
+    );
+    for (let i = 0; i < 3; i++) {
+      await act(async () => button(mount, 'Reject').click());
+      await act(async () => button(mount, 'Confirm Reject?').click());
+    }
+    assert.deepEqual(
+      writes.map((write) => write.revision),
+      [7, 7, 8]
+    );
+    assert.equal(writes[0].key, writes[1].key);
+    assert.notEqual(writes[1].key, writes[2].key);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
 test('changed selected release prevents governance dispatch', async () => {
   const mount = document.createElement('div');
   document.body.append(mount);
@@ -345,6 +568,36 @@ test('changed selected release prevents governance dispatch', async () => {
       /Registry release or governance policy changed/
     );
     assert.equal(shared.finishes, 1);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('release review refuses a changed authority revision even if status and timestamps match', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  const module = ownerModule();
+  const changed = structuredClone(module);
+  changed.registryLifecycle!.latestRelease!.revision = 8;
+  let writes = 0;
+  fetchHandler = async (input, init) => {
+    if (init?.method === 'GET') return json(status());
+    if (String(input).includes('/graphql'))
+      return json({ data: { marketplaceModule: changed } });
+    writes++;
+    return json(receipt('yank', true));
+  };
+  try {
+    await act(async () => root.render(content(shared, module)));
+    await act(async () => button(mount, 'Yank v1.0.0').click());
+    assert.equal(writes, 0);
+    assert.match(
+      mount.textContent!,
+      /Registry release or governance policy changed/
+    );
   } finally {
     await act(async () => root.unmount());
     mount.remove();
@@ -398,12 +651,14 @@ test('changed owner binding requires fresh review before owner transfer', async 
     destructive: true
   };
   module.registryLifecycle!.ownerBinding = {
+    revision: 7,
     owner: 'previous',
     updatedAt: '2026-12-01T00:00:00Z'
   };
   module.registryLifecycle!.governanceActions = [ownerPolicy];
   const changed = structuredClone(module);
   changed.registryLifecycle!.ownerBinding = {
+    revision: 8,
     owner: 'replacement',
     updatedAt: '2026-12-02T00:00:00Z'
   };

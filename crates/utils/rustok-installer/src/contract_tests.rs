@@ -146,6 +146,7 @@ mod tests {
             (InstallStep::Admin, "\"admin\""),
             (InstallStep::Deploy, "\"deploy\""),
             (InstallStep::Verify, "\"verify\""),
+            (InstallStep::Demo, "\"demo\""),
             (InstallStep::Finalize, "\"finalize\""),
             (InstallStep::Rollback, "\"rollback\""),
         ];
@@ -345,19 +346,9 @@ mod tests {
             SeedProfile::Dev
         );
 
-        assert_eq!(
-            SeedProfile::Dev.default_enabled_modules(),
-            vec![
-                "content".to_string(),
-                "commerce".to_string(),
-                "pages".to_string(),
-                "blog".to_string(),
-                "forum".to_string(),
-                "index".to_string(),
-            ]
-        );
-        assert!(SeedProfile::Minimal.default_enabled_modules().is_empty());
-        assert!(SeedProfile::None.default_enabled_modules().is_empty());
+        assert!(SeedProfile::Dev.imports_demo_data());
+        assert!(!SeedProfile::Minimal.imports_demo_data());
+        assert!(!SeedProfile::None.imports_demo_data());
     }
 
     #[test]
@@ -540,6 +531,7 @@ mod tests {
                 .bind_composition("test".to_string(), "a".repeat(64))
                 .bind_distribution(valid_distribution),
             seed_profile: SeedProfile::Dev, // VIOLATION 4: Dev seed in production
+            import_demo_data: false,
             secrets_mode: SecretMode::DotenvFile, // VIOLATION 5: Dotenv in production
         };
 

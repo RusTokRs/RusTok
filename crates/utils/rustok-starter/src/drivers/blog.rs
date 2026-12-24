@@ -1,5 +1,6 @@
+use rustok_blog::ports::taxonomy::BlogTaxonomyPort;
 use sea_orm::DatabaseConnection;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
 use rustok_api::Patch;
@@ -21,8 +22,10 @@ pub async fn import_blog_categories(
     security: &SecurityContext,
     categories: &[TaxonomyCategoryStarter],
     locale: &str,
+    taxonomy_port: Arc<dyn BlogTaxonomyPort>,
 ) -> StarterResult<(HashMap<String, Uuid>, usize, usize)> {
-    let cat_service = BlogCategoryService::new(db.clone(), event_bus.clone());
+    let cat_service =
+        BlogCategoryService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port);
     let mut slug_to_id = HashMap::new();
     let mut created = 0;
     let mut skipped = 0;
@@ -84,8 +87,10 @@ pub async fn import_blog_posts(
     posts: &[BlogPostStarter],
     category_map: &HashMap<String, Uuid>,
     locale: &str,
+    taxonomy_port: Arc<dyn BlogTaxonomyPort>,
 ) -> StarterResult<(usize, usize)> {
-    let post_service = PostService::new(db.clone(), event_bus.clone());
+    let post_service =
+        PostService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port);
     let mut created = 0;
     let mut skipped = 0;
 

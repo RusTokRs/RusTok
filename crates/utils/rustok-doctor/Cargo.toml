@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Repository diagnostics for RusToK"
+description = "Complementary repository hygiene diagnostics for RusToK"
 readme = "README.md"
 
 [lints]

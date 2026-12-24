@@ -46,21 +46,21 @@ Import a blueprint into an existing tenant:
 
 ```bash
 # Import the embedded default demo blueprint:
-rustok-cli starter import --tenant-slug demo --starter default
+rustok-cli starter import --tenant-slug demo --starter default --email admin@demo.local
 
 # Import a custom JSON blueprint file:
 rustok-cli starter import --tenant-slug demo --file ./my-blueprint.json
 
 # Preflight dry-run (validates schema and prerequisites without database writes):
-rustok-cli starter import --tenant-slug demo --starter default --dry-run
+rustok-cli starter import --tenant-slug demo --starter default --email admin@demo.local --dry-run
 ```
 
 ### 3.2 CLI Tenant Provisioning (`rustok-cli seed apply`)
 
-Populate demo data automatically during tenant bootstrap and database seeding:
+The `demo` environment with `dev` profile selects the default blueprint automatically. Use `--starter none` to opt out. Local and test environments remain opt-in; the standalone production Dev seed is prohibited. A first-install plan can explicitly request owner content using `install apply --import-demo-data true` under Minimal, without development principals:
 
 ```bash
-rustok-cli seed apply --tenant-slug demo --profile dev --starter default
+rustok-cli seed apply --environment demo --tenant-slug demo --profile dev --enable-modules pages,page_builder,blog,forum,taxonomy,navigation
 ```
 
 ### 3.3 Web Installer & Admin GraphQL Mutation (`importStarter`)
@@ -80,7 +80,7 @@ mutation ImportStarterDemo {
 }
 ```
 
-*Authorization requirement:* The request must carry an authenticated user with `system:manage`, `tenants:manage`, or `modules:manage` permission. The user's ID is automatically mapped as the initial content author.
+*Authorization requirement:* The request must carry an authenticated user with `system:manage`, `tenants:manage`, or `modules:manage` permission. The authenticated tenant-bound user ID is the content author.
 
 ### 3.4 Programmatic Rust Engine (Tests, Background Workers)
 
@@ -88,15 +88,15 @@ To import directly from Rust code:
 
 ```rust
 use rustok_starter::{StarterEngine, embedded};
-use rustok_core::security::EffectiveSecurityContext;
-use uuid::Uuid;
 
-let engine = StarterEngine::new(db_pool.clone(), event_bus.clone());
+let engine = StarterEngine::new(db_pool.clone(), event_bus.clone())
+    .with_blog_taxonomy_port(blog_taxonomy)
+    .with_forum_taxonomy_port(forum_taxonomy);
 let blueprint = embedded::default_starter();
-let tenant_id = Uuid::new_v4();
-let security = EffectiveSecurityContext::system();
-
-let report = engine.import_blueprint(&tenant_id, blueprint, &security).await?;
+let tenant_id = existing_tenant_id;
+let mut security = rustok_core::SecurityContext::system();
+security.user_id = Some(existing_author_id);
+let report = engine.import_blueprint(tenant_id, &security, &blueprint).await?;
 tracing::info!(
     "Imported {} pages and {} blog posts in {}ms",
     report.pages_created,
@@ -118,7 +118,7 @@ The `StarterEngine` executes domain drivers in strict topological order to guara
   [2. Pages Driver]  ── (PageBuilderReviewedPublishRuntime -> published)
        │
        ▼
-   [3. Blog Driver]  ── (Synthesizes deterministic author if unauthenticated)
+   [3. Blog Driver]  ── (Actual author and selected Taxonomy provider)
        │
        ▼
   [4. Forum Driver]  ── (Categories, topics, initial discussion threads)
@@ -132,14 +132,14 @@ The `StarterEngine` executes domain drivers in strict topological order to guara
 - Ensures required categories exist before blog posts or products are attached.
 
 ### 4.2 Pages Driver & Storefront Routing
-- Imports landing pages and informational pages with GrapesJS/Fly builder blocks (HTML, CSS, JSON components).
+- Imports landing pages and informational pages with canonical Fly documents (component tree and authored CSS rules).
 - **Domain Invariant:** In RusToK, pages created via `PageService::create_page` start in `ContentStatus::Draft`. For demo landing pages to render on the storefront (e.g. `/` route), the driver immediately transitions the page through `service.publish_reviewed` using the canonical `PageBuilderReviewedPublishRuntime` contract (`starter-blueprint-landing` scenario).
-- Result: Landing page has `ContentStatus::Published` and is immediately visible to public storefront visitors.
+- For pages declaring `assign_as_homepage: true`, exact RU/EN reviewed publications are assigned to the active default Channel Site slot through Channel's CAS command, only if that locale has no existing assignment. A slug by itself does not make a homepage.
 
 ### 4.3 Blog Driver & Author Identity
 - Imports categories, tags, and articles.
-- Supports rich-text bodies (`markdown`, `html`, or `json_blocks`).
-- **Domain Invariant:** `rustok-blog` enforces `BlogError::AuthorRequired` when creating articles. If the starter import runs in CLI or automated background mode where `security.user_id` is `None`, the driver synthesizes a deterministic fallback author UUID (`Uuid::from_u128(0x01)`) to preserve database integrity.
+- The legacy `content_markdown` key carries plain text, converted to the Blog-owned canonical article document; no arbitrary HTML / Markdown is interpreted.
+- **Domain Invariant:** `rustok-blog` enforces `BlogError::AuthorRequired` when creating articles. The CLI uses the actual provisioned administrator or verifies the supplied existing SuperAdmin email. An import with authored content and a missing/nil author ID fails before writes.
 
 ### 4.4 Forum Driver
 - Imports discussion categories, initial topics, and initial replies.
@@ -148,107 +148,35 @@ The `StarterEngine` executes domain drivers in strict topological order to guara
 ### 4.5 Navigation Driver & Channel Slot Auto-Binding
 - Imports header and footer menus and their hierarchical navigation items.
 - **Domain Invariant:** Navigation menus are tenant-scoped, but storefront layouts resolve menus via **Channel Slots** (e.g. slot `header` on channel `default`).
-- The driver creates the menu and immediately calls `MenuBindingService::bind(tenant_id, channel_id, location, menu_id)` so the storefront header displays the menu items instantly.
+- The driver creates the menu and calls `MenuBindingService::bind(tenant_id, channel_id, location, menu_id)` so the storefront header displays the menu items instantly.
 
 ---
 
-## 5. Blueprint JSON Specification
+## 5. Blueprint JSON specification
 
-Starter blueprints conform to the following schema:
+The authoritative schema is [model.rs](../../crates/utils/rustok-starter/src/model.rs),
+and the full [embedded JSON](../../crates/utils/rustok-starter/src/embedded/default_starter.json)
+is an executable example. The root contains `schema_version`, `id`, `name`, optional
+`description`, `locale`, and grouped `content`. A page declares `slug`, `title`, optional
+`template`, `publish`, optional `channels`, and `body.document` (a canonical Fly project).
+The optional `translations` map gives additional exact-locale title and body pairs
+for the same page. `assign_as_homepage` is false by default; at most one page in a
+blueprint may set it, and that page must be published.
 
-```json
-{
-  "schema_version": "1.0",
-  "metadata": {
-    "id": "default-starter",
-    "name": "RusToK Default Starter Pack",
-    "version": "1.0.0",
-    "author": "RusToK Core Team",
-    "description": "Initial demo content: landing page, blog articles, forum topics, and navigation"
-  },
-  "taxonomy": {
-    "vocabularies": [
-      {
-        "slug": "blog_categories",
-        "name": "Blog Categories",
-        "description": "Categories for blog posts",
-        "terms": [
-          { "slug": "news", "name": "News & Announcements" },
-          { "slug": "guides", "name": "Guides & Tutorials" }
-        ]
-      }
-    ]
-  },
-  "pages": [
-    {
-      "slug": "home",
-      "title": "Welcome to RusToK",
-      "builder_type": "fly",
-      "meta_description": "Modern E-Commerce and Content Platform",
-      "content": {
-        "html": "<section class=\"hero\"><h1>Welcome to RusToK</h1></section>",
-        "css": ".hero { padding: 4rem 2rem; text-align: center; }",
-        "components": [],
-        "styles": []
-      }
-    }
-  ],
-  "blog": {
-    "categories": [
-      { "slug": "general", "name": "General", "description": "Platform updates" }
-    ],
-    "posts": [
-      {
-        "slug": "welcome-to-rustok",
-        "title": "Introducing RusToK E-Commerce",
-        "excerpt": "A deep dive into our modular architecture.",
-        "content_format": "markdown",
-        "content": "# Welcome to RusToK\n\nRusToK is a next-generation modular platform...",
-        "tags": ["release", "architecture"],
-        "category_slug": "general"
-      }
-    ]
-  },
-  "forum": {
-    "categories": [
-      { "slug": "general-discussion", "title": "General Discussion", "description": "Community conversations" }
-    ],
-    "topics": [
-      {
-        "category_slug": "general-discussion",
-        "title": "Introduce Yourself!",
-        "content": "Welcome to the RusToK community! Say hello here."
-      }
-    ]
-  },
-  "navigation": {
-    "menus": [
-      {
-        "slug": "header_main",
-        "title": "Main Navigation",
-        "location": "header",
-        "items": [
-          { "title": "Home", "url": "/", "sort_order": 1 },
-          { "title": "Blog", "url": "/blog", "sort_order": 2 },
-          { "title": "Community", "url": "/forum", "sort_order": 3 }
-        ]
-      }
-    ]
-  }
-}
-```
-
----
+The default demo contains one editable homepage in Russian and English,
+five localized Blog articles, four Forum topics and navigation. The plain text seed
+keys are historical names; dedicated Blog and Forum owner APIs produce the
+canonical rich-text documents.
 
 ## 6. Idempotency Guarantees
 
 Every driver in `rustok-starter` follows an **upsert / skip-if-exists** pattern:
-- **Pages**: Queries for existing page by `(tenant_id, slug)`. If present, skips creation and ensures published status.
+- **Pages**: Checks exact `(tenant_id, locale, slug)`, skips existing page content, and can repair a missing homepage assignment only from a currently published exact-locale artifact.
 - **Blog Posts**: Checks for post by `(tenant_id, slug)`. If present, skips re-insertion.
 - **Forum Topics**: Checks for existing topic by `(category_id, title)`.
-- **Navigation**: Finds menu by `(tenant_id, slug)`. If existing, updates items and binding without creating duplicate menus.
+- **Navigation**: Finds menu by tenant and location. If existing, preserves the operator menu.
 
-Running the import repeatedly is 100% safe and will not cause unique constraint errors or duplicate records.
+Re-importing skips existing authored entities; it does not rewrite operator edits or replace existing homepage assignments. A previously incomplete publish or old seed without an exact localized artifact can require operator review; import reports a failure instead of silently reporting an assigned home.
 
 ---
 
@@ -293,5 +221,21 @@ Before concluding any task involving starter blueprints or demo data:
 |---|---|---|
 | **Landing page 404 on Storefront `/`** | Page was created in `Draft` status without publication. | Use `service.publish_reviewed` with `PageBuilderReviewedPublishRuntime` scenario `starter-blueprint-landing`. |
 | **Header navigation empty on Storefront** | Menu was created in database but not bound to channel location slot. | Call `MenuBindingService::bind(tenant_id, channel_id, location, menu_id)`. |
-| **`BlogError::AuthorRequired` during CLI import** | CLI run has `security.user_id = None`. | Synthesize deterministic fallback author UUID (`Uuid::from_u128(0x01)`) in driver. |
+| **`BlogError::AuthorRequired` during CLI import** | CLI run has `security.user_id = None`. | Supply the actual active tenant administrator to the importer. |
 | **Foreign key error on category** | Topic or post created before category. | Respect topological order: categories and taxonomy terms are always created first. |
+
+
+### Reviewed homepage publication and repeat import
+
+Published Starter landings are prevalidated by the Pages owner's canonical
+static sanitizer before other Starter owners write. Actual publication still
+requires the full reviewed-runtime gate and the durable Page publish receipt.
+A freshly created and verified Starter page may assign its homepage. A repeat
+import never recreates an absent Channel slot: a non-legacy clear and an
+interrupted assignment are indistinguishable. A current matching publication
+receipt identifies a safe replay; missing assignments require explicit operator
+reconciliation. An explicitly assigned or cleared Channel slot is never
+overwritten. A same-slug draft or separately changed publication without
+current receipt is preserved and reported for reconciliation; Starter will not
+take ownership of it, overwrite the source, or silently publish it. This is not general cross-owner rollback
+or cleanup of deleted examples.

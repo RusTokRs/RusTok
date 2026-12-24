@@ -43,7 +43,9 @@ impl NavigationHttpRuntime {
     fn from_host(runtime: &HostRuntimeContext) -> Self {
         Self {
             db: runtime.db_clone(),
-            channels: runtime.shared_get::<Arc<dyn ActiveChannelSelectionPort>>(),
+            channels: runtime
+                .shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+                .unwrap_or_else(|| runtime.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()),
             module_policy: runtime.shared_get::<SharedModuleEffectivePolicyReader>(),
             active_channels: runtime.shared_get::<Arc<dyn ChannelActiveIdentityReadPort>>(),
         }

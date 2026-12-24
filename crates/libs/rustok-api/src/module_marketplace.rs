@@ -134,6 +134,7 @@ pub struct RegistryGovernanceActionLifecycle {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryOwnerLifecycle {
+    pub revision: i64,
     pub owner: String,
     pub bound_by: String,
     pub bound_at: String,
@@ -242,6 +243,7 @@ pub struct RegistryPublishRequestLifecycle {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryReleaseLifecycle {
+    pub revision: i64,
     pub version: String,
     pub status: String,
     pub publisher: String,
@@ -282,6 +284,8 @@ pub struct RegistryMutationResult {
 pub struct RegistryPublishStatus {
     pub request_id: String,
     pub revision: i64,
+    #[serde(rename = "attachmentRevision")]
+    pub attachment_revision: Option<i64>,
     pub slug: String,
     pub version: String,
     pub status: String,
@@ -296,6 +300,8 @@ pub struct RegistryPublishStatus {
     pub validation_stages: Vec<RegistryValidationStageLifecycle>,
     #[serde(rename = "approvalOverrideRequired")]
     pub approval_override_required: bool,
+    #[serde(rename = "approvalPublisherId")]
+    pub approval_publisher_id: Option<String>,
     #[serde(rename = "approvalOverrideReasonCodes")]
     pub approval_override_reason_codes: Vec<String>,
     #[serde(rename = "governanceActions")]
@@ -378,6 +384,7 @@ mod tests {
                     "suggestedBlockedReasonCode": null
                 }],
                 "approvalOverrideRequired": false,
+                "approvalPublisherId": null,
                 "approvalOverrideReasonCodes": [],
                 "governanceActions": [{
                     "key": "hold",

@@ -27,6 +27,7 @@ hex.workspace = true
 sha2.workspace = true
 tar = { version = "0.4.46", default-features = false }
 url.workspace = true
+uuid.workspace = true
 rustok-manifest = { path = "../crates/libs/rustok-manifest" }
 rustok-doctor = { path = "../crates/utils/rustok-doctor" }
 

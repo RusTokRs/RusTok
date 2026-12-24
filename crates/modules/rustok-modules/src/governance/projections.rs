@@ -5,6 +5,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use super::helpers::*;
 use super::mapping::*;
 use super::market_projections::*;
+use super::validation_evidence::owner_evidence_pass_exists_sql;
 use super::*;
 use crate::ControlPlaneInfrastructure;
 use crate::marketplace::{ModuleMarketplaceEntry, ModuleMarketplaceVersion};
@@ -160,7 +161,7 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(owner_principal AS TEXT) AS owner_principal, \
+                    "SELECT revision, CAST(owner_principal AS TEXT) AS owner_principal, \
                             CAST(bound_by_principal AS TEXT) AS bound_by_principal, \
                             bound_at, updated_at \
                      FROM registry_module_owners WHERE slug = {} LIMIT 1",
@@ -202,12 +203,12 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT version, status, \
+                    "SELECT release.version, release.status, witness.revision, \
                             CAST(publisher_principal AS TEXT) AS publisher_principal, \
                             checksum_sha256, published_at, yanked_reason, \
                             CAST(yanked_by_principal AS TEXT) AS yanked_by_principal, yanked_at \
-                     FROM registry_module_releases WHERE slug = {} \
-                     ORDER BY published_at DESC, id DESC LIMIT 1",
+                     FROM registry_module_releases AS release LEFT JOIN registry_release_authority_revisions AS witness ON witness.slug = release.slug AND witness.version = release.version WHERE release.slug = {} \
+                     ORDER BY release.published_at DESC, release.id DESC LIMIT 1",
                     mark(1)
                 ),
                 vec![slug.into()],
@@ -254,11 +255,12 @@ impl SeaOrmModuleGovernanceService {
                 .query_all_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
-                        "SELECT stage_key, status, detail, attempt_number, updated_at, \
-                                started_at, finished_at \
-                         FROM registry_validation_stages WHERE request_id = {} \
-                         ORDER BY attempt_number DESC, created_at DESC, id DESC",
-                        mark(1)
+                        "SELECT s.stage_key, s.status, s.detail, s.attempt_number, s.updated_at, \
+                                s.started_at, s.finished_at, {proof} AS owner_pass_proven \
+                         FROM registry_validation_stages s WHERE s.request_id = {} \
+                         ORDER BY s.attempt_number DESC, s.created_at DESC, s.id DESC",
+                        mark(1),
+                        proof = owner_evidence_pass_exists_sql(backend)
                     ),
                     vec![request.snapshot.id.clone().into()],
                 ))
@@ -277,16 +279,9 @@ impl SeaOrmModuleGovernanceService {
             return Ok(None);
         }
 
-        let validation_stages = derive_governance_validation_stages(
-            latest_request.as_ref(),
-            &recent_event_rows,
-            &stage_rows,
-        )?;
-        let follow_up_gates = derive_governance_follow_up_gates(
-            latest_request.as_ref(),
-            &recent_event_rows,
-            &validation_stages,
-        )?;
+        let validation_stages =
+            derive_governance_validation_stages(latest_request.as_ref(), &stage_rows)?;
+        let follow_up_gates = derive_governance_follow_up_gates(&validation_stages);
         let governance_actions = derive_governance_actions(
             latest_request.as_ref().map(|request| &request.snapshot),
             latest_release.as_ref(),
@@ -306,10 +301,7 @@ impl SeaOrmModuleGovernanceService {
             owner_binding,
             latest_request: latest_request.map(|request| request.snapshot),
             latest_release,
-            recent_events: recent_event_rows
-                .into_iter()
-                .map(|event| event.snapshot)
-                .collect(),
+            recent_events: recent_event_rows,
             follow_up_gates,
             validation_stages,
             governance_actions,
@@ -333,7 +325,7 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(owner_principal AS TEXT) AS owner_principal, \
+                    "SELECT revision, CAST(owner_principal AS TEXT) AS owner_principal, \
                             CAST(bound_by_principal AS TEXT) AS bound_by_principal, \
                             bound_at, updated_at \
                      FROM registry_module_owners WHERE slug = {} LIMIT 1",
@@ -443,9 +435,9 @@ impl SeaOrmModuleGovernanceService {
                             held_reason, held_reason_code, held_at, held_from_status, \
                             CAST(validation_warnings AS TEXT) AS validation_warnings, \
                             CAST(validation_errors AS TEXT) AS validation_errors, \
-                            validated_at, approved_at, created_at, updated_at, published_at \
-                     FROM registry_publish_requests WHERE id = {} LIMIT 1",
-                    mark(1)
+                            validated_at, approved_at, created_at, updated_at, published_at, {attachment} AS attachment_revision \
+                     FROM registry_publish_requests r WHERE r.id = {} LIMIT 1",
+                    mark(1), attachment = super::receipts::current_attachment_revision_sql("r")
                 ),
                 vec![request_id.into()],
             ))
@@ -462,7 +454,7 @@ impl SeaOrmModuleGovernanceService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT CAST(owner_principal AS TEXT) AS owner_principal, \
+                    "SELECT revision, CAST(owner_principal AS TEXT) AS owner_principal, \
                             CAST(bound_by_principal AS TEXT) AS bound_by_principal, \
                             bound_at, updated_at \
                      FROM registry_module_owners WHERE slug = {} LIMIT 1",
@@ -481,27 +473,24 @@ impl SeaOrmModuleGovernanceService {
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT stage_key, status, detail, attempt_number, updated_at, \
-                            started_at, finished_at \
-                     FROM registry_validation_stages WHERE request_id = {} \
-                     ORDER BY attempt_number DESC, created_at DESC, id DESC",
-                    mark(1)
+                    "SELECT s.stage_key, s.status, s.detail, s.attempt_number, s.updated_at, \
+                            s.started_at, s.finished_at, {proof} AS owner_pass_proven \
+                     FROM registry_validation_stages s WHERE s.request_id = {} \
+                     ORDER BY s.attempt_number DESC, s.created_at DESC, s.id DESC",
+                    mark(1),
+                    proof = owner_evidence_pass_exists_sql(backend)
                 ),
                 vec![request.snapshot.id.clone().into()],
             ))
             .await
             .map_err(store_error)?;
-        let validation_stages =
-            derive_governance_validation_stages(Some(&request), &[], &stage_rows)?;
-        let follow_up_gates =
-            derive_governance_follow_up_gates(Some(&request), &[], &validation_stages)?;
+        let validation_stages = derive_governance_validation_stages(Some(&request), &stage_rows)?;
+        let follow_up_gates = derive_governance_follow_up_gates(&validation_stages);
         let approval_override_required = request.snapshot.status == "approved"
             && validation_stages
                 .iter()
                 .any(|stage| !stage.status.eq_ignore_ascii_case("passed"));
         let pending_stage_labels = governance_pending_stage_labels(&validation_stages);
-        let next_action =
-            publish_request_next_action(&request.snapshot, approval_override_required)?;
         let approval_override_warning = approval_override_required.then(|| {
             format!(
                 "Approval override is required because these follow-up validation stages are not passed yet: {}. Live approve must include both reason and reason_code ({}).",
@@ -521,41 +510,46 @@ impl SeaOrmModuleGovernanceService {
             .as_ref()
             .map(|owner| owner.owner_principal.clone())
             .or_else(|| request.snapshot.publisher_principal.clone())
-            .or_else(|| actor.map(|actor| actor.principal.clone()));
-        let rejected_retry_allowed = if request.snapshot.status == "rejected" {
-            let latest_event_type = self
-                .db
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT event_type FROM registry_governance_events \
-                         WHERE request_id = {} ORDER BY created_at DESC, id DESC LIMIT 1",
-                        mark(1)
-                    ),
-                    vec![request.snapshot.id.clone().into()],
-                ))
-                .await
-                .map_err(store_error)?
-                .map(|row| required_column::<String>(&row, "event_type"))
-                .transpose()?;
-            governance_rejected_request_can_retry(
-                latest_event_type.as_deref(),
-                request.snapshot.rejection_reason.as_deref(),
+            .or_else(|| Some(request.snapshot.requested_by_principal.clone()));
+        let rejected_retry_allowed = request.snapshot.status == "rejected"
+            && rejected_request_retry_allowed(&self.db, backend, &request.snapshot.id).await?;
+        let next_action = publish_request_next_action(
+            &request.snapshot,
+            approval_override_required,
+            rejected_retry_allowed,
+        )?;
+        let can_approve = actor.is_some_and(|actor| {
+            governance_actor_can_approve_publication(
+                &request.snapshot.requested_by_principal,
+                request.snapshot.publisher_principal.as_ref(),
+                effective_publisher_principal.as_ref(),
+                &actor.principal,
+                actor.can_manage_modules,
             )
+        });
+        let approval_publisher_id = if can_approve && request.snapshot.status == "approved" {
+            effective_publisher_principal
+                .as_ref()
+                .and_then(governance_principal_user_id)
+                .map(str::to_ascii_lowercase)
         } else {
-            false
+            None
         };
         let governance_actions = derive_governance_request_actions(
             &request.snapshot,
             &authorization,
             approval_override_required,
+            rejected_retry_allowed,
+            can_approve,
         );
         let accepted = request.snapshot.status != "rejected";
 
         Ok(Some(ModuleGovernancePublishRequestStatusSnapshot {
             request: request.snapshot,
+            attachment_revision: optional_column(&request_row, "attachment_revision")?,
             authorization,
             effective_publisher_principal,
+            approval_publisher_id,
             rejected_retry_allowed,
             follow_up_gates,
             validation_stages: validation_stages.clone(),
