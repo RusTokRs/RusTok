@@ -3,7 +3,9 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErrorKind};
-use rustok_marketplace_seller::{MarketplaceSellerOperationalReadPort, MarketplaceSellerStatus};
+use rustok_marketplace_seller_ports::{
+    MarketplaceSellerOperationalReadPort, MarketplaceSellerStatus,
+};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, FromQueryResult, JoinType,
     QueryFilter, QuerySelect, RelationTrait,
@@ -16,45 +18,8 @@ use crate::{
     entities::{listing, listing_terms},
 };
 
-pub const BUYER_SELLER_MATCH_CLAIM: &str = "marketplace.listing.buyer-seller-match";
-pub const MAX_BUYER_SELLER_CANDIDATES: usize = 128;
+pub use rustok_marketplace_listing_ports::buyer::*;
 const MAX_BUDGET_MS: u64 = 30_000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuyerSellerCandidate {
-    pub product_id: Uuid,
-    pub variant_id: Uuid,
-}
-
-/// The host supplies a complete, already buyer-visible candidate set and one
-/// selected market and channel. This does not enumerate a seller's catalog.
-#[derive(Debug, Clone)]
-pub struct BuyerSellerMatchRequest {
-    pub seller_id: Uuid,
-    pub market_slug: String,
-    pub channel_slug: String,
-    pub candidates: Vec<BuyerSellerCandidate>,
-}
-
-/// Stable listing identity, not a quote or a claim of available stock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuyerSellerOfferMatch {
-    pub listing_id: Uuid,
-    pub seller_id: Uuid,
-    pub candidate: BuyerSellerCandidate,
-    pub terms_version: i32,
-}
-
-#[async_trait]
-pub trait MarketplaceBuyerSellerMatchPort: Send + Sync {
-    /// Returns matches in candidate order. A confirmed inactive/missing seller
-    /// has no matches. Unavailable owners or inconsistent facts are errors.
-    async fn match_buyer_seller_offers(
-        &self,
-        context: PortContext,
-        request: BuyerSellerMatchRequest,
-    ) -> Result<Vec<BuyerSellerOfferMatch>, PortError>;
-}
 
 /// Explicit native composition. Administrative Listing ports are unchanged.
 pub struct MarketplaceBuyerSellerMatcher {

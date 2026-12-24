@@ -14,21 +14,21 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 async-trait.workspace = true
-chrono.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
-rustok-marketplace-allocation = { workspace = true, features = ["server"] }
-rustok-marketplace-commission = { workspace = true, features = ["server"] }
-rustok-marketplace-balance = { workspace = true, features = ["server"] }
-rustok-marketplace-listing = { path = "../rustok-marketplace-listing" }
-rustok-marketplace-payout = { workspace = true, features = ["server"] }
-rustok-marketplace-seller.workspace = true
-serde.workspace = true
+rustok-marketplace-allocation-ports.workspace = true
+rustok-marketplace-commission-ports.workspace = true
+rustok-marketplace-balance-ports.workspace = true
+rustok-marketplace-listing-ports.workspace = true
+rustok-marketplace-payout-ports.workspace = true
+rustok-marketplace-ports.workspace = true
+rustok-marketplace-seller-ports.workspace = true
 sea-orm-migration.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 

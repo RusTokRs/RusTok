@@ -41,18 +41,19 @@ pub use accounting_bridge::{
 #[cfg(feature = "server")]
 pub use dto::{
     ListMarketplaceSellerLedgerEntriesRequest, MAX_LEDGER_BALANCE_TRANSFER_LINES,
-    MAX_LEDGER_ENTRIES_PER_PAGE, MAX_LEDGER_REVERSAL_LINES, MarketplaceLedgerAccountCode,
-    MarketplaceLedgerEntryDirection, MarketplaceLedgerEntryListResponse,
-    MarketplaceLedgerEntryResponse, MarketplaceLedgerReversalEntryResponse,
-    MarketplaceLedgerReversalKind, MarketplaceLedgerReversalLineInput,
-    MarketplaceLedgerReversalResponse, MarketplaceLedgerTransactionResponse,
-    MarketplaceLedgerTransactionStatus, MarketplaceSellerBalanceBucket,
-    MarketplaceSellerBalanceResponse, MarketplaceSellerBalanceTransferKind,
-    MarketplaceSellerBalanceTransferLineInput, MarketplaceSellerBalanceTransferLineResponse,
-    MarketplaceSellerBalanceTransferResponse, MarketplaceSellerPayableBalanceResponse,
-    PostMarketplaceLedgerReversalInput, PostMarketplaceOrderLedgerInput,
-    PostMarketplaceSellerBalanceTransferInput, ReadMarketplaceOrderLedgerRequest,
-    ReadMarketplaceSellerBalanceRequest, RebuildMarketplaceSellerBalanceInput,
+    MAX_LEDGER_ENTRIES_BY_IDS, MAX_LEDGER_ENTRIES_PER_PAGE, MAX_LEDGER_REVERSAL_LINES,
+    MarketplaceLedgerAccountCode, MarketplaceLedgerEntryDirection,
+    MarketplaceLedgerEntryListResponse, MarketplaceLedgerEntryResponse,
+    MarketplaceLedgerReversalEntryResponse, MarketplaceLedgerReversalKind,
+    MarketplaceLedgerReversalLineInput, MarketplaceLedgerReversalResponse,
+    MarketplaceLedgerTransactionResponse, MarketplaceLedgerTransactionStatus,
+    MarketplaceSellerBalanceBucket, MarketplaceSellerBalanceResponse,
+    MarketplaceSellerBalanceTransferKind, MarketplaceSellerBalanceTransferLineInput,
+    MarketplaceSellerBalanceTransferLineResponse, MarketplaceSellerBalanceTransferResponse,
+    MarketplaceSellerPayableBalanceResponse, PostMarketplaceLedgerReversalInput,
+    PostMarketplaceOrderLedgerInput, PostMarketplaceSellerBalanceTransferInput,
+    ReadMarketplaceOrderLedgerRequest, ReadMarketplaceSellerBalanceRequest,
+    ReadMarketplaceSellerLedgerEntriesByIdsRequest, RebuildMarketplaceSellerBalanceInput,
 };
 #[cfg(feature = "server")]
 pub use error::{MarketplaceLedgerError, MarketplaceLedgerResult};
@@ -60,8 +61,8 @@ pub use error::{MarketplaceLedgerError, MarketplaceLedgerResult};
 pub use module::{Marketplace_balanceModule, MarketplaceBalanceModule};
 #[cfg(feature = "server")]
 pub use ports::{
-    MarketplaceLedgerCommandPort, MarketplaceLedgerReadPort,
-    in_process_marketplace_ledger_command_port,
+    MarketplaceLedgerCommandPort, MarketplaceLedgerReadPort, MarketplaceLedgerRuntime,
+    in_process_marketplace_ledger_command_port, in_process_marketplace_ledger_runtime,
 };
 #[cfg(feature = "server")]
 pub use service::MarketplaceLedgerService;

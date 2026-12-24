@@ -11,7 +11,7 @@ use rustok_marketplace_balance::dto::{
 };
 use rustok_marketplace_balance::entities::{entry, reversal, seller_balance, transaction};
 use rustok_marketplace_balance::{MarketplaceLedgerError, MarketplaceLedgerService};
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     ListMarketplaceCommissionAssessmentsByOrderRequest,
     ListMarketplaceCommissionAssessmentsBySellerRequest, ListMarketplaceCommissionRulesRequest,
     MarketplaceCommissionAssessmentListResponse, MarketplaceCommissionAssessmentResponse,
@@ -47,6 +47,8 @@ async fn refund_and_chargeback_reversals_are_append_only_and_rebuildable() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at,
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await
@@ -221,6 +223,8 @@ async fn reversal_rejects_duplicate_source_and_cumulative_over_reversal() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at,
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await

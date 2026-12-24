@@ -6,6 +6,7 @@ use rustok_core::events::TransactionalEventBus;
 use rustok_product_ports::{
     ProductAttachedValuesReadPort, ProductAttachedValuesWritePort,
     ProductStorefrontAttributeFilterReadPort, ProductVariantInventoryReferenceReadPort,
+    ProductVariantPublicationReadPort,
 };
 use rustok_translation_targets::{
     TranslationTargetRegistryError, register_translation_target_provider,
@@ -35,6 +36,7 @@ pub struct ProductCatalogReadRuntime {
     read_port: Arc<dyn ProductCatalogReadPort>,
     search_projection_catalog: Option<Arc<CatalogService>>,
     variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>,
+    variant_publication_read_port: Option<Arc<dyn ProductVariantPublicationReadPort>>,
     variant_inventory_reference_read_port:
         Option<Arc<dyn ProductVariantInventoryReferenceReadPort>>,
     variant_inventory_transaction_port:
@@ -63,6 +65,7 @@ impl ProductCatalogReadRuntime {
             read_port,
             search_projection_catalog: None,
             variant_identity_read_port: None,
+            variant_publication_read_port: None,
             variant_inventory_reference_read_port: None,
             variant_inventory_transaction_port: None,
             variant_pricing_reference_port: None,
@@ -144,6 +147,7 @@ impl ProductCatalogReadRuntime {
             .with_storefront_tag_read_port(catalog.clone())
             .with_storefront_category_read_port(catalog.clone())
             .with_variant_identity_read_port(catalog.clone())
+            .with_variant_publication_read_port(catalog.clone())
             .with_variant_inventory_reference_read_port(
                 crate::in_process_product_variant_inventory_reference_read_port(
                     catalog.database().clone(),
@@ -173,11 +177,28 @@ impl ProductCatalogReadRuntime {
         port: Arc<dyn ProductVariantIdentityReadPort>,
     ) -> Self {
         self.variant_identity_read_port = Some(port);
+        self.variant_publication_read_port = None;
         self
     }
 
     pub fn variant_identity_read_port(&self) -> Option<Arc<dyn ProductVariantIdentityReadPort>> {
         self.variant_identity_read_port.clone()
+    }
+
+    /// Editorial publication is independent of raw SKU identity; external
+    /// authority must explicitly supply this capability.
+    pub fn with_variant_publication_read_port(
+        mut self,
+        port: Arc<dyn ProductVariantPublicationReadPort>,
+    ) -> Self {
+        self.variant_publication_read_port = Some(port);
+        self
+    }
+
+    pub fn variant_publication_read_port(
+        &self,
+    ) -> Option<Arc<dyn ProductVariantPublicationReadPort>> {
+        self.variant_publication_read_port.clone()
     }
 
     /// Bounded stock policy read from the same selected Product authority.
@@ -889,6 +910,19 @@ mod tests {
         assert!(local.named_search_projection_port().is_none());
         let external = ProductCatalogReadRuntime::external(local.read_port());
         assert!(external.named_search_projection_port().is_none());
+    }
+
+    #[tokio::test]
+    async fn publication_is_explicit_and_does_not_follow_a_replaced_identity_authority() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let local = ProductCatalogReadRuntime::in_process(db, mock_transactional_event_bus());
+        assert!(local.variant_publication_read_port().is_some());
+        let identities = local.variant_identity_read_port().unwrap();
+        let external = ProductCatalogReadRuntime::external(local.read_port())
+            .with_variant_identity_read_port(identities.clone());
+        assert!(external.variant_publication_read_port().is_none());
+        let replaced = local.clone().with_variant_identity_read_port(identities);
+        assert!(replaced.variant_publication_read_port().is_none());
     }
 
     #[tokio::test]

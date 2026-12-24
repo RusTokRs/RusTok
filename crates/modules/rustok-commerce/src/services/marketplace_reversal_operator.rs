@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, FixedOffset, Utc};
-use rustok_marketplace::MarketplaceFinancialCommandPort;
+use rustok_marketplace_ports::MarketplaceFinancialCommandPort;
 use rustok_payment::{PaymentError, PaymentProviderEventJournal};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,

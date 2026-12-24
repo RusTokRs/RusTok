@@ -1,9 +1,10 @@
 #[test]
 fn seller_balance_transfer_source_is_append_only_replay_safe_and_capacity_bound() {
-    let dto = include_str!("../src/dto.rs");
+    let dto = include_str!("../ports/src/dto.rs");
     let service = include_str!("../src/balance_transfer.rs");
     let balance = include_str!("../src/balance.rs");
     let ports = include_str!("../src/ports.rs");
+    let public_ports = include_str!("../ports/src/ports.rs");
     let schema = include_str!("../src/migrations/m20260721_000003_add_seller_balance_transfers.rs");
     let immutability = include_str!(
         "../src/migrations/m20260721_000004_enforce_seller_balance_transfer_immutability.rs"
@@ -57,7 +58,7 @@ fn seller_balance_transfer_source_is_append_only_replay_safe_and_capacity_bound(
     assert!(balance.contains("unwrap_or(MarketplaceSellerBalanceBucket::Pending)"));
 
     assert!(ports.contains("post_seller_balance_transfer"));
-    assert!(ports.contains("balance_transfer_not_supported"));
+    assert!(public_ports.contains("balance_transfer_not_supported"));
     assert!(ports.contains("balance_transfer_already_posted"));
     assert!(ports.contains("PortCallPolicy::write()"));
 

@@ -1,4 +1,11 @@
-//! Published document posting contract owned by Accounting.
+//! Published document and raw journal contracts owned by Accounting.
+
+pub mod journal;
+pub mod journal_dto;
+pub mod journal_validation;
+pub use journal::*;
+pub use journal_dto::*;
+pub use journal_validation::*;
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};

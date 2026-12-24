@@ -25,3 +25,5 @@
 - [Crate README](../README.md)
 - [Implementation Plan](./implementation-plan.md)
 - [Commerce Plan](../../rustok-commerce/docs/implementation-plan.md)
+
+[Public Commission contracts](../ports/README.md) are storage-neutral. Rule resolution, economics calculation and durable receipts remain with this owner; consumers validate the returned assessment economics and identities.

@@ -7,6 +7,8 @@ It coordinates multi-seller order workflows, initial financial allocations, comm
 
 ## Public surface
 
+Portable consumers use `rustok-marketplace-ports`, `MarketplaceFinancialCommandPort` with `PortContext` / `PortError`, and the selected `MarketplaceFinancialProviderRuntime`. The native owner keeps direct service errors for compatibility.
+
 ### Primary Public Types
 
 - `MarketplaceModule`: Native module struct implementing `RusToKModule` and `MigrationSource`.
@@ -43,14 +45,14 @@ It coordinates multi-seller order workflows, initial financial allocations, comm
 
 ### Input DTOs/Commands
 
-- `ProcessMarketplaceOrderFinancialsInput`: `order_id`, `currency`, `allocations`, `idempotency_key`.
-- `ProcessMarketplaceFinancialReversalInput`: `order_id`, `reversal_kind`, `amount`, `currency`, `idempotency_key`.
+- `ProcessMarketplaceOrderFinancialsInput`: `order_id`, `assessed_at`, `posted_at`; the root idempotency key is in `PortContext`.
+- `ProcessMarketplaceFinancialReversalInput`: normalized `PostMarketplaceLedgerReversalInput` with kind, source/order IDs, currency, reversed time, exact assessment/allocation/line/seller amounts and balance bucket; root idempotency is in `PortContext`.
 
 ### Domain Invariants
 
 - **Zero Dedicated Persistence**: The root module must not declare database tables or own entity state; all facts are owned by child crates.
 - **Deterministic Child Idempotency**: Derived idempotency keys follow stable prefixes (`<root>:commission:v1`, `<root>:ledger:v1`, `<root>:ledger-reversal:v1`).
-- **Balanced Totals Verification**: Commission assessments and ledger entries must reconcile to identical order totals before completion.
+- **Exact Posting Verification**: Commission assessments and ledger entries reconcile per assessment, allocation, line, seller, currency and amount. Reversal links match the embedded transaction postings exactly; Balance verifies original-entry lineage.
 - **Append-Only Reversals**: Reversals preserve the original postings and append compensating ledger transactions.
 
 ### Events / Outbox Side Effects
@@ -59,9 +61,7 @@ It coordinates multi-seller order workflows, initial financial allocations, comm
 
 ### Errors / Failure Codes
 
-- `MarketplaceFinancialOrchestrationError::CommissionFailed`: Commission assessment stage failed.
-- `MarketplaceFinancialOrchestrationError::LedgerFailed`: Posting to ledger failed.
-- `MarketplaceFinancialOrchestrationError::AmountMismatch`: Reconciled totals between stages do not match.
-- `MarketplaceFinancialOrchestrationError::InvalidInput`: Input payload failed schema or business validation constraints.
-- `MarketplaceFinancialOrchestrationError::PortError`: Port invocation failed across module boundary.
-
+- Public `PortError` preserves the selected child error kind, code and retryability, with a safe public message.
+- `marketplace_financial.validation`: invalid context-independent financial input.
+- `marketplace_financial.invariant`: unverified selected response evidence; never completes a consumer journal.
+- Direct native service methods retain `MarketplaceFinancialOrchestrationError::{Context, Commission, Ledger, Validation, Invariant}` for owner callers.

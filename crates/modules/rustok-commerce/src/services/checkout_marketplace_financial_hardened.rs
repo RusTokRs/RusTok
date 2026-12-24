@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
-use rustok_marketplace_balance::{
+use rustok_marketplace_balance_ports::{
     MarketplaceLedgerCommandPort, MarketplaceLedgerTransactionResponse,
     MarketplaceLedgerTransactionStatus, PostMarketplaceOrderLedgerInput,
 };
@@ -200,6 +200,8 @@ impl CheckoutMarketplaceFinancialStage {
                 PostMarketplaceOrderLedgerInput {
                     order_id: captured.order.id,
                     posted_at,
+                    expected_assessment_set_hash: Some(checkpoint.assessment_set_hash.clone()),
+                    expected_currency_code: Some(checkpoint.currency_code.clone()),
                 },
             )
             .await
@@ -292,6 +294,21 @@ fn validate_ledger(
             "ledger transaction {} does not reconcile to captured marketplace economics",
             ledger.id
         )));
+    }
+    let evidence = rustok_marketplace_balance_ports::verify_ledger_assessment_postings(
+        tenant_id,
+        captured.order.id,
+        ledger,
+        &checkpoint.assessment_set_hash,
+    )
+    .map_err(|error| CheckoutMarketplaceFinancialError::Invariant(error.message))?;
+    if i32::try_from(evidence.assessment_count).ok() != Some(checkpoint.assessment_count)
+        || evidence.commission_total_amount != checkpoint.commission_total_amount
+        || evidence.seller_proceeds_total_amount != checkpoint.seller_proceeds_total_amount
+    {
+        return Err(CheckoutMarketplaceFinancialError::Invariant(
+            "ledger posting breakdown does not reconcile to pre-capture checkpoint".into(),
+        ));
     }
     Ok(())
 }

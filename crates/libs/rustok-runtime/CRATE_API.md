@@ -7,6 +7,8 @@ Host runtime foundation helpers providing neutral composition of database handle
 - `deployment`: Node-local static role materialization and restart receipts.
 - `layout`: Portable instance layout resolution, path containment, and placement bindings.
 - `module_cache`: Content-addressed module payload cache and artifact preparation.
+- `native_process` (Linux/Windows): shared original-child ownership, exact
+  stop capability and asynchronous pipe adaptation for trusted host commands.
 
 On Windows, `bind_exclusive_listener` uses Winsock's exclusive address option
 before binding. The host uses it for HTTP serving and the local candidate
@@ -24,6 +26,21 @@ ACLs and pin the rehashed file against mutation until cleanup.
 - `pub fn record_prepared_module(root: &Path, manifest: &ModuleManifest) -> Result<PreparedModuleCacheReceipt, ModulePayloadCacheError>`
 - `pub enum RuntimeHandleError`: Typed errors for missing host context or invalid instance-relative paths.
 - `pub enum RuntimeCompositionError`: Configuration, database, and root resolution errors.
+
+## Native process ownership
+
+`native_process::OwnedNativeChild::spawn` starts a caller-authorized standard
+command, not an owner admission. On Linux it configures a private process
+group and parent-thread-death SIGKILL before exec. It owns the standard
+child before async pipe conversion. `NativeSpawnError` distinguishes OS
+launch failure, confirmed forced settlement after setup failure and unknown
+settlement. `wait` observes the original exit without reaping early and
+rejects executing Linux residual members; `terminate` is failure cleanup,
+not clean evidence. A prestarted independent reaper owns abandoned
+unreaped handles after signal detachment without blocking Tokio workers.
+Windows uses the duplicated exact direct-process handle. Borrowed Tokio
+children remain their caller's spawn responsibility. No process result
+authorizes a deployment, an external side effect or credential issuance.
 
 ## Contract invariants
 - **Filesystem containment**: Instance-relative path resolution (`instance_path`) strictly rejects traversal (`..`), empty components, or escapes outside `RUSTOK_INSTANCE_ROOT`.

@@ -5,13 +5,13 @@ fn marketplace_listing_admin_ffa_is_module_owned_and_transport_explicit() {
     let permissions = include_str!("../../../crates/libs/rustok-api/src/permissions.rs");
     let owner = include_str!("../../../crates/modules/rustok-marketplace-listing/src/lib.rs");
     let owner_ports =
-        include_str!("../../../crates/modules/rustok-marketplace-listing/src/ports.rs");
+        include_str!("../../../crates/modules/rustok-marketplace-listing/ports/src/ports.rs");
     let owner_graphql =
         include_str!("../../../crates/modules/rustok-marketplace-listing/src/graphql.rs");
     let seller_graphql =
         include_str!("../../../crates/modules/rustok-marketplace-seller/src/graphql.rs");
     let seller_ports =
-        include_str!("../../../crates/modules/rustok-marketplace-seller/src/ports.rs");
+        include_str!("../../../crates/modules/rustok-marketplace-seller/ports/src/ports.rs");
     let seller_manifest =
         include_str!("../../../crates/modules/rustok-marketplace-seller/rustok-module.toml");
     let api_runtime = include_str!("../../../crates/libs/rustok-api/src/runtime.rs");
@@ -48,7 +48,9 @@ fn marketplace_listing_admin_ffa_is_module_owned_and_transport_explicit() {
             "listing manifest is missing {marker}"
         );
     }
-    assert!(cargo.contains("rustok-marketplace-listing = { path = \"..\", optional = true }"));
+    assert!(
+        cargo.contains("rustok-marketplace-listing-ports = { workspace = true, optional = true }")
+    );
     assert!(workspace.contains("\"crates/modules/rustok-marketplace-listing/admin\""));
     assert!(workspace.contains(
         "rustok-marketplace-listing-admin = { path = \"crates/modules/rustok-marketplace-listing/admin\" }"
@@ -113,7 +115,7 @@ fn marketplace_listing_admin_ffa_is_module_owned_and_transport_explicit() {
         "MarketplaceListingCommandPort::archive_listing",
         "action.permission()",
         "use_context::<HostRuntimeContext>()",
-        "shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()",
+        "shared_get::<rustok_marketplace_listing_ports::MarketplaceListingRuntime>()",
         "leptos_axum::extract::<AuthContext>()",
         "leptos_axum::extract::<TenantContext>()",
         "leptos_axum::extract::<RequestContext>()",
@@ -181,6 +183,8 @@ fn marketplace_listing_admin_ffa_is_module_owned_and_transport_explicit() {
         "MarketplaceSellerRuntime",
         "shared_read_port",
         "variant_identity_read_port()",
+        "variant_publication_read_port()",
+        "with_product_publication_reader(product_publication_reader)",
         "MarketplaceListingRuntime::new(ports)",
     ] {
         assert!(

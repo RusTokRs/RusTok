@@ -26,6 +26,66 @@ fn select_product_capability<T: Clone + Send + Sync + 'static>(
         .unwrap_or_else(|| server.shared_get::<T>().or(fallback))
 }
 
+#[cfg(feature = "commerce-marketplace-financial")]
+pub(crate) fn compose_marketplace_financial_runtime(
+    db: sea_orm::DatabaseConnection,
+    allocation: rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime,
+    selected_commission: Option<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>,
+    selected_ledger: Option<rustok_marketplace_balance_ports::MarketplaceLedgerRuntime>,
+    selected_financial: Option<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>,
+) -> rustok_commerce::MarketplaceFinancialRuntime {
+    let commission = selected_commission.unwrap_or_else(|| {
+        rustok_marketplace_commission::in_process_marketplace_commission_runtime(
+            db.clone(),
+            allocation.read_port(),
+        )
+    });
+    let ledger = selected_ledger.unwrap_or_else(|| {
+        rustok_marketplace_balance::in_process_marketplace_ledger_runtime(
+            db,
+            commission.read_port(),
+        )
+    });
+    let financial = selected_financial.unwrap_or_else(|| {
+        rustok_marketplace::in_process_marketplace_financial_provider_runtime(
+            commission.command_port(),
+            ledger.command_port(),
+        )
+    });
+    rustok_commerce::MarketplaceFinancialRuntime::from_selected_ledger_runtime(
+        allocation.command_port(),
+        commission.command_port(),
+        ledger,
+        financial,
+    )
+}
+
+#[cfg(feature = "commerce-marketplace-financial")]
+pub(crate) fn ensure_marketplace_financial_runtime(
+    server: &ServerRuntimeContext,
+) -> rustok_commerce::MarketplaceFinancialRuntime {
+    if let Some(runtime) = server.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>() {
+        return runtime;
+    }
+    let allocation = server
+        .shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>()
+        .unwrap_or_else(|| {
+            server.shared_get_or_insert(
+                rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(
+                    server.db_clone(),
+                ),
+            )
+        });
+    let runtime = compose_marketplace_financial_runtime(
+        server.db_clone(),
+        allocation,
+        server.shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>(),
+        server.shared_get::<rustok_marketplace_balance_ports::MarketplaceLedgerRuntime>(),
+        server.shared_get::<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>(),
+    );
+    server.shared_get_or_insert(runtime)
+}
+
 /// Attach the host-composed commerce provider registries and owner runtimes to a capability
 /// runtime.
 ///
@@ -455,39 +515,153 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
+    #[cfg(all(feature = "commerce-marketplace-financial", feature = "mod-payment"))]
+    let host_financial_override = host
+        .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
+        .is_some()
+        || host
+            .shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>()
+            .is_some()
+        || host
+            .shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>()
+            .is_some()
+        || host
+            .shared_get::<rustok_marketplace_balance_ports::MarketplaceLedgerRuntime>()
+            .is_some()
+        || host
+            .shared_get::<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>()
+            .is_some();
     #[cfg(feature = "commerce-marketplace-financial")]
     let host = {
-        let runtime = server
-            .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
-            .unwrap_or_else(|| {
-                let runtime =
-                    rustok_commerce::MarketplaceFinancialRuntime::in_process(server.db_clone());
-                server.shared_insert(runtime.clone());
-                runtime
-            });
-        host.with_shared_value(runtime)
+        // Host override wins; a host-selected Allocation does not inherit a stale
+        // cached native financial chain from a different composition.
+        let runtime = host.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
+            .or_else(|| {
+                let host_allocation = host.shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>();
+                let host_commission = host.shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>();
+                let host_ledger = host.shared_get::<rustok_marketplace_balance_ports::MarketplaceLedgerRuntime>();
+                let host_financial = host.shared_get::<rustok_marketplace_ports::MarketplaceFinancialProviderRuntime>();
+                if host_allocation.is_none() && host_commission.is_none() && host_ledger.is_none() {
+                    return host_financial.map(|selected| ensure_marketplace_financial_runtime(server).with_financial_provider(selected));
+                }
+                let host_commission = if host_allocation.is_none() {
+                    host_commission.or_else(|| server.shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>())
+                } else { host_commission };
+                let allocation = host_allocation.or_else(|| server.shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>())
+                    .unwrap_or_else(|| rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(server.db_clone()));
+                // A host Allocation override never captures a cached Commission provider from another binding.
+                Some(compose_marketplace_financial_runtime(server.db_clone(), allocation, host_commission, host_ledger, host_financial))
+            })
+            .unwrap_or_else(|| ensure_marketplace_financial_runtime(server));
+        // Expose the same pair that is bound to checkout. A command-only external
+        // override remains command-only; never fabricate a native read side for it.
+        let host = match runtime.ledger_runtime() {
+            Some(ledger) => host.with_shared_value(ledger),
+            None => host,
+        };
+        host.with_shared_value(runtime.financial_provider_runtime())
+            .with_shared_value(runtime)
+    };
+
+    #[cfg(feature = "mod-marketplace_payout")]
+    let host = {
+        use rustok_marketplace_payout_ports::MarketplacePayoutRuntime;
+        let registry = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>());
+        if registry
+            .as_ref()
+            .is_some_and(|r| !r.contains("marketplace_payout"))
+        {
+            host
+        } else if let Some(selected) = host
+            .shared_get::<MarketplacePayoutRuntime>()
+            .or_else(|| server.shared_get::<MarketplacePayoutRuntime>())
+        {
+            // Explicit Payout provider wins; it owns its own Ledger selection.
+            host.with_shared_value(selected)
+        } else if registry
+            .as_ref()
+            .is_some_and(|r| !r.contains("marketplace_balance"))
+        {
+            host
+        } else {
+            // The financial host already selected a Ledger pair. Never construct
+            // a native read side for a command-only override.
+            #[cfg(feature = "commerce-marketplace-financial")]
+            let ledger = host
+                .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
+                .and_then(|runtime| runtime.ledger_runtime());
+            // Payout can also be mounted without Commerce's financial feature.
+            #[cfg(not(feature = "commerce-marketplace-financial"))]
+            let ledger = {
+                use rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime;
+                use rustok_marketplace_balance_ports::MarketplaceLedgerRuntime;
+                use rustok_marketplace_commission_ports::MarketplaceCommissionRuntime;
+                let host_allocation = host.shared_get::<MarketplaceAllocationRuntime>();
+                let host_commission = host.shared_get::<MarketplaceCommissionRuntime>();
+                let selected = host.shared_get::<MarketplaceLedgerRuntime>().or_else(|| {
+                    if host_allocation.is_none() && host_commission.is_none() {
+                        server.shared_get::<MarketplaceLedgerRuntime>()
+                    } else {
+                        None
+                    }
+                });
+                Some(selected.unwrap_or_else(|| {
+                    let commission = host_commission.or_else(|| {
+                        if host_allocation.is_none() { server.shared_get::<MarketplaceCommissionRuntime>() }
+                        else { None }
+                    }).unwrap_or_else(|| {
+                        let allocation = host_allocation.or_else(|| server.shared_get::<MarketplaceAllocationRuntime>())
+                            .unwrap_or_else(|| rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(server.db_clone()));
+                        rustok_marketplace_commission::in_process_marketplace_commission_runtime(server.db_clone(), allocation.read_port())
+                    });
+                    rustok_marketplace_balance::in_process_marketplace_ledger_runtime(server.db_clone(), commission.read_port())
+                }))
+            };
+            match ledger {
+                Some(ledger) => {
+                    let selected = rustok_marketplace_payout::in_process_marketplace_payout_runtime(
+                        server.db_clone(),
+                        ledger.read_port(),
+                    );
+                    host.with_shared_value(ledger).with_shared_value(selected)
+                }
+                None => host,
+            }
+        }
     };
 
     #[cfg(feature = "mod-marketplace_seller")]
-    let host = {
+    let host = if host
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+        .is_some_and(|registry| !registry.contains("marketplace_seller"))
+    {
+        host
+    } else {
         let runtime = host
-            .shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>()
-            .or_else(|| server.shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>())
+            .shared_get::<rustok_marketplace_seller_ports::MarketplaceSellerRuntime>()
+            .or_else(|| {
+                server.shared_get::<rustok_marketplace_seller_ports::MarketplaceSellerRuntime>()
+            })
             .unwrap_or_else(|| {
                 let events = super::event_bus::transactional_event_bus_from_context(server);
                 let service = Arc::new(rustok_marketplace_seller::MarketplaceSellerService::new(
                     server.db_clone(),
                     events,
                 ));
-                let read_port: Arc<dyn rustok_marketplace_seller::MarketplaceSellerReadPort> =
+                let read_port: Arc<dyn rustok_marketplace_seller_ports::MarketplaceSellerReadPort> =
                     service.clone();
-                let command_port: Arc<dyn rustok_marketplace_seller::MarketplaceSellerCommandPort> =
-                    service;
-                let runtime = rustok_marketplace_seller::MarketplaceSellerRuntime::new(
+                let command_port: Arc<
+                    dyn rustok_marketplace_seller_ports::MarketplaceSellerCommandPort,
+                > = service.clone();
+                let runtime = rustok_marketplace_seller_ports::MarketplaceSellerRuntime::new(
                     read_port,
                     command_port,
-                );
-                server.shared_insert(runtime.clone());
+                )
+                .with_operational_read_port(service);
+                // Only the selected host owns this synthesized native binding.
                 runtime
             });
         host.with_shared_value(runtime)
@@ -1264,10 +1438,18 @@ pub fn attach_commerce_provider_registries(
         feature = "mod-marketplace_seller",
         feature = "mod-product"
     ))]
-    let host = {
-        let runtime = match server
-            .shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()
-        {
+    let host = if host
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+        .is_some_and(|registry| !registry.contains("marketplace_listing"))
+    {
+        host
+    } else {
+        let runtime = match host
+            .shared_get::<rustok_marketplace_listing_ports::MarketplaceListingRuntime>()
+            .or_else(|| {
+                server.shared_get::<rustok_marketplace_listing_ports::MarketplaceListingRuntime>()
+            }) {
             Some(runtime) => runtime,
             None => {
                 let event_bus = require_shared::<rustok_core::events::TransactionalEventBus>(
@@ -1275,14 +1457,18 @@ pub fn attach_commerce_provider_registries(
                     "TransactionalEventBus",
                     "MarketplaceListingRuntime",
                 )?;
-                let seller_reader =
-                    require_shared::<rustok_marketplace_seller::MarketplaceSellerRuntime>(
-                        server,
-                        "MarketplaceSellerRuntime",
-                        "MarketplaceListingRuntime",
-                    )?
-                    .shared_read_port();
-                let product_reader = if host
+                // Listing receives exactly the Seller authority composed for this host,
+                // not a second server-cached provider.
+                let seller_enabled = host
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                    .is_none_or(|registry| registry.contains("marketplace_seller"));
+                let seller_reader = seller_enabled.then(|| {
+                    host.shared_get::<rustok_marketplace_seller_ports::MarketplaceSellerRuntime>()
+                }).flatten().ok_or_else(|| composition_unavailable(
+                    "MarketplaceSellerRuntime", "MarketplaceListingRuntime",
+                ))?.shared_read_port();
+                let product_runtime = if host
                     .shared_get::<rustok_core::ModuleRegistry>()
                     .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
                     .is_some_and(|registry| !registry.contains("product"))
@@ -1290,17 +1476,25 @@ pub fn attach_commerce_provider_registries(
                     None
                 } else {
                     host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
-                        .and_then(|runtime| runtime.variant_identity_read_port())
                 };
-                let ports = Arc::new(rustok_marketplace_listing::MarketplaceListingService::new(
-                    server.db_clone(),
-                    event_bus,
-                    seller_reader,
-                    product_reader,
-                ));
+                let product_reader = product_runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.variant_identity_read_port());
+                let product_publication_reader = product_runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.variant_publication_read_port());
+                let ports = Arc::new(
+                    rustok_marketplace_listing::MarketplaceListingService::new(
+                        server.db_clone(),
+                        event_bus,
+                        seller_reader,
+                        product_reader,
+                    )
+                    .with_product_publication_reader(product_publication_reader),
+                );
                 // The synthesized adapter captures selected owner capabilities;
                 // do not cache it as an explicit server-wide owner override.
-                rustok_marketplace_listing::MarketplaceListingRuntime::new(ports)
+                rustok_marketplace_listing_ports::MarketplaceListingRuntime::new(ports)
             }
         };
         host.with_shared_value(runtime)
@@ -1308,13 +1502,21 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "commerce-marketplace-financial", feature = "mod-payment"))]
     let host = {
-        let observers = server
+        let observers = host
             .shared_get::<rustok_payment::PaymentProviderEventObservers>()
             .or_else(|| {
-                let runtime =
-                    server.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()?;
+                if host_financial_override {
+                    None
+                } else {
+                    server.shared_get::<rustok_payment::PaymentProviderEventObservers>()
+                }
+            })
+            .or_else(|| {
+                let runtime = host.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()?;
                 let observers = runtime.payment_provider_event_observers(server.db_clone());
-                server.shared_insert(observers.clone());
+                if !host_financial_override {
+                    server.shared_insert(observers.clone());
+                }
                 Some(observers)
             });
         if let Some(observers) = observers {

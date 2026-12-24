@@ -65,6 +65,11 @@
   `PostgresFixtureGroupError` reports requested/confirmed names, failing acquisition name,
   typed primary and named cleanup errors with redacted default diagnostics. Do not nest
   independent supervisors for workloads spanning databases.
+- `postgres_fixture::with_postgres_databases_from_template0(admin_url, names, work)`:
+  the same group supervisor with an explicit fixed PostgreSQL `TEMPLATE template0`
+  acquisition policy for migration comparisons. This excludes additions to the
+  default template without accepting a caller-provided SQL template or weakening
+  confirmed ownership, cancellation, process settlement or cleanup rules.
 - `calls::ExpectedCalls`: owner-local port expectations, exact typed input
   and per-call result, shared cloneable recorder and fixture-local teardown.
   Unmatched calls fail before yielding a result; unused required expectations

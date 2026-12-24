@@ -7,14 +7,14 @@ use rustok_marketplace::{
     MarketplaceFinancialOrchestrationError, MarketplaceFinancialOrchestrationService,
     ProcessMarketplaceFinancialReversalInput,
 };
-use rustok_marketplace_balance::{
+use rustok_marketplace_balance_ports::{
     MarketplaceLedgerCommandPort, MarketplaceLedgerReversalKind,
     MarketplaceLedgerReversalLineInput, MarketplaceLedgerReversalResponse,
     MarketplaceLedgerTransactionResponse, MarketplaceLedgerTransactionStatus,
     MarketplaceSellerBalanceBucket, PostMarketplaceLedgerReversalInput,
     PostMarketplaceOrderLedgerInput,
 };
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     AssessMarketplaceOrderCommissionsInput, AssessMarketplaceOrderCommissionsResponse,
     CreateMarketplaceCommissionRuleVersionInput, MarketplaceCommissionCommandPort,
     MarketplaceCommissionRuleResponse,
@@ -30,15 +30,6 @@ async fn reversal_orchestration_uses_stable_child_identity_and_skips_commission_
     let assessment_id = Uuid::new_v4();
     let now = Utc::now().fixed_offset();
     let commission = Arc::new(RejectingCommissionPort::default());
-    let ledger = Arc::new(CapturingReversalLedgerPort::new(reversal_response(
-        tenant_id,
-        order_id,
-        source_id,
-        MarketplaceLedgerReversalKind::Refund,
-        now,
-        1_000,
-    )));
-    let service = MarketplaceFinancialOrchestrationService::new(commission.clone(), ledger.clone());
     let correlation_id = format!("reversal-orchestration-{}", Uuid::new_v4());
     let input = ProcessMarketplaceFinancialReversalInput {
         reversal: PostMarketplaceLedgerReversalInput {
@@ -59,6 +50,12 @@ async fn reversal_orchestration_uses_stable_child_identity_and_skips_commission_
             metadata: serde_json::json!({"normalized_by": "test"}),
         },
     };
+
+    let ledger = Arc::new(CapturingReversalLedgerPort::new(reversal_response_for(
+        tenant_id,
+        &input.reversal,
+    )));
+    let service = MarketplaceFinancialOrchestrationService::new(commission.clone(), ledger.clone());
 
     let response = service
         .process_reversal(
@@ -271,6 +268,170 @@ fn reversal_response(
             entries: Vec::new(),
         },
         entries: Vec::new(),
+    }
+}
+
+fn reversal_response_for(
+    tenant: Uuid,
+    input: &PostMarketplaceLedgerReversalInput,
+) -> MarketplaceLedgerReversalResponse {
+    use rustok_marketplace_balance_ports::{
+        MarketplaceLedgerAccountCode as Account, MarketplaceLedgerEntryDirection as Direction,
+        MarketplaceLedgerEntryResponse, MarketplaceLedgerReversalEntryResponse,
+    };
+    let total = input
+        .lines
+        .iter()
+        .map(|line| line.commission_amount + line.seller_amount)
+        .sum::<i64>();
+    let mut response = reversal_response(
+        tenant,
+        input.order_id,
+        input.source_id,
+        input.kind,
+        input.reversed_at,
+        total,
+    );
+    response.transaction.debit_total_amount = total;
+    response.transaction.credit_total_amount = total;
+    response.currency_code = input.currency_code.trim().to_ascii_uppercase();
+    response.transaction.currency_code = response.currency_code.clone();
+    for line in &input.lines {
+        for (account_code, direction, seller_id, amount, bucket) in [
+            (
+                Account::MarketplaceClearing,
+                Direction::Credit,
+                None,
+                line.commission_amount + line.seller_amount,
+                None,
+            ),
+            (
+                Account::PlatformCommissionRevenue,
+                Direction::Debit,
+                None,
+                line.commission_amount,
+                None,
+            ),
+            (
+                Account::SellerPayable,
+                Direction::Debit,
+                Some(line.seller_id),
+                line.seller_amount,
+                Some(line.seller_balance_bucket),
+            ),
+        ] {
+            if amount == 0 {
+                continue;
+            }
+            let entry = MarketplaceLedgerEntryResponse {
+                id: Uuid::new_v4(),
+                tenant_id: tenant,
+                transaction_id: response.transaction_id,
+                order_id: input.order_id,
+                assessment_id: line.assessment_id,
+                allocation_id: line.allocation_id,
+                order_line_item_id: line.order_line_item_id,
+                seller_id,
+                account_code,
+                direction,
+                currency_code: response.currency_code.clone(),
+                amount,
+                metadata: serde_json::json!({}),
+                created_at: input.reversed_at,
+            };
+            response.transaction.entries.push(entry.clone());
+            response
+                .entries
+                .push(MarketplaceLedgerReversalEntryResponse {
+                    entry,
+                    reversed_entry_id: Uuid::new_v4(),
+                    seller_balance_bucket: bucket,
+                });
+        }
+    }
+    response
+}
+
+#[tokio::test]
+async fn exact_reversal_public_port_rejects_same_total_substitutions() {
+    use rustok_marketplace_ports::validate_financial_reversal_response;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let request = ProcessMarketplaceFinancialReversalInput {
+        reversal: PostMarketplaceLedgerReversalInput {
+            kind: MarketplaceLedgerReversalKind::Refund,
+            source_id: Uuid::new_v4(),
+            order_id: Uuid::new_v4(),
+            currency_code: " usd ".into(),
+            reversed_at: Utc::now().fixed_offset(),
+            lines: vec![MarketplaceLedgerReversalLineInput {
+                assessment_id: Uuid::new_v4(),
+                allocation_id: Uuid::new_v4(),
+                order_line_item_id: Uuid::new_v4(),
+                seller_id: Uuid::new_v4(),
+                commission_amount: 100,
+                seller_amount: 900,
+                seller_balance_bucket: MarketplaceSellerBalanceBucket::Available,
+            }],
+            metadata: serde_json::json!({}),
+        },
+    };
+    let good = reversal_response_for(tenant, &request.reversal);
+    let mut substituted_seller = good.clone();
+    substituted_seller.entries[2].entry.seller_id = Some(Uuid::new_v4());
+    substituted_seller.transaction.entries[2] = substituted_seller.entries[2].entry.clone();
+    let mut swapped_amount = good.clone();
+    swapped_amount.entries[1].entry.amount += 1;
+    swapped_amount.entries[2].entry.amount -= 1;
+    swapped_amount.transaction.entries[1] = swapped_amount.entries[1].entry.clone();
+    swapped_amount.transaction.entries[2] = swapped_amount.entries[2].entry.clone();
+    let mut wrong_bucket = good.clone();
+    wrong_bucket.entries[2].seller_balance_bucket = Some(MarketplaceSellerBalanceBucket::Paid);
+    let mut duplicate_original = good.clone();
+    duplicate_original.entries[1].reversed_entry_id =
+        duplicate_original.entries[0].reversed_entry_id;
+    let mut foreign = good.clone();
+    foreign.tenant_id = Uuid::new_v4();
+    let mut missing_link = good.clone();
+    missing_link.entries.pop();
+    let mut wrong_tx = good.clone();
+    wrong_tx.transaction.entries[2].id = Uuid::new_v4();
+    let provided = rustok_marketplace::in_process_marketplace_financial_provider_runtime(
+        Arc::new(RejectingCommissionPort::default()),
+        Arc::new(CapturingReversalLedgerPort::new(good)),
+    );
+    let accepted = provided
+        .command_port()
+        .process_financial_reversal(
+            write_context(tenant, actor, "exact", "exact"),
+            request.clone(),
+        )
+        .await
+        .unwrap();
+    validate_financial_reversal_response(tenant, &request, &accepted).unwrap();
+    for bad in [
+        substituted_seller,
+        swapped_amount,
+        wrong_bucket,
+        duplicate_original,
+        foreign,
+        missing_link,
+        wrong_tx,
+    ] {
+        let provider = rustok_marketplace::in_process_marketplace_financial_provider_runtime(
+            Arc::new(RejectingCommissionPort::default()),
+            Arc::new(CapturingReversalLedgerPort::new(bad)),
+        );
+        let error = provider
+            .command_port()
+            .process_financial_reversal(
+                write_context(tenant, actor, "negative", "negative"),
+                request.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, rustok_api::PortErrorKind::InvariantViolation);
+        assert!(!error.retryable);
     }
 }
 

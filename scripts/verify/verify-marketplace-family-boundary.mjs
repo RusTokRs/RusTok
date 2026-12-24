@@ -16,9 +16,10 @@ const files = {
   sellerEntity: "crates/modules/rustok-marketplace-seller/src/entities/seller.rs",
   sellerTranslationEntity: "crates/modules/rustok-marketplace-seller/src/entities/seller_translation.rs",
   sellerLocalizedStorage: "crates/modules/rustok-marketplace-seller/src/localized_sellers.rs",
-  sellerDto: "crates/modules/rustok-marketplace-seller/src/dto.rs",
+  sellerDto: "crates/modules/rustok-marketplace-seller/ports/src/dto.rs",
   sellerService: "crates/modules/rustok-marketplace-seller/src/service.rs",
   sellerPorts: "crates/modules/rustok-marketplace-seller/src/ports.rs",
+  sellerPublicPorts: "crates/modules/rustok-marketplace-seller/ports/src/ports.rs",
   sellerMigration: "crates/modules/rustok-marketplace-seller/src/migrations/m20260716_000001_create_marketplace_sellers.rs",
   sellerReceiptMigration: "crates/modules/rustok-marketplace-seller/src/migrations/m20260716_000002_create_seller_command_receipts.rs",
   sellerReceiptEntity: "crates/modules/rustok-marketplace-seller/src/entities/seller_command_receipt.rs",
@@ -59,7 +60,7 @@ const sellerTranslationEntity = read(files.sellerTranslationEntity);
 const sellerLocalizedStorage = read(files.sellerLocalizedStorage);
 const sellerDto = read(files.sellerDto);
 const sellerService = read(files.sellerService);
-const sellerPorts = read(files.sellerPorts);
+const sellerPorts = read(files.sellerPublicPorts) + "\n" + read(files.sellerPorts);
 const sellerMigration = read(files.sellerMigration);
 const sellerReceiptMigration = read(files.sellerReceiptMigration);
 const sellerReceiptEntity = read(files.sellerReceiptEntity);

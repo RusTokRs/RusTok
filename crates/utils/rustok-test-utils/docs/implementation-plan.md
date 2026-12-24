@@ -763,6 +763,33 @@ migration roles/templates and deliberately retained owner databases remain
 separate verification boundaries. Do not claim that every test-owned
 PostgreSQL database has adopted the supervisor merely from a helper call scan.
 
+The two-store migration observation regression now acquires both pristine
+`template0` databases through the same group supervisor via the fixed
+`with_postgres_databases_from_template0` entrypoint. The original observer,
+comparison, change/restore cases and published migrations remain unchanged.
+Each bounded owner observation registers an opaque completion obligation:
+successful observation proves settlement; an unresolved pg_dump or reader
+failure retains the acquired group for recovery. A new actual PostgreSQL
+regression requires partial acquisition to remove only its first database
+while retaining a foreign sentinel, then proves both template0 acquisitions
+are independent and are cleaned after success. Scoped CI requires eight
+actual ownership cases and the existing real PostgreSQL 16/pg_dump
+observation regression. Both historical owner source guards now require the
+same exclusive acquisition call with the explicit template policy.
+The protected migration infrastructure files are unchanged. Modules native
+rollout/rehearsal remain a separate owner-process lifetime review.
+
+The branch synchronized main `354536d3f7af4642101e76ae3ab4e23762dc9f72`
+after broad CI (Doctor, dependency advisory, Product Flex, Starter and server)
+on `274fea8a` failed before testing because Cargo refused the stale workspace
+lock with `--locked`. Pinned Cargo resolution reproduced the lock error
+after the merge and refreshed only missing dependency edges for the current
+Accounting ports and Marketplace Balance manifests; no package versions
+changed. Cargo metadata enumerates 281 packages, including 28 direct
+test-utils uses, all dev-only. Pinned formatting, both owner source guards,
+the data-table source suite (15 of 15) and strict i18n inventory passed locally.
+New scoped CI must prove the template0 cases and all compilation again.
+
 
 ## Verification
 

@@ -5,6 +5,17 @@
   "role": "provider",
   "status": "in_progress",
   "contract_version": "marketplace.listing.v1",
+  "public_contract_package": "rustok-marketplace-listing-ports",
+  "native_transaction_contracts": [
+    {
+      "port": "MarketplaceBuyerOfferSourcePort",
+      "operations": ["lock_buyer_offers", "lock_buyer_offer_candidates"],
+      "caller_owns_transaction": true,
+      "scope": ["tenant_id", "seller_id", "market_slug", "channel_slug", "listing_id", "product_id", "variant_id"],
+      "missing_or_malformed_proof_fails_closed": true,
+      "remote_transaction": false
+    }
+  ],
   "ports": [
     {
       "name": "MarketplaceListingReadPort",
@@ -53,6 +64,7 @@
         "result_snapshot": "normalized_listing_response_json",
         "atomic_with_owner_write": true,
         "atomic_with_external_contract_event": true,
+        "lifecycle_and_terms_serialize_on_owner_listing_row": true,
         "replay_publishes_duplicate_event": false,
         "conflicting_payload": "marketplace_listing.idempotency_conflict",
         "provider_preflight_replay": [
@@ -63,6 +75,11 @@
       }
     }
   ],
+  "buyer_matching_contract": {
+    "port": "MarketplaceBuyerSellerMatchPort",
+    "operation": "match_buyer_seller_offers",
+    "admitted_candidate_scope_required": true
+  },
   "dependencies": [
     {
       "module": "marketplace_seller",
@@ -76,12 +93,39 @@
       "foreign_entities_imported": false
     },
     {
+      "module": "marketplace_seller",
+      "port": "MarketplaceSellerOperationalReadPort",
+      "usage": ["match_admitted_buyer_candidates"],
+      "foreign_entities_imported": false
+    },
+    {
+      "module": "marketplace_seller",
+      "port": "MarketplaceSellerBuyerRevisionPort",
+      "usage": ["lock_selected_seller_in_native_offer_publication", "verify_selected_revision_in_index_snapshot"],
+      "foreign_entities_imported": false,
+      "caller_owns_transaction": true,
+      "capability_required": true
+    },
+    {
       "module": "product",
-      "port": "ProductCatalogReadPort",
+      "port": "ProductVariantIdentityReadPort",
       "usage": [
-        "resolve_master_product_from_variant"
+        "resolve_master_product_from_variant_for_draft"
       ],
       "foreign_entities_imported": false
+    },
+    {
+      "module": "product",
+      "port": "ProductVariantPublicationReadPort",
+      "usage": [
+        "require_current_exact_publication_for_publish",
+        "require_current_exact_publication_for_reactivate",
+        "explain_current_eligibility"
+      ],
+      "foreign_entities_imported": false,
+      "observation_not_reservation": true,
+      "unavailable_fails_closed": true,
+      "retained_listing_merchant_state_is_independent": true
     },
     {
       "module": "outbox",

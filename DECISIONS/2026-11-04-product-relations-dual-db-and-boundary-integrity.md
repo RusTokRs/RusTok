@@ -91,7 +91,18 @@ an asynchronous repair or cross-owner storage write.
 
 ## Events and projections
 
-Mutations emit `ProductRelationCreated`, `ProductRelationUpdated`, `ProductRelationDeleted` domain events. Search indexers and storefront catalog projections consume these events to invalidate cached recommendation and related product carousels.
+Relations mutations and native Product FK cascades currently have no
+Relations event contract in the shared event registry, and no materialized
+Relations Search/Index consumer. The public Related/Accessory recommendation
+reader reads its own current candidates and requests live publication
+admission from the selected Product catalog reader for source and targets.
+Unpublication retains merchandising edges but withdraws cards; a native hard
+delete cascades edges. A replay of a receipt is the prior committed response,
+not authority to recreate a deleted edge. Do not manufacture a Relations
+event or advance a surviving Product revision for a nonexistent projection.
+If a materialized consumer is introduced, define its owner event schema,
+idempotency, freshness and cascade/rollback behavior in an accepted change
+before enabling it.
 
 ## Failure semantics
 

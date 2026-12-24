@@ -2,13 +2,17 @@ use std::sync::Arc;
 
 use rustok_api::{PortContext, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
-use rustok_marketplace_seller::{
+use rustok_marketplace_seller_ports::{
     MarketplaceSellerReadPort, MarketplaceSellerStatus, ReadMarketplaceSellerRequest,
 };
-use rustok_product_ports::ProductVariantIdentityReadPort;
+use rustok_product_ports::{
+    ProductVariantIdentityReadPort, ProductVariantPublicationReadPort,
+    ProductVariantPublicationRequest, ProductVariantPublicationSnapshot,
+    validate_variant_publication_response,
+};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
@@ -22,12 +26,14 @@ use crate::entities::{listing, listing_terms};
 use crate::error::{MarketplaceListingError, MarketplaceListingResult};
 
 const MAX_LISTINGS_PER_PAGE: u64 = 100;
+const MAX_ELIGIBILITY_LISTINGS: u64 = 128;
 
 pub struct MarketplaceListingService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     seller_reader: Arc<dyn MarketplaceSellerReadPort>,
     product_reader: Option<Arc<dyn ProductVariantIdentityReadPort>>,
+    product_publication_reader: Option<Arc<dyn ProductVariantPublicationReadPort>>,
 }
 
 impl MarketplaceListingService {
@@ -42,7 +48,55 @@ impl MarketplaceListingService {
             event_bus,
             seller_reader,
             product_reader,
+            product_publication_reader: None,
         }
+    }
+
+    pub fn with_product_publication_reader(
+        mut self,
+        reader: Option<Arc<dyn ProductVariantPublicationReadPort>>,
+    ) -> Self {
+        self.product_publication_reader = reader;
+        self
+    }
+
+    /// A current Product-owned editorial observation. Rebind the explicit
+    /// Listing channel, not the operator's incidental administrative channel.
+    /// Missing/withdrawn capability is not a negative owner observation.
+    pub(crate) async fn observe_master_publication(
+        &self,
+        context: &PortContext,
+        variant_id: Uuid,
+        channel_slug: &str,
+    ) -> MarketplaceListingResult<Option<ProductVariantPublicationSnapshot>> {
+        let unavailable = || {
+            MarketplaceListingError::ProductUnavailable(
+                "product.variant_publication_unavailable".into(),
+            )
+        };
+        let reader = self
+            .product_publication_reader
+            .as_deref()
+            .ok_or_else(unavailable)?;
+        let context = context.clone().with_channel(channel_slug);
+        let request = ProductVariantPublicationRequest {
+            variant_id,
+            channel_slug: channel_slug.to_owned(),
+        };
+        rustok_product_ports::validate_variant_publication_request(&context, &request)
+            .map_err(|_| unavailable())?;
+        let observed = tokio::time::timeout(
+            std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default()),
+            reader.read_variant_publication(context.clone(), request.clone()),
+        )
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable())?;
+        if let Some(ref proof) = observed {
+            validate_variant_publication_response(&context, &request, proof)
+                .map_err(|_| unavailable())?;
+        }
+        Ok(observed)
     }
 
     pub fn database(&self) -> &DatabaseConnection {
@@ -145,40 +199,93 @@ impl MarketplaceListingService {
         }
         let market_slug = required_slug(request.market_slug, "market_slug")?;
         let channel_slug = required_slug(request.channel_slug, "channel_slug")?;
-        let models = listing::Entity::find()
-            .filter(listing::Column::TenantId.eq(tenant_id))
-            .filter(listing::Column::MasterVariantId.eq(request.master_variant_id))
-            .filter(listing::Column::MarketSlug.eq(market_slug))
-            .filter(listing::Column::ChannelSlug.eq(channel_slug))
-            .order_by_asc(listing::Column::SellerId)
-            .order_by_asc(listing::Column::Id)
-            .all(&self.db)
-            .await?;
-        let responses = load_responses_for_models(&self.db, models).await?;
-        let mut output = Vec::with_capacity(responses.len());
-        for response in responses {
-            let mut reasons = listing_reason_codes(&response);
-            match self
-                .seller_reader
-                .read_seller(
-                    context.clone(),
-                    ReadMarketplaceSellerRequest {
-                        seller_id: response.seller_id,
-                    },
+        let budget = context
+            .deadline_ms
+            .filter(|ms| (1..=30_000).contains(ms))
+            .ok_or_else(|| {
+                MarketplaceListingError::Validation(
+                    "eligibility requires a bounded read deadline".into(),
                 )
-                .await
-            {
-                Ok(seller) if seller.status == MarketplaceSellerStatus::Active => {}
-                Ok(_) => reasons.push("seller_not_active".to_string()),
-                Err(_) => reasons.push("seller_unavailable".to_string()),
+            })?;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(budget);
+        tokio::time::timeout_at(deadline, async {
+            let models = listing::Entity::find()
+                .filter(listing::Column::TenantId.eq(tenant_id))
+                .filter(listing::Column::MasterVariantId.eq(request.master_variant_id))
+                .filter(listing::Column::MarketSlug.eq(market_slug))
+                .filter(listing::Column::ChannelSlug.eq(&channel_slug))
+                .order_by_asc(listing::Column::SellerId)
+                .order_by_asc(listing::Column::Id)
+                .limit(MAX_ELIGIBILITY_LISTINGS + 1)
+                .all(&self.db)
+                .await?;
+            if models.len() as u64 > MAX_ELIGIBILITY_LISTINGS {
+                return Err(MarketplaceListingError::Validation(
+                    "listing eligibility scope exceeds its complete read bound".into(),
+                ));
             }
-            output.push(MarketplaceListingEligibilityProjection {
-                eligible: reasons.is_empty(),
-                listing: response,
-                reason_codes: reasons,
-            });
-        }
-        Ok(output)
+            let responses = load_responses_for_models(&self.db, models).await?;
+            if responses.is_empty() {
+                return Ok(Vec::new());
+            }
+            // Every offer in this request shares the exact SKU and Channel.
+            // Ask the selected Product once, then check each retained parent.
+            let observation = self
+                .observe_master_publication(
+                    &context.clone().with_deadline(
+                        deadline.saturating_duration_since(tokio::time::Instant::now()),
+                    ),
+                    request.master_variant_id,
+                    &channel_slug,
+                )
+                .await;
+            let mut output = Vec::with_capacity(responses.len());
+            for response in responses {
+                let mut reasons = listing_reason_codes(&response);
+                match &observation {
+                    Ok(None) => reasons.push("master_variant_missing".into()),
+                    Ok(Some(proof)) if proof.product_id != response.master_product_id => {
+                        reasons.push("master_variant_parent_mismatch".into());
+                    }
+                    Ok(Some(proof)) if !proof.published_in_channel => {
+                        reasons.push("master_product_not_published".into());
+                    }
+                    Ok(Some(_)) => {}
+                    Err(_) => reasons.push("master_product_unavailable".into()),
+                }
+                match self
+                    .seller_reader
+                    .read_seller(
+                        context.clone().with_deadline(
+                            deadline.saturating_duration_since(tokio::time::Instant::now()),
+                        ),
+                        ReadMarketplaceSellerRequest {
+                            seller_id: response.seller_id,
+                        },
+                    )
+                    .await
+                {
+                    Ok(seller)
+                        if seller.tenant_id != tenant_id || seller.id != response.seller_id =>
+                    {
+                        reasons.push("seller_unavailable".into());
+                    }
+                    Ok(seller) if seller.status == MarketplaceSellerStatus::Active => {}
+                    Ok(_) => reasons.push("seller_not_active".into()),
+                    Err(_) => reasons.push("seller_unavailable".into()),
+                }
+                output.push(MarketplaceListingEligibilityProjection {
+                    eligible: reasons.is_empty(),
+                    listing: response,
+                    reason_codes: reasons,
+                });
+            }
+            Ok(output)
+        })
+        .await
+        .map_err(|_| {
+            MarketplaceListingError::ProductUnavailable("listing.eligibility_timeout".into())
+        })?
     }
 }
 
@@ -231,6 +338,37 @@ pub(crate) async fn find_listing<C: ConnectionTrait>(
     listing::Entity::find_by_id(listing_id)
         .filter(listing::Column::TenantId.eq(tenant_id))
         .one(connection)
+        .await?
+        .ok_or(MarketplaceListingError::ListingNotFound(listing_id))
+}
+
+/// Serialize owner-local lifecycle and term transitions on the Listing row.
+/// The fresh command receipt has already inserted into this transaction;
+/// SQLite therefore holds its write lock before this read. No Product/Seller
+/// lock is manufactured for independent owners.
+pub(crate) async fn find_listing_for_update(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+    listing_id: Uuid,
+) -> MarketplaceListingResult<listing::Model> {
+    if tenant_id.is_nil() || listing_id.is_nil() {
+        return Err(MarketplaceListingError::Validation(
+            "tenant_id and listing_id must not be nil".into(),
+        ));
+    }
+    let query =
+        listing::Entity::find_by_id(listing_id).filter(listing::Column::TenantId.eq(tenant_id));
+    let query = match txn.get_database_backend() {
+        DatabaseBackend::Postgres | DatabaseBackend::MySql => query.lock_exclusive(),
+        DatabaseBackend::Sqlite => query,
+        _ => {
+            return Err(MarketplaceListingError::Validation(
+                "listing lifecycle transaction backend unsupported".into(),
+            ));
+        }
+    };
+    query
+        .one(txn)
         .await?
         .ok_or(MarketplaceListingError::ListingNotFound(listing_id))
 }

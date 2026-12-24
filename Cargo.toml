@@ -115,7 +115,14 @@ members = [
     "crates/modules/rustok-automation/admin",
     "crates/modules/rustok-workflow/ports",
     "crates/modules/rustok-marketplace-seller/admin",
+    "crates/modules/rustok-marketplace-seller/ports",
     "crates/modules/rustok-marketplace-listing/admin",
+    "crates/modules/rustok-marketplace-listing/ports",
+    "crates/modules/rustok-marketplace-allocation/ports",
+    "crates/modules/rustok-marketplace-commission/ports",
+    "crates/modules/rustok-marketplace-balance/ports",
+    "crates/modules/rustok-marketplace-payout/ports",
+    "crates/modules/rustok-marketplace/ports",
     "crates/modules/rustok-brand/admin",
     "crates/modules/rustok-brand/ports",
     "crates/modules/rustok-cache/admin",
@@ -400,14 +407,21 @@ rustok-forms-admin = { path = "crates/modules/rustok-forms/admin" }
 rustok-events-module = { path = "crates/modules/rustok-events-module" }
 rustok-commerce-foundation = { path = "crates/modules/rustok-commerce-foundation" }
 rustok-commerce = { path = "crates/modules/rustok-commerce", default-features = false }
+rustok-marketplace-ports = { path = "crates/modules/rustok-marketplace/ports" }
 rustok-marketplace = { path = "crates/modules/rustok-marketplace" }
 rustok-marketplace-seller = { path = "crates/modules/rustok-marketplace-seller" }
+rustok-marketplace-seller-ports = { path = "crates/modules/rustok-marketplace-seller/ports" }
 rustok-marketplace-seller-admin = { path = "crates/modules/rustok-marketplace-seller/admin" }
 rustok-marketplace-listing = { path = "crates/modules/rustok-marketplace-listing" }
+rustok-marketplace-listing-ports = { path = "crates/modules/rustok-marketplace-listing/ports" }
 rustok-marketplace-listing-admin = { path = "crates/modules/rustok-marketplace-listing/admin" }
 rustok-marketplace-allocation = { path = "crates/modules/rustok-marketplace-allocation", default-features = false }
+rustok-marketplace-allocation-ports = { path = "crates/modules/rustok-marketplace-allocation/ports" }
 rustok-marketplace-commission = { path = "crates/modules/rustok-marketplace-commission", default-features = false }
+rustok-marketplace-commission-ports = { path = "crates/modules/rustok-marketplace-commission/ports" }
+rustok-marketplace-balance-ports = { path = "crates/modules/rustok-marketplace-balance/ports" }
 rustok-marketplace-balance = { path = "crates/modules/rustok-marketplace-balance", default-features = false }
+rustok-marketplace-payout-ports = { path = "crates/modules/rustok-marketplace-payout/ports" }
 rustok-marketplace-payout = { path = "crates/modules/rustok-marketplace-payout", default-features = false }
 rustok-accounting = { path = "crates/modules/rustok-accounting" }
 rustok-accounting-ports = { path = "crates/modules/rustok-accounting/ports" }

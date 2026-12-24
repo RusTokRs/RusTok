@@ -56,14 +56,13 @@ pub async fn execute_command(
 pub(super) async fn seller_runtime(
     runtime: &rustok_api::HostRuntimeContext,
     tenant_id: uuid::Uuid,
-) -> Result<rustok_marketplace_seller::MarketplaceSellerRuntime, ServerFnError> {
-    use rustok_core::RusToKModule;
-    use rustok_marketplace_seller::MarketplaceSellerModule;
+) -> Result<rustok_marketplace_seller_ports::MarketplaceSellerRuntime, ServerFnError> {
+    use rustok_marketplace_seller_ports::MARKETPLACE_SELLER_MODULE_SLUG;
 
     let enabled = rustok_api::is_tenant_module_enabled(
         runtime.db(),
         tenant_id,
-        MarketplaceSellerModule.slug(),
+        MARKETPLACE_SELLER_MODULE_SLUG,
     )
     .await
     .map_err(|error| {
@@ -79,7 +78,7 @@ pub(super) async fn seller_runtime(
     }
 
     runtime
-        .shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>()
+        .shared_get::<rustok_marketplace_seller_ports::MarketplaceSellerRuntime>()
         .ok_or_else(|| ServerFnError::new("Marketplace Seller runtime is unavailable"))
 }
 
@@ -93,7 +92,9 @@ async fn marketplace_seller_directory_native(
         use rustok_api::{
             AuthContext, HostRuntimeContext, Permission, TenantContext, request::RequestContext,
         };
-        use rustok_marketplace_seller::{ListMarketplaceSellersInput, MarketplaceSellerReadPort};
+        use rustok_marketplace_seller_ports::{
+            ListMarketplaceSellersInput, MarketplaceSellerReadPort,
+        };
 
         let runtime = expect_context::<HostRuntimeContext>();
         let auth = leptos_axum::extract::<AuthContext>()
@@ -168,7 +169,7 @@ async fn marketplace_seller_detail_native(
         use rustok_api::{
             AuthContext, HostRuntimeContext, Permission, TenantContext, request::RequestContext,
         };
-        use rustok_marketplace_seller::{
+        use rustok_marketplace_seller_ports::{
             ListMarketplaceSellerMembersRequest, MarketplaceSellerReadPort,
             ReadMarketplaceSellerRequest,
         };
@@ -228,7 +229,7 @@ async fn marketplace_seller_command_native(
         use rustok_api::{
             AuthContext, HostRuntimeContext, Permission, TenantContext, request::RequestContext,
         };
-        use rustok_marketplace_seller::{
+        use rustok_marketplace_seller_ports::{
             AddMarketplaceSellerMemberInput, AddMarketplaceSellerMemberRequest,
             CreateMarketplaceSellerInput, MarketplaceSellerCommandPort,
             ReactivateMarketplaceSellerRequest, ReviewMarketplaceSellerOnboardingInput,
@@ -509,11 +510,11 @@ fn parse_uuid(value: &str, field: &str) -> Result<uuid::Uuid, ServerFnError> {
 #[cfg(feature = "ssr")]
 fn parse_seller_status(
     value: Option<&str>,
-) -> Result<Option<rustok_marketplace_seller::MarketplaceSellerStatus>, ServerFnError> {
+) -> Result<Option<rustok_marketplace_seller_ports::MarketplaceSellerStatus>, ServerFnError> {
     value
         .and_then(normalize_text)
         .map(|value| {
-            rustok_marketplace_seller::MarketplaceSellerStatus::parse(value.as_str())
+            rustok_marketplace_seller_ports::MarketplaceSellerStatus::parse(value.as_str())
                 .ok_or_else(|| ServerFnError::new("Invalid seller status"))
         })
         .transpose()
@@ -522,12 +523,15 @@ fn parse_seller_status(
 #[cfg(feature = "ssr")]
 fn parse_onboarding_status(
     value: Option<&str>,
-) -> Result<Option<rustok_marketplace_seller::MarketplaceSellerOnboardingStatus>, ServerFnError> {
+) -> Result<Option<rustok_marketplace_seller_ports::MarketplaceSellerOnboardingStatus>, ServerFnError>
+{
     value
         .and_then(normalize_text)
         .map(|value| {
-            rustok_marketplace_seller::MarketplaceSellerOnboardingStatus::parse(value.as_str())
-                .ok_or_else(|| ServerFnError::new("Invalid onboarding status"))
+            rustok_marketplace_seller_ports::MarketplaceSellerOnboardingStatus::parse(
+                value.as_str(),
+            )
+            .ok_or_else(|| ServerFnError::new("Invalid onboarding status"))
         })
         .transpose()
 }
@@ -535,16 +539,16 @@ fn parse_onboarding_status(
 #[cfg(feature = "ssr")]
 fn parse_member_role(
     value: &str,
-) -> Result<rustok_marketplace_seller::MarketplaceSellerMemberRole, ServerFnError> {
-    rustok_marketplace_seller::MarketplaceSellerMemberRole::parse(value.trim())
+) -> Result<rustok_marketplace_seller_ports::MarketplaceSellerMemberRole, ServerFnError> {
+    rustok_marketplace_seller_ports::MarketplaceSellerMemberRole::parse(value.trim())
         .ok_or_else(|| ServerFnError::new("Invalid marketplace seller member role"))
 }
 
 #[cfg(feature = "ssr")]
 fn parse_member_status(
     value: &str,
-) -> Result<rustok_marketplace_seller::MarketplaceSellerMemberStatus, ServerFnError> {
-    rustok_marketplace_seller::MarketplaceSellerMemberStatus::parse(value.trim())
+) -> Result<rustok_marketplace_seller_ports::MarketplaceSellerMemberStatus, ServerFnError> {
+    rustok_marketplace_seller_ports::MarketplaceSellerMemberStatus::parse(value.trim())
         .ok_or_else(|| ServerFnError::new("Invalid marketplace seller member status"))
 }
 
@@ -575,7 +579,7 @@ fn object_or_empty(
 
 #[cfg(feature = "ssr")]
 fn map_seller(
-    value: rustok_marketplace_seller::MarketplaceSellerResponse,
+    value: rustok_marketplace_seller_ports::MarketplaceSellerResponse,
 ) -> MarketplaceSellerAdminRecord {
     MarketplaceSellerAdminRecord {
         id: value.id.to_string(),
@@ -598,7 +602,7 @@ fn map_seller(
 
 #[cfg(feature = "ssr")]
 fn map_member(
-    value: rustok_marketplace_seller::MarketplaceSellerMemberResponse,
+    value: rustok_marketplace_seller_ports::MarketplaceSellerMemberResponse,
 ) -> MarketplaceSellerAdminMember {
     MarketplaceSellerAdminMember {
         id: value.id.to_string(),
@@ -616,7 +620,7 @@ fn map_member(
 
 #[cfg(feature = "ssr")]
 fn seller_result(
-    seller: rustok_marketplace_seller::MarketplaceSellerResponse,
+    seller: rustok_marketplace_seller_ports::MarketplaceSellerResponse,
 ) -> MarketplaceSellerAdminCommandResult {
     MarketplaceSellerAdminCommandResult {
         seller: Some(map_seller(seller)),
@@ -626,7 +630,7 @@ fn seller_result(
 
 #[cfg(feature = "ssr")]
 fn member_result(
-    member: rustok_marketplace_seller::MarketplaceSellerMemberResponse,
+    member: rustok_marketplace_seller_ports::MarketplaceSellerMemberResponse,
 ) -> MarketplaceSellerAdminCommandResult {
     MarketplaceSellerAdminCommandResult {
         seller: None,
@@ -655,14 +659,14 @@ mod tests {
     fn parse_statuses_validate_input() {
         assert_eq!(
             parse_seller_status(Some("active")).unwrap(),
-            Some(rustok_marketplace_seller::MarketplaceSellerStatus::Active)
+            Some(rustok_marketplace_seller_ports::MarketplaceSellerStatus::Active)
         );
         assert_eq!(parse_seller_status(Some("  ")).unwrap(), None);
         assert!(parse_seller_status(Some("invalid_status")).is_err());
 
         assert_eq!(
             parse_onboarding_status(Some("approved")).unwrap(),
-            Some(rustok_marketplace_seller::MarketplaceSellerOnboardingStatus::Approved)
+            Some(rustok_marketplace_seller_ports::MarketplaceSellerOnboardingStatus::Approved)
         );
         assert!(parse_onboarding_status(Some("unknown")).is_err());
     }
@@ -671,13 +675,13 @@ mod tests {
     fn parse_member_role_and_status_validate_input() {
         assert_eq!(
             parse_member_role("admin").unwrap(),
-            rustok_marketplace_seller::MarketplaceSellerMemberRole::Admin
+            rustok_marketplace_seller_ports::MarketplaceSellerMemberRole::Admin
         );
         assert!(parse_member_role("superadmin").is_err());
 
         assert_eq!(
             parse_member_status("active").unwrap(),
-            rustok_marketplace_seller::MarketplaceSellerMemberStatus::Active
+            rustok_marketplace_seller_ports::MarketplaceSellerMemberStatus::Active
         );
         assert!(parse_member_status("banned").is_err());
     }

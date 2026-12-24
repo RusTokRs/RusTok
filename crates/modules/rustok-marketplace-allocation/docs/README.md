@@ -25,3 +25,5 @@
 - [Crate README](../README.md)
 - [Implementation Plan](./implementation-plan.md)
 - [Commerce Plan](../../rustok-commerce/docs/implementation-plan.md)
+
+The [public Allocation package](../ports/README.md) contains storage-neutral snapshots and selected read/command contracts. Native SQL and durable command receipts remain in Allocation.

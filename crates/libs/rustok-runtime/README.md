@@ -18,6 +18,13 @@ adapters away from framework-specific runtime contexts.
   CLI, deployment agents, workers, and runtime adapters.
 - Resolve `RUSTOK_INSTANCE_ROOT`, prepare the owned root restart-safely, and
   reject paths that escape it when executable adapters derive local subtrees.
+- Own the common trusted native-process execution primitive used by the
+  deployment agent and Modules storage maintenance. Retain the standard OS
+  child before async pipe registration, hold the exact stop capability,
+  reject live residual Linux group members on clean exit, and transfer
+  abandoned unreaped children to the prestarted independent reaper.
+  Callers remain responsible for executable authorization, command arguments,
+  credentials, deadlines and external effects.
 - Provide the node-local static-role materialization primitive: it rehashes
   already pre-staged bytes, creates an immutable digest-addressed role
   directory, and records a non-authoritative restart receipt. An already
@@ -44,6 +51,8 @@ adapters away from framework-specific runtime contexts.
 - `RoleMaterializationRequest`, `materialize_role`, and
   `RoleMaterializationReceipt` for the narrow deployment-agent filesystem
   boundary.
+- `native_process::OwnedNativeChild` (Linux/Windows): original-child
+  ownership, asynchronous pipe adaptation and bounded force settlement.
 - `db_clone`
 - `require_shared`
 - `RuntimeHandleError`
@@ -59,3 +68,14 @@ adapters away from framework-specific runtime contexts.
 See [CRATE_API.md](CRATE_API.md) for the formal public API surface and contract invariants.
 
 See [docs](docs/README.md).
+
+
+## Known Limitations / Pending Implementation
+
+Native process ownership is local evidence only. Linux parent-thread-death
+SIGKILL stops the direct process, not forked descendants; group inspection
+requires trusted cooperating processes and visible proc entries. The
+dedicated reaper cannot supply clean drain evidence. Windows direct-child
+control does not establish Job Object tree containment. Host freeze,
+escaped processes, credential revocation and provider effects remain
+separate deployment responsibilities.

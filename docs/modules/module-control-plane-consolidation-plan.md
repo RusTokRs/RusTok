@@ -196,8 +196,12 @@ below wherever they differ.
   before converting individual async pipes. Partial registration failure
   causes bounded forced settlement; the independent prestarted reaper
   retains abandoned unreaped handles without blocking the runtime. No
-  setup failure or unconfirmed exit can authorize fence release. Linux native launches
-  additionally isolate cooperating roles in their own group and defer
+  setup failure or unconfirmed exit can authorize fence release. This exact
+  local process owner is centralized in `rustok-runtime` and reused by
+  Modules' pinned AWS/Python maintenance tools. Expected leader status
+  with executing residual members rejects tool output, including when a
+  descendant inherits stdout. Linux native launches additionally isolate
+  cooperating roles in their own group and defer
   leader reaping until group settlement. An observed executing member
   after leader exit forces bounded group cleanup and prevents a clean stop
   receipt or launch-fence release. A raw reaped leader cannot authorize

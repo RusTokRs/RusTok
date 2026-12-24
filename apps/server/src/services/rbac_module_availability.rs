@@ -184,6 +184,7 @@ pub(crate) async fn authoritative_permission_availability_for(
 
 /// Credential and recipient authorization must observe the serving owner,
 /// not a locally valid TTL entry that may predate a remote module disable.
+#[cfg(any(feature = "mcp-host", feature = "mod-forum", test))]
 pub(super) async fn resolve_authoritative_permission_availability(
     db: &sea_orm::DatabaseConnection,
     registry: &ModuleRegistry,

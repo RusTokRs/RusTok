@@ -314,7 +314,30 @@ fn host_runtime_without_product_runtime(
         )))
         .with_shared_value(event_bus.clone());
     #[cfg(feature = "marketplace-financial")]
-    let host = host.with_shared_value(MarketplaceFinancialRuntime::in_process(db.clone()));
+    let host = {
+        let allocation =
+            rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(db.clone());
+        let commission = Arc::new(
+            rustok_marketplace_commission::MarketplaceCommissionService::new(
+                db.clone(),
+                allocation.read_port(),
+            ),
+        );
+        let ledger = Arc::new(rustok_marketplace_balance::MarketplaceLedgerService::new(
+            db.clone(),
+            commission.clone(),
+        ));
+        let financial = rustok_marketplace::in_process_marketplace_financial_provider_runtime(
+            commission.clone(),
+            ledger.clone(),
+        );
+        host.with_shared_value(MarketplaceFinancialRuntime::from_selected_ports(
+            allocation.command_port(),
+            commission,
+            ledger,
+            financial,
+        ))
+    };
     let payment_provider_registry = PaymentProviderRegistry::with_manual_provider();
     let cart = crate::support::native_cart_shipping_runtime(db.clone());
     let product =

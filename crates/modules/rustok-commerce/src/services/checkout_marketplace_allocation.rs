@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
-use rustok_marketplace_allocation::{
+use rustok_marketplace_allocation_ports::{
     AllocateMarketplaceOrderLineInput, AllocateMarketplaceOrderLinesInput,
     AllocateMarketplaceOrderLinesResponse, MarketplaceAllocationCommandPort,
 };
@@ -59,12 +59,75 @@ impl CheckoutMarketplaceAllocationStage {
         if let Some(channel) = plan.channel_slug.clone() {
             context = context.with_channel(channel);
         }
-        self.allocation_port
-            .allocate_order_lines(context, request)
+        let response = self
+            .allocation_port
+            .allocate_order_lines(context, request.clone())
             .await
-            .map(Some)
-            .map_err(map_port_error)
+            .map_err(map_port_error)?;
+        validate_allocation_response(tenant_id, &request, &response)?;
+        Ok(Some(response))
     }
+}
+
+/// The independently selected Commission must never receive a checkout
+/// allocation result substituted for another order line or seller.
+fn validate_allocation_response(
+    tenant_id: Uuid,
+    request: &AllocateMarketplaceOrderLinesInput,
+    response: &AllocateMarketplaceOrderLinesResponse,
+) -> CheckoutMarketplaceAllocationResult<()> {
+    let invalid = || {
+        CheckoutMarketplaceAllocationError::Validation(
+            "allocation response does not match the immutable checkout request".to_string(),
+        )
+    };
+    let mut expected: std::collections::BTreeMap<_, _> = request
+        .lines
+        .iter()
+        .map(|line| (line.order_line_item_id, line))
+        .collect();
+    let mut ids = std::collections::BTreeSet::new();
+    if tenant_id.is_nil()
+        || response.order_id != request.order_id
+        || !response
+            .currency_code
+            .trim()
+            .eq_ignore_ascii_case(request.currency_code.trim())
+        || expected.len() != request.lines.len()
+        || response.allocations.len() != expected.len()
+    {
+        return Err(invalid());
+    }
+    for row in &response.allocations {
+        let line = expected
+            .remove(&row.order_line_item_id)
+            .ok_or_else(invalid)?;
+        if row.tenant_id != tenant_id
+            || row.order_id != request.order_id
+            || row.id.is_nil()
+            || !ids.insert(row.id)
+            || row.status
+                != rustok_marketplace_allocation_ports::MarketplaceAllocationStatus::Allocated
+            || !row
+                .currency_code
+                .trim()
+                .eq_ignore_ascii_case(request.currency_code.trim())
+            || row.seller_id != line.seller_id
+            || row.listing_id != line.listing_id
+            || row.master_product_id != line.master_product_id
+            || row.master_variant_id != line.master_variant_id
+            || row.quantity != line.quantity
+            || row.unit_amount != line.unit_amount
+            || row.subtotal_amount != line.subtotal_amount
+            || row.discount_amount != line.discount_amount
+            || row.tax_amount != line.tax_amount
+            || row.total_amount != line.total_amount
+            || row.listing_terms_version != line.listing_terms_version
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }
 
 pub fn order_contains_marketplace_lines(order: &OrderResponse) -> bool {

@@ -6,7 +6,7 @@ use std::sync::{
 use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_marketplace_allocation::{
+use rustok_marketplace_allocation_ports::{
     ListMarketplaceAllocationsByOrderRequest, ListMarketplaceAllocationsBySellerRequest,
     MarketplaceAllocationListResponse, MarketplaceAllocationReadPort, MarketplaceAllocationStatus,
     MarketplaceOrderAllocationResponse, ReadMarketplaceAllocationByLineRequest,

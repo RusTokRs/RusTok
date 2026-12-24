@@ -24,6 +24,8 @@ The module boundary strictly owns:
 - Append-only upgrade safety: `m20261017_000004_enforce_bundle_tenant_integrity` backfills legacy item tenants and fails closed on orphaned, cross-tenant, wrong-Product Variant, duplicate-owner, or duplicate-position data before replacing the legacy schema transactionally.
 - Receipt-bound create, update, delete, add-item, and remove-item commands.
 
+Native item cascades can leave sparse positions and an empty Bundle. Current detail/list reads observe Bundle composition in one owner snapshot; `updated_at` describes Bundle record edits, not a revision of component membership. There is no materialized Bundle Search/Index projection. Unpublishing a component does not remove merchandising configuration or imply sellability.
+
 The module does not currently publish `bundle.created`, `bundle.updated`, or `bundle.deleted` lifecycle events. Those event names must not be consumed as an established contract. Lifecycle publication requires a separate accepted change to the shared `rustok-events` registry, schema, and digest artifacts.
 
 ## Integration

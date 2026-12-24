@@ -64,6 +64,9 @@ ownership of the process. For a test using multiple databases or
 processes across independent database owners, use `with_postgres_databases` with
 a fixed array of distinct names, rather than nesting independent supervisors.
 One worker and shared child registry prevent early deletion of a sibling database.
+Use `with_postgres_databases_from_template0` for migration comparisons requiring
+pristine PostgreSQL databases; it uses the identical acquisition and cleanup
+supervisor, with only the fixed template changed.
 Do not use this helper against a production server. A whole-process or runtime
 shutdown may leave database recovery to the maintainer.
 

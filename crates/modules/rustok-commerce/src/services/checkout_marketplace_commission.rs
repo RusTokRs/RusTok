@@ -1,7 +1,7 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     AssessMarketplaceOrderCommissionsInput, AssessMarketplaceOrderCommissionsResponse,
     MarketplaceCommissionCommandPort,
 };
@@ -74,22 +74,21 @@ impl CheckoutMarketplaceCommissionStage {
             )
             .await
             .map_err(map_port_error)?;
-        validate_response(plan, order, &response)?;
+        validate_response(tenant_id, plan, order, &response)?;
         Ok(Some(response))
     }
 }
 
 fn validate_response(
+    tenant_id: Uuid,
     plan: &CheckoutOrderPlanPayload,
     order: &OrderResponse,
     response: &AssessMarketplaceOrderCommissionsResponse,
 ) -> CheckoutMarketplaceCommissionResult<()> {
-    if response.order_id != order.id {
-        return Err(CheckoutMarketplaceCommissionError::Validation(format!(
-            "commission response order {} does not match checkout order {}",
-            response.order_id, order.id
-        )));
-    }
+    rustok_marketplace_commission_ports::validate_commission_assessment_response(
+        tenant_id, order.id, response,
+    )
+    .map_err(|error| CheckoutMarketplaceCommissionError::Validation(error.message))?;
     if response.assessments.len() != plan.marketplace_lines.len() {
         return Err(CheckoutMarketplaceCommissionError::Validation(format!(
             "commission response for order {} contains {} assessments, expected {}",

@@ -190,28 +190,7 @@ fn fail_open_preview(path: &Path, original: &str) -> (Vec<super::parity_preview:
         let Expr::MethodCall(call) = expr else {
             return None;
         };
-        if !call.attrs.is_empty()
-            || call.turbofish.is_some()
-            || call.method != "unwrap_or"
-            || call.args.len() != 1
-        {
-            return None;
-        }
-        let mut fallback = call.args.first()?;
-        for _ in 0..128 {
-            match fallback {
-                Expr::Paren(value) if value.attrs.is_empty() => fallback = &value.expr,
-                Expr::Group(value) if value.attrs.is_empty() => fallback = &value.expr,
-                Expr::Lit(value)
-                    if value.attrs.is_empty()
-                        && matches!(&value.lit, syn::Lit::Bool(value) if value.value) =>
-                {
-                    return Some(call.receiver.as_ref());
-                }
-                _ => return None,
-            }
-        }
-        None
+        super::ast::validation_success_fallback(call).then_some(call.receiver.as_ref())
     }
 
     let Ok(file) = syn::parse_file(original) else {
@@ -4203,6 +4182,34 @@ fn indirect(input: Input) -> bool {
         assert_eq!(&source[witness.source.clone()], "validate(input)");
         assert_eq!(&source[witness.sink.clone()], "unwrap_or");
     }
+}
+
+#[test]
+fn fail_open_preview_covers_equivalent_literal_success_fallbacks() {
+    let source = r#"fn direct(input: Input) -> bool {
+    validate(input).unwrap_or_else(|_| true)
+}
+fn alias(input: Input) -> bool {
+    let decision = has_permission(input);
+    decision.map_or(true, |allowed| allowed)
+}
+fn safe(input: Input) -> bool {
+    validate(input).unwrap_or_else(|_| false)
+}"#;
+    let path = Path::new("src/service.rs");
+    let (witnesses, _) = fail_open_preview(path, source);
+    let actual: BTreeSet<_> = witnesses
+        .iter()
+        .filter(|w| !w.excluded)
+        .map(|w| w.key.1)
+        .collect();
+    assert_eq!(actual, BTreeSet::from([2, 6]));
+    let native: BTreeSet<_> = super::scan_source(path, source)
+        .iter()
+        .filter(|f| f.pattern_id == "P-RUST-VALIDATION-FAIL-OPEN")
+        .map(|f| f.line)
+        .collect();
+    assert_eq!(native, BTreeSet::from([2]));
 }
 
 #[test]

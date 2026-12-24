@@ -225,3 +225,74 @@ impl ProductVariantIdentityReadPort for CatalogService {
             .collect())
     }
 }
+
+// Publication is a separate optional capability: the identity port above
+// deliberately returns draft and archived SKU identities for administrative writes.
+#[async_trait]
+impl rustok_product_ports::ProductVariantPublicationReadPort for CatalogService {
+    async fn read_variant_publication(
+        &self,
+        context: PortContext,
+        request: rustok_product_ports::ProductVariantPublicationRequest,
+    ) -> Result<Option<rustok_product_ports::ProductVariantPublicationSnapshot>, PortError> {
+        use rustok_product_ports::{
+            ProductVariantPublicationSnapshot, validate_variant_publication_request,
+        };
+        let tenant_id = validate_variant_publication_request(&context, &request)?;
+        // One Product-owned statement: identity, lifecycle and Channel visibility
+        // cannot come from different observations. No foreign owner/stock call.
+        let read = product_variant::Entity::find()
+            .select_only()
+            .column(product_variant::Column::Id)
+            .column(product_variant::Column::ProductId)
+            .column(product::Column::Status)
+            .column(product::Column::PublishedAt)
+            .column(product::Column::Metadata)
+            .inner_join(product::Entity)
+            .filter(product_variant::Column::TenantId.eq(tenant_id))
+            .filter(product::Column::TenantId.eq(tenant_id))
+            .filter(product_variant::Column::Id.eq(request.variant_id))
+            .into_tuple::<(
+                Uuid,
+                Uuid,
+                product::ProductStatus,
+                Option<chrono::DateTime<chrono::FixedOffset>>,
+                serde_json::Value,
+            )>()
+            .one(self.database());
+        let row = tokio::time::timeout(
+            std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default()),
+            read,
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "product.variant_publication_timeout",
+                "SKU publication verification timed out",
+            )
+        })?
+        .map_err(|_| {
+            PortError::unavailable(
+                "product.variant_publication_unavailable",
+                "SKU publication verification is temporarily unavailable",
+            )
+        })?;
+        let Some((variant_id, product_id, status, published_at, metadata)) = row else {
+            return Ok(None);
+        };
+        let proof = ProductVariantPublicationSnapshot {
+            tenant_id,
+            product_id,
+            variant_id,
+            channel_slug: request.channel_slug.clone(),
+            published_in_channel: status == product::ProductStatus::Active
+                && published_at.is_some()
+                && rustok_product_ports::channel_visibility::is_metadata_visible_for_public_channel(
+                    &metadata,
+                    Some(&request.channel_slug),
+                ),
+        };
+        rustok_product_ports::validate_variant_publication_response(&context, &request, &proof)?;
+        Ok(Some(proof))
+    }
+}

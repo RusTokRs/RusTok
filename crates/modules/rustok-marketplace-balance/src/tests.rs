@@ -6,7 +6,7 @@ use std::sync::{
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     ListMarketplaceCommissionAssessmentsByOrderRequest,
     ListMarketplaceCommissionAssessmentsBySellerRequest, ListMarketplaceCommissionRulesRequest,
     MarketplaceCommissionAssessmentListResponse, MarketplaceCommissionAssessmentResponse,
@@ -39,6 +39,8 @@ async fn order_posting_is_balanced_atomic_and_replay_safe() {
     let input = PostMarketplaceOrderLedgerInput {
         order_id,
         posted_at: Utc::now().fixed_offset(),
+        expected_assessment_set_hash: None,
+        expected_currency_code: None,
     };
 
     let posted = service
@@ -119,6 +121,8 @@ async fn order_posting_is_balanced_atomic_and_replay_safe() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at: input.posted_at + Duration::seconds(1),
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await;
@@ -168,6 +172,8 @@ async fn reversed_assessment_is_rejected_before_receipt_admission() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at: Utc::now().fixed_offset(),
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await;
@@ -316,4 +322,319 @@ impl MarketplaceCommissionReadPort for FakeCommissionReader {
             per_page: request.per_page.max(1),
         })
     }
+}
+
+#[tokio::test]
+async fn substituted_selected_assessment_refuses_receipt_and_can_retry() {
+    let db = setup_database().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let order = Uuid::new_v4();
+    let good = assessment(tenant, order, Uuid::new_v4(), 1_000, 100);
+    let duplicate_line = MarketplaceCommissionAssessmentResponse {
+        id: Uuid::new_v4(),
+        allocation_id: Uuid::new_v4(),
+        ..good.clone()
+    };
+    let input = PostMarketplaceOrderLedgerInput {
+        order_id: order,
+        posted_at: Utc::now().fixed_offset(),
+        expected_assessment_set_hash: None,
+        expected_currency_code: None,
+    };
+    for bad in [
+        vec![MarketplaceCommissionAssessmentResponse {
+            tenant_id: Uuid::new_v4(),
+            ..good.clone()
+        }],
+        vec![MarketplaceCommissionAssessmentResponse {
+            seller_id: Uuid::nil(),
+            ..good.clone()
+        }],
+        vec![MarketplaceCommissionAssessmentResponse {
+            rule_version: 0,
+            ..good.clone()
+        }],
+        vec![good.clone(), duplicate_line],
+    ] {
+        let selected =
+            MarketplaceLedgerService::new(db.clone(), Arc::new(FakeCommissionReader::new(bad)));
+        assert!(matches!(
+            selected
+                .post_order_with_receipt(
+                    port_context(tenant, actor, "same"),
+                    tenant,
+                    actor,
+                    "same",
+                    input.clone()
+                )
+                .await,
+            Err(MarketplaceLedgerError::Validation(_))
+        ));
+        assert_eq!(transaction::Entity::find().count(&db).await.unwrap(), 0);
+        assert_eq!(entry::Entity::find().count(&db).await.unwrap(), 0);
+        assert_eq!(receipt::Entity::find().count(&db).await.unwrap(), 0);
+    }
+    let selected =
+        MarketplaceLedgerService::new(db.clone(), Arc::new(FakeCommissionReader::new(vec![good])));
+    let posted = selected
+        .post_order_with_receipt(
+            port_context(tenant, actor, "same"),
+            tenant,
+            actor,
+            "same",
+            input,
+        )
+        .await
+        .unwrap();
+    assert_eq!(posted.debit_total_amount, 1_000);
+    assert_eq!(posted.credit_total_amount, 1_000);
+    assert_eq!(receipt::Entity::find().count(&db).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn exact_assessment_precondition_rejects_substitution_before_receipt_and_replays() {
+    use rustok_marketplace_balance_ports::{
+        commission_assessment_set_hash, verify_ledger_assessment_postings,
+    };
+    let db = setup_database().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let order = Uuid::new_v4();
+    let row = assessment(tenant, order, Uuid::new_v4(), 1000, 100);
+    let expected = commission_assessment_set_hash(std::slice::from_ref(&row));
+    let input = PostMarketplaceOrderLedgerInput {
+        order_id: order,
+        posted_at: Utc::now().fixed_offset(),
+        expected_assessment_set_hash: Some(expected.clone()),
+        expected_currency_code: Some(row.currency_code.clone()),
+    };
+    let mut wrong = row.clone();
+    wrong.seller_id = Uuid::new_v4();
+    let bad =
+        MarketplaceLedgerService::new(db.clone(), Arc::new(FakeCommissionReader::new(vec![wrong])));
+    assert!(
+        bad.post_order_with_receipt(
+            port_context(tenant, actor, "exact"),
+            tenant,
+            actor,
+            "exact",
+            input.clone()
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(receipt::Entity::find().count(&db).await.unwrap(), 0);
+    assert_eq!(transaction::Entity::find().count(&db).await.unwrap(), 0);
+    assert_eq!(entry::Entity::find().count(&db).await.unwrap(), 0);
+    let reader = Arc::new(FakeCommissionReader::new(vec![row]));
+    let service = MarketplaceLedgerService::new(db.clone(), reader.clone());
+    let posted = service
+        .post_order_with_receipt(
+            port_context(tenant, actor, "exact"),
+            tenant,
+            actor,
+            "exact",
+            input.clone(),
+        )
+        .await
+        .unwrap();
+    assert!(verify_ledger_assessment_postings(tenant, order, &posted, &expected).is_ok());
+    let replay = service
+        .post_order_with_receipt(
+            port_context(tenant, actor, "exact"),
+            tenant,
+            actor,
+            "exact",
+            input.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay, posted);
+    assert_eq!(reader.read_count(), 1);
+    let mut bad_proof = input;
+    bad_proof.expected_assessment_set_hash = Some("0".repeat(64));
+    assert!(
+        service
+            .post_order_with_receipt(
+                port_context(tenant, actor, "exact"),
+                tenant,
+                actor,
+                "exact",
+                bad_proof
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(reader.read_count(), 1);
+    assert_eq!(receipt::Entity::find().count(&db).await.unwrap(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL database in RUSTOK_BALANCE_TEST_DATABASE_URL"]
+async fn postgres_verified_ledger_same_key_posts_once()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use rustok_marketplace_balance_ports::{
+        commission_assessment_set_hash, verify_ledger_assessment_postings,
+    };
+    use sea_orm::ConnectionTrait;
+    let url = std::env::var("RUSTOK_BALANCE_TEST_DATABASE_URL")?;
+    assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
+    let mut options = ConnectOptions::new(url);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let first = Database::connect(options.clone()).await?;
+    let second = Database::connect(options).await?;
+    let schema = format!("balance_ports_{}", Uuid::new_v4().simple());
+    first
+        .execute_unprepared(&format!(
+            "CREATE SCHEMA \"{schema}\"; SET search_path TO \"{schema}\""
+        ))
+        .await?;
+    second
+        .execute_unprepared(&format!("SET search_path TO \"{schema}\""))
+        .await?;
+    let result: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
+        let manager = SchemaManager::new(&first);
+        for migration in crate::migrations::migrations() {
+            migration.up(&manager).await?;
+        }
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let order = Uuid::new_v4();
+        let rows = vec![
+            assessment(tenant, order, Uuid::new_v4(), 10_000, 1_000),
+            assessment(tenant, order, Uuid::new_v4(), 20_000, 2_000),
+        ];
+        let hash = commission_assessment_set_hash(&rows);
+        let request = PostMarketplaceOrderLedgerInput {
+            order_id: order,
+            posted_at: Utc::now().fixed_offset(),
+            expected_assessment_set_hash: Some(hash.clone()),
+            expected_currency_code: Some(rows[0].currency_code.clone()),
+        };
+        let reader = Arc::new(FakeCommissionReader::new(rows));
+        let a = MarketplaceLedgerService::new(first.clone(), reader.clone());
+        let b = MarketplaceLedgerService::new(second.clone(), reader.clone());
+        let mut foreign_currency = request.clone();
+        foreign_currency.expected_currency_code = Some("JPY".into());
+        assert!(
+            a.post_order_with_receipt(
+                port_context(tenant, actor, "exact"),
+                tenant,
+                actor,
+                "exact",
+                foreign_currency
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(receipt::Entity::find().count(&first).await?, 0);
+        let (left, right) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(
+                a.post_order_with_receipt(
+                    port_context(tenant, actor, "exact"),
+                    tenant,
+                    actor,
+                    "exact",
+                    request.clone()
+                ),
+                b.post_order_with_receipt(
+                    port_context(tenant, actor, "exact"),
+                    tenant,
+                    actor,
+                    "exact",
+                    request.clone()
+                ),
+            )
+        })
+        .await?;
+        let left = left?;
+        assert_eq!(left, right?);
+        let evidence = verify_ledger_assessment_postings(tenant, order, &left, &hash)?;
+        assert_eq!(evidence.assessment_count, 2);
+        assert_eq!(evidence.commission_total_amount, 3_000);
+        assert_eq!(evidence.seller_proceeds_total_amount, 27_000);
+        assert_eq!(receipt::Entity::find().count(&first).await?, 1);
+        assert_eq!(transaction::Entity::find().count(&first).await?, 1);
+        assert_eq!(entry::Entity::find().count(&first).await?, 6);
+        let before = reader.read_count();
+        assert_eq!(
+            left,
+            b.post_order_with_receipt(
+                port_context(tenant, actor, "exact"),
+                tenant,
+                actor,
+                "exact",
+                request
+            )
+            .await?
+        );
+        assert_eq!(reader.read_count(), before);
+        use rustok_marketplace_balance_ports::{
+            MarketplaceLedgerReversalKind, MarketplaceLedgerReversalLineInput,
+            MarketplaceSellerBalanceBucket, PostMarketplaceLedgerReversalInput,
+            verify_ledger_reversal_response,
+        };
+        let payable = left
+            .entries
+            .iter()
+            .find(|e| e.account_code == MarketplaceLedgerAccountCode::SellerPayable)
+            .unwrap();
+        let reversal_input = PostMarketplaceLedgerReversalInput {
+            kind: MarketplaceLedgerReversalKind::Refund,
+            source_id: Uuid::new_v4(),
+            order_id: order,
+            currency_code: " usd ".into(),
+            reversed_at: Utc::now().fixed_offset(),
+            lines: vec![MarketplaceLedgerReversalLineInput {
+                assessment_id: payable.assessment_id,
+                allocation_id: payable.allocation_id,
+                order_line_item_id: payable.order_line_item_id,
+                seller_id: payable.seller_id.unwrap(),
+                commission_amount: 100,
+                seller_amount: 900,
+                seller_balance_bucket: MarketplaceSellerBalanceBucket::Pending,
+            }],
+            metadata: serde_json::json!({}),
+        };
+        let posted = a
+            .post_reversal_with_receipt(
+                port_context(tenant, actor, "rev"),
+                tenant,
+                actor,
+                "rev",
+                reversal_input.clone(),
+            )
+            .await?;
+        verify_ledger_reversal_response(tenant, &reversal_input, &posted)?;
+        let replay = b
+            .post_reversal_with_receipt(
+                port_context(tenant, actor, "rev"),
+                tenant,
+                actor,
+                "rev",
+                reversal_input,
+            )
+            .await?;
+        assert_eq!(posted, replay);
+        assert_eq!(receipt::Entity::find().count(&first).await?, 2);
+        assert_eq!(transaction::Entity::find().count(&first).await?, 2);
+        assert_eq!(entry::Entity::find().count(&first).await?, 9);
+        assert_eq!(reader.read_count(), before);
+
+        Ok(())
+    }
+    .await;
+    second
+        .execute_unprepared("SET search_path TO public")
+        .await?;
+    first
+        .execute_unprepared(&format!(
+            "SET search_path TO public; DROP SCHEMA \"{schema}\" CASCADE"
+        ))
+        .await?;
+    result
 }

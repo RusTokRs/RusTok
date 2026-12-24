@@ -44,3 +44,16 @@ providers = [
 ]
 context = "rustok_api::ports::PortContext"
 error = "rustok_api::ports::PortError"
+
+
+[fba.provider]
+status = "in_progress"
+role = "provider"
+contract_version = "marketplace.financial_orchestration.v2"
+registry = "contracts/financial-orchestration-v2.json"
+context = "rustok_api::ports::PortContext"
+error = "rustok_api::ports::PortError"
+
+[fba.provider.rollout]
+fallback_profiles = ["embedded_native", "remote_adapter_placeholder"]
+degraded_modes = ["commission_provider_unavailable", "ledger_provider_unavailable", "financial_evidence_requires_review"]

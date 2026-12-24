@@ -9,7 +9,9 @@ use rustok_search::{
     ForumProjectionOwnerTenantHead, ForumProjectionOwnerTenantPageRequest,
     SharedForumProjectionOwnerRevisionSourcePort,
 };
-use sea_orm::{DatabaseConnection, DatabaseTransaction};
+use sea_orm::DatabaseConnection;
+#[cfg(any(feature = "mod-social_graph", test))]
+use sea_orm::DatabaseTransaction;
 
 pub(crate) struct ServerForumProjectionOwnerRevisionSourcePort {
     db: DatabaseConnection,
@@ -74,10 +76,12 @@ impl ForumProjectionOwnerRevisionSourcePort for ServerForumProjectionOwnerRevisi
 /// canonical broker group on a pristine target only when the global neutral
 /// receipt check permits reuse (no physical receipt history for that group).
 /// No route binding, replay floor or runtime activation is established here.
+#[cfg(any(feature = "mod-social_graph", test))]
 pub(crate) struct ForumSearchOfflineRouteSettlement;
 
 // Both same-route adoption and rebind use exactly the same owner ledger
 // proof. Only their physical boundary contracts differ.
+#[cfg(any(feature = "mod-social_graph", test))]
 async fn verify_forum_search_owner_history_on(
     txn: &DatabaseTransaction,
 ) -> rustok_core::Result<()> {
@@ -120,6 +124,7 @@ async fn verify_forum_search_owner_history_on(
     Ok(())
 }
 
+#[cfg(any(feature = "mod-social_graph", test))]
 #[async_trait]
 impl rustok_events_module::OfflineSubscriptionSettlement for ForumSearchOfflineRouteSettlement {
     fn subscription_topic(&self) -> &str {
@@ -145,6 +150,7 @@ impl rustok_events_module::OfflineSubscriptionSettlement for ForumSearchOfflineR
     }
 }
 
+#[cfg(any(feature = "mod-social_graph", test))]
 #[async_trait]
 impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRouteSettlement {
     fn topic(&self) -> &str {

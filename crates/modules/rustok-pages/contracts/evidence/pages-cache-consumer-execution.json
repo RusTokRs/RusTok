@@ -60,7 +60,8 @@
     "crates/libs/rustok-outbox-storage/src/transport.rs",
     "crates/libs/rustok-outbox-storage/src/entity.rs",
     "crates/libs/rustok-outbox-storage/src/clock.rs",
-    ".github/workflows/pages-cache-consumer-exact-main-evidence.yml"
+    ".github/workflows/pages-cache-consumer-exact-main-evidence.yml",
+    "crates/modules/rustok-pages/contracts/evidence/pages-production-relay-native-route-source.json"
   ],
   "output": {
     "format": "pages_cache_consumer_execution_v1",

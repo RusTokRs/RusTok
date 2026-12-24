@@ -1,11 +1,11 @@
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use chrono::Utc;
 use rustok_api::PortContext;
 use rustok_core::generate_id;
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     ListMarketplaceCommissionAssessmentsByOrderRequest, MarketplaceCommissionAssessmentResponse,
-    MarketplaceCommissionAssessmentStatus, MarketplaceCommissionReadPort,
+    MarketplaceCommissionReadPort, validate_commission_assessment_batch,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
@@ -28,7 +28,11 @@ use crate::receipts::{
     rollback_receipt,
 };
 
-const SOURCE_KIND_COMMISSION_BATCH: &str = "commission_assessment_batch";
+use rustok_marketplace_balance_ports::{
+    commission_assessment_set_hash, verify_ledger_assessment_postings,
+};
+const SOURCE_KIND_COMMISSION_BATCH: &str =
+    rustok_marketplace_balance_ports::COMMISSION_BATCH_SOURCE_KIND;
 
 pub struct MarketplaceLedgerService {
     db: DatabaseConnection,
@@ -64,10 +68,29 @@ impl MarketplaceLedgerService {
             ));
         }
         let key = normalize_idempotency_key(idempotency_key)?;
-        let hash = posting_request_hash(actor_id, &input)?;
+        // Keep the original receipt identity stable across the additive verification field.
+        // The expected hash is a precondition, checked separately even for replay.
+        let expected = input.expected_assessment_set_hash.as_deref();
+        let expected_currency = input.expected_currency_code.as_deref();
+        if expected.is_some() != expected_currency.is_some() {
+            return Err(MarketplaceLedgerError::Validation(
+                "expected assessment hash and currency must be supplied together".into(),
+            ));
+        }
+        let mut receipt_input = input.clone();
+        receipt_input.expected_assessment_set_hash = None;
+        receipt_input.expected_currency_code = None;
+        let hash = posting_request_hash(actor_id, &receipt_input)?;
         if let Some(response) =
             replay_existing(&self.db, tenant_id, key.as_str(), hash.as_str()).await?
         {
+            verify_expected(
+                &response,
+                tenant_id,
+                input.order_id,
+                expected,
+                expected_currency,
+            )?;
             return Ok(response);
         }
 
@@ -82,9 +105,28 @@ impl MarketplaceLedgerService {
             .await
             .map_err(map_commission_port_error)?;
         let batch = validate_assessment_batch(tenant_id, input.order_id, assessments)?;
+        let batch_hash = commission_assessment_set_hash(&batch.assessments);
+        if expected.is_some_and(|hash| hash != batch_hash)
+            || expected_currency.is_some_and(|currency| currency != batch.currency_code)
+        {
+            return Err(MarketplaceLedgerError::Validation(
+                "commission assessment set does not match expected posting evidence".into(),
+            ));
+        }
 
+        let batch_currency = batch.currency_code.clone();
         match admit_receipt(&self.db, tenant_id, actor_id, key, hash.as_str()).await? {
-            LedgerReceiptAdmission::Replay(receipt) => replay_receipt(receipt, hash.as_str()),
+            LedgerReceiptAdmission::Replay(receipt) => {
+                let response = replay_receipt(receipt, hash.as_str())?;
+                verify_expected(
+                    &response,
+                    tenant_id,
+                    input.order_id,
+                    expected,
+                    expected_currency,
+                )?;
+                Ok(response)
+            }
             LedgerReceiptAdmission::New(receipt) => {
                 let result = post_in_transaction(
                     &receipt,
@@ -95,7 +137,18 @@ impl MarketplaceLedgerService {
                 )
                 .await;
                 match result {
-                    Ok(response) => complete_receipt(receipt, &response).await,
+                    Ok(response) => {
+                        match verify_expected(
+                            &response,
+                            tenant_id,
+                            input.order_id,
+                            Some(&batch_hash),
+                            Some(&batch_currency),
+                        ) {
+                            Ok(()) => complete_receipt(receipt, &response).await,
+                            Err(error) => rollback_receipt(receipt, error).await,
+                        }
+                    }
                     Err(error) => rollback_receipt(receipt, error).await,
                 }
             }
@@ -131,6 +184,46 @@ impl MarketplaceLedgerService {
             .map(map_entry)
             .collect::<MarketplaceLedgerResult<Vec<_>>>()?;
         map_transaction(transaction, entries)
+    }
+
+    pub async fn read_seller_entries_by_ids(
+        &self,
+        tenant_id: Uuid,
+        request: crate::dto::ReadMarketplaceSellerLedgerEntriesByIdsRequest,
+    ) -> MarketplaceLedgerResult<Vec<MarketplaceLedgerEntryResponse>> {
+        use crate::dto::MAX_LEDGER_ENTRIES_BY_IDS;
+        use std::collections::HashSet;
+        if tenant_id.is_nil()
+            || request.seller_id.is_nil()
+            || request.ledger_entry_ids.is_empty()
+            || request.ledger_entry_ids.len() > MAX_LEDGER_ENTRIES_BY_IDS
+            || request.ledger_entry_ids.iter().any(Uuid::is_nil)
+            || request
+                .ledger_entry_ids
+                .iter()
+                .collect::<HashSet<_>>()
+                .len()
+                != request.ledger_entry_ids.len()
+        {
+            return Err(MarketplaceLedgerError::Validation(
+                "invalid exact seller ledger entry selection".into(),
+            ));
+        }
+        let currency = normalize_currency(request.currency_code)?;
+        entry::Entity::find()
+            .filter(entry::Column::TenantId.eq(tenant_id))
+            .filter(entry::Column::SellerId.eq(request.seller_id))
+            .filter(
+                entry::Column::AccountCode.eq(MarketplaceLedgerAccountCode::SellerPayable.as_str()),
+            )
+            .filter(entry::Column::CurrencyCode.eq(currency))
+            .filter(entry::Column::Id.is_in(request.ledger_entry_ids))
+            .order_by_asc(entry::Column::Id)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(map_entry)
+            .collect()
     }
 
     pub async fn list_seller_entries(
@@ -178,6 +271,23 @@ impl MarketplaceLedgerService {
     }
 }
 
+fn verify_expected(
+    response: &MarketplaceLedgerTransactionResponse,
+    tenant_id: Uuid,
+    order_id: Uuid,
+    expected: Option<&str>,
+    expected_currency: Option<&str>,
+) -> MarketplaceLedgerResult<()> {
+    if expected_currency.is_some_and(|currency| currency != response.currency_code) {
+        return Err(MarketplaceLedgerError::ReceiptCorrupt);
+    }
+    if let Some(expected) = expected {
+        verify_ledger_assessment_postings(tenant_id, order_id, response, expected)
+            .map_err(|_| MarketplaceLedgerError::ReceiptCorrupt)?;
+    }
+    Ok(())
+}
+
 struct AssessmentBatch {
     currency_code: String,
     debit_total_amount: i64,
@@ -190,95 +300,12 @@ fn validate_assessment_batch(
     order_id: Uuid,
     assessments: Vec<MarketplaceCommissionAssessmentResponse>,
 ) -> MarketplaceLedgerResult<AssessmentBatch> {
-    if assessments.is_empty() {
-        return Err(MarketplaceLedgerError::Validation(format!(
-            "order {order_id} has no commission assessments"
-        )));
-    }
-    let currency_code = normalize_currency(assessments[0].currency_code.clone())?;
-    let mut assessment_ids = HashSet::with_capacity(assessments.len());
-    let mut allocation_ids = HashSet::with_capacity(assessments.len());
-    let mut debit_total = 0_i64;
-    let mut credit_total = 0_i64;
-
-    for assessment in &assessments {
-        // INVARIANT: In-memory input validation that the external assessment response matches command tenant and order scope.
-        if assessment.tenant_id != tenant_id || assessment.order_id != order_id {
-            return Err(MarketplaceLedgerError::Validation(
-                "commission assessment batch does not match tenant or order scope".to_string(),
-            ));
-        }
-        if assessment.status != MarketplaceCommissionAssessmentStatus::Assessed {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "commission assessment {} is `{}` and cannot be posted",
-                assessment.id,
-                assessment.status.as_str()
-            )));
-        }
-        if normalize_currency(assessment.currency_code.clone())? != currency_code {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "order {order_id} commission assessments contain multiple currencies"
-            )));
-        }
-        if !assessment_ids.insert(assessment.id) {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "commission assessment {} appears more than once",
-                assessment.id
-            )));
-        }
-        if !allocation_ids.insert(assessment.allocation_id) {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "allocation {} appears in multiple commission assessments",
-                assessment.allocation_id
-            )));
-        }
-        for (amount, field) in [
-            (
-                assessment.allocation_total_amount,
-                "allocation_total_amount",
-            ),
-            (assessment.commission_amount, "commission_amount"),
-            (assessment.seller_proceeds_amount, "seller_proceeds_amount"),
-        ] {
-            if amount < 0 {
-                return Err(MarketplaceLedgerError::Validation(format!(
-                    "assessment {} has negative {field}",
-                    assessment.id
-                )));
-            }
-        }
-        let expected_total = assessment
-            .commission_amount
-            .checked_add(assessment.seller_proceeds_amount)
-            .ok_or_else(|| {
-                MarketplaceLedgerError::Validation(
-                    "commission assessment credit total overflow".to_string(),
-                )
-            })?;
-        if expected_total != assessment.allocation_total_amount {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "assessment {} is not balanced against its allocation total",
-                assessment.id
-            )));
-        }
-        debit_total = debit_total
-            .checked_add(assessment.allocation_total_amount)
-            .ok_or_else(|| {
-                MarketplaceLedgerError::Validation("ledger debit total overflow".to_string())
-            })?;
-        credit_total = credit_total.checked_add(expected_total).ok_or_else(|| {
-            MarketplaceLedgerError::Validation("ledger credit total overflow".to_string())
-        })?;
-    }
-    if debit_total != credit_total {
-        return Err(MarketplaceLedgerError::Validation(
-            "commission assessment batch is not balanced".to_string(),
-        ));
-    }
+    let totals = validate_commission_assessment_batch(tenant_id, order_id, &assessments)
+        .map_err(|error| MarketplaceLedgerError::Validation(error.message))?;
     Ok(AssessmentBatch {
-        currency_code,
-        debit_total_amount: debit_total,
-        credit_total_amount: credit_total,
+        currency_code: totals.currency_code,
+        debit_total_amount: totals.allocation_total_amount,
+        credit_total_amount: totals.allocation_total_amount,
         assessments,
     })
 }
@@ -435,9 +462,10 @@ async fn insert_entry(
         seller_id: Set(input.seller_id),
         account_code: Set(input.account_code.as_str().to_string()),
         direction: Set(input.direction.as_str().to_string()),
-        currency_code: Set(input.assessment.currency_code.clone()),
+        currency_code: Set(input.assessment.currency_code.trim().to_ascii_uppercase()),
         amount: Set(input.amount),
         metadata: Set(serde_json::json!({
+            "listing_id": input.assessment.listing_id,
             "rule_id": input.assessment.rule_id,
             "rule_key": input.assessment.rule_key,
             "rule_version": input.assessment.rule_version,

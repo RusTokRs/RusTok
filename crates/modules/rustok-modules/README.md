@@ -651,13 +651,19 @@ owner-only database/credential isolation and provider verification remain
 open. Direct CLI apply is removed; old binaries still require IAM exclusion.
 
 The AWS generation and restore maintenance adapters share a Linux-only
-bounded subprocess transport. Each invocation owns a new process group;
-error, cancellation and timeout signal the group before the leader can be
-reaped, and successful calls also kill residual group members. Direct child
-reaping is explicit on normal/error paths, best effort on dropped futures.
-This does not contain processes that escape the group, prove remote requests
-stopped or survive abrupt host/process death. Independent deployment process
-containment, credential revocation and provider evidence remain required.
+bounded subprocess transport using the canonical `rustok-runtime` native
+child owner. The original OS handle is retained before async pipe setup;
+every invocation has a private process group and a pre-exec parent-death
+signal for its direct tool. Expected leader exit is insufficient when
+executing group members remain: force cleanup and reject the response.
+Leader observation runs concurrently with bounded stdin/stdout so an
+inherited open pipe cannot hide group failure until the outer deadline.
+Error, cancellation and timeout retain exact ownership for forced
+settlement or the prestarted independent abandonment reaper. No forced exit,
+late output or uncertain cleanup establishes success. Forked or escaped
+descendants and provider effects after abrupt host failure still require
+independent deployment containment, credential revocation and provider
+evidence.
 
 The concrete restore STS issuer requires the reviewed S3 writer-fence plan.
 It binds the exact restore selection, role ARN/ID/trust, additive Denies and

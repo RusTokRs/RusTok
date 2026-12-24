@@ -63,7 +63,8 @@ direct trusted role when its spawning agent thread dies, including abrupt
 agent termination without Rust Drop. The managed launch fence is
 quarantined before the first spawn attempt, not after a Child is returned:
 async process registration can fail after OS process creation. Stock
-native launches now use the standard OS child handle directly, establishing
+native launches use the shared `rustok-runtime` native process owner (also
+used by pinned storage maintenance), retaining the standard OS child handle directly, establishing
 its exact stop guard before converting the individual stdin/stdout pipes
 to Tokio adapters. A partial registration failure triggers bounded forced
 settlement without losing the process handle. The abandonment reaper is

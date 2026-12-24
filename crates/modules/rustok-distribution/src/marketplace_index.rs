@@ -1,5 +1,5 @@
 //! Explicit Marketplace publication and verified shadow reads on separate PostgreSQL databases.
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
@@ -9,11 +9,10 @@ use rustok_index::{
     MutationApplyOutcome, MutationDelivery, PostgresMutationStore, SchemaRef, SchemaRegistry,
     SchemaVersion, lock_index_storage_identity,
 };
-use rustok_marketplace_listing::{
-    BuyerSellerMatchRequest, BuyerSellerOfferMatch, MarketplaceBuyerSellerMatchPort,
-    buyer_offer_source::{
-        BuyerOfferObservation, BuyerOfferScope, lock_buyer_offer_candidates, lock_buyer_offers,
-    },
+use rustok_marketplace_listing_ports::{
+    BuyerOfferObservation, BuyerOfferScope, BuyerSellerMatchRequest, BuyerSellerOfferMatch,
+    MarketplaceBuyerOfferSourcePort, MarketplaceBuyerSellerMatchPort,
+    validate_buyer_offer_candidates, validate_buyer_offer_publication,
 };
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
@@ -21,6 +20,9 @@ use sea_orm::{
 };
 use thiserror::Error;
 use uuid::Uuid;
+
+pub type NativeMarketplaceBuyerOfferSourcePort =
+    dyn MarketplaceBuyerOfferSourcePort<DatabaseTransaction>;
 
 const DELIVERY_NAMESPACE: Uuid = Uuid::from_u128(0xb4cf1e9c52034c27ad269dabdae880ff);
 
@@ -82,9 +84,11 @@ pub fn buyer_offer_index_schema() -> Result<IndexSchema, DomainError> {
 pub async fn publish_buyer_offers_to_separate_store(
     owner: &DatabaseConnection,
     index: &DatabaseConnection,
+    listing_source: Option<&NativeMarketplaceBuyerOfferSourcePort>,
     request: BuyerOfferPublish,
 ) -> Result<Vec<MutationApplyOutcome>, BuyerOfferPublishError> {
     use BuyerOfferPublishError as E;
+    let listing_source = listing_source.ok_or_else(listing_source_unavailable)?;
     let budget = request
         .context
         .deadline_ms
@@ -111,7 +115,10 @@ pub async fn publish_buyer_offers_to_separate_store(
             .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .await?;
         cap_statement_timeout(&source, budget as i64).await?;
-        let observations = lock_buyer_offers(&source, &request.context, &request.scope).await?;
+        let observations = listing_source
+            .lock_buyer_offers(&source, &request.context, &request.scope)
+            .await?;
+        validate_buyer_offer_publication(&request.context, &request.scope, &observations)?;
         let schema = buyer_offer_index_schema().map_err(|_| E::Index)?;
         let mut registry = SchemaRegistry::new();
         registry
@@ -173,6 +180,7 @@ pub struct SeparateIndexBuyerSellerMatcher {
     owner: DatabaseConnection,
     index: DatabaseConnection,
     index_storage_id: Uuid,
+    listing_source: Option<Arc<NativeMarketplaceBuyerOfferSourcePort>>,
 }
 
 impl SeparateIndexBuyerSellerMatcher {
@@ -180,11 +188,13 @@ impl SeparateIndexBuyerSellerMatcher {
         owner: DatabaseConnection,
         index: DatabaseConnection,
         index_storage_id: Uuid,
+        listing_source: Option<Arc<NativeMarketplaceBuyerOfferSourcePort>>,
     ) -> Self {
         Self {
             owner,
             index,
             index_storage_id,
+            listing_source,
         }
     }
 }
@@ -196,6 +206,10 @@ impl MarketplaceBuyerSellerMatchPort for SeparateIndexBuyerSellerMatcher {
         context: PortContext,
         request: BuyerSellerMatchRequest,
     ) -> Result<Vec<BuyerSellerOfferMatch>, PortError> {
+        let listing_source = self
+            .listing_source
+            .as_deref()
+            .ok_or_else(listing_source_unavailable)?;
         let invalid = || {
             PortError::validation(
                 "marketplace_listing.buyer_offer_index_scope_invalid",
@@ -238,7 +252,10 @@ impl MarketplaceBuyerSellerMatchPort for SeparateIndexBuyerSellerMatcher {
             cap_statement_timeout(&source, budget as i64)
                 .await
                 .map_err(|_| unreadable_offer_index())?;
-            let observations = lock_buyer_offer_candidates(&source, &context, &request).await?;
+            let observations = listing_source
+                .lock_buyer_offer_candidates(&source, &context, &request)
+                .await?;
+            validate_buyer_offer_candidates(&context, &request, &observations)?;
             let target = self
                 .index
                 .begin()
@@ -292,10 +309,15 @@ pub(crate) async fn verify_buyer_offers_in_index_snapshot(
     owner: &DatabaseTransaction,
     index: &DatabaseTransaction,
     expected_storage: Uuid,
+    listing_source: Option<&NativeMarketplaceBuyerOfferSourcePort>,
     context: &PortContext,
     request: &BuyerSellerMatchRequest,
 ) -> Result<Vec<BuyerSellerOfferMatch>, PortError> {
-    let observations = lock_buyer_offer_candidates(owner, context, request).await?;
+    let listing_source = listing_source.ok_or_else(listing_source_unavailable)?;
+    let observations = listing_source
+        .lock_buyer_offer_candidates(owner, context, request)
+        .await?;
+    validate_buyer_offer_candidates(context, request, &observations)?;
     let tenant = context
         .tenant_id
         .parse()
@@ -337,7 +359,7 @@ fn buyer_offer_deliveries(
                 request.seller_id,
                 &request.market_slug,
                 &request.channel_slug,
-                *row,
+                row.clone(),
             )
         })
         .collect::<Result<Vec<_>, _>>()
@@ -391,6 +413,7 @@ fn offer_delivery(
         variant_id,
         source_version,
         eligible_terms_version,
+        ..
     } = observation;
     let key = EntityKey {
         tenant_id,
@@ -452,4 +475,11 @@ async fn cap_statement_timeout(
         ))
         .await?;
     Ok(())
+}
+
+fn listing_source_unavailable() -> PortError {
+    PortError::unavailable(
+        "marketplace_listing.listing_source_capability_unavailable",
+        "Selected Listing transaction authority is unavailable",
+    )
 }

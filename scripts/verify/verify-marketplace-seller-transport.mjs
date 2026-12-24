@@ -101,7 +101,7 @@ for (const marker of [
   "resolved_locale: value.resolved_locale",
   "MarketplaceSellerReadPort::list_members",
   "MarketplaceSellerCommandPort::create_seller",
-  "shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>()",
+  "shared_get::<rustok_marketplace_seller_ports::MarketplaceSellerRuntime>()",
   "service.command_port()",
   "is_tenant_module_enabled(",
   "ensure_permission",

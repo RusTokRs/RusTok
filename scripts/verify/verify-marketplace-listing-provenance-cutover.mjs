@@ -6,7 +6,7 @@ const root = process.cwd();
 const files = {
   listing: "crates/modules/rustok-marketplace-listing/src/entities/listing.rs",
   event: "crates/modules/rustok-marketplace-listing/src/entities/listing_event.rs",
-  dto: "crates/modules/rustok-marketplace-listing/src/dto.rs",
+  dto: "crates/modules/rustok-marketplace-listing/ports/src/dto.rs",
   storage: "crates/modules/rustok-marketplace-listing/src/listing_events.rs",
   migration: "crates/modules/rustok-marketplace-listing/src/migrations/m20260717_000003_backfill_listing_event_provenance.rs",
   migrations: "crates/modules/rustok-marketplace-listing/src/migrations/mod.rs",

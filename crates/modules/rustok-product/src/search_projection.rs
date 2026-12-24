@@ -39,9 +39,6 @@ use crate::{
 };
 
 pub(crate) const COMMERCE_SEARCH_SOURCE_MODULE: &str = "commerce";
-#[cfg(test)]
-use crate::ProductSearchVariantCommerceFacts;
-
 const PRODUCT_SEARCH_PROJECTION_PAGE_SIZE: usize = 16;
 
 pub(crate) const SEARCH_PROJECTION_PROFILE_TARGET: &str =

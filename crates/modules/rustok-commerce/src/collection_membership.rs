@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
+use rustok_product_ports::postgres_projection::POSTGRES_COLLECTION_CANDIDATE_FACTS;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
 use serde::Deserialize;
 use serde_json::Value;
@@ -151,35 +152,51 @@ async fn read_membership(
             "The complete collection and Product scope could not be verified",
         )
     };
-    let rows = owner.query_all_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT product.id AS product_id, product.primary_category_id, product.product_type,
+    // Compose Product's declared native relation and Commerce's own membership
+    // in one statement. No private Product table/column mapping belongs here.
+    let sql = format!(
+        "SELECT product.product_id, product.primary_category_id, product.product_type,
                 collection.type AS collection_type, collection.conditions IS NULL AS rules_absent,
                 CASE WHEN octet_length(collection.conditions::text) <= 4096
                     THEN collection.conditions END AS conditions,
                 membership.product_id IS NOT NULL AS member
          FROM collections collection
          CROSS JOIN pg_catalog.jsonb_array_elements_text($3::jsonb) AS candidate(id)
-         JOIN products product ON product.id = candidate.id::uuid AND product.tenant_id = $1
+         JOIN ({POSTGRES_COLLECTION_CANDIDATE_FACTS}) product
+              ON product.product_id = candidate.id::uuid AND product.tenant_id = $1
          LEFT JOIN collection_products membership
               ON collection.type = 'manual'
              AND membership.tenant_id = collection.tenant_id
-             AND membership.collection_id = collection.id AND membership.product_id = product.id
+             AND membership.collection_id = collection.id AND membership.product_id = product.product_id
          WHERE collection.id = $2 AND collection.tenant_id = $1
             AND collection.deleted_at IS NULL
             AND NOT EXISTS (
-                SELECT 1 FROM unnest(ARRAY['collections','collection_products','products']) name
+                SELECT 1 FROM unnest(ARRAY['collections','collection_products']) name
                 LEFT JOIN pg_catalog.pg_class installed
                   ON installed.oid = pg_catalog.to_regclass(name)
                   AND installed.relnamespace = pg_catalog.to_regnamespace(pg_catalog.current_schema())
                   AND installed.relkind = 'r' AND installed.relpersistence = 'p'
                 WHERE installed.oid IS NULL
             )
-         ORDER BY product.id",
-        [tenant.into(), collection_id.into(), serde_json::json!(scope).into()],
-    )).await.map_err(|_| PortError::unavailable(
-        "commerce.collection_membership_unavailable", "Collection membership could not be read",
-    ))?;
+         ORDER BY product.product_id"
+    );
+    let rows = owner
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            [
+                tenant.into(),
+                collection_id.into(),
+                serde_json::json!(scope).into(),
+            ],
+        ))
+        .await
+        .map_err(|_| {
+            PortError::unavailable(
+                "commerce.collection_membership_unavailable",
+                "Collection membership could not be read",
+            )
+        })?;
     if rows.len() != scope.len() {
         return Err(unverified());
     }

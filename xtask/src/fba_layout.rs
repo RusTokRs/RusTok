@@ -1,6 +1,7 @@
 use crate::manifest_io::load_manifest_from;
 use anyhow::{Context, Result, ensure};
-use std::collections::HashSet;
+use rustok_manifest::ModuleSpec;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Component, Path};
 use toml::Value;
@@ -10,11 +11,10 @@ const GRPC_FEATURES: [&str; 2] = ["grpc-client", "grpc-server"];
 
 /// Checks declared dependencies and source placement. Runtime profiles need separate evidence.
 pub(crate) fn lint(workspace: &Path, slug: &str) -> Result<()> {
-    let manifest = load_manifest_from(&workspace.join("modules.toml"))?;
-    let owner = manifest
-        .modules
-        .get(slug)
-        .with_context(|| format!("Unknown native path module '{slug}' in modules.toml"))?;
+    let (owners, registered) = declared_layout_owners(workspace)?;
+    let owner = owners.get(slug).with_context(|| {
+        format!("Unknown native path module '{slug}' in declared module profiles")
+    })?;
     let owner_path = owner.path.as_deref().map(Path::new).filter(|path| {
         owner.source == "path"
             && !path.as_os_str().is_empty()
@@ -66,13 +66,14 @@ pub(crate) fn lint(workspace: &Path, slug: &str) -> Result<()> {
     let owner_name = owner.crate_name.as_str();
     let ports_name = format!("{owner_name}-ports");
     ensure!(
-        !manifest.modules.values().any(|module| {
-            module.crate_name == ports_name
-                || module
+        !registered.contains(&ports_name)
+            && !owners.values().any(|module| {
+                module
                     .path
                     .as_deref()
                     .is_some_and(|path| Path::new(path) == ports_path)
-        }) && !ports_root.join("rustok-module.toml").exists(),
+            })
+            && !ports_root.join("rustok-module.toml").exists(),
         "The FBA ports package belongs to '{slug}' and must not have a separate module identity"
     );
     ensure!(
@@ -91,11 +92,7 @@ pub(crate) fn lint(workspace: &Path, slug: &str) -> Result<()> {
         "Standalone binaries belong to the owner, not its ports package"
     );
 
-    let registered_owners: HashSet<&str> = manifest
-        .modules
-        .values()
-        .map(|module| module.crate_name.as_str())
-        .collect();
+    let registered_owners: HashSet<&str> = registered.iter().map(String::as_str).collect();
     let catalog = workspace_table.get("dependencies");
     check_manifests(
         owner_name,
@@ -138,6 +135,57 @@ pub(crate) fn lint(workspace: &Path, slug: &str) -> Result<()> {
         );
     }
     check_service(&owner_manifest, &owner_root, grpc.then_some(ports_key))?;
+    Ok(())
+}
+
+/// Static package inventory, independent of which profile is selected for
+/// a deployment. Profile-only native owners must not escape the same lint.
+fn declared_layout_owners(
+    workspace: &Path,
+) -> Result<(BTreeMap<String, ModuleSpec>, HashSet<String>)> {
+    let mut paths = vec![workspace.join("modules.toml")];
+    for entry in fs::read_dir(workspace)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if (name.starts_with("modules.") && name.ends_with(".toml"))
+            || name == "modules.toml.example"
+        {
+            if entry.path() != workspace.join("modules.toml") {
+                paths.push(entry.path());
+            }
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    let mut owners = BTreeMap::new();
+    let mut registered = HashSet::new();
+    for path in paths {
+        let profile = load_manifest_from(&path)?;
+        for (slug, spec) in profile.modules {
+            registered.insert(spec.crate_name.clone());
+            if spec.source == "path" {
+                merge_native_identity(&mut owners, slug, spec)
+                    .with_context(|| format!("Conflicting native owner in {}", path.display()))?;
+            }
+        }
+    }
+    Ok((owners, registered))
+}
+
+fn merge_native_identity(
+    owners: &mut BTreeMap<String, ModuleSpec>,
+    slug: String,
+    spec: ModuleSpec,
+) -> Result<()> {
+    if let Some(existing) = owners.get(&slug) {
+        ensure!(
+            existing.crate_name == spec.crate_name && existing.path == spec.path,
+            "Native module '{slug}' has conflicting package or path declarations"
+        );
+    } else {
+        owners.insert(slug, spec);
+    }
     Ok(())
 }
 
@@ -455,6 +503,30 @@ owner-contract = { package = "rustok-sample-ports", path = "ports" }
     const CATALOG: &str = r#"
 private-owner = { package = "rustok-peer", path = "crates/modules/rustok-peer" }
 "#;
+
+    #[test]
+    fn profile_only_identity_is_included_and_conflicts_are_rejected() {
+        let entry = |path: &str| -> ModuleSpec {
+            toml::from_str(&format!(
+                "crate = \"rustok-profile-seller\"\nsource = \"path\"\npath = \"{path}\"\n"
+            ))
+            .unwrap()
+        };
+        let mut owners = BTreeMap::new();
+        merge_native_identity(&mut owners, "seller".into(), entry("crates/modules/seller"))
+            .unwrap();
+        assert_eq!(owners["seller"].crate_name, "rustok-profile-seller");
+        merge_native_identity(&mut owners, "seller".into(), entry("crates/modules/seller"))
+            .unwrap();
+        assert!(
+            merge_native_identity(
+                &mut owners,
+                "seller".into(),
+                entry("crates/modules/substitute")
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn ports_dependency_is_local_and_base_builds_need_no_grpc() {

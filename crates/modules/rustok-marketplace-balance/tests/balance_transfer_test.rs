@@ -12,7 +12,7 @@ use rustok_marketplace_balance::entities::{
     balance_transfer, balance_transfer_line, entry_balance_bucket, transaction,
 };
 use rustok_marketplace_balance::{MarketplaceLedgerError, MarketplaceLedgerService};
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     ListMarketplaceCommissionAssessmentsByOrderRequest,
     ListMarketplaceCommissionAssessmentsBySellerRequest, ListMarketplaceCommissionRulesRequest,
     MarketplaceCommissionAssessmentListResponse, MarketplaceCommissionAssessmentResponse,
@@ -46,6 +46,8 @@ async fn transfers_move_seller_payable_between_buckets_and_replay_exactly() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at,
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await
@@ -239,6 +241,8 @@ async fn cumulative_reference_capacity_rejects_reusing_an_original_credit() {
             PostMarketplaceOrderLedgerInput {
                 order_id,
                 posted_at,
+                expected_assessment_set_hash: None,
+                expected_currency_code: None,
             },
         )
         .await

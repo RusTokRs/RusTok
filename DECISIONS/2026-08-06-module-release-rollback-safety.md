@@ -265,7 +265,9 @@ with bounded retries for three seconds. No supervisor poll is required.
 A shared short ownership lock serializes force intent, synchronous final
 reaping and abandonment, so an old numeric PGID cannot be targeted after
 leader settlement. The stock child owner does not expose raw mutable child
-access. Force intent is sticky before signaling and invalidates clean
+access. This exact host process lifecycle is owned by `rustok-runtime`
+and shared with the pinned AWS/Python maintenance transport; Modules and
+the deployment agent retain their own admission and response contracts. Force intent is sticky before signaling and invalidates clean
 evidence even if the original leader returned zero. The watchdog never
 reaps, publishes an exit receipt, or clears a fence; only the exact owner
 can settle. This is an in-agent task, not independent kernel/host failure

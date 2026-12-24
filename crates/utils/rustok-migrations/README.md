@@ -308,6 +308,14 @@ ordered table row multisets. Text representations preserve numeric precision,
 SQL NULL, duplicates and JSON source values. Each journal must match its own
 executable plan; consolidated journal identities may differ.
 
+The PostgreSQL observation regression uses two exclusively acquired
+`template0` databases in the shared group supervisor. A partial creation
+failure cannot authorize removing the colliding database. Bounded opaque
+observer processes must settle successfully before fixture cleanup is allowed;
+an uncertain process/reader failure retains the owned group for recovery.
+The production verification algorithm and role/template-specific harness
+remain unchanged.
+
 The observer requires complete read privileges and quiescent fixture writers.
 Fixture URLs explicitly name their host, user and database and currently do not
 accept query options or fragments. IPv6 and percent-encoded identities are

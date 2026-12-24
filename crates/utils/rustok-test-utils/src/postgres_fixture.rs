@@ -4,7 +4,7 @@
 //! Tokio runtime is necessary for asynchronous cleanup after cancellation.
 
 use crate::db::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
+    connect_postgres, create_postgres_database_with_template, drop_postgres_database_if_exists,
     postgres_connect_options, postgres_database_url,
 };
 use sea_orm::{Database, DatabaseConnection, DbErr};
@@ -343,6 +343,39 @@ where
     R: Send + 'static,
     E: Send + 'static,
 {
+    with_postgres_databases_using_template(admin_url, database_names, false, work).await
+}
+
+/// Like [with_postgres_databases], but acquire every database from PostgreSQL's
+/// pristine `template0`. Use this for migration comparisons that must exclude
+/// administrator additions to the default template. Acquisition, cancellation,
+/// child ownership and cleanup have the identical supervisor contract.
+pub async fn with_postgres_databases_from_template0<const N: usize, F, Fut, R, E>(
+    admin_url: &str,
+    database_names: [&str; N],
+    work: F,
+) -> Result<R, PostgresFixtureGroupError<E>>
+where
+    F: FnOnce([PostgresDatabase; N]) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<R, E>> + Send + 'static,
+    R: Send + 'static,
+    E: Send + 'static,
+{
+    with_postgres_databases_using_template(admin_url, database_names, true, work).await
+}
+
+async fn with_postgres_databases_using_template<const N: usize, F, Fut, R, E>(
+    admin_url: &str,
+    database_names: [&str; N],
+    template0: bool,
+    work: F,
+) -> Result<R, PostgresFixtureGroupError<E>>
+where
+    F: FnOnce([PostgresDatabase; N]) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<R, E>> + Send + 'static,
+    R: Send + 'static,
+    E: Send + 'static,
+{
     // Validate the complete request before external work. Duplicate requested
     // names are a caller error, not a reason to create and then drop a database.
     assert!(N > 0, "PostgreSQL fixture group must contain a database");
@@ -379,7 +412,9 @@ where
                         return Err(FixtureFailure::Cancelled);
                     }
                     // Never cancel CREATE midflight or drop an uncertain creation.
-                    if let Err(error) = create_postgres_database(&admin, &name).await {
+                    if let Err(error) =
+                        create_postgres_database_with_template(&admin, &name, template0).await
+                    {
                         failed_database = Some(name);
                         return Err(FixtureFailure::Create(error));
                     }

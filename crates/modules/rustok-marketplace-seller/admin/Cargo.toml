@@ -22,8 +22,7 @@ ssr = [
   "leptos/ssr",
   "rustok-api/server",
   "dep:leptos_axum",
-  "dep:rustok-core",
-  "dep:rustok-marketplace-seller",
+  "dep:rustok-marketplace-seller-ports",
 ]
 
 [dependencies]
@@ -31,9 +30,8 @@ rustok-ui-i18n.workspace = true
 leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }
 rustok-api = { workspace = true, default-features = false }
-rustok-core = { workspace = true, optional = true }
 rustok-graphql.workspace = true
-rustok-marketplace-seller = { workspace = true, optional = true }
+rustok-marketplace-seller-ports = { workspace = true, optional = true }
 rustok-ui-core.workspace = true
 rustok-ui-transport.workspace = true
 serde.workspace = true

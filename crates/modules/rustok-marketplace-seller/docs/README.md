@@ -28,6 +28,12 @@ before the new reader persists a checkpoint.
   Events writer in their owner transaction. Both admin transports use the
   host-composed seller ports.
 
+The concrete public declarations live in
+[Marketplace Seller ports](../ports/README.md). Native Seller
+implementation, owner receipts, translations and events stay in this crate.
+Listing/Index require an explicit selected native transaction revision
+participant; an absent or substituted proof cannot publish or match offers.
+
 ## Verification
 
 - `cargo test -p rustok-marketplace-seller`

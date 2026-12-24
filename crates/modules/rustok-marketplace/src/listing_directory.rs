@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rustok_api::{PortContext, PortError};
-use rustok_marketplace_listing::{
+use rustok_marketplace_listing_ports::{
     ListMarketplaceListingsInput, MarketplaceListingEligibilityProjection,
     MarketplaceListingEligibilityRequest, MarketplaceListingListResponse,
     MarketplaceListingReadPort, MarketplaceListingResponse, ReadMarketplaceListingRequest,

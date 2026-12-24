@@ -19,7 +19,7 @@ use crate::listing_events::{
     AppendListingEventParams, append_listing_event, list_listing_events,
     normalize_listing_event_locale,
 };
-use crate::service::{find_listing, load_response_for_model};
+use crate::service::{find_listing, find_listing_for_update, load_response_for_model};
 
 impl MarketplaceListingService {
     pub async fn list_events(
@@ -181,7 +181,8 @@ async fn review_in_transaction(
     receipt: &NewListingCommandReceipt,
     params: ReviewTransactionParams<'_>,
 ) -> MarketplaceListingResult<MarketplaceListingResponse> {
-    let current = find_listing(&receipt.transaction, params.tenant_id, params.listing_id).await?;
+    let current =
+        find_listing_for_update(&receipt.transaction, params.tenant_id, params.listing_id).await?;
     if current.status != MarketplaceListingStatus::PendingReview.as_str() {
         return Err(MarketplaceListingError::InvalidTransition {
             from: format!("{}:{}", current.status, current.approval_status),
@@ -236,7 +237,7 @@ async fn suspend_in_transaction(
     listing_id: Uuid,
     reason: String,
 ) -> MarketplaceListingResult<MarketplaceListingResponse> {
-    let current = find_listing(&receipt.transaction, tenant_id, listing_id).await?;
+    let current = find_listing_for_update(&receipt.transaction, tenant_id, listing_id).await?;
     if current.status != MarketplaceListingStatus::Active.as_str() {
         return Err(MarketplaceListingError::InvalidTransition {
             from: format!("{}:{}", current.status, current.approval_status),

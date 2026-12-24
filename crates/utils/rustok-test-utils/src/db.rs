@@ -148,11 +148,24 @@ pub async fn create_postgres_database(
     admin: &DatabaseConnection,
     database_name: &str,
 ) -> Result<(), sea_orm::DbErr> {
+    create_postgres_database_with_template(admin, database_name, false).await
+}
+
+/// The template is a fixed choice, never a caller-provided SQL identifier.
+pub(crate) async fn create_postgres_database_with_template(
+    admin: &DatabaseConnection,
+    database_name: &str,
+    template0: bool,
+) -> Result<(), sea_orm::DbErr> {
     assert_valid_postgres_database_name(database_name);
+    let template = if template0 { " TEMPLATE template0" } else { "" };
     admin
         .execute_raw(Statement::from_string(
             DbBackend::Postgres,
-            format!("CREATE DATABASE {}", quoted_identifier(database_name)),
+            format!(
+                "CREATE DATABASE {}{template}",
+                quoted_identifier(database_name)
+            ),
         ))
         .await?;
     Ok(())

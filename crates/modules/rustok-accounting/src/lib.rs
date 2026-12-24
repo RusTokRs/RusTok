@@ -62,7 +62,10 @@ pub use events::{
 #[cfg(feature = "server")]
 pub use module::AccountingModule;
 #[cfg(feature = "server")]
-pub use ports::{AccountingBalanceReadPort, AccountingJournalPort};
+pub use ports::{
+    AccountingBalanceReadPort, AccountingJournalPort, AccountingJournalReadPort,
+    AccountingJournalRuntime,
+};
 pub use rustok_accounting_ports::{
     AccountingDocumentPostingPort, LINKED_CHARGEBACK_OPERATION, LINKED_REFUND_OPERATION,
     LinkedChargebackRequest, LinkedRefundRequest, LinkedSettlementRequest, PostingRuleAmount,
@@ -70,4 +73,7 @@ pub use rustok_accounting_ports::{
     SETTLEMENT_PROVIDER_FEE_RULE,
 };
 #[cfg(feature = "server")]
-pub use services::{AccountingJournalService, document_fields, in_process_document_posting_port};
+pub use services::{
+    AccountingJournalService, document_fields, in_process_accounting_journal_runtime,
+    in_process_document_posting_port,
+};

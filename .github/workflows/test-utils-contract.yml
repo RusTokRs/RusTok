@@ -32,6 +32,7 @@ on:
       - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"
       - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres/federated*.rs"
       - "crates/utils/rustok-migrations/src/execution.rs"
+      - "crates/utils/rustok-migrations/src/verification.rs"
       - "crates/utils/rustok-installer-persistence/tests/postgres_base_distribution_import.rs"
       - "crates/utils/rustok-installer-persistence/tests/support/native_handoff.rs"
       - "crates/libs/rustok-core/src/events/**"
@@ -209,8 +210,8 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           cargo test --locked -p rustok-test-utils --no-default-features --test postgres_fixture -- --ignored | tee postgres-fixture.log
-          grep -Eq '^running 7 tests$' postgres-fixture.log
-          grep -Eq 'test result: ok\. 7 passed; 0 failed; 0 ignored' postgres-fixture.log
+          grep -Eq '^running 8 tests$' postgres-fixture.log
+          grep -Eq 'test result: ok\. 8 passed; 0 failed; 0 ignored' postgres-fixture.log
 
       - name: Verify isolated Taxonomy journal late-commit fixture
         env:
@@ -263,6 +264,18 @@ jobs:
           cargo test --locked -p rustok-migrations --no-default-features --lib execution::tests::postgres_installer_retries_with_the_shared_writer_lock -- --ignored --exact | tee migration-writer.log
           grep -Eq '^running 1 test$' migration-writer.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' migration-writer.log
+
+      - name: Verify template0 migration observation on supervised independent databases
+        env:
+          RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+          RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP: /usr/lib/postgresql/16/bin/pg_dump
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP" --version | grep -E 'PostgreSQL\) 16\.'
+          cargo test --locked -p rustok-migrations --no-default-features --lib verification::tests::postgres_detects_schema_data_privilege_and_enforcement_changes -- --ignored --exact | tee migration-observation.log
+          grep -Eq '^running 1 test$' migration-observation.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' migration-observation.log
 
   distribution-postgres:
     name: Independent Distribution PostgreSQL ownership

@@ -3,16 +3,18 @@
 ## Role
 
 `rustok-marketplace-payout` is the canonical owner for marketplace seller payout scheduling and the assignment of seller-payable ledger entries to payout batches.
-It groups payable sub-ledger entries into immutable payout batches for outbound bank and payment processor disbursement.
+It groups payable sub-ledger entries into payout batches; dispatch, funds reservation and settlement are separate follow-on capabilities.
 
 ## Public surface
+
+Consumers import `rustok-marketplace-payout-ports`, including `MarketplacePayoutRuntime`. The selected Balance adapter reads at most 500 exact scoped ledger IDs, without a history scan.
 
 ### Primary Public Types
 
 - `MarketplacePayoutModule`: Native module struct implementing `RusToKModule` and `MigrationSource`.
 - `MarketplacePayoutService`: Core domain service managing payout batches and scheduling.
 - `MarketplacePayoutReadPort`, `MarketplacePayoutCommandPort`: Typed interface contracts for payout queries and scheduling.
-- `MarketplacePayoutStatus`: Payout lifecycle status (`Scheduled`, `Submitted`, `Processing`, `Paid`, `Failed`, `Cancelled`).
+- `MarketplacePayoutStatus`: Payout lifecycle status (`Scheduled`, `Processing`, `Paid`, `Failed`, `Cancelled`).
 - `ScheduleMarketplacePayoutInput`: Payload for scheduling a payout from selected ledger entries.
 - `MarketplacePayoutResponse`, `MarketplacePayoutItemResponse`: Detailed payout record projections.
 - `ReadMarketplacePayoutRequest`, `ListMarketplaceSellerPayoutsRequest`: Query requests.

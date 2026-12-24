@@ -5,7 +5,7 @@ fn marketplace_listing_legacy_provenance_is_truthful_and_irreversible() {
     let event = include_str!(
         "../../../crates/modules/rustok-marketplace-listing/src/entities/listing_event.rs"
     );
-    let dto = include_str!("../../../crates/modules/rustok-marketplace-listing/src/dto.rs");
+    let dto = include_str!("../../../crates/modules/rustok-marketplace-listing/ports/src/dto.rs");
     let storage =
         include_str!("../../../crates/modules/rustok-marketplace-listing/src/listing_events.rs");
     let migration = include_str!(

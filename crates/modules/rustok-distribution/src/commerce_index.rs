@@ -1,8 +1,9 @@
 //! Non-serving comparison of one complete buyer commerce scope.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::marketplace_index::NativeMarketplaceBuyerOfferSourcePort;
 use rustok_api::{PortContext, PortError};
-use rustok_marketplace_listing::BuyerSellerMatchRequest;
+use rustok_marketplace_listing_ports::BuyerSellerMatchRequest;
 use rustok_pricing::StorefrontVariantBasePriceSnapshot;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use thiserror::Error;
@@ -26,6 +27,7 @@ pub struct CommerceIndexScope<'a> {
     pub stock: &'a ChannelStockRefresh,
     pub buyer: &'a BuyerSellerMatchRequest,
     pub buyer_context: &'a PortContext,
+    pub listing_source: Option<&'a NativeMarketplaceBuyerOfferSourcePort>,
 }
 
 #[derive(Debug, Error)]
@@ -62,6 +64,7 @@ pub async fn verify_commerce_in_index_snapshot(
         stock,
         buyer,
         buyer_context,
+        listing_source,
     } = scope;
     let channel = Some(prices.channel_slug());
     let tenant = |context: &PortContext| context.tenant_id.parse::<Uuid>().ok();
@@ -127,6 +130,7 @@ pub async fn verify_commerce_in_index_snapshot(
         owner,
         index,
         stock.index_storage_id,
+        listing_source,
         buyer_context,
         buyer,
     )

@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 36 source diagnostics and one optional compiler
+The current map contains 49 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -96,6 +96,15 @@ including the legacy coverage report and its separate contract-review
 gate restrictions. A clean security review does not demonstrate absence
 of vulnerability. Neither security evidence level establishes exploitability,
 regardless of severity or confidence.
+
+The `P-RUST-CREDENTIAL-ERROR-AS-DENIAL` advisory distinguishes a
+completed negative credential match from unavailable verification. It
+recognizes direct adapters of RusToK's fallible password and OAuth
+client-secret verification APIs that collapse every error into a fixed
+denial or negative boolean. Explicitly classified operational errors,
+legitimate input parsing and unrelated verifiers are outside this source
+shape. Keep internal error classification without disclosing sensitive
+authentication information; the rule does not prove a deployed defect.
 
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector

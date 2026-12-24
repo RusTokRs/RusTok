@@ -34,7 +34,7 @@ pub struct MarketplaceProviderReversalBackfillService {
 impl MarketplaceProviderReversalBackfillService {
     pub fn new(
         db: DatabaseConnection,
-        financial_port: Arc<dyn rustok_marketplace::MarketplaceFinancialCommandPort>,
+        financial_port: Arc<dyn rustok_marketplace_ports::MarketplaceFinancialCommandPort>,
     ) -> Self {
         Self {
             adapter: MarketplaceProviderReversalEventAdapter::new(db.clone(), financial_port),

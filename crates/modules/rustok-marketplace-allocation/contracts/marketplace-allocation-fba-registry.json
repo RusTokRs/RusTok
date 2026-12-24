@@ -5,6 +5,14 @@
   "role": "provider",
   "status": "in_progress",
   "contract_version": "marketplace.allocation.v1",
+  "public_contract_package": "rustok-marketplace-allocation-ports",
+  "selected_runtime": {
+    "read": "MarketplaceAllocationReadPort",
+    "command": "MarketplaceAllocationCommandPort",
+    "composition_root": "server",
+    "checkout_consumers": ["http", "graphql"],
+    "receipt_replay_before_provider_io": true
+  },
   "ownership": {
     "allocation_table": "marketplace_order_allocations",
     "receipt_table": "marketplace_allocation_receipts",
@@ -87,11 +95,9 @@
     "total_amount"
   ],
   "known_gaps": [
-    "platform composition registration",
-    "order checkout composition",
     "allocation cancellation lifecycle",
     "external event contracts and outbox",
-    "postgres contention evidence",
+    "different-key concurrent overlapping allocation contention evidence",
     "admin and seller-facing projections"
   ]
 }

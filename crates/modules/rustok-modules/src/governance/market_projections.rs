@@ -27,7 +27,7 @@ impl RegistryReleaseSelection<'_> {
                 ),
                 vec![(*slug).to_owned().into(), (*version).to_owned().into()],
             ),
-            Self::Slugs(slugs) if slugs.is_empty() => (" AND 1 = 0".into(), Vec::new()),
+            Self::Slugs([]) => (" AND 1 = 0".into(), Vec::new()),
             Self::Slugs(slugs) => (
                 format!(
                     " AND release.slug IN ({})",

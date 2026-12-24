@@ -1,28 +1,12 @@
-//! Minimal Seller-owned state for admitted commercial consumers, without admin prose.
+//! Narrow native operational read adapter without administrative prose.
+use crate::{MarketplaceSellerService, MarketplaceSellerStatus, entities::seller};
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
+pub use rustok_marketplace_seller_ports::{
+    MarketplaceSellerOperationalReadPort, MarketplaceSellerOperationalState,
+};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use uuid::Uuid;
-
-use crate::{MarketplaceSellerService, MarketplaceSellerStatus, entities::seller};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MarketplaceSellerOperationalState {
-    pub tenant_id: Uuid,
-    pub seller_id: Uuid,
-    pub status: MarketplaceSellerStatus,
-}
-
-#[async_trait]
-pub trait MarketplaceSellerOperationalReadPort: Send + Sync {
-    /// No row is a confirmed absence in the tenant. Owner/storage failure
-    /// is distinct, and this operation does not admit a buyer or load prose.
-    async fn read_seller_operational_state(
-        &self,
-        context: PortContext,
-        seller_id: Uuid,
-    ) -> Result<Option<MarketplaceSellerOperationalState>, PortError>;
-}
 
 #[async_trait]
 impl MarketplaceSellerOperationalReadPort for MarketplaceSellerService {

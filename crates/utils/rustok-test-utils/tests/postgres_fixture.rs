@@ -4,7 +4,7 @@ use rustok_test_utils::{
     connect_postgres,
     postgres_fixture::{
         FixtureFailure, PostgresFixtureError, PostgresFixtureGroupError, with_postgres_database,
-        with_postgres_databases,
+        with_postgres_databases, with_postgres_databases_from_template0,
     },
     unique_postgres_database_name,
 };
@@ -236,6 +236,76 @@ async fn group_partial_acquisition_never_drops_a_foreign_database() {
     .await
     .unwrap();
 
+    let admin = connect_postgres(&url).await.unwrap();
+    assert!(!exists(&admin, &first_name).await);
+    assert!(!exists(&admin, &sentinel_name).await);
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn template0_group_preserves_foreign_sentinel_and_cleans_confirmed_names() {
+    let url = disposable_admin_url();
+    let first_name = unique_postgres_database_name("rustok_tpl0_first");
+    let sentinel_name = unique_postgres_database_name("rustok_tpl0_sentinel");
+    let first = first_name.clone();
+    let sentinel = sentinel_name.clone();
+    let admin_url = url.clone();
+    with_postgres_database(&url, &sentinel_name, move |fixture| async move {
+        let db = fixture.connection();
+        db.execute_unprepared(
+            "CREATE TABLE sentinel (id INTEGER PRIMARY KEY); INSERT INTO sentinel VALUES (77)",
+        )
+        .await?;
+        let collision: Result<(), PostgresFixtureGroupError<DbErr>> =
+            with_postgres_databases_from_template0(&admin_url, [&first, &sentinel], |_| async {
+                panic!("partial acquisition must not execute fixture work")
+            })
+            .await;
+        let failure = collision.unwrap_err();
+        assert!(matches!(failure.primary, Some(FixtureFailure::Create(_))));
+        assert_eq!(failure.confirmed_names, [first.clone()]);
+        assert_eq!(failure.failed_database.as_deref(), Some(sentinel.as_str()));
+        assert!(failure.cleanup.is_empty());
+        assert!(!exists(&db, &first).await);
+        assert!(exists(&db, &sentinel).await);
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT id FROM sentinel",
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(row.try_get::<i32>("", "id")?, 77);
+        Ok::<_, DbErr>(())
+    })
+    .await
+    .unwrap();
+
+    // Both former names can now be acquired from template0. Their contents are
+    // independent; the first failed request did not leave a database behind.
+    with_postgres_databases_from_template0(
+        &url,
+        [&first_name, &sentinel_name],
+        |[first, second]| async move {
+            first
+                .connection()
+                .execute_unprepared("CREATE TABLE isolated (id INTEGER)")
+                .await?;
+            let row = second
+                .connection()
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT to_regclass('public.isolated') IS NULL AS absent",
+                ))
+                .await?
+                .unwrap();
+            assert!(row.try_get::<bool>("", "absent")?);
+            Ok::<_, DbErr>(())
+        },
+    )
+    .await
+    .unwrap();
     let admin = connect_postgres(&url).await.unwrap();
     assert!(!exists(&admin, &first_name).await);
     assert!(!exists(&admin, &sentinel_name).await);

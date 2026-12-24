@@ -1,0 +1,21 @@
+[package]
+name = "rustok-marketplace-allocation-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Storage-neutral Marketplace Allocation order-line read and command contracts"
+readme = "README.md"
+
+[dependencies]
+async-trait.workspace = true
+rustok-api = { workspace = true, default-features = false }
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+utoipa = { workspace = true, features = ["uuid", "chrono"] }
+uuid.workspace = true
+
+[lints]
+workspace = true
