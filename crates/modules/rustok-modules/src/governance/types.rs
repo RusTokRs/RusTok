@@ -72,6 +72,7 @@ pub struct ModulePublishRequestRejectCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason: String,
     pub reason_code: String,
 }
@@ -84,6 +85,7 @@ pub struct ModulePublishRequestChangesCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason: String,
     pub reason_code: String,
 }
@@ -95,6 +97,7 @@ pub struct ModulePublishRequestHoldCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason: String,
     pub reason_code: String,
 }
@@ -105,6 +108,7 @@ pub struct ModulePublishRequestResumeCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub reason: String,
     pub reason_code: String,
 }

@@ -84,6 +84,7 @@ pub(crate) struct RegistryMutationHttpResponse {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct RegistryPublishStatusHttpResponse {
     pub(crate) request_id: String,
+    pub(crate) revision: i64,
     pub(crate) slug: String,
     pub(crate) version: String,
     pub(crate) status: String,
@@ -92,20 +93,21 @@ pub(crate) struct RegistryPublishStatusHttpResponse {
     pub(crate) warnings: Vec<String>,
     #[serde(default)]
     pub(crate) errors: Vec<String>,
-    #[serde(default)]
+    #[serde(default, rename = "followUpGates")]
     pub(crate) follow_up_gates: Vec<RegistryPublishStatusFollowUpGate>,
-    #[serde(default)]
+    #[serde(default, rename = "validationStages")]
     pub(crate) validation_stages: Vec<RegistryPublishStatusValidationStage>,
-    #[serde(default)]
+    #[serde(default, rename = "approvalOverrideRequired")]
     pub(crate) approval_override_required: bool,
-    #[serde(default)]
+    #[serde(default, rename = "approvalOverrideReasonCodes")]
     pub(crate) approval_override_reason_codes: Vec<String>,
-    #[serde(default)]
+    #[serde(default, rename = "governanceActions")]
     pub(crate) governance_actions: Vec<RegistryGovernanceActionHttpResponse>,
     pub(crate) next_step: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct RegistryGovernanceActionHttpResponse {
     pub(crate) key: String,
     pub(crate) reason_required: bool,
@@ -136,6 +138,11 @@ pub(crate) struct RegistryPublishValidationHttpRequest {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct RegistryPublishDecisionHttpRequest {
+    #[serde(
+        rename = "expectedRequestRevision",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) expected_request_revision: Option<i64>,
     pub(crate) schema_version: u32,
     pub(crate) dry_run: bool,
     pub(crate) reason: Option<String>,

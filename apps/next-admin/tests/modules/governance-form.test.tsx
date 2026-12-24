@@ -291,6 +291,7 @@ test('destructive confirmation is invalidated when reviewed request revision cha
   fetchHandler = async (_input, init) => {
     if (init?.method === 'GET') return json(status(revision));
     writes++;
+    assert.equal(JSON.parse(String(init?.body)).expectedRequestRevision, 8);
     return json(receipt('reject', false));
   };
   try {
@@ -316,6 +317,52 @@ test('destructive confirmation is invalidated when reviewed request revision cha
     await act(async () => button(mount, 'Reject').click());
     await act(async () => button(mount, 'Confirm Reject?').click());
     assert.equal(writes, 1);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
+test('review retry retains its original revision and UUID, while a new reviewed revision gets a new UUID', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  let revision = 7;
+  const writes: Array<{ revision: number; key: string }> = [];
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET') return json(status(revision));
+    writes.push({
+      revision: JSON.parse(String(init?.body)).expectedRequestRevision,
+      key: new Headers(init?.headers).get('Idempotency-Key')!
+    });
+    if (writes.length === 2) revision = 8;
+    return new Response('response lost', { status: 502 });
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    await act(async () =>
+      setInput(
+        mount.querySelector<HTMLInputElement>('input[placeholder^="e.g."]')!,
+        'security'
+      )
+    );
+    await act(async () =>
+      setInput(mount.querySelector('textarea')!, 'reviewed reason')
+    );
+    for (let i = 0; i < 3; i++) {
+      await act(async () => button(mount, 'Reject').click());
+      await act(async () => button(mount, 'Confirm Reject?').click());
+    }
+    assert.deepEqual(
+      writes.map((write) => write.revision),
+      [7, 7, 8]
+    );
+    assert.equal(writes[0].key, writes[1].key);
+    assert.notEqual(writes[1].key, writes[2].key);
   } finally {
     await act(async () => root.unmount());
     mount.remove();

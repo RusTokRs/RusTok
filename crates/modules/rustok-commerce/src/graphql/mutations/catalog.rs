@@ -1357,7 +1357,7 @@ impl CommerceCatalogMutation {
             locale.unwrap_or_else(|| "en".to_string()),
         )?;
         let expected_slug = input.slug.as_ref().map(|slug| slug.trim().to_lowercase());
-        let expected_owner = bundle_product_id_update(input.bundle_product_id.clone());
+        let expected_owner = bundle_product_id_update(input.bundle_product_id);
         let bundle = selected_bundle_write(
             operation,
             service.update_bundle(

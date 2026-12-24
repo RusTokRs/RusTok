@@ -21,8 +21,24 @@ where
     T: Serialize,
     U: DeserializeOwned,
 {
+    post_registry_json_with_idempotency_parsed(endpoint, payload, auth_token, None)
+}
+
+pub(crate) fn post_registry_json_with_idempotency_parsed<T, U>(
+    endpoint: &str,
+    payload: &T,
+    auth_token: Option<&str>,
+    idempotency_key: Option<&str>,
+) -> Result<U>
+where
+    T: Serialize,
+    U: DeserializeOwned,
+{
     let client = build_registry_http_client(endpoint)?;
     let mut request = client.post(endpoint).json(payload);
+    if let Some(idempotency_key) = idempotency_key {
+        request = request.header("Idempotency-Key", idempotency_key);
+    }
     if let Some(auth_token) = auth_token {
         request = request.bearer_auth(auth_token);
     }

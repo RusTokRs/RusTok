@@ -8,7 +8,12 @@ use crate::db::{
     postgres_database_url,
 };
 use sea_orm::{DatabaseConnection, DbErr};
-use std::{fmt, future::Future, sync::{Arc, Mutex}, time::Duration};
+use std::{
+    fmt,
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{sync::oneshot, task::JoinError};
 
 #[derive(Debug)]
@@ -212,13 +217,18 @@ where
             && (!error.cleanup.is_empty()
                 || matches!(&error.primary, Some(FixtureFailure::Create(_))))
         {
-            eprintln!("{error}: inspect fixture ownership and cleanup before recovery");
+            tracing::error!(
+                error = %error,
+                "Inspect fixture ownership and cleanup before recovery"
+            );
         }
     });
 
-    result.await.unwrap_or_else(|error| Err(PostgresFixtureError {
-        database_name: database_name.to_owned(),
-        primary: Some(FixtureFailure::Supervisor(error)),
-        cleanup: Vec::new(),
-    }))
+    result.await.unwrap_or_else(|error| {
+        Err(PostgresFixtureError {
+            database_name: database_name.to_owned(),
+            primary: Some(FixtureFailure::Supervisor(error)),
+            cleanup: Vec::new(),
+        })
+    })
 }

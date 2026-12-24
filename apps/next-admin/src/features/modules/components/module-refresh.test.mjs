@@ -289,8 +289,18 @@ const governanceReceipt = {
   errors: []
 };
 
-test('governance replay identity excludes irrelevant fields and reviewed revision', () => {
+test('governance replay identity binds the reviewed revision and excludes unrelated fields', () => {
   const validate = { ...governanceCommand, action: 'validate' };
+  assert.notEqual(
+    governanceCommandIdentity({
+      ...governanceCommand,
+      expectedRequestRevision: 7
+    }),
+    governanceCommandIdentity({
+      ...governanceCommand,
+      expectedRequestRevision: 8
+    })
+  );
   assert.equal(
     governanceCommandIdentity(validate),
     governanceCommandIdentity({

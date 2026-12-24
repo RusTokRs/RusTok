@@ -153,6 +153,7 @@ pub(crate) fn publish_via_registry_live(
         registry_url.trim_end_matches('/')
     );
     let approve_request = RegistryPublishDecisionHttpRequest {
+        expected_request_revision: None,
         schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
         dry_run: false,
         reason: approve_reason,

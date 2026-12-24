@@ -14,7 +14,15 @@ export const REQUEST_GOVERNANCE_ACTIONS = new Set([
   'resume'
 ]);
 
+export const REVISION_FENCED_REVIEW_ACTIONS = new Set([
+  'reject',
+  'request_changes',
+  'hold',
+  'resume'
+]);
+
 export interface GovernanceCommand {
+  expectedRequestRevision?: number;
   action: string;
   slug: string;
   requestId: string | null;
@@ -26,7 +34,7 @@ export interface GovernanceCommand {
 }
 
 /** The replay identity is the actual owner command, not unrelated form fields
- * or the mutable observation revision (which is not sent by this REST API). */
+ * and includes the reviewed revision for transactional review commands. */
 export function governanceCommandIdentity(command: GovernanceCommand): string {
   const {
     action,
@@ -48,6 +56,9 @@ export function governanceCommandIdentity(command: GovernanceCommand): string {
     action,
     target,
     dryRun,
+    ...(REVISION_FENCED_REVIEW_ACTIONS.has(action)
+      ? [command.expectedRequestRevision]
+      : []),
     ...(action === 'validate' ? [] : [reason, reasonCode])
   ]);
 }
@@ -141,7 +152,7 @@ export function requireGovernanceStatus(
     status.request_id !== requestId ||
     status.slug !== slug ||
     !Number.isSafeInteger(status.revision) ||
-    status.revision < 0 ||
+    status.revision <= 0 ||
     status.revision < minimumRevision ||
     typeof status.version !== 'string' ||
     !status.version ||

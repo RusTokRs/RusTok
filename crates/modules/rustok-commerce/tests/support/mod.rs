@@ -478,7 +478,6 @@ pub async fn ensure_commerce_schema(db: &DatabaseConnection) {
         schema.create_table_from_entity(channel::Entity),
     )
     .await;
-    create_entity_table(db, &builder).await;
     create_entity_table(
         db,
         &builder,

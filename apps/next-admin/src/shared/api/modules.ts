@@ -1716,6 +1716,7 @@ export async function approveRegistryPublishRequest(
 
 export async function rejectRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
   reason: string,
   reasonCode: string,
   dryRun = false,
@@ -1728,6 +1729,7 @@ export async function rejectRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
       reason,
       reason_code: reasonCode
     },
@@ -1738,6 +1740,7 @@ export async function rejectRegistryPublishRequest(
 
 export async function requestChangesRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
   reason: string,
   reasonCode: string,
   dryRun = false,
@@ -1750,6 +1753,7 @@ export async function requestChangesRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
       reason,
       reason_code: reasonCode
     },
@@ -1760,6 +1764,7 @@ export async function requestChangesRegistryPublishRequest(
 
 export async function holdRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
   reason: string,
   reasonCode: string,
   dryRun = false,
@@ -1772,6 +1777,7 @@ export async function holdRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
       reason,
       reason_code: reasonCode
     },
@@ -1782,6 +1788,7 @@ export async function holdRegistryPublishRequest(
 
 export async function resumeRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
   reason: string,
   reasonCode: string,
   dryRun = false,
@@ -1794,6 +1801,7 @@ export async function resumeRegistryPublishRequest(
     {
       schema_version: 1,
       dry_run: dryRun,
+      expectedRequestRevision,
       reason,
       reason_code: reasonCode
     },

@@ -249,6 +249,7 @@ test('registry status and decisions preserve the request identity and replay key
   await api.fetchRegistryPublishRequestStatus(requestId, opts);
   await api.holdRegistryPublishRequest(
     requestId,
+    7,
     'reason',
     'security',
     false,
@@ -257,6 +258,7 @@ test('registry status and decisions preserve the request identity and replay key
   );
   await api.holdRegistryPublishRequest(
     requestId,
+    7,
     'reason',
     'security',
     false,
@@ -284,6 +286,7 @@ test('registry status and decisions preserve the request identity and replay key
   assert.deepEqual(JSON.parse(requests[1].body), {
     schema_version: 1,
     dry_run: false,
+    expectedRequestRevision: 7,
     reason: 'reason',
     reason_code: 'security'
   });
@@ -398,6 +401,7 @@ test('registry signals the dispatched session on a marked 401 without replaying 
     await assert.rejects(
       api.holdRegistryPublishRequest(
         requestId,
+        7,
         undefined,
         undefined,
         false,

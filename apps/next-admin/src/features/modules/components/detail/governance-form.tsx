@@ -36,6 +36,7 @@ import {
 import type { BeginWorkspaceWrite } from '../workspace-command';
 import {
   REQUEST_GOVERNANCE_ACTIONS,
+  REVISION_FENCED_REVIEW_ACTIONS,
   governanceCommandIdentity,
   governanceConfirmationIdentity,
   governanceDetailEvidence,
@@ -180,6 +181,9 @@ export function GovernanceForm({
   };
   const commandFor = (action: string): GovernanceCommand => ({
     action,
+    expectedRequestRevision: REVISION_FENCED_REVIEW_ACTIONS.has(action)
+      ? status?.revision
+      : undefined,
     slug: module.slug,
     requestId: REQUEST_GOVERNANCE_ACTIONS.has(action) ? requestId : null,
     version: REQUEST_GOVERNANCE_ACTIONS.has(action)
@@ -273,8 +277,8 @@ export function GovernanceForm({
     let dispatched = false;
     try {
       // Review evidence must still match immediately before a live dispatch.
-      // The REST decisions do not yet accept an expected aggregate revision;
-      // only the owner can make the actual transaction-time decision.
+      // Review decisions forward the displayed revision to the owner CAS.
+      // Other actions still use this visibility check.
       if (requestAction && status && requestId) {
         const fresh = requireGovernanceStatus(
           await fetchRegistryPublishRequestStatus(requestId, apiOpts),
@@ -350,6 +354,7 @@ export function GovernanceForm({
         case 'reject':
           res = await rejectRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
             cleanReason,
             cleanCode,
             dryRun,
@@ -360,6 +365,7 @@ export function GovernanceForm({
         case 'request_changes':
           res = await requestChangesRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
             cleanReason,
             cleanCode,
             dryRun,
@@ -370,6 +376,7 @@ export function GovernanceForm({
         case 'hold':
           res = await holdRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
             cleanReason,
             cleanCode,
             dryRun,
@@ -380,6 +387,7 @@ export function GovernanceForm({
         case 'resume':
           res = await resumeRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
             cleanReason,
             cleanCode,
             dryRun,

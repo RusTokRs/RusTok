@@ -1142,9 +1142,13 @@ Still outside the owner boundary:
   owner exposes it through status snapshots and advances it in the same
   transaction as every current request-state transition. Reject,
   request-changes, hold, resume, final-publication, artifact-attach, and
-  validation-enqueue commands carry the revision observed by the authorized
-  host snapshot; their SQL updates compare it before mutating state and return
-  a typed current-versus-expected conflict on staleness. A validation-worker
+  validation-enqueue commands carry an expected revision; their SQL updates
+  compare it before mutating state and return a typed current-versus-expected
+  conflict on staleness. For reject, request-changes, hold and resume, the
+  REST caller supplies its reviewed revision and the host forwards it unchanged.
+  The owner rechecks the current owner binding or authenticated platform
+  capability under the request lock before replay and CAS. Other host adapters
+  still derive their revisions from an authorized host snapshot. A validation-worker
   lease carries that same revision, so its result cannot overwrite a later
   request transition, while an exact terminal redelivery remains idempotent.
   Platform-build, external-prebuilt, and Alloy-authored staging use the same

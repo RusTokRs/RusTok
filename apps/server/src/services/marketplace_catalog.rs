@@ -875,6 +875,10 @@ pub struct RegistryValidationStageReportRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPublishDecisionRequest {
+    /// Required for live reject, request-changes, hold and resume. The
+    /// caller must supply the revision it reviewed, not a fresh server read.
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]
