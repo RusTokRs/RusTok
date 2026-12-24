@@ -3034,6 +3034,38 @@ editor bundle or pass auth, tenant, locale, or document data to the frame URL.
 - `apps/server` must explicitly distinguish between `DeploymentProfile` and `settings.rustok.runtime.host_mode`.
 - For reduced hosts, the health/runtime surface must describe the actually deployed runtime, not the full monolith by default.
 
+## Platform Translation PostgreSQL fixture ownership (2026-12-24)
+
+Eight server contracts in the Alloy, Flex, OAuth, SEO and Taxonomy families
+use the [shared exclusive PostgreSQL fixture](../../../crates/utils/rustok-test-utils/docs/implementation-plan.md#database-isolation).
+The tests require an explicit disposable `RUSTOK_MIGRATION_SMOKE_ADMIN_URL`,
+reuse the owned primary, and register every independent replica, observer,
+recovery and deletion pool. Flex and Taxonomy phase-boundary pool closures
+remain explicit: observations must occur after the preceding replicas have
+closed. The supervisor still tracks these pools (closing a closed SQLx pool
+is safe) and handles early failures and terminal cleanup. Former post-close
+teardown sleeps are removed; controlled race deadlines and polling are
+unchanged. The separate Flex selected-journal logical WAL/replication-slot
+scenario is not this migration: it already exclusively creates its database
+and requires specialized slot cleanup.
+
+Owner evidence is pending. Use the existing scoped workflows, or the
+following targets with `cargo test --locked -p rustok-server --no-default-features`, their stated `--features`, and `-- --ignored`:
+
+| Feature profile | Integration target |
+| --- | --- |
+| mod-alloy | alloy_script_presentation_translation_target_postgres |
+| mod-flex | flex_schema_translation_target_postgres |
+| mod-flex | flex_standalone_translation_policy_rbac_postgres |
+| mod-flex | flex_standalone_translation_target_postgres (select flex_standalone_registered_translation_provider_multi_replica_evidence_postgres with --ignored --exact; separate logical WAL environment) |
+| mod-translation | oauth_app_translation_target_postgres |
+| mod-seo,mod-translation | seo_translation_target_postgres |
+| mod-taxonomy,mod-flex | taxonomy_category_flex_translation_policy_rbac_postgres |
+| mod-taxonomy,mod-flex | taxonomy_category_flex_translation_target_postgres |
+
+Record actual executed counts and the tested revision per owner; do not
+treat skipped or unexecuted tests as evidence.
+
 ## Verification
 
 Minimum local verification path for changes in `apps/server`:
