@@ -7428,3 +7428,19 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   acknowledgement. Local receipt caching is not global provider quiescence.
 - **Verification:** `build::tests::lost_response_redelivery_queries_only_receipt_and_never_redispatches`,
   `build::tests::database_fence_rejects_old_dispatcher_reclaim_and_sqlite_replace`.
+
+
+### P-BUILD-SOURCE-EXACT-STREAM — hashing a path does not verify later reads
+
+- **Observed defect:** Source CAS inspected and hashed an archive, then reopened
+  its path to extract or copy. A different stream could be consumed under the
+  first stream's identity; syntax checks, implicit directories and actual
+  trailing bytes also differed between inspection and extraction.
+- **Remediation:** Parse, hash and mirror/extract one bounded retained stream.
+  Bind unsafe-format denial to the requested digest, count actual bytes and
+  implicit directories, and reject path/file-directory aliases in every ingress.
+  Do not expose the final build source to the network-scoped materializer;
+  freshly extract it from verified CAS afterward and repeat config/cache checks.
+- **Verification:** opened_archive_is_not_replaced_between_hash_and_extraction,
+  exact_stream_bounds_include_every_terminator_byte,
+  dependency_source_and_final_build_source_are_independently_materialized.

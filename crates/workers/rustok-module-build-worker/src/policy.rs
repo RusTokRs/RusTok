@@ -15,6 +15,7 @@ use tokio::time::Instant;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_MANIFEST_COUNT: usize = 256;
 const MAX_LOCK_PACKAGES: usize = 4_096;
+const MAX_LOCK_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_LOCK_DEPENDENCIES: usize = 32_768;
 const MAX_LOCK_TEXT_BYTES: usize = 512;
 
@@ -70,6 +71,9 @@ impl CargoMetadataInspector {
         cargo_home: PathBuf,
     ) -> Result<Self, String> {
         let cargo = PinnedTool::new(cargo_path, cargo_digest, "module build Cargo")?;
+        validate_directory(&cargo_home, "module build Cargo home")?;
+        let cargo_home = fs::canonicalize(cargo_home)
+            .map_err(|_| "module build Cargo home cannot be canonicalized")?;
         validate_offline_cargo_home(&cargo_home)?;
         Ok(Self { cargo, cargo_home })
     }
@@ -91,15 +95,28 @@ impl CargoMetadataInspector {
         source_dir: &Path,
         request: &ModuleBuildRequest,
         cargo_home: &Path,
+        home_dir: &Path,
+        target_dir: &Path,
         deadline: Instant,
     ) -> Result<(), CargoMetadataError> {
         validate_offline_cargo_home(cargo_home).map_err(CargoMetadataError::Internal)?;
+        validate_directory(home_dir, "module build metadata home")
+            .map_err(CargoMetadataError::Internal)?;
+        validate_directory(target_dir, "module build metadata target")
+            .map_err(CargoMetadataError::Internal)?;
+        reject_cargo_config(source_dir).map_err(|_| {
+            CargoMetadataError::Internal(
+                "Cargo project configuration changed after preflight".into(),
+            )
+        })?;
         self.check_tool().map_err(CargoMetadataError::Internal)?;
         let mut command = Command::new(self.cargo.path());
         command
             .current_dir(source_dir)
             .env_clear()
             .env("CARGO_HOME", cargo_home)
+            .env("HOME", home_dir)
+            .env("CARGO_TARGET_DIR", target_dir)
             .env("CARGO_NET_OFFLINE", "true")
             .env("CARGO_TERM_COLOR", "never")
             .env("RUSTUP_TOOLCHAIN", &request.toolchain.rust_toolchain)
@@ -146,6 +163,9 @@ fn validate_directory(path: &Path, label: &str) -> Result<(), String> {
 /// by the immutable lock graph and scoped materializer receipt.
 pub(crate) fn validate_offline_cargo_home(path: &Path) -> Result<(), String> {
     validate_directory(path, "module build Cargo home")?;
+    if fs::canonicalize(path).map_err(|_| "module build Cargo home cannot be resolved")? != path {
+        return Err("module build Cargo home must retain its canonical path".into());
+    }
     for name in ["config", "config.toml", "credentials", "credentials.toml"] {
         match fs::symlink_metadata(path.join(name)) {
             Ok(_) => {
@@ -381,7 +401,7 @@ fn inspect_source(
     disk_limit: u64,
 ) -> Result<(), SourcePolicyError> {
     let lock_path = source_dir.join("Cargo.lock");
-    let lock_bytes = read_bounded(&lock_path, disk_limit)?;
+    let lock_bytes = read_bounded(&lock_path, disk_limit.min(MAX_LOCK_BYTES))?;
     let actual_lock_digest = format!("sha256:{}", hex::encode(Sha256::digest(&lock_bytes)));
     if actual_lock_digest != policy.lock_digest {
         return Err(SourcePolicyError::DependencyPolicyDenied);
@@ -404,22 +424,29 @@ fn inspect_source(
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, SourcePolicyError> {
-    let metadata = fs::symlink_metadata(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            SourcePolicyError::DependencyPolicyDenied
-        } else {
-            SourcePolicyError::Internal(format!("{} cannot be inspected: {error}", path.display()))
-        }
-    })?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > limit {
-        return Err(SourcePolicyError::DependencyPolicyDenied);
-    }
-    fs::read(path).map_err(|error| {
-        SourcePolicyError::Internal(format!("{} cannot be read: {error}", path.display()))
-    })
+    let parent = path
+        .parent()
+        .ok_or(SourcePolicyError::DependencyPolicyDenied)?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(SourcePolicyError::DependencyPolicyDenied)?;
+    let directory = crate::OutputDirectory::open(parent).map_err(policy_file_error)?;
+    directory.read(name, limit).map_err(policy_file_error)
 }
 
-fn reject_cargo_config(source_dir: &Path) -> Result<(), SourcePolicyError> {
+fn policy_file_error(error: crate::OutputError) -> SourcePolicyError {
+    match error {
+        crate::OutputError::Invalid
+        | crate::OutputError::ResourceLimit
+        | crate::OutputError::Unavailable(std::io::ErrorKind::NotFound) => {
+            SourcePolicyError::DependencyPolicyDenied
+        }
+        error => SourcePolicyError::Internal(error.to_string()),
+    }
+}
+
+pub(crate) fn reject_cargo_config(source_dir: &Path) -> Result<(), SourcePolicyError> {
     // Cargo discovers project configuration from the current directory through
     // every ancestor. Checking only the extracted source root would leave a
     // deployment-owned workdir configuration able to alter the fixed offline
@@ -446,6 +473,7 @@ fn reject_cargo_config(source_dir: &Path) -> Result<(), SourcePolicyError> {
 fn find_manifests(source_dir: &Path) -> Result<Vec<PathBuf>, SourcePolicyError> {
     let mut pending = vec![source_dir.to_path_buf()];
     let mut manifests = Vec::new();
+    let mut observed_entries = 0_u32;
     while let Some(directory) = pending.pop() {
         let entries = fs::read_dir(&directory).map_err(|error| {
             SourcePolicyError::Internal(format!(
@@ -455,6 +483,12 @@ fn find_manifests(source_dir: &Path) -> Result<Vec<PathBuf>, SourcePolicyError> 
         })?;
         for entry in entries {
             let entry = entry.map_err(|error| SourcePolicyError::Internal(error.to_string()))?;
+            observed_entries = observed_entries
+                .checked_add(1)
+                .ok_or(SourcePolicyError::DependencyPolicyDenied)?;
+            if observed_entries > crate::source::MAX_SOURCE_ARCHIVE_ENTRIES {
+                return Err(SourcePolicyError::DependencyPolicyDenied);
+            }
             let path = entry.path();
             let metadata = fs::symlink_metadata(&path).map_err(|error| {
                 SourcePolicyError::Internal(format!(
@@ -467,7 +501,9 @@ fn find_manifests(source_dir: &Path) -> Result<Vec<PathBuf>, SourcePolicyError> 
             }
             if metadata.is_dir() {
                 pending.push(path);
-            } else if metadata.is_file() && entry.file_name() == "Cargo.toml" {
+            } else if !metadata.is_file() {
+                return Err(SourcePolicyError::DependencyPolicyDenied);
+            } else if entry.file_name() == "Cargo.toml" {
                 if metadata.len() > MAX_MANIFEST_BYTES || manifests.len() == MAX_MANIFEST_COUNT {
                     return Err(SourcePolicyError::DependencyPolicyDenied);
                 }

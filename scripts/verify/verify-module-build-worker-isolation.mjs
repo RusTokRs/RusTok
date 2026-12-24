@@ -243,6 +243,10 @@ try {
     !jobLauncher.includes('launcher_digest') ||
     !jobLauncher.includes('tenant_database_access') ||
     !jobLauncher.includes('general_platform_secret_access') ||
+    !jobLauncher.includes('materialize_dependency_source(request, workspace)') ||
+    !jobLauncher.includes('validate_cache_root(cargo_metadata.default_cargo_home())') ||
+    !jobLauncher.includes('validate_materialized_cache(&cache, cache_budget)') ||
+    !jobLauncher.includes('reject_cargo_config(source.source_dir())') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_REQUEST_DIGEST') ||
     !jobLauncher.includes('OciJobRuntime') ||
     !jobLauncher.includes('verify_oci_job_receipt') ||

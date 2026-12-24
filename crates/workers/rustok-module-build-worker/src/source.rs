@@ -6,7 +6,7 @@ use std::{
 use rustok_build_source::{ArchiveLimits, CasArchiveError, CasArchiveStore};
 use rustok_modules::ModuleBuildRequest;
 
-const MAX_SOURCE_ARCHIVE_ENTRIES: u32 = 16_384;
+pub(crate) const MAX_SOURCE_ARCHIVE_ENTRIES: u32 = 16_384;
 
 /// Deployment-mounted read-only source archive materializer.
 ///
@@ -38,10 +38,34 @@ impl SourceMaterializer {
     pub fn new(source_root: PathBuf, workspace_root: PathBuf) -> Result<Self, String> {
         let source_store = CasArchiveStore::new(source_root).map_err(|error| error.to_string())?;
         let workspace_root = canonical_directory(workspace_root, "module build workdir")?;
+        if paths_overlap(source_store.root(), &workspace_root) {
+            return Err("module build source CAS and writable workspace must be disjoint".into());
+        }
         Ok(Self {
             source_store,
             workspace_root,
         })
+    }
+
+    pub(crate) fn validate_cache_root(&self, cargo_home: &Path) -> Result<(), String> {
+        if paths_overlap(self.source_store.root(), cargo_home)
+            || paths_overlap(&self.workspace_root, cargo_home)
+        {
+            return Err(
+                "module build default Cargo home must be disjoint from source CAS and workspace"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        [self.source_store.root(), self.workspace_root.as_path()]
+            .into_iter()
+            .all(|root| {
+                canonical_directory(root.to_path_buf(), "module build root")
+                    .is_ok_and(|path| path == root)
+            })
     }
 
     pub(crate) async fn reserve(
@@ -79,17 +103,47 @@ impl SourceMaterializer {
         request: &ModuleBuildRequest,
         workspace: &AttemptWorkspace,
     ) -> Result<MaterializedSource, SourceMaterializationError> {
+        self.materialize_in(request, workspace, false).await
+    }
+
+    /// Give the network-scoped launcher its own exact source copy and scratch
+    /// directory. The final build source does not yet exist at this boundary.
+    pub(crate) async fn materialize_dependency_source(
+        &self,
+        request: &ModuleBuildRequest,
+        workspace: &AttemptWorkspace,
+    ) -> Result<MaterializedSource, SourceMaterializationError> {
+        self.materialize_in(request, workspace, true).await
+    }
+
+    async fn materialize_in(
+        &self,
+        request: &ModuleBuildRequest,
+        workspace: &AttemptWorkspace,
+        dependency: bool,
+    ) -> Result<MaterializedSource, SourceMaterializationError> {
         if !workspace.is_new {
             return Err(SourceMaterializationError::Internal(
                 "existing build attempt cannot materialize source again".into(),
             ));
         }
         let source_store = self.source_store.clone();
-        let job_dir = workspace.job_dir.clone();
+        let job_dir = if dependency {
+            workspace.root.join("dependency")
+        } else {
+            workspace.job_dir.clone()
+        };
         let source_reference = request.source.reference.clone();
         let source_digest = request.source.digest.clone();
         let disk_limit = request.limits.disk_bytes;
         tokio::task::spawn_blocking(move || {
+            if dependency {
+                create_private_directory(&job_dir).map_err(|_| {
+                    SourceMaterializationError::Internal(
+                        "could not reserve dependency source directory".into(),
+                    )
+                })?;
+            }
             materialize_archive(
                 source_store,
                 job_dir,
@@ -121,13 +175,17 @@ impl AttemptWorkspace {
         if !self.is_new || self.external_started {
             return Err("cannot clean an existing or externally started build attempt".into());
         }
-        let path = if retain_fence {
-            &self.job_dir
-        } else {
-            &self.root
-        };
-        fs::remove_dir_all(path)
-            .map_err(|_| "could not clean unstarted module build attempt".into())
+        if !retain_fence {
+            return fs::remove_dir_all(&self.root)
+                .map_err(|_| "could not clean unstarted module build attempt".into());
+        }
+        fs::remove_dir_all(&self.job_dir)
+            .map_err(|_| "could not clean unstarted module build job".to_string())?;
+        match fs::remove_dir_all(self.root.join("dependency")) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("could not clean unstarted dependency source".into()),
+        }
     }
 
     fn existing(
@@ -229,6 +287,7 @@ fn create_private_directory(path: &Path) -> std::io::Result<()> {
 pub(crate) struct MaterializedSource {
     job_dir: PathBuf,
     source_dir: PathBuf,
+    extracted_bytes: u64,
 }
 
 impl MaterializedSource {
@@ -238,6 +297,9 @@ impl MaterializedSource {
 
     pub(crate) fn job_dir(&self) -> &Path {
         &self.job_dir
+    }
+    pub(crate) fn extracted_bytes(&self) -> u64 {
+        self.extracted_bytes
     }
 }
 
@@ -251,12 +313,13 @@ fn materialize_archive(
     let limits = ArchiveLimits::new(disk_limit, disk_limit, MAX_SOURCE_ARCHIVE_ENTRIES)
         .map_err(classify_materialization_error)?;
     let source_dir = job_dir.join("source");
-    source_store
+    let receipt = source_store
         .materialize(source_reference, source_digest, &source_dir, limits)
         .map_err(classify_materialization_error)?;
     Ok(MaterializedSource {
         job_dir,
         source_dir,
+        extracted_bytes: receipt.extracted_bytes,
     })
 }
 
@@ -292,4 +355,8 @@ fn canonical_directory(path: PathBuf, label: &str) -> Result<PathBuf, String> {
             path.display()
         )
     })
+}
+
+fn paths_overlap(left: &Path, right: &Path) -> bool {
+    left.starts_with(right) || right.starts_with(left)
 }

@@ -54,6 +54,7 @@ impl OciScopedDependencyMaterializer {
         job_dir: &Path,
         request: &ModuleBuildRequest,
         execution_fence_digest: &str,
+        maximum_cache_bytes: u64,
         deadline: Instant,
     ) -> Result<PathBuf, DependencyMaterializationError> {
         let ModuleBuildNetworkPolicy::ScopedDependencyMaterialization { endpoints } =
@@ -139,7 +140,7 @@ impl OciScopedDependencyMaterializer {
         if !matches!(receipt.outcome, MaterializationOutcome::Materialized) {
             return Err(DependencyMaterializationError::EndpointDenied);
         }
-        let maximum_bytes = request.limits.disk_bytes;
+        let maximum_bytes = maximum_cache_bytes.min(request.limits.disk_bytes);
         let checked_home = cargo_home.clone();
         tokio::task::spawn_blocking(move || {
             validate_materialized_cache(&checked_home, maximum_bytes)
@@ -188,7 +189,7 @@ fn prepare_empty_cache(path: &Path) -> Result<(), DependencyMaterializationError
         .map_err(|error| DependencyMaterializationError::Internal(error.to_string()))
 }
 
-fn validate_materialized_cache(
+pub(crate) fn validate_materialized_cache(
     path: &Path,
     maximum_bytes: u64,
 ) -> Result<(), DependencyMaterializationError> {
@@ -198,6 +199,16 @@ fn validate_materialized_cache(
     let mut entries = 0_usize;
     let mut bytes = 0_u64;
     while let Some(directory) = pending.pop() {
+        let metadata = fs::symlink_metadata(&directory).map_err(|_| {
+            DependencyMaterializationError::Internal(
+                "materialized cache directory cannot be inspected".into(),
+            )
+        })?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(DependencyMaterializationError::Internal(
+                "materialized cache directory changed".into(),
+            ));
+        }
         for entry in fs::read_dir(&directory)
             .map_err(|error| DependencyMaterializationError::Internal(error.to_string()))?
         {

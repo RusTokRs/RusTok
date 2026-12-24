@@ -4806,3 +4806,17 @@ fence. Stop/drain legacy dispatchers and workers before coordinated rollout.
 Outstanding gaps: provider-level distributed identity/quiescence, audited
 operator reconciliation for missing/unbound receipts, and live PostgreSQL and
 OCI deployment evidence.
+
+
+### Archive stream and scoped source isolation follow-up (2026-12-24)
+
+The shared archive owner now parses, hashes, extracts or mirrors a single
+bounded opened stream, counts implicit directory nodes, and rejects path and
+file/directory aliases consistently with source authoring. Dynamic builds
+require disjoint CAS/workspace/default cache roots. Scoped materialization
+receives only its own dependency source; the build source is freshly extracted
+from verified CAS after preparation. Both source copies and scoped cache use
+one local input budget. Metadata runs with private home/target and source
+configuration/cache checks are repeated before launch. External mount and
+cache-freeze proofs, locked cached package-content verification and whole-job
+disk quotas remain open.

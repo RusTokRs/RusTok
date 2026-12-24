@@ -92,3 +92,15 @@ Verified via:
 - `cargo test -p rustok-module-build-worker`.
 - `cargo clippy -p rustok-module-build-worker --all-targets`.
 - Gatekeeper validation via `python scripts/verify/verify-remediation-gate.py`.
+
+
+### Source and cache boundaries
+
+Source CAS, attempt workspace and prewarmed default Cargo home must be
+canonical and disjoint. With scoped materialization only dependency/source
+is exposed to the network-scoped launcher; the build's job/source is
+freshly extracted from the verified CAS afterward. Both source copies count
+toward the local input/cache budget. Metadata and execution use private HOME
+and target paths; project configuration and cache structure are rechecked
+before launch. Deployment still owns actual mount isolation, whole-job
+quotas, dependency-content verification and cache immutability.

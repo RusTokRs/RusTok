@@ -137,6 +137,20 @@ fn test_source_tree_materializer_in_memory_validation() {
         Err(SourceTreeError::UnsafeSource)
     );
 
+    for paths in [["a", "a/b"], ["a/b", "a"]] {
+        let entries = paths.map(|path| SourceTreeFile::new(path, b"file"));
+        assert_eq!(
+            materializer.validate(&entries),
+            Err(SourceTreeError::UnsafeSource)
+        );
+    }
+    for path in ["a/./b", "a//b", "nested/.cargo/config.toml"] {
+        assert_eq!(
+            materializer.validate(&[SourceTreeFile::new(path, b"file")]),
+            Err(SourceTreeError::UnsafeSource)
+        );
+    }
+
     // Backslash path is rejected
     let backslash = vec![SourceTreeFile::new("src\\lib.rs", b"// backslash")];
     assert_eq!(

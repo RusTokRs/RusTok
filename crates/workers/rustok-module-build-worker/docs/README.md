@@ -133,7 +133,7 @@ sandbox for scoped dependency materialization. The worker never grants that
 sandbox's egress to Cargo, the fixed build runner, or publication.
 
 The materializer receives canonical `ModuleBuildRequest` JSON on standard input
-and the source directory, fresh Cargo-home output directory, and approved
+and the separate dependency source directory, fresh Cargo-home output directory, and approved
 endpoint array through the `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_*`
 environment. `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGEST` is the
 SHA-256 of the exact stdin bytes, domain-separated by
@@ -416,3 +416,29 @@ later admission trust stage. The bounded isolation attestation is
 configuration-review evidence for the selected runtime/image contract; it does
 not replace deployment evidence that the launcher actually creates the
 corresponding unprivileged, ephemeral job with those controls.
+
+
+### Source and dependency preparation isolation
+
+CAS, default Cargo home and writable workspace roots must be canonical and
+disjoint. Archive inspection, extraction and publishing bind the exact one-pass
+stream and its actual byte counts, not a second pathname open. For scoped
+materialization the worker extracts and preflights dependency/source first.
+The fixed materializer's working directory is dependency; it receives only
+that source and its fresh cache. Its deployment must not give it access to the
+attempt root or final job. After a matching materializer receipt, the worker
+extracts immutable CAS into fresh job/source and checks its source policy
+again. The first copy is not accepted as build input, even if altered by the
+network-scoped job. Both copies are charged against the request disk budget;
+the residual bounds actual scoped-cache files at receipt admission and again
+before launch. Target and output quota enforcement still belongs to the
+external supervisor.
+
+Metadata and build use job-private HOME and CARGO_TARGET_DIR paths
+separate from source and cache. The worker checks source-tree Cargo configuration
+through ancestors immediately before metadata and launcher invocation, reads
+policy manifests/lockfile through bounded retained file handles, and rechecks
+Cargo home structure after metadata. This is not proof that a remote
+materializer has stopped or that its cache package content is cryptographically
+verified against every locked dependency; those provider/cache-freeze proofs
+remain open.

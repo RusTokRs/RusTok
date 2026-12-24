@@ -30,7 +30,13 @@ facts, materializes only the exact archive from a deployment-mounted read-only
 CAS root through shared `rustok-build-source` into a create-only request/attempt
 workspace, and returns a typed terminal
 result; `rustok-modules` validates and persists that result against the queued
-request. The private attempt root stores a bounded, create-only terminal
+request. A scoped network materializer receives only its separate dependency source
+copy; the final job source is freshly extracted from the exact CAS after
+preparation. Two source copies and scoped cache share the local input byte
+budget. Cargo metadata and the launcher use private HOME and target paths,
+with project configuration and cache structure rechecked before launch. CAS,
+writable workspace and default Cargo home must be disjoint.
+The private attempt root stores a bounded, create-only terminal
 result receipt; exact completed retries replay it rather than relaunching.
 An unresolved existing attempt cannot be silently deleted or reused. The
 worker opens the output directory before external tools, reads only bounded
@@ -58,8 +64,9 @@ update the launcher to OCI receipt v6 and optional materializer to receipt v3
 coordinately; old local result scopes must be reconciled, not replayed with
 new tool pins. The deployment must protect tool paths and ancestors; digest
 checks are not an atomic exec-by-descriptor guarantee. Linux procfs is
-required for exact file-handle reopening. Read-only source/cache mounting
-and actual remote cache freeze, process containment, gVisor/Kata/provider
+required for exact file-handle reopening. The dependency materializer must mount only its own source/cache subtree,
+never the final build job or attempt root. Read-only source/cache mounting,
+content verification of resolved cached dependencies, actual remote cache freeze, process containment, gVisor/Kata/provider
 execution and physical settlement remain separate deployment evidence.
 
 See [local documentation](./docs/README.md) and the

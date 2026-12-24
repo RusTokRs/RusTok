@@ -60,8 +60,7 @@ descriptors are rejected, so untrusted build output cannot select the payload
 identity that publication admits.
 
 The control plane is the sole writer of the current deployment-mounted source
-CAS. `CasArchivePublisher` strictly scans a deterministic archive, copies and
-rehashes it privately, and uses an atomic no-replace commit before the
+CAS. `CasArchivePublisher` strictly parses, hashes and mirrors the same opened bounded archive stream, and uses an atomic no-replace commit before the
 digest-addressed object becomes visible. Existing objects are rehashed and
 rescanned. The authoring owner then constructs the complete immutable build
 request with owner-selected limits, dependency egress, validation profiles,
@@ -177,3 +176,19 @@ coordinated rollout; reconcile pre-existing unbound claims separately.
 This protects canonical dispatcher redelivery, not arbitrary direct RPC
 replays across replicas or global provider exactly-once execution; the
 deployment must independently prove external effect identity and quiescence.
+
+
+## Source and scoped dependency isolation (2026-12-24)
+
+The source archive owner verifies the exact stream used to inspect, extract
+and publish, with actual byte bounds and shared path/tree rules. The worker
+requires disjoint source CAS, writable workspace and default Cargo-home roots.
+The network-scoped materializer receives a separate dependency source copy;
+its result cannot authorize building from that copy. Only afterward does the
+worker materialize the separate build source from the same verified CAS.
+The duplicate source bytes are charged against the local input/cache budget.
+Metadata uses a private home/target and the worker checks project configuration
+and scoped cache structure again before launch. The materializer must not mount
+the attempt root or final job. External mount/quiescence guarantees,
+cryptographic cache-content verification and whole-job quota proof remain
+deployment obligations.

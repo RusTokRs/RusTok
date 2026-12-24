@@ -360,13 +360,16 @@ impl OciJobBuildWorker {
         if !workdir_metadata.is_dir() || request_timeout.is_zero() {
             return Err("module build job launcher configuration is invalid".to_string());
         }
+        let cargo_metadata = CargoMetadataInspector::new(cargo_path, cargo_digest, cargo_home)?;
+        let source_materializer = SourceMaterializer::new(source_root, workdir)?;
+        source_materializer.validate_cache_root(cargo_metadata.default_cargo_home())?;
         Ok(Self {
             job_launcher_path,
             job_launcher_digest,
             job_runtime,
             job_image_digest,
-            cargo_metadata: CargoMetadataInspector::new(cargo_path, cargo_digest, cargo_home)?,
-            source_materializer: SourceMaterializer::new(source_root, workdir)?,
+            cargo_metadata,
+            source_materializer,
             dependency_materializer,
             wit_contract: WitContractInspector::new(wasm_tools_path, wasm_tools_digest)?,
             publication_target,
@@ -574,11 +577,20 @@ impl OciJobBuildWorker {
         workspace: &mut AttemptWorkspace,
         execution_deadline: Instant,
     ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
-        let source = match self
-            .source_materializer
-            .materialize(request, workspace)
-            .await
-        {
+        let scoped_materialization = matches!(
+            request.network_policy,
+            rustok_modules::ModuleBuildNetworkPolicy::ScopedDependencyMaterialization { .. }
+        );
+        let prepared = if scoped_materialization {
+            self.source_materializer
+                .materialize_dependency_source(request, workspace)
+                .await
+        } else {
+            self.source_materializer
+                .materialize(request, workspace)
+                .await
+        };
+        let mut source = match prepared {
             Ok(source) => source,
             Err(SourceMaterializationError::DigestMismatch) => {
                 return Ok(failed_result(
@@ -601,6 +613,23 @@ impl OciJobBuildWorker {
             Err(SourceMaterializationError::Internal(error)) => {
                 return Err(ModuleBuildProtocolError::Transport(error));
             }
+        };
+        // The scoped preparation requires two independent source copies.
+        // Charge both against the same local input budget before running a tool.
+        let cache_budget = if scoped_materialization {
+            let Some(remaining) = source
+                .extracted_bytes()
+                .checked_mul(2)
+                .and_then(|bytes| request.limits.disk_bytes.checked_sub(bytes))
+            else {
+                return Ok(failed_result(
+                    request,
+                    ModuleBuildFailureCode::ResourceLimitExceeded,
+                ));
+            };
+            remaining
+        } else {
+            request.limits.disk_bytes
         };
         let artifact_descriptor =
             match ArtifactDescriptorFinalizer::load(source.source_dir(), request).await {
@@ -669,12 +698,6 @@ impl OciJobBuildWorker {
                 return Err(ModuleBuildProtocolError::Transport(error));
             }
         }
-        let output_dir = source.job_dir().join("output");
-        tokio::fs::create_dir(&output_dir).await.map_err(|_| {
-            ModuleBuildProtocolError::Transport("could not create build output directory".into())
-        })?;
-        let output_files = crate::OutputDirectory::open(&output_dir)
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         let cargo_home = match &request.network_policy {
             rustok_modules::ModuleBuildNetworkPolicy::Denied => {
                 self.cargo_metadata.default_cargo_home().to_path_buf()
@@ -695,6 +718,7 @@ impl OciJobBuildWorker {
                         source.job_dir(),
                         request,
                         execution_fence_digest,
+                        cache_budget,
                         execution_deadline,
                     )
                     .await
@@ -718,6 +742,42 @@ impl OciJobBuildWorker {
                 }
             }
         };
+        if scoped_materialization {
+            // Do not build from the source visible to the network-scoped job.
+            // The build source is freshly extracted from the verified CAS under
+            // its separate, create-only job directory after that tool returns.
+            source = self
+                .source_materializer
+                .materialize(request, workspace)
+                .await
+                .map_err(|_| {
+                    ModuleBuildProtocolError::Transport(
+                        "verified build source cannot be materialized after dependency preparation"
+                            .into(),
+                    )
+                })?;
+            SourcePolicyPreflight::inspect(source.source_dir(), request)
+                .await
+                .map_err(|_| {
+                    ModuleBuildProtocolError::Transport(
+                        "build source policy changed after dependency preparation".into(),
+                    )
+                })?;
+        }
+        let output_dir = source.job_dir().join("output");
+        tokio::fs::create_dir(&output_dir).await.map_err(|_| {
+            ModuleBuildProtocolError::Transport("could not create build output directory".into())
+        })?;
+        let output_files = crate::OutputDirectory::open(&output_dir)
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        let target_dir = source.job_dir().join("target");
+        let home_dir = source.job_dir().join("home");
+        tokio::fs::create_dir(&target_dir)
+            .await
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        tokio::fs::create_dir(&home_dir)
+            .await
+            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         workspace.external_started = true;
         match self
             .cargo_metadata
@@ -725,6 +785,8 @@ impl OciJobBuildWorker {
                 source.source_dir(),
                 request,
                 &cargo_home,
+                &home_dir,
+                &target_dir,
                 execution_deadline,
             )
             .await
@@ -764,14 +826,30 @@ impl OciJobBuildWorker {
                 return Err(ModuleBuildProtocolError::Transport(error));
             }
         }
-        let target_dir = source.job_dir().join("target");
-        let home_dir = source.job_dir().join("home");
-        tokio::fs::create_dir(&target_dir)
+        crate::policy::reject_cargo_config(source.source_dir()).map_err(|_| {
+            ModuleBuildProtocolError::Transport(
+                "Cargo project configuration changed before launch".into(),
+            )
+        })?;
+        crate::policy::validate_offline_cargo_home(&cargo_home)
+            .map_err(ModuleBuildProtocolError::Transport)?;
+        if scoped_materialization {
+            let cache = cargo_home.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::materializer::validate_materialized_cache(&cache, cache_budget)
+            })
             .await
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
-        tokio::fs::create_dir(&home_dir)
-            .await
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+            .map_err(|_| {
+                ModuleBuildProtocolError::Transport(
+                    "cache validation unconfirmed before launch".into(),
+                )
+            })?
+            .map_err(|_| {
+                ModuleBuildProtocolError::Transport(
+                    "materialized cache changed before launch".into(),
+                )
+            })?;
+        }
         load_isolation_attestation(
             &self.isolation_attestation_path,
             self.job_runtime,
@@ -1187,6 +1265,7 @@ impl ModuleBuildWorkerReadiness for OciJobBuildWorker {
             )
             && is_sha256_digest(&self.job_image_digest)
             && self.cargo_metadata.is_ready()
+            && self.source_materializer.is_ready()
             && self.wit_contract.is_ready()
             && self
                 .dependency_materializer
@@ -1929,12 +2008,16 @@ pub(crate) mod tests {
             root.join("cargo"),
         )
         .unwrap();
+        fs::create_dir(root.join("metadata-home")).unwrap();
+        fs::create_dir(root.join("metadata-target")).unwrap();
         assert!(matches!(
             metadata
                 .inspect(
                     &root.join("source"),
                     &request,
                     &root.join("cargo"),
+                    &root.join("metadata-home"),
+                    &root.join("metadata-target"),
                     tokio::time::Instant::now() + Duration::from_secs(5)
                 )
                 .await,
@@ -2032,6 +2115,139 @@ pub(crate) mod tests {
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
+    async fn dependency_source_and_final_build_source_are_independently_materialized() {
+        use rustok_build_source::{ArchiveLimits, CasArchivePublisher, SourceArchiveBuilder};
+        let root =
+            env::temp_dir().join(format!("rustok-build-source-partition-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        for name in ["cas", "work", "author", "cargo"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        fs::write(root.join("author/code.rs"), b"immutable").unwrap();
+        let limits = ArchiveLimits::new(10240, 1024, 4).unwrap();
+        let archive = root.join("archive.tar");
+        let receipt = SourceArchiveBuilder::new(limits)
+            .write(&root.join("author"), &archive)
+            .unwrap();
+        CasArchivePublisher::new(root.join("cas"))
+            .unwrap()
+            .publish(&archive, &receipt.source_digest, limits)
+            .unwrap();
+        let mut request = fixture_request();
+        request.source.reference = format!("cas://{}", receipt.source_digest);
+        request.source.digest = receipt.source_digest;
+        request.validate().unwrap();
+        let materializer =
+            crate::SourceMaterializer::new(root.join("cas"), root.join("work")).unwrap();
+        assert!(crate::SourceMaterializer::new(root.join("cas"), root.clone()).is_err());
+        assert!(materializer.validate_cache_root(&root.join("cas")).is_err());
+        assert!(
+            materializer
+                .validate_cache_root(&root.join("work/cargo"))
+                .is_err()
+        );
+        assert!(
+            materializer
+                .validate_cache_root(&root.join("cargo"))
+                .is_ok()
+        );
+        let mut workspace = materializer.reserve(&request).await.unwrap();
+        let dependency = materializer
+            .materialize_dependency_source(&request, &workspace)
+            .await
+            .unwrap();
+        assert_eq!(dependency.extracted_bytes(), 9);
+        assert!(!workspace.job_dir.join("source").exists());
+        // A preparation tool can mutate its own copy without determining the
+        // source bytes passed to the subsequent isolated build launcher.
+        fs::write(dependency.source_dir().join("code.rs"), b"substitute").unwrap();
+        workspace.external_started = true;
+        let final_source = materializer
+            .materialize(&request, &workspace)
+            .await
+            .unwrap();
+        assert_ne!(dependency.source_dir(), final_source.source_dir());
+        assert_eq!(
+            fs::read(final_source.source_dir().join("code.rs")).unwrap(),
+            b"immutable"
+        );
+        assert_eq!(final_source.extracted_bytes(), dependency.extracted_bytes());
+        assert!(
+            materializer
+                .materialize(&request, &workspace)
+                .await
+                .is_err()
+        );
+        assert!(workspace.cleanup_unstarted(false).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn metadata_refuses_new_ancestor_config_and_uses_private_paths() {
+        use sha2::{Digest, Sha256};
+        use std::os::unix::fs::PermissionsExt;
+        let root = env::temp_dir().join(format!("rustok-metadata-isolation-{}", Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        for path in ["source", "cargo", "home", "target", ".cargo"] {
+            fs::create_dir(root.join(path)).unwrap();
+        }
+        let tool = root.join("cargo-metadata");
+        let script =
+            b"#!/bin/sh\nprintf '%s|%s' \"$HOME\" \"$CARGO_TARGET_DIR\" > metadata-paths\n";
+        fs::write(&tool, script).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        let inspector = crate::CargoMetadataInspector::new(
+            tool,
+            format!("sha256:{}", hex::encode(Sha256::digest(script))),
+            root.join("cargo"),
+        )
+        .unwrap();
+        let request = fixture_request();
+        let source = root.join("source");
+        let home = root.join("home");
+        let target = root.join("target");
+        let cargo = root.join("cargo");
+        fs::write(root.join(".cargo/config.toml"), b"[build]").unwrap();
+        assert!(
+            inspector
+                .inspect(
+                    &source,
+                    &request,
+                    &cargo,
+                    &home,
+                    &target,
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+                )
+                .await
+                .is_err()
+        );
+        assert!(!source.join("metadata-paths").exists());
+        fs::remove_file(root.join(".cargo/config.toml")).unwrap();
+        // Stub's empty metadata is rejected, but the observed paths establish
+        // that even this failed host invocation did not use the worker HOME.
+        assert!(
+            inspector
+                .inspect(
+                    &source,
+                    &request,
+                    &cargo,
+                    &home,
+                    &target,
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(5)
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(source.join("metadata-paths")).unwrap(),
+            format!("{}|{}", home.display(), target.display())
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
     async fn materializer_requires_exact_attempt_and_reports_only_confirmed_denial() {
         use crate::{DependencyMaterializationError, OciScopedDependencyMaterializer};
         use sha2::{Digest, Sha256};
@@ -2052,6 +2268,7 @@ pub(crate) mod tests {
             (1, request.attempt + 1, "materialized"),
             (2, request.attempt, "endpoint_denied"),
             (3, request.attempt, "materialized"),
+            (4, request.attempt, "materialized"),
         ] {
             let job = root.join(format!("job-{index}"));
             fs::create_dir(&job).unwrap();
@@ -2069,9 +2286,15 @@ pub(crate) mod tests {
             })
             .to_string();
             let (prefix, suffix) = receipt.split_once("__REQUEST_DIGEST__").unwrap();
+            let populate = if index == 4 {
+                "printf 'too-large' > \"$RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_CARGO_HOME/package\""
+            } else {
+                ""
+            };
             let script = format!(
                 r#"#!/bin/sh
 /bin/cat >/dev/null
+{populate}
 printf '%s%s%s' '{prefix}' "$RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGEST" '{suffix}'
 "#
             );
@@ -2086,6 +2309,11 @@ printf '%s%s%s' '{prefix}' "$RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGES
                     &job,
                     &request,
                     &fence_digest,
+                    if index == 4 {
+                        4
+                    } else {
+                        request.limits.disk_bytes
+                    },
                     tokio::time::Instant::now() + Duration::from_secs(5),
                 )
                 .await;
@@ -2094,6 +2322,10 @@ printf '%s%s%s' '{prefix}' "$RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGES
                 1 | 3 => assert!(matches!(
                     actual,
                     Err(DependencyMaterializationError::Internal(_))
+                )),
+                4 => assert!(matches!(
+                    actual,
+                    Err(DependencyMaterializationError::ResourceLimit)
                 )),
                 _ => assert!(matches!(
                     actual,

@@ -13524,6 +13524,7 @@ name = "rustok-build-source"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "libc",
  "serde",
  "sha2 0.11.3",
  "thiserror 2.0.21",
