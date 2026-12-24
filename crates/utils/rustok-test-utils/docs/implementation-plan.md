@@ -886,6 +886,17 @@ separate and are deleted together only after the owner completes.
 The targeted Modules job builds one strict no-default-features library test
 artifact, then executes exactly the existing DB-only owner contract and the
 new 1/2/3-store isolation and cleanup contract directly from that artifact.
+For native compatible update/rehearsal use the Content build, not all three
+server distributions. The fixture resolves one canonical manifest path at
+construction; all managed children use that same input. Digital Case remains
+the default only for the specialized incompatible Channel migration case,
+and an explicit manifest selects a different matching prebuilt pair. The
+same Modules test binary also checks those profile defaults without
+starting or compiling a server. The actual canonical installer plan
+resolver was run with `modules.content.toml` and `--plan-only`: it resolved
+30 selected owners, one `content` CLI feature, 19 server features, Linux
+release and no embedded browser packages. No Content server was linked or
+executed by this planning check.
 The real stock binaries, TLS/controller, predecessor version mismatch and
 Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not
 treat the synthetic group cases or compilation alone as proof of those flows.

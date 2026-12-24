@@ -327,6 +327,9 @@ jobs:
           mapfile -t modules_tests < <(jq -r 'select(.reason == "compiler-artifact" and .target.name == "rustok_modules" and .profile.test == true and .executable != null) | .executable' modules-native-build.jsonl)
           test "${#modules_tests[@]}" -eq 1
           test -x "${modules_tests[0]}"
+          "${modules_tests[0]}" distribution_rollout::tests::native_stock_manifest_defaults_to_content_for_compatible_rehearsal --exact | tee modules-content-profile.log
+          grep -Eq '^running 1 test$' modules-content-profile.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' modules-content-profile.log
           for scenario in postgres_native_drain_database_only_ownership postgres_native_boot_database_group_ownership; do
             "${modules_tests[0]}" "distribution_rollout::tests::$scenario" --ignored --exact | tee "$scenario.log"
             grep -Eq '^running 1 test$' "$scenario.log"

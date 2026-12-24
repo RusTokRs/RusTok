@@ -8237,10 +8237,63 @@ mod tests {
         );
     }
 
+    // Resolve once for all native children in this fixture. A compatible
+    // rehearsal uses the Content distribution by default; the specialized
+    // incompatible Channel journal scenario retains its Digital Case input.
+    fn native_stock_manifest(
+        explicit: Option<std::path::PathBuf>,
+        version_migration: bool,
+    ) -> std::path::PathBuf {
+        let path = explicit.unwrap_or_else(|| {
+            let name = if version_migration {
+                "modules.digital-case.toml"
+            } else {
+                "modules.content.toml"
+            };
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../..")
+                .join(name)
+        });
+        std::fs::canonicalize(path).expect("native stock composition manifest")
+    }
+
+    #[test]
+    fn native_stock_manifest_defaults_to_content_for_compatible_rehearsal() {
+        let content = native_stock_manifest(None, false);
+        let digital_case = native_stock_manifest(None, true);
+        assert_eq!(content.file_name().unwrap(), "modules.content.toml");
+        assert_eq!(
+            digital_case.file_name().unwrap(),
+            "modules.digital-case.toml"
+        );
+        assert_ne!(content, digital_case);
+        assert_eq!(
+            native_stock_manifest(Some(digital_case.clone()), false),
+            digital_case
+        );
+        assert_eq!(native_stock_manifest(Some(content.clone()), true), content);
+        let manifest: toml::Value =
+            toml::from_str(&std::fs::read_to_string(content).unwrap()).unwrap();
+        let modules = manifest["modules"].as_table().unwrap();
+        for slug in ["auth", "modules", "channel", "content", "blog", "forum"] {
+            assert!(
+                modules.contains_key(slug),
+                "Content composition lacks {slug}"
+            );
+        }
+        for slug in ["product", "digital_key", "marketplace"] {
+            assert!(
+                !modules.contains_key(slug),
+                "Content composition unexpectedly includes {slug}"
+            );
+        }
+    }
+
     struct SuccessorBootFixture {
         database: rustok_test_utils::postgres_fixture::PostgresDatabase,
         update_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
         recovery_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
+        manifest: std::path::PathBuf,
         binary: std::path::PathBuf,
         endpoint: url::Url,
         artifact_digest: String,
@@ -8265,6 +8318,11 @@ mod tests {
             recovery_rehearsal: Option<rustok_test_utils::postgres_fixture::PostgresDatabase>,
         ) -> Self {
             let endpoint = url::Url::parse(database.url()).unwrap();
+            let manifest = native_stock_manifest(
+                std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
+                    .map(std::path::PathBuf::from),
+                stock_activation::with_version_migration(),
+            );
             use sha2::{Digest, Sha256};
             use std::io::Read;
             let binary = std::fs::canonicalize(binary).unwrap();
@@ -8282,6 +8340,7 @@ mod tests {
                 database,
                 update_rehearsal,
                 recovery_rehearsal,
+                manifest,
                 binary,
                 endpoint,
                 artifact_digest: format!("sha256:{}", hex::encode(hash.finalize())),
@@ -8299,12 +8358,6 @@ mod tests {
         }
 
         fn runtime_command_for(&self, binary: &std::path::Path) -> tokio::process::Command {
-            let manifest = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../../modules.digital-case.toml")
-                });
             let mut command = tokio::process::Command::new(binary);
             command
                 .env_clear()
@@ -8312,10 +8365,7 @@ mod tests {
                 .env("RUSTOK_INSTANCE_ROOT", self.config.path())
                 .env("RUSTOK_ENV", "browser-smoke")
                 .env("RUSTOK_CONFIG_DIR", self.config.path())
-                .env(
-                    "RUSTOK_MODULES_MANIFEST",
-                    std::fs::canonicalize(manifest).unwrap(),
-                )
+                .env("RUSTOK_MODULES_MANIFEST", &self.manifest)
                 .env(
                     "RUSTOK_JWT_KEYRING_FILE",
                     self.config.path().join("jwt.json"),

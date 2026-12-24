@@ -376,11 +376,6 @@ impl StockActivation {
         let handoff_path = self.target.join("authorized-launch.json");
         let shutdown = self.target.join("stop-test-agent");
         let config = self.target.join("agent-test.json");
-        let manifest = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../modules.digital-case.toml")
-            });
         let mut agent_config = json!({
             "stopped": stop,
             "shutdown": shutdown,
@@ -393,7 +388,7 @@ impl StockActivation {
                     "DATABASE_URL": self.endpoint.as_str(), "RUSTOK_ENV": "browser-smoke",
                     "RUSTOK_CONFIG_DIR": fixture.config.path(),
                     "RUSTOK_JWT_KEYRING_FILE": fixture.config.path().join("jwt.json"),
-                    "RUSTOK_MODULES_MANIFEST": std::fs::canonicalize(manifest).unwrap(),
+                    "RUSTOK_MODULES_MANIFEST": &fixture.manifest,
                 },
             }
         });
@@ -873,9 +868,6 @@ impl StockActivation {
                 "rollout_id": pending.rollout_id, "predecessor_rollout_id": incumbent.rollout_id,
                 "node_id": node, "idempotency_key": exit_key, "evidence_digest": plan["drain_evidence_digest"]
             }).to_string()).unwrap();
-            let manifest = PathBuf::from(
-                std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST").unwrap(),
-            );
             let config = self.target.join("recovery-boot-config.json");
             let worker_delivery = self.target.join("recovery-worker-delivery.json");
             let readiness = self.target.join("recovery-readiness.json");
@@ -916,7 +908,7 @@ impl StockActivation {
                     "DATABASE_URL": self.endpoint.as_str(), "RUSTOK_ENV": "browser-smoke",
                     "RUSTOK_CONFIG_DIR": recovery_config_dir,
                     "RUSTOK_JWT_KEYRING_FILE": fixture.config.path().join("jwt.json"),
-                    "RUSTOK_MODULES_MANIFEST": std::fs::canonicalize(manifest).unwrap()
+                    "RUSTOK_MODULES_MANIFEST": &fixture.manifest
                 }
             });
             if exercise_workers {

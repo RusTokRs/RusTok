@@ -100,11 +100,6 @@ pub(in super::super) async fn run_real_predecessor_drain(
     let ready = host.target.join("old-pid.json");
     let receipt = host.target.join("old-stop.json");
     let shutdown = host.target.join("predecessor-test-shutdown");
-    let runtime_manifest = std::env::var_os("RUSTOK_NATIVE_SUCCESSOR_TEST_MODULES_MANIFEST")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../modules.digital-case.toml")
-        });
     let config = host.target.join("drain-agent.json");
     std::fs::write(
         &config,
@@ -114,7 +109,7 @@ pub(in super::super) async fn run_real_predecessor_drain(
                 "DATABASE_URL": successor.endpoint.as_str(), "RUSTOK_ENV": "browser-smoke",
                 "RUSTOK_CONFIG_DIR": successor.config.path(),
                 "RUSTOK_JWT_KEYRING_FILE": successor.config.path().join("jwt.json"),
-                "RUSTOK_MODULES_MANIFEST": std::fs::canonicalize(runtime_manifest).unwrap(),
+                "RUSTOK_MODULES_MANIFEST": &successor.manifest,
             }
         })
         .to_string(),
