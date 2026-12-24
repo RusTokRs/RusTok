@@ -2777,6 +2777,50 @@ candidates; zero AST failures. Security coverage JSON is identical
 or strict gate settings changed. Full package/runtime tests remain
 with the maintainer.
 
+### D07.1: precise unsafe rationale label — 2026-12-24
+
+Input main `b3727366bd1501c5fc3034fa0ae44d31b03161cc`.
+The sandbox owner documents its bounded, process-private Wasmtime
+serialized Component cache, keyed by engine version, host target,
+runtime ABI and admitted digest. At
+`crates/workers/rustok-sandbox/src/wasm.rs:378`, a real adjacent
+`// Safety:` comment describes the provenance of the serialized
+bytes. The previous Doctor rejected the label solely because of
+letter case, despite that rationale. Conversely, arbitrary prose
+containing `SAFETY:`, including `UNSAFETY:` and
+`TODO: add SAFETY:`, could count as a rationale.
+
+Corrected the existing `P-RUST-UNSAFE-BLOCK-INVARIANT` source-only
+heuristic: recognize a leading ASCII case-insensitive label in the
+lexically identified comment view, after a line/block comment
+delimiter or conventional block-comment continuation. Preserve the
+existing small vicinity and statement boundaries. Strings and
+arbitrary prose do not satisfy the label. The rule is a candidate
+for review of documentation, not proof of provenance, validity,
+alignment, aliasing or soundness. No new rule or unsafe abstraction
+is introduced; the owner code is unchanged.
+
+**Independent comparison:** pinned Clippy's
+`undocumented_unsafe_blocks` reports the omitted-comment control
+and accepts the title-case rationale. On the same compile-only
+fixture it also accepts the two misleading substrings. Doctor's
+existing source-only check now reports those review candidates and
+keeps the absent-comment finding, instead of rejecting title case.
+The fixture uses pointer reads only for compilation, without running
+them or claiming a sound API. Clippy remains the independent
+compiler-backed lint; this change does not duplicate its analysis
+or replace owner safety review.
+
+**Verification:** four scoped unsafe-memory source tests and 29 security
+CLI tests passed, as did strict scoped Clippy and formatter. At this
+input, 38 selected scopes contain 4,624 Rust files without parse
+failures; all 1,683 other complete diagnostics are identical and
+only the identified Sandbox false positive is removed. Security
+coverage JSON remains identical (56 executable IDs). Documentation
+governance passed. Full package/runtime/CI suites remain with the
+maintainer. D07.1 remains open for evidence-backed residual safety
+contracts; D08 remains conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

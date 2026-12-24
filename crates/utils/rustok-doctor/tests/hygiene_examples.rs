@@ -6334,6 +6334,41 @@ fn unsafe_rationale_requires_a_real_comment_at_the_correct_block() {
 }
 
 #[test]
+fn unsafe_rationale_matches_a_leading_case_insensitive_label_not_prose() {
+    let source = r#"fn run(p: *const u32) {
+    // Safety: p points at a valid initialized u32.
+    let documented = unsafe { *p };
+    // safety: same valid allocation.
+    let lower = unsafe { *p };
+    /* sAfEtY: same valid allocation. */
+    let mixed = unsafe { *p };
+    /*
+     * Safety: same valid allocation.
+     */
+    let multiline = unsafe { *p };
+    // UNSAFETY: merely mentioning a label does not establish a rationale.
+    let misleading = unsafe { *p };
+    // TODO: add SAFETY: explanation.
+    let pending = unsafe { *p };
+    // Not a SAFETY: comment.
+    let prose = unsafe { *p };
+    let literal = unsafe { let _ = "Safety: not a comment"; *p };
+    let documented_inside = unsafe {
+        // Safety: p is still valid.
+        *p
+    };
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/service.rs"), source);
+    let missing: Vec<_> = findings
+        .iter()
+        .filter(|finding| finding.pattern_id == "P-RUST-UNSAFE-BLOCK-INVARIANT")
+        .map(|finding| finding.line)
+        .collect();
+    assert_eq!(missing, [13, 15, 17, 18]);
+}
+
+#[test]
 fn production_ast_visitors_exclude_nested_test_only_expressions() {
     let source = r#"extern "C" fn test_only_panic() {
     #[cfg(test)]

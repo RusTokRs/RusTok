@@ -797,7 +797,7 @@ impl RustPatternVisitor<'_> {
         if self
             .source_lines
             .get(index)
-            .is_some_and(|source_line| source_line.comment.contains("SAFETY:"))
+            .is_some_and(|source_line| has_safety_rationale_marker(source_line.comment))
         {
             return true;
         }
@@ -806,7 +806,7 @@ impl RustPatternVisitor<'_> {
             if !source_line.code.trim().is_empty() {
                 break;
             }
-            if source_line.comment.contains("SAFETY:") {
+            if has_safety_rationale_marker(source_line.comment) {
                 return true;
             }
         }
@@ -818,7 +818,7 @@ impl RustPatternVisitor<'_> {
             .min(end_line)
             .min(self.source_lines.len());
         for source_line in &self.source_lines[start..end.max(start)] {
-            if source_line.comment.contains("SAFETY:") {
+            if has_safety_rationale_marker(source_line.comment) {
                 return true;
             }
             if !source_line.code.trim().is_empty() {
@@ -3008,6 +3008,21 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         }
         visit::visit_expr_unsafe(self, item);
     }
+}
+
+// SourceLine.comment contains only lexically identified comment bytes.
+// A conventional leading label is distinct from a mention of the label
+// elsewhere in prose, including incomplete rationale markers.
+fn has_safety_rationale_marker(comment: &str) -> bool {
+    let comment = comment.trim_start();
+    let text = comment
+        .strip_prefix("//")
+        .or_else(|| comment.strip_prefix("/*"))
+        .or_else(|| comment.strip_prefix('*'))
+        .unwrap_or(comment)
+        .trim_start();
+    text.get(..7)
+        .is_some_and(|label| label.eq_ignore_ascii_case("SAFETY:"))
 }
 
 fn raw_owner_call(call: &ExprCall, operation: &str) -> Option<&'static str> {
