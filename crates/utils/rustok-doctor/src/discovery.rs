@@ -1165,7 +1165,11 @@ impl GitBlobBatch {
     fn start(root: &Path) -> Result<Self, String> {
         let mut child = Command::new("git")
             .current_dir(root)
-            .args(["cat-file", "--batch"])
+            // Each lazy reader has its own Git pack delta-base cache.
+            // Keep a small reusable cache without multiplying Git's
+            // default allowance by the number of scanner workers.
+            // This applies to this child only, not repository/user config.
+            .args(["-c", "core.deltaBaseCacheLimit=8m", "cat-file", "--batch"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

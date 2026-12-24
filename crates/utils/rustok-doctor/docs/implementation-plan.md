@@ -2673,6 +2673,78 @@ No new diagnostic, dependency, owner change or full package/workspace
 tests. D09 remains open for Git reader/allocator costs and final
 real-corpus acceptance.
 
+### D09: tune per-child Git delta-base cache — 2026-12-24
+
+Input main `559972c3dd4a138b01531c15796b420e4b4b4ddd`. The preceding
+measurements excluded Git children. A worker's persistent `cat-file
+--batch` process also retains the Git pack delta-base cache (the normal
+default is 96 MiB), independently of source-buffer, active AST and
+report budgets. On a packed comparison it can retain substantial
+memory even when every finding cancels. Set Git's
+`core.deltaBaseCacheLimit=8m` for each batch invocation only. This
+also applies to the same reader used by manifest admission and
+streaming hotspots. No repository/global config is changed, no
+additional Git source queries are introduced, and the existing frame
+validation, rejected-frame stop/reap, lazy reuse and error ordering
+remain unchanged. Git's active object reconstruction, mapped pack
+windows, allocator and other metadata command costs are not constrained
+by this cache setting; do not treat it as a child RSS quota.
+
+Measured Git 2.56.1 on the same cloud machine, pinned locked release
+binaries. A synthetic packed comparison has 80 independent 1.3 MiB
+comment-heavy Rust bases and their changed versions, a 58.48 MiB pack
+with 80 delta blobs. A second has 48 files from four related base
+groups, 5.86 MiB pack with 88 delta blobs. The actual Doctor source
+comparison has 48 changed Rust files, a 407.98 KiB pack and 49 delta
+blobs. Initial command-environment experiments on the unchanged binary
+at four workers tested default, 8 MiB and 1 MiB settings. Independent
+group batch peak sums were 183,144 / 112,492 / 85,808 KiB; the related
+group sums were 129,632 / 72,480 / 44,768 KiB. Choose 8 MiB as a
+conservative multiple of the admitted 2 MiB Rust version size, permitting
+reuse of large bases rather than potentially evicting each such base.
+The 1 MiB experiment used less memory, but no universal throughput
+conclusion is justified. This is a command-local tuning decision,
+not an additional per-source rejection or a regression threshold.
+
+Final exact candidate paired replay: sample the parent and live
+`cat-file --batch` children approximately every 10 ms. Sum their
+RSS at each sample; this may double-count shared mappings, excludes
+short-lived metadata children, is not PSS and may miss between-sample
+peaks. Batch peak sum and combined peak are sampled separately.
+
+| Fixture | Workers | Old / new batch RSS sum KiB | Old / new combined RSS KiB | Old / new wall s |
+| --- | ---: | ---: | ---: | ---: |
+| Independent packed groups | 1 | 161,720 / 72,344 | 400,416 / 311,048 | 4.117 / 3.662 |
+| Independent packed groups | 4 | 183,596 / 113,040 | 424,368 / 353,272 | 2.678 / 2.719 |
+| Related packed groups | 1 | 72,360 / 18,460 | 222,292 / 167,096 | 1.834 / 1.910 |
+| Related packed groups | 4 | 127,616 / 70,884 | 277,748 / 220,860 | 1.956 / 2.287 |
+| Actual Doctor source | 1 | 4,328 / 4,344 | 36,648 / 36,748 | 1.572 / 1.213 |
+| Actual Doctor source | 4 | 11,300 / 11,360 | 73,396 / 76,364 | 0.717 / 0.451 |
+
+At four workers the synthetic child sums fell by about 38% and 44%,
+and the observed combined sums by 17% and 20%. The related-group
+wall time increased in this replay and the actual small pack showed
+no meaningful child-memory saving; combined RSS was slightly higher.
+All report bytes match old/new and 1/4 workers on all three inputs,
+zero new findings/parse failures. These are paired observations, not
+a universal memory or throughput guarantee.
+
+The packed-delta integration fixture reads 24 staged and baseline
+versions, compares loose versus packed reports at one/four workers
+and staged hotspots, verifies actual packed delta objects and confirms
+the repository cache config remains unchanged. Seven other targeted
+tests pass (batch cleanup/reap/consumer errors, oversized Git recovery,
+all snapshot/report parity, streamed hotspots and weighted admission).
+Locked Doctor Clippy (all targets, no deps), formatting, scoped
+remediation/architecture and documentation verification pass. Strict
+delta of two Rust files against input main gives two existing, zero
+new and zero parse failures, identical at 1/4 requested workers.
+Corrected the crate README's stale former 32-worker description and
+documented the buffer and compact baseline bounds. Manually traced all SourceReader
+callers (graph index unavailable). No new rule, dependency, owner change
+or full package/workspace tests. D09 remains open for real-corpus
+final acceptance and any defects revealed there.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

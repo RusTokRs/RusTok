@@ -139,18 +139,23 @@ findings meet a failure threshold.
 The worker pool claims the next selected file when idle instead of assigning
 fixed contiguous path groups. Each worker retains its own lazy Git reader
 and thread-local cloned regular-expression search caches, sharing compiled
-read-only patterns. Results and source failures are reconciled in original
-target order. Scans
-of up to 20 files remain serial, and `--threads` requests at most 32
-concurrent hygiene workers. Admitted source versions reserve a byte-weighted
+read-only patterns. Each batch child uses an independent 8 MiB Git delta-base
+cache setting (command-local, not a repository config edit). Results and
+source failures are reconciled in original target order. Scans of up to
+20 files remain serial; `--threads` is an upper bound with an effective
+four-worker ceiling. Admitted source versions reserve a byte-weighted
 512 KiB shared active-scan budget (16 KiB minimum weight; a larger source
-reserves the whole budget). At parallel worker counts, source versions at
-least 256 KiB use one persistent heavy AST lane; the requesting worker waits,
-so it does not add another simultaneous scan. This reduces repeated large
-thread-local allocations without changing source admission, rule output or
-report ordering. Waiting source buffers, regex caches, active finding
-materialization and retained result records have separate costs; even with
-the aggregate retention guard this is not an RSS/address-space cap.
+reserves the whole budget). A separate shared source-buffer budget of four
+maximum bounded reads (4 × (2 MiB + 1 byte)) reserves before read and
+shrinks to the admitted size. At parallel worker counts, source versions
+at least 256 KiB use one persistent heavy AST lane; the requesting worker
+waits, so it does not add another simultaneous scan. Baseline evidence is
+compacted into exact identity counts before the current version is read.
+These limits reduce avoidable retention without changing report ordering
+or source admission. Git's active delta reconstruction, mapped pack
+windows, allocator costs, regex caches, active finding materialization and
+retained report records have separate costs; none of these budgets is an
+RSS/address-space cap.
 Filesystem discovery for hygiene and hotspots uses an iterative directory
 walk, retaining pending paths rather than an open directory handle per
 ancestor. Descendant symlinks and `target`, `node_modules`, and `.git`
@@ -376,12 +381,14 @@ output or establish database range or endpoint reachability.
 
 ## Known Limitations / Pending Implementation
 
-- Active worker, allocator and thread-stack costs remain outside the
-  completed-report retention budget. The isolated 384 MiB address-space
-  stress replay is controlled at one/four workers, but higher worker counts
-  can still exhaust a tight address-space limit, even on clean input at the
-  maximum requested count. Use lower `--threads` values in constrained
-  environments; aggregate retention is not a hard process-memory quota.
+- Active worker, allocator, thread-stack and Git process costs remain outside
+  the completed-report retention budget. The isolated 384 MiB address-space
+  stress replay was controlled at one/four workers; the former higher-worker
+  ceiling could exhaust that limit even on clean input. The current
+  four-worker ceiling and command-local Git cache setting reduce measured
+  memory pressure, but do not guarantee a particular address-space limit.
+  Use lower `--threads` values in constrained environments; aggregate
+  retention is not a hard process-memory quota.
 
 Imported findings cover the selected files and the build's active targets,
 features, and enabled lints. The input provides the lines of emitted diagnostics

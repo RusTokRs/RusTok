@@ -6033,6 +6033,104 @@ fn oversized_inputs_preserve_other_findings_and_mark_lexical_skip() {
 }
 
 #[test]
+fn packed_git_delta_reads_preserve_snapshot_and_hotspots_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "core.deltaBaseCacheLimit", "96m"]);
+    let mut seed = 1u64;
+    let body: String = (0..1024)
+        .map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            format!("// {seed:016x}\n")
+        })
+        .collect();
+    let source = |index| format!("// variant {index}\n{body}include!(\"existing.rs\");\n");
+    let commit = |message| {
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    for index in 0..24 {
+        fs::write(root.join(format!("source_{index:02}.rs")), source(index)).unwrap();
+    }
+    git(root, &["add", "--all"]);
+    commit("baseline");
+    for index in 0..24 {
+        fs::write(
+            root.join(format!("source_{index:02}.rs")),
+            format!("{}include!(\"added.rs\");\n", source(index)),
+        )
+        .unwrap();
+    }
+    git(root, &["add", "--all"]);
+    let cases: &[&[&str]] = &[
+        &["--staged", "--json", "--threads", "1"],
+        &["--staged", "--json", "--threads", "4"],
+        &["--diff", "HEAD", "--only-new", "--json", "--threads", "1"],
+        &["--diff", "HEAD", "--only-new", "--json", "--threads", "4"],
+        &["hotspots", "--staged", "--json"],
+    ];
+    let loose: Vec<_> = cases
+        .iter()
+        .map(|args| {
+            let output = doctor(root, args);
+            assert!(output.status.success(), "{output:?}");
+            output.stdout
+        })
+        .collect();
+    assert_eq!(loose[0], loose[1]);
+    assert_eq!(loose[2], loose[3]);
+    let delta: Value = serde_json::from_slice(&loose[2]).unwrap();
+    assert_eq!(delta["scanned_files"], 24);
+    assert_eq!(delta["baseline"]["existing_findings"], 24);
+    assert_eq!(delta["total_findings"], 24);
+
+    // Both versions must be reachable while packing. A soft reset then
+    // restores the exact staged/working comparison to the first commit.
+    commit("current");
+    git(root, &["repack", "-adf", "--window=24", "--depth=20"]);
+    let has_delta = fs::read_dir(root.join(".git/objects/pack"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "idx"))
+        .any(|path| {
+            let verified = command(root, "git", &["verify-pack", "-v", path.to_str().unwrap()]);
+            assert!(verified.status.success(), "{verified:?}");
+            String::from_utf8(verified.stdout)
+                .unwrap()
+                .lines()
+                .any(|line| {
+                    let fields: Vec<_> = line.split_ascii_whitespace().collect();
+                    fields.len() == 7 && fields[1] == "blob"
+                })
+        });
+    assert!(has_delta, "fixture must exercise packed delta objects");
+    git(root, &["reset", "--soft", "HEAD^"]);
+    for (args, expected) in cases.iter().zip(loose) {
+        let output = doctor(root, args);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected, "{args:?}");
+    }
+    let config = command(
+        root,
+        "git",
+        &["config", "--get", "core.deltaBaseCacheLimit"],
+    );
+    assert!(config.status.success(), "{config:?}");
+    assert_eq!(String::from_utf8(config.stdout).unwrap().trim(), "96m");
+}
+
+#[test]
 fn oversized_git_blob_does_not_poison_following_index_or_baseline_reads() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

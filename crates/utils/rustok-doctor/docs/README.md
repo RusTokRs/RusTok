@@ -99,9 +99,15 @@ Capture both streams concurrently to avoid pipe backpressure deadlocks;
 overflow stops and reaps the command, returning an operational error
 without parsing a partial response. A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
-but not when its output capture failed. The Git process's own memory,
-aggregate selection storage and expanded metadata structures are separate
-costs; Git blob reads retain their existing independent framed limits.
+but not when its output capture failed. Each lazy `cat-file --batch`
+child sets `core.deltaBaseCacheLimit=8m` for that command only, including
+readers used for manifests and hotspots. This bounds Git's configured
+delta-base cache allowance per child without modifying repository or
+global settings. It is not a limit on Git's active reconstruction,
+mapped pack windows, process RSS or unbounded streaming hotspots body
+size. Aggregate selection storage and expanded metadata structures are
+separate costs; Git blob reads retain their existing independent framed
+limits.
 Working-tree `--changed` and `--diff` selections admit up to 32 MiB
 of accounted paths and records across tracked and untracked observations.
 The hygiene comparison also charges initially changed manifest paths,
