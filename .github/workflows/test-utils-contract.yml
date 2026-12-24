@@ -268,10 +268,23 @@ jobs:
       - name: Verify template0 migration observation on supervised independent databases
         env:
           RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-          RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP: /usr/lib/postgresql/16/bin/pg_dump
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         shell: bash
         run: |
           set -euo pipefail
+          # Use the exact PostgreSQL 16 client already in the job-local service.
+          # The runner image need not provide a particular PostgreSQL client.
+          [[ "$POSTGRES_CONTAINER" =~ ^[[:xdigit:]]{64}$ ]]
+          docker_bin="$(command -v docker)"
+          wrapper="$RUNNER_TEMP/rustok-pg16-dump"
+          {
+            printf '#!/bin/bash\n'
+            # The observer clears the environment, then passes libpq connection
+            # fields explicitly. Forward their names, not secret values in argv.
+            printf 'exec %q exec --user postgres --env PGHOST --env PGPORT --env PGDATABASE --env PGUSER --env PGPASSWORD --env PGCLIENTENCODING --env PGCONNECT_TIMEOUT --env PGOPTIONS --env LC_ALL %q pg_dump "$@"\n' "$docker_bin" "$POSTGRES_CONTAINER"
+          } > "$wrapper"
+          chmod 700 "$wrapper"
+          export RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP="$wrapper"
           "$RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP" --version | grep -E 'PostgreSQL\) 16\.'
           cargo test --locked -p rustok-migrations --no-default-features --lib verification::tests::postgres_detects_schema_data_privilege_and_enforcement_changes -- --ignored --exact | tee migration-observation.log
           grep -Eq '^running 1 test$' migration-observation.log

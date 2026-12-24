@@ -806,6 +806,32 @@ now expects the current exact stale-placement diagnosis, rather than the
 obsolete wording. Local source gates pass; owner runtime and full CI await
 the new revision.
 
+Exact `7cd96a517dbd633dc638387d0eb6019d35d1b190`
+[disposable PostgreSQL job 159581642706](https://github.com/RusTokRs/RusTok/actions/runs/51627379652/job/159581642706)
+ran all eight actual ownership tests (zero ignored/failed), including the
+template0 foreign sentinel; Taxonomy, Channel, Region, Pricing type-check
+and the real migration writer retry also passed. The final observation
+step failed before running its test because the GitHub runner did not
+have `/usr/lib/postgresql/16/bin/pg_dump`. The targeted job now uses the
+matching PostgreSQL 16 client from its already running, disposable service
+container. The generated owner-only wrapper forwards the exact libpq
+environment names, not their values in process arguments, preserves the
+snapshot arguments, and verifies the client major version. A synthetic
+wrapper test with cleared environment and space-bearing test credentials
+passed locally; actual PostgreSQL observation evidence still requires CI.
+
+Exact `78e72f947e3005def97b8a31457751d782e6ea5f`
+[UI job 159586546238](https://github.com/RusTokRs/RusTok/actions/runs/51629948838/job/159586546238)
+passed the design-system ratchet and then failed an obsolete physical-left
+class marker in the Forum storefront CSP guard. The owner already uses
+logical `start-0` for RTL/LTR parity. Require the three current logical
+class paths and forbid the previous physical-left marker; do not add any
+inline-style exception or change the policy. The actual CSP source scan is
+green (zero sites/zero registered files); two synthetic negatives rejected
+both physical-left placement and inline style. Downstream Tailwind source
+coverage and all five source tests also passed locally. Full consumer
+integration and converted package compilation remain CI evidence.
+
 
 ## Verification
 
