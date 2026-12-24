@@ -19,18 +19,33 @@ last_reviewed: 2026-12-08
 
 ## Attached Flex boundary (2026-12-24 CodeGraph review)
 
-- Migration-only Forum selects the consolidated Flex owner with only its
-  `migrations` feature; serving Forum also selects `attached`. The historical
-  topic trigger retains its identity and generation prerequisite.
-- Serving Forum still uses the concrete Flex attached-value helpers. CodeGraph
-  and current source show import/ordinary create, edit, admin update/clear,
-  single and batch read resolution, and exact-locale persistence. Topic
-  metadata, admission, row lock and event publication belong to Forum.
-- The admitted host-admin read/update/clear operations now share the selected native Flex storage participant with Order. The donor row lock, schema and pure payload calculation remain owner-local; deleted topics are refused for all three operations.
-- Remaining: bind the same selected read/transaction participant into ordinary TopicService create/edit/import/list and host-owned composition. Keep the storage participant owner-local: transport, Starter and SEO consumers must receive selected Forum capabilities rather than a new Flex dependency. Move update preparation behind the topic fence so exact-locale read and write are on the same snapshot. Preserve
-  import/create/update atomicity, bounded batch identity, no locale seeding from
-  fallback, lifecycle refusal and unrelated reserved metadata. Keep distinct
-  migration and serving features. This is not a completed FBA cutover.
+- The historical Forum topic-field trigger retains its migration identity and
+  shared Flex generation prerequisite under MP-05. Normal/build Forum requests
+  only `flex/migrations`; the runtime reads/writes through `flex-ports`, with
+  native Flex implementation permitted for development fixtures only.
+- The selected native `ForumTopicFlexRuntime` binds the same scoped transaction
+  participant for ordinary Topic create/update/import and detail/list reads.
+  Schema and exact-locale preparation occur in the donor transaction; metadata
+  updates use the locked owner row, list reads use bounded chunks and a common
+  metadata snapshot, and response proof is checked before mutation commit.
+  The three existing admin read/update/clear participants remain selected.
+- Host composition passes the binding through REST and GraphQL owner factories,
+  Search and SEO extension providers, Starter native composition, and native
+  SSR adapters. Frontend GraphQL contract and donor domain ownership are unchanged.
+  Missing authority fails closed for localized custom fields; no local Flex
+  runtime is selected by Forum.
+- Verification: server with Forum/Flex and native Admin/Storefront SSR builds
+  passed, 351 Forum unit tests passed, four Topic locale contracts, two
+  SQLite cursor read-model tests and two tombstone tests passed. The selected
+  participant regression passed with real PostgreSQL 16 and SQLite, including
+  rollback after corrupt write/read proofs and missing authority. Seven FBA
+  layout tests and the selected-participant source checks passed. Broader
+  regressions not green: Category locale fallback, two audience counter/ranking
+  assertions, and the PostgreSQL generic cursor fixture lacks the required
+  category event publisher. These are not certified by this checkpoint.
+  Reversible Topic tombstones and future independent remote delivery remain
+  separate; the wider Flex schema-definition and tenant policy inventory remains in the
+  [Flex plan](../../flex/docs/implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation).
 
 ## Canonical-source policy
 

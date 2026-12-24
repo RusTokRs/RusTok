@@ -54,6 +54,7 @@ impl SearchProjectionSourceFactory for ForumSearchProjectionSourceFactory {
             ForumSettingsProviders::default(),
             Arc::new(NoopForumTaxonomyPort),
             None,
+            None,
         ))
     }
 
@@ -79,6 +80,7 @@ impl SearchProjectionSourceFactory for ForumSearchProjectionSourceFactory {
             settings,
             taxonomy_port,
             profiles_reader,
+            extensions.get::<crate::ForumTopicFlexRuntime>().cloned(),
         ))
     }
 }
@@ -97,10 +99,12 @@ impl ForumSearchProjectionSource {
         settings: ForumSettingsProviders,
         taxonomy_port: Arc<dyn ForumTaxonomyPort>,
         profiles_reader: Option<Arc<dyn ProfileSummaryReader>>,
+        flex_runtime: Option<crate::ForumTopicFlexRuntime>,
     ) -> Self {
         Self {
             discovery: Arc::new(
                 ForumPublicDiscoveryService::new(db.clone(), TransactionalEventBus::read_only())
+                    .with_flex_runtime(flex_runtime)
                     .with_settings_providers(settings)
                     .with_taxonomy_port(taxonomy_port.clone()),
             ),

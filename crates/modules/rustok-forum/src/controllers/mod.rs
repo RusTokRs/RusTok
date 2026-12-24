@@ -41,6 +41,7 @@ use crate::ports::taxonomy::{ForumTaxonomyPort, NoopForumTaxonomyPort};
 
 #[derive(Clone)]
 pub struct ForumHttpRuntime {
+    flex_runtime: Option<crate::ForumTopicFlexRuntime>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     audience_facts: Option<SharedForumAudienceFactsPort>,
@@ -89,6 +90,7 @@ impl ForumHttpRuntime {
             None => crate::TopicService::new(self.db_clone(), self.event_bus()),
         };
         let service = service
+            .with_flex_runtime(self.flex_runtime.clone())
             .with_settings_providers(self.settings_providers.clone())
             .with_taxonomy_port(self.taxonomy_port.clone());
         let service = service.with_mention_reader(self.mention_reader.clone());
@@ -141,6 +143,7 @@ impl ForumHttpRuntime {
             self.event_bus(),
             self.audience_facts.clone(),
         )
+        .with_flex_runtime(self.flex_runtime.clone())
         .with_taxonomy_port(self.taxonomy_port.clone())
         .with_settings_providers(self.settings_providers.clone())
     }
@@ -178,6 +181,7 @@ impl ForumHttpRuntime {
             .unwrap_or_else(|| Arc::new(NoopForumTaxonomyPort));
 
         Ok(Self {
+            flex_runtime: runtime.shared_get(),
             db: runtime.db_clone(),
             event_bus,
             audience_facts: runtime.shared_get::<SharedForumAudienceFactsPort>(),
@@ -654,6 +658,7 @@ mod tests {
         ));
 
         ForumHttpRuntime {
+            flex_runtime: None,
             db,
             event_bus,
             audience_facts: None,
@@ -724,6 +729,7 @@ mod tests {
                 rustok_outbox::OutboxTransport::new(db.clone()),
             ));
             ForumHttpRuntime {
+                flex_runtime: None,
                 db,
                 event_bus,
                 audience_facts: None,

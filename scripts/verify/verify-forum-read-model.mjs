@@ -144,11 +144,11 @@ function verifyStatic() {
     fail(`${paths.topicService}: hydrate_topic_list_items boundaries are not stable`);
   }
   const hydrate = topicService.slice(hydrateStart, hydrateEnd);
-  if (!hydrate.includes("resolve_attached_payloads(")) {
-    fail(`${paths.topicService}: topic list hydration does not use Flex batch resolution`);
+  for (const marker of ["begin_localized_quote_read(&self.db)", "topic_ids.chunks(MAX_ATTACHED_VALUES_BATCH)", "read_verified_localized_batch(", "self.flex_participant()?", "resolver.resolve("]) {
+    if (!hydrate.includes(marker)) fail(`${paths.topicService}: topic list hydration lacks selected bounded Flex snapshot: ${marker}`);
   }
-  if (hydrate.includes("resolve_topic_metadata_with_schema(")) {
-    fail(`${paths.topicService}: topic list hydration still performs per-topic Flex metadata reads`);
+  if (hydrate.includes("resolve_topic_metadata_with_schema(") || hydrate.includes("resolve_attached_payloads(") || hydrate.includes("flex::")) {
+    fail(`${paths.topicService}: topic list hydration bypasses the selected Flex participant`);
   }
 
   if (!compatibility.includes("bounded_forum_read_limit")) {

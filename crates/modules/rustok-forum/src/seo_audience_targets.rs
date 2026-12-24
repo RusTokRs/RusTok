@@ -465,6 +465,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         // items and the cursor from the audience-allowed sequence before paging.
         let page =
             ForumTopicAudienceListService::new(runtime.db.clone(), runtime.event_bus.clone())
+                .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
                 .with_taxonomy_port(crate::seo_targets::seo_taxonomy_port(runtime))
                 .with_settings_providers(crate::seo_targets::seo_settings_providers(runtime))
                 .list_public_storefront_visible_with_locale_fallback(
@@ -729,6 +730,7 @@ fn topic_route_absent(error: &ForumError) -> bool {
 
 fn public_discovery(runtime: &SeoTargetRuntimeContext) -> ForumPublicDiscoveryService {
     ForumPublicDiscoveryService::new(runtime.db.clone(), runtime.event_bus.clone())
+        .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
         .with_settings_providers(crate::seo_targets::seo_settings_providers(runtime))
         .with_taxonomy_port(crate::seo_targets::seo_taxonomy_port(runtime))
 }

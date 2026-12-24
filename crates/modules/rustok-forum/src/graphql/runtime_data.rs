@@ -34,6 +34,7 @@ use crate::{
 /// in owners.
 #[derive(Clone, Default)]
 pub struct ForumGraphqlRuntimeData {
+    flex_runtime: Option<crate::ForumTopicFlexRuntime>,
     event_bus: Option<TransactionalEventBus>,
     audience_facts: Option<SharedForumAudienceFactsPort>,
     posting_policy_facts: Option<SharedForumPostingPolicyFactsComposer>,
@@ -87,6 +88,7 @@ pub fn attach_schema_data(
     let taxonomy_port = inputs.shared_get::<Arc<dyn ForumTaxonomyPort>>();
 
     Ok(ForumGraphqlRuntimeData {
+        flex_runtime: inputs.shared_get(),
         event_bus: inputs.shared_get::<TransactionalEventBus>(),
         audience_facts: inputs.shared_get::<SharedForumAudienceFactsPort>(),
         posting_policy_facts: inputs.shared_get::<SharedForumPostingPolicyFactsComposer>(),
@@ -234,6 +236,7 @@ impl ForumGraphqlRuntimeData {
             service = service.with_taxonomy_port(taxonomy);
         }
         let service = service
+            .with_flex_runtime(self.flex_runtime.clone())
             .with_settings_providers(self.settings_providers.clone())
             .with_mention_reader(self.mention_reader.clone());
         match self.posting_policy_facts.clone() {
@@ -377,7 +380,9 @@ impl ForumGraphqlRuntimeData {
             Some(port) => service.with_taxonomy_port(port),
             None => service,
         };
-        service.with_settings_providers(self.settings_providers.clone())
+        service
+            .with_flex_runtime(self.flex_runtime.clone())
+            .with_settings_providers(self.settings_providers.clone())
     }
 
     /// Owner-resolved default ordering for a list without explicit `order`.
@@ -421,7 +426,9 @@ impl ForumGraphqlRuntimeData {
             Some(port) => service.with_taxonomy_port(port),
             None => service,
         };
-        service.with_settings_providers(self.settings_providers.clone())
+        service
+            .with_flex_runtime(self.flex_runtime.clone())
+            .with_settings_providers(self.settings_providers.clone())
     }
 
     pub(crate) fn storefront_read_state_service(
@@ -439,7 +446,9 @@ impl ForumGraphqlRuntimeData {
             Some(port) => service.with_taxonomy_port(port),
             None => service,
         };
-        service.with_settings_providers(self.settings_providers.clone())
+        service
+            .with_flex_runtime(self.flex_runtime.clone())
+            .with_settings_providers(self.settings_providers.clone())
     }
 
     pub(crate) fn visibility_scoped_read_state_service(

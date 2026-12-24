@@ -28,6 +28,8 @@ pub struct StarterEngine {
     blog_taxonomy_port: Option<Arc<dyn rustok_blog::ports::taxonomy::BlogTaxonomyPort>>,
     #[cfg(feature = "mod-forum")]
     forum_taxonomy_port: Option<Arc<dyn rustok_forum::ForumTaxonomyPort>>,
+    #[cfg(feature = "mod-forum")]
+    forum_flex_runtime: Option<rustok_forum::ForumTopicFlexRuntime>,
     #[cfg(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages"))]
     event_bus: TransactionalEventBus,
 }
@@ -42,6 +44,8 @@ impl StarterEngine {
             blog_taxonomy_port: None,
             #[cfg(feature = "mod-forum")]
             forum_taxonomy_port: None,
+            #[cfg(feature = "mod-forum")]
+            forum_flex_runtime: None,
             #[cfg(any(feature = "mod-blog", feature = "mod-forum", feature = "mod-pages"))]
             event_bus,
         }
@@ -65,17 +69,31 @@ impl StarterEngine {
         self
     }
 
+    #[cfg(feature = "mod-forum")]
+    pub fn with_forum_flex_runtime(
+        mut self,
+        runtime: Option<rustok_forum::ForumTopicFlexRuntime>,
+    ) -> Self {
+        self.forum_flex_runtime = runtime;
+        self
+    }
+
     pub fn with_runtime_taxonomy_ports(self, _host: &rustok_api::HostRuntimeContext) -> Self {
+        #[cfg(feature = "mod-forum")]
+        let self_ = self.with_forum_flex_runtime(_host.shared_get());
+        #[cfg(not(feature = "mod-forum"))]
+        let self_ = self;
+
         #[cfg(feature = "mod-blog")]
         let engine = if let Some(port) =
             _host.shared_get::<Arc<dyn rustok_blog::ports::taxonomy::BlogTaxonomyPort>>()
         {
-            self.with_blog_taxonomy_port(port)
+            self_.with_blog_taxonomy_port(port)
         } else {
-            self
+            self_
         };
         #[cfg(not(feature = "mod-blog"))]
-        let engine = self;
+        let engine = self_;
         #[cfg(feature = "mod-forum")]
         let engine =
             if let Some(port) = _host.shared_get::<Arc<dyn rustok_forum::ForumTaxonomyPort>>() {
@@ -328,6 +346,7 @@ impl StarterEngine {
                         "Forum taxonomy provider is unavailable".into(),
                     )
                 })?,
+                self.forum_flex_runtime.clone(),
             )
             .await?;
             report.forum_topics_created = topics_created;

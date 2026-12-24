@@ -235,6 +235,7 @@ pub use subscription::reconciliation::{
     ForumSubscriptionReconciliationCursors, ForumSubscriptionReconciliationReport,
     ForumSubscriptionReconciliationService, ForumSubscriptionTargetKind,
 };
+pub use topic::ForumTopicFlexRuntime;
 pub use topic::MAX_FORUM_TOPIC_TAGS;
 pub use topic_audience::{
     ForumTopicAudiencePolicy,

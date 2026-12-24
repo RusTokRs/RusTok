@@ -70,6 +70,11 @@ pub struct ForumTopicAudienceListService {
 }
 
 impl ForumTopicAudienceListService {
+    pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
+        self.topic_service = self.topic_service.with_flex_runtime(runtime);
+        self
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self::with_optional_audience_facts(db, event_bus, None)
     }

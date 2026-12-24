@@ -57,6 +57,7 @@ sea-orm-migration = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 
 [dev-dependencies]
+flex = { workspace = true, features = ["attached"] }
 rustok-channel.workspace = true
 rustok-media.workspace = true
 tracing.workspace = true
@@ -77,7 +78,6 @@ server = [
     "dep:tokio",
     "dep:rustok-search-ports",
     "migrations",
-    "flex/attached",
     "dep:anyhow",
     "dep:async-graphql",
     "dep:async-graphql-value",

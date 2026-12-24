@@ -46,7 +46,8 @@ impl ForumImportWriteService {
             .collect::<BTreeMap<_, _>>();
 
         let topic_service =
-            super::topic::TopicService::new(self.db.clone(), self.event_bus.clone());
+            super::topic::TopicService::new(self.db.clone(), self.event_bus.clone())
+                .with_flex_runtime(self.flex_runtime.clone());
         let reply_service =
             super::reply_owner::ReplyService::new(self.db.clone(), self.event_bus.clone());
         let relation_service = super::mention_relation::MentionRelationService::new(
@@ -320,14 +321,21 @@ pub struct ForumImportWriteResult {
 
 #[derive(Clone)]
 pub struct ForumImportWriteService {
+    flex_runtime: Option<crate::ForumTopicFlexRuntime>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     mention_reader: Option<crate::SharedForumMentionReader>,
 }
 
 impl ForumImportWriteService {
+    pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
+        self.flex_runtime = runtime;
+        self
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
+            flex_runtime: None,
             db,
             event_bus,
             mention_reader: None,
@@ -356,7 +364,8 @@ impl ForumImportWriteService {
         let reply_order = ordered_reply_indices(&batch.writes.replies)?;
 
         let topic_service =
-            super::topic::TopicService::new(self.db.clone(), self.event_bus.clone());
+            super::topic::TopicService::new(self.db.clone(), self.event_bus.clone())
+                .with_flex_runtime(self.flex_runtime.clone());
         let reply_service =
             super::reply_owner::ReplyService::new(self.db.clone(), self.event_bus.clone());
         let relation_service = super::mention_relation::MentionRelationService::new(
@@ -365,8 +374,9 @@ impl ForumImportWriteService {
         )
         .with_mention_reader(self.mention_reader.clone());
 
-        // Re-run owner content admission before opening the transaction. These
-        // preparations read current owner schemas but do not mutate Forum state.
+        // Re-run pure owner content admission before opening the transaction.
+        // Custom-field schema and exact value preparation belongs to the
+        // admitted donor transaction, not this preflight.
         let mut prepared_topics = Vec::with_capacity(batch.writes.topics.len());
         for record in &batch.writes.topics {
             prepared_topics.push(

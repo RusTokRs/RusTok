@@ -136,6 +136,7 @@ async fn storefront_topic_create_native(
             Some(facts) => TopicService::with_audience_facts(db, event_bus, facts),
             None => TopicService::new(db, event_bus),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(settings_providers)
         .with_mention_reader(runtime_ctx.shared_get::<rustok_forum::SharedForumMentionReader>());

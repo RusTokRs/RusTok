@@ -1627,3 +1627,61 @@ fn ordinary_order_flex_storage_uses_only_selected_native_participant() {
         );
     }
 }
+
+#[test]
+fn ordinary_forum_topic_uses_selected_flex_storage_without_runtime_features() {
+    let repo = repo_root();
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).expect("boundary source");
+    let manifest = read("crates/modules/rustok-forum/Cargo.toml");
+    assert!(!manifest.contains(r#""flex/attached""#));
+    let topic = read("crates/modules/rustok-forum/src/services/topic.rs");
+    assert!(!topic.contains("flex::") && !topic.contains("use flex "));
+    for expected in [
+        "read_verified_exact_locale(self.flex_participant()?",
+        "read_verified_localized_batch(",
+        "replace_verified_exact_locale(",
+        "topic_ids.chunks(MAX_ATTACHED_VALUES_BATCH)",
+        "prepare_donor_attached_values_update_from_values(",
+        "resolve_topic_metadata_in(&txn",
+    ] {
+        // rustfmt may split the first argument of the exact-locale call.
+        if expected == "read_verified_exact_locale(self.flex_participant()?" {
+            assert!(
+                topic.contains("read_verified_exact_locale(")
+                    && topic.contains("self.flex_participant()?")
+            );
+        } else if expected == "resolve_topic_metadata_in(&txn" {
+            assert!(
+                topic.contains("resolve_topic_metadata_in(")
+                    && topic.contains("let persisted = Self::find_topic_in_tx(&txn")
+            );
+        } else {
+            assert!(
+                topic.contains(expected),
+                "missing selected Forum boundary: {expected}"
+            );
+        }
+    }
+    for path in [
+        "apps/server/src/services/mod.rs",
+        "apps/server/src/services/host_runtime.rs",
+    ] {
+        assert!(
+            read(path).contains("ForumTopicFlexRuntime"),
+            "missing selected host binding: {path}"
+        );
+    }
+    for path in [
+        "crates/modules/rustok-forum/src/controllers/mod.rs",
+        "crates/modules/rustok-forum/src/graphql/runtime_data.rs",
+        "crates/modules/rustok-forum/src/services/import_write.rs",
+        "crates/modules/rustok-forum/src/search_projection.rs",
+        "crates/modules/rustok-forum/src/seo_targets.rs",
+        "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_pages.rs",
+    ] {
+        assert!(
+            read(path).contains("with_flex_runtime("),
+            "missing selected Topic participant: {path}"
+        );
+    }
+}

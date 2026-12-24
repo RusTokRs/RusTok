@@ -327,10 +327,10 @@ pub use services::{
     ForumTopicAudienceVisibilityService, ForumTopicCanonicalResolution, ForumTopicCoverEdit,
     ForumTopicCoverScope, ForumTopicCoverSnapshot, ForumTopicCreateAudienceAuthorization,
     ForumTopicCreateAudienceAuthorizationService, ForumTopicCreatesWindowFactPort,
-    ForumTopicForkResult, ForumTopicForkService, ForumTopicMergeAudienceReconciliationResult,
-    ForumTopicMergeAudienceReconciliationService, ForumTopicMergeReadStateReconciliationResult,
-    ForumTopicMergeReadStateReconciliationService, ForumTopicMergeResult, ForumTopicMergeService,
-    ForumTopicMergeSubscriptionReconciliationResult,
+    ForumTopicFlexRuntime, ForumTopicForkResult, ForumTopicForkService,
+    ForumTopicMergeAudienceReconciliationResult, ForumTopicMergeAudienceReconciliationService,
+    ForumTopicMergeReadStateReconciliationResult, ForumTopicMergeReadStateReconciliationService,
+    ForumTopicMergeResult, ForumTopicMergeService, ForumTopicMergeSubscriptionReconciliationResult,
     ForumTopicMergeSubscriptionReconciliationService, ForumTopicMergeTagReconciliationResult,
     ForumTopicMergeTagReconciliationService, ForumTopicMergeVoteReconciliationResult,
     ForumTopicMergeVoteReconciliationService, ForumTopicMoveResult, ForumTopicMoveService,
@@ -395,3 +395,7 @@ pub use visibility::ForumCategoryVisibility;
 
 #[cfg(all(test, feature = "server"))]
 mod contract_tests;
+
+#[cfg(all(test, feature = "server"))]
+#[path = "../tests/support/field_cache_fixture.rs"]
+mod field_cache_test_support;

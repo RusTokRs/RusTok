@@ -38,6 +38,11 @@ pub struct TopicService {
 }
 
 impl TopicService {
+    pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
+        self.inner = self.inner.with_flex_runtime(runtime);
+        self
+    }
+
     pub(super) fn event_bus(&self) -> &TransactionalEventBus {
         self.inner.event_bus()
     }

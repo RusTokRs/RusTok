@@ -1,11 +1,14 @@
 use flex_ports::{
     FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort,
-    FlexHistoricalDonor, delete_verified_all_locales, read_verified_exact_locale,
-    read_verified_localized_batch, replace_verified_exact_locale,
+    FlexHistoricalDonor, MAX_ATTACHED_VALUES_BATCH, SharedFlexAttachedValuesTransactionPort,
+    delete_verified_all_locales, read_verified_exact_locale, read_verified_localized_batch,
+    replace_verified_exact_locale,
 };
 use rustok_core::field_schema::attached_values::{
-    AttachedPayloadResolver, canonical_locale, merge_donor_flex_metadata,
-    prepare_attached_values_update_from_values, split_donor_metadata,
+    AttachedPayloadResolver, PreparedAttachedValuesWrite, canonical_locale,
+    merge_donor_flex_metadata, prepare_attached_values_update_from_values,
+    prepare_donor_attached_values_create, prepare_donor_attached_values_update_from_values,
+    split_donor_metadata,
 };
 use sea_orm::QuerySelect;
 
@@ -15,7 +18,6 @@ pub(crate) struct PreparedImportTopicInsert {
     stored_body: String,
     normalized_slug: Option<String>,
     normalized_tags: Vec<String>,
-    prepared_custom_fields: flex::PreparedAttachedValuesWrite,
     created_at: chrono::DateTime<Utc>,
 }
 
@@ -52,9 +54,6 @@ impl TopicService {
         validate_normalized_topic_tags(&normalized_tags)?;
         let document = crate::richtext::normalize_discussion(record.body.clone())?;
         let stored_body = crate::richtext::serialize_discussion(document.clone())?;
-        let prepared_custom_fields = self
-            .prepare_topic_custom_fields_for_create(tenant_id, &locale, record.metadata.clone())
-            .await?;
         let normalized_slug = record
             .slug
             .as_ref()
@@ -73,7 +72,6 @@ impl TopicService {
             stored_body,
             normalized_slug,
             normalized_tags,
-            prepared_custom_fields,
             created_at,
         })
     }
@@ -98,6 +96,14 @@ impl TopicService {
         }
 
         CategoryService::ensure_exists_in_tx(txn, tenant_id, prepared.record.category_id).await?;
+        let prepared_custom_fields = self
+            .prepare_topic_custom_fields_for_create(
+                txn,
+                tenant_id,
+                &prepared.record.locale,
+                prepared.record.metadata.clone(),
+            )
+            .await?;
         let author_id = prepared.author_id();
 
         // Topics are materialized open/unlocked inside the private transaction so
@@ -110,8 +116,7 @@ impl TopicService {
             category_id: Set(prepared.record.category_id),
             author_id: Set(author_id),
             status: Set(TopicStatus::Open),
-            metadata: Set(prepared
-                .prepared_custom_fields
+            metadata: Set(prepared_custom_fields
                 .metadata
                 .clone()
                 .unwrap_or_else(|| serde_json::json!({}))),
@@ -160,19 +165,17 @@ impl TopicService {
             .await?;
 
         if let (Some(persist_locale), Some(values)) = (
-            prepared.prepared_custom_fields.locale.as_deref(),
-            prepared.prepared_custom_fields.localized_values.as_ref(),
+            prepared_custom_fields.locale.as_deref(),
+            prepared_custom_fields.localized_values.as_ref(),
         ) {
-            persist_localized_values(
+            self.persist_topic_localized_in_tx(
                 txn,
                 tenant_id,
-                "topic",
                 prepared.record.id,
                 persist_locale,
                 values,
             )
-            .await
-            .map_err(|error| ForumError::Validation(error.to_string()))?;
+            .await?;
         }
 
         self.sync_channel_access_in_tx(
@@ -294,11 +297,8 @@ struct TopicResponseParts {
 }
 
 use chrono::Utc;
-use flex::{
-    AttachedPayloadResolutionInput, field_definition_from_source, impl_field_definition_source,
-    persist_localized_values, prepare_donor_attached_values_create,
-    prepare_donor_attached_values_update, resolve_attached_payload, resolve_attached_payloads,
-};
+use rustok_api::impl_field_definition_source;
+use rustok_core::field_schema::field_definition_from_source;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::Set,
@@ -348,7 +348,23 @@ mod topic_field_definitions_storage {
 }
 impl_field_definition_source!(topic_field_definitions_storage::Model);
 
+/// Explicit owner composition for localized Topic fields. The existing Flex
+/// contract owns storage; the Forum owner keeps its transaction and schema.
+#[derive(Clone)]
+pub struct ForumTopicFlexRuntime {
+    attached_values: SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>,
+}
+
+impl ForumTopicFlexRuntime {
+    pub fn new(
+        attached_values: SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>,
+    ) -> Self {
+        Self { attached_values }
+    }
+}
+
 pub struct TopicService {
+    flex_runtime: Option<ForumTopicFlexRuntime>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     settings: ForumSettingsProviders,
@@ -362,6 +378,7 @@ pub struct TopicService {
 impl TopicService {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
+            flex_runtime: None,
             db,
             event_bus,
             settings: ForumSettingsProviders::default(),
@@ -371,6 +388,49 @@ impl TopicService {
             quote_context: None,
             posting_policy_facts: None,
         }
+    }
+
+    pub fn with_flex_runtime(mut self, runtime: Option<ForumTopicFlexRuntime>) -> Self {
+        self.flex_runtime = runtime;
+        self
+    }
+
+    fn flex_participant(
+        &self,
+    ) -> ForumResult<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>> {
+        self.flex_runtime
+            .as_ref()
+            .map(|r| r.attached_values.as_ref())
+            .ok_or_else(|| {
+                ForumError::capability_unavailable("flex", "FORUM_FLEX_ATTACHED_VALUES_UNAVAILABLE")
+            })
+    }
+
+    fn flex_storage_error(error: rustok_api::PortError) -> ForumError {
+        ForumError::capability_failure(
+            "flex",
+            error.code,
+            "Forum attached value storage failed",
+            error.retryable,
+        )
+    }
+
+    async fn persist_topic_localized_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        topic_id: Uuid,
+        locale: &str,
+        values: &Value,
+    ) -> ForumResult<()> {
+        let scope = FlexAttachedValueScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Topic,
+            entity_id: topic_id,
+        };
+        replace_verified_exact_locale(self.flex_participant()?, txn, &scope, locale, values)
+            .await
+            .map_err(Self::flex_storage_error)
     }
 
     pub(crate) fn with_mention_reader(
@@ -441,13 +501,21 @@ impl TopicService {
         // Read the tombstone-aware row so an owner can still resolve a soft-deleted
         // topic and receive `is_deleted = true`; ordinary readers that must not see
         // deleted topics go through `find_topic` instead.
-        let topic = self
-            .find_topic_including_deleted(tenant_id, topic_id)
-            .await?;
-        let is_deleted = Self::is_topic_deleted(&self.db, tenant_id, topic_id)
+        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
+        let topic = Self::find_topic_in_tx_including_deleted(&txn, tenant_id, topic_id).await?;
+        let is_deleted = Self::is_topic_deleted(&txn, tenant_id, topic_id)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))?;
-        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
+        let metadata = self
+            .resolve_topic_metadata_in(
+                &txn,
+                tenant_id,
+                topic.id,
+                &topic.metadata,
+                &locale,
+                fallback_locale.as_deref(),
+            )
+            .await?;
         let translations = self.load_translations(&txn, tenant_id, topic_id).await?;
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
             &txn,
@@ -465,15 +533,6 @@ impl TopicService {
         .await?;
         txn.commit().await?;
         let channel_slugs = self.load_channel_slugs(tenant_id, topic_id).await?;
-        let metadata = self
-            .resolve_topic_metadata(
-                tenant_id,
-                topic.id,
-                &topic.metadata,
-                &locale,
-                fallback_locale.as_deref(),
-            )
-            .await?;
         let tag_terms = self
             .load_topic_tag_terms(tenant_id, topic.id, &locale, fallback_locale.as_deref())
             .await?;
@@ -508,7 +567,7 @@ impl TopicService {
     }
     /// Reads a topic by id, excluding soft-deleted rows (`deleted_at IS NOT
     /// NULL`). Every ordinary reader should use this; the restore lifecycle
-    /// operation uses [`Self::find_topic_including_deleted`], which returns the
+    /// operation uses [`Self::find_topic_in_tx_including_deleted`], which returns the
     /// tombstone so the delete transaction can be inverted.
     pub(crate) async fn find_topic(
         &self,
@@ -516,17 +575,6 @@ impl TopicService {
         topic_id: Uuid,
     ) -> ForumResult<forum_topic::Model> {
         Self::find_topic_raw(&self.db, tenant_id, topic_id, true).await
-    }
-
-    /// Reads a topic by id regardless of its `deleted_at` tombstone. Reserved for
-    /// the restore lifecycle operation, the explicit inverse of the delete
-    /// transaction.
-    pub(crate) async fn find_topic_including_deleted(
-        &self,
-        tenant_id: Uuid,
-        topic_id: Uuid,
-    ) -> ForumResult<forum_topic::Model> {
-        Self::find_topic_raw(&self.db, tenant_id, topic_id, false).await
     }
 
     pub(crate) async fn find_topic_in_tx(
@@ -1128,7 +1176,7 @@ impl TopicService {
     }
 
     async fn load_deleted_topic_ids(
-        &self,
+        db: &impl ConnectionTrait,
         tenant_id: Uuid,
         topic_ids: &[Uuid],
     ) -> ForumResult<HashSet<Uuid>> {
@@ -1136,7 +1184,7 @@ impl TopicService {
             return Ok(HashSet::new());
         }
 
-        let backend = self.db.get_database_backend();
+        let backend = db.get_database_backend();
         let placeholders = (0..topic_ids.len())
             .map(|index| match backend {
                 DatabaseBackend::Postgres => format!("{}{}", "$", index + 2),
@@ -1163,7 +1211,7 @@ impl TopicService {
         values.extend(topic_ids.iter().copied().map(Into::into));
 
         let statement = Statement::from_sql_and_values(backend, sql, values);
-        let rows = self.db.query_all_raw(statement).await?;
+        let rows = db.query_all_raw(statement).await?;
         let mut ids = HashSet::with_capacity(rows.len());
         for row in rows {
             ids.insert(row.try_get("", "id")?);
@@ -1308,26 +1356,50 @@ impl TopicService {
         let solution_reply_ids = self
             .load_solution_reply_ids_map(tenant_id, &topic_ids)
             .await?;
-        let deleted_topic_ids = self.load_deleted_topic_ids(tenant_id, &topic_ids).await?;
-        let schema = load_topic_custom_fields_schema(&self.db, tenant_id).await?;
-        let metadata_inputs = topics
-            .iter()
-            .map(|topic| AttachedPayloadResolutionInput {
-                entity_id: topic.id,
-                shared_metadata: &topic.metadata,
-            })
-            .collect::<Vec<_>>();
-        let metadata_by_topic_id = resolve_attached_payloads(
-            &self.db,
-            tenant_id,
-            "topic",
-            schema,
-            &metadata_inputs,
+        let txn = super::revision::begin_localized_quote_read(&self.db).await?;
+        let deleted_topic_ids = Self::load_deleted_topic_ids(&txn, tenant_id, &topic_ids).await?;
+        let schema = load_topic_custom_fields_schema(&txn, tenant_id).await?;
+        let mut metadata_by_topic_id = std::collections::HashMap::new();
+        let resolver = AttachedPayloadResolver::new(
+            &schema,
             locale,
             fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE),
-        )
-        .await
-        .map_err(|error| ForumError::Validation(error.to_string()))?;
+        );
+        let needs_localized = schema
+            .active_definitions()
+            .iter()
+            .any(|definition| definition.is_localized);
+        for ids in topic_ids.chunks(MAX_ATTACHED_VALUES_BATCH) {
+            let rows = forum_topic::Entity::find()
+                .filter(forum_topic::Column::TenantId.eq(tenant_id))
+                .filter(forum_topic::Column::Id.is_in(ids.iter().copied()))
+                .all(&txn)
+                .await?;
+            if rows.len() != ids.len() {
+                return Err(ForumError::Internal(rustok_core::Error::Internal(
+                    "Forum topic metadata snapshot changed".into(),
+                )));
+            }
+            let localized = if needs_localized {
+                let scope = FlexAttachedBatchScope {
+                    tenant_id,
+                    donor: FlexHistoricalDonor::Topic,
+                    entity_ids: ids.to_vec(),
+                };
+                read_verified_localized_batch(self.flex_participant()?, &txn, &scope)
+                    .await
+                    .map_err(Self::flex_storage_error)?
+            } else {
+                Default::default()
+            };
+            for row in rows {
+                metadata_by_topic_id.insert(
+                    row.id,
+                    resolver.resolve(&row.metadata, localized.get(&row.id)),
+                );
+            }
+        }
+        txn.commit().await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
             .topic_vote_summaries(tenant_id, &topic_ids, viewer_user_id)
@@ -1488,91 +1560,87 @@ impl TopicService {
 
     async fn prepare_topic_custom_fields_for_create(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         locale: &str,
         payload: Value,
-    ) -> ForumResult<flex::PreparedAttachedValuesWrite> {
-        let schema = load_topic_custom_fields_schema(&self.db, tenant_id).await?;
+    ) -> ForumResult<PreparedAttachedValuesWrite> {
+        let schema = load_topic_custom_fields_schema(txn, tenant_id).await?;
         prepare_donor_attached_values_create(schema, &payload, locale)
             .map_err(|error| ForumError::Validation(error.to_string()))
     }
 
     async fn prepare_topic_custom_fields_for_update(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         topic_id: Uuid,
         locale: &str,
         existing_metadata: &Value,
         payload: Value,
-    ) -> ForumResult<flex::PreparedAttachedValuesWrite> {
-        let schema = load_topic_custom_fields_schema(&self.db, tenant_id).await?;
-        prepare_donor_attached_values_update(
-            &self.db,
-            flex::AttachedEntityRef {
+    ) -> ForumResult<PreparedAttachedValuesWrite> {
+        let schema = load_topic_custom_fields_schema(txn, tenant_id).await?;
+        let locale =
+            canonical_locale(locale).map_err(|error| ForumError::Validation(error.to_string()))?;
+        // Even a formerly localized field may have become shared; preserve its
+        // exact stored value when the active schema changes scope.
+        let existing_localized = if schema.active_definitions().is_empty() {
+            serde_json::json!({})
+        } else {
+            let scope = FlexAttachedValueScope {
                 tenant_id,
-                entity_type: "topic",
+                donor: FlexHistoricalDonor::Topic,
                 entity_id: topic_id,
-            },
+            };
+            let values = read_verified_exact_locale(self.flex_participant()?, txn, &scope, &locale)
+                .await
+                .map_err(Self::flex_storage_error)?;
+            Value::Object(values)
+        };
+        prepare_donor_attached_values_update_from_values(
             schema,
-            locale,
+            &locale,
             existing_metadata,
+            existing_localized,
             Some(&payload),
         )
-        .await
         .map_err(|error| ForumError::Validation(error.to_string()))
     }
 
-    async fn resolve_topic_metadata(
+    async fn resolve_topic_metadata_in(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         topic_id: Uuid,
         metadata: &Value,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> ForumResult<Value> {
-        let schema = load_topic_custom_fields_schema(&self.db, tenant_id).await?;
-        self.resolve_topic_metadata_with_schema(
-            tenant_id,
-            topic_id,
-            metadata,
-            locale,
-            fallback_locale,
+        let schema = load_topic_custom_fields_schema(txn, tenant_id).await?;
+        let resolver = AttachedPayloadResolver::new(
             &schema,
-        )
-        .await
-    }
-
-    async fn resolve_topic_metadata_with_schema(
-        &self,
-        tenant_id: Uuid,
-        topic_id: Uuid,
-        metadata: &Value,
-        locale: &str,
-        fallback_locale: Option<&str>,
-        schema: &CustomFieldsSchema,
-    ) -> ForumResult<Value> {
-        let schema = CustomFieldsSchema::new(
-            schema
-                .active_definitions()
-                .into_iter()
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
-        resolve_attached_payload(
-            &self.db,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: "topic",
-                entity_id: topic_id,
-            },
-            schema,
-            metadata,
             locale,
             fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE),
-        )
-        .await
-        .map(|payload| payload.unwrap_or_else(|| serde_json::json!({})))
-        .map_err(|error| ForumError::Validation(error.to_string()))
+        );
+        let localized = if schema
+            .active_definitions()
+            .iter()
+            .any(|definition| definition.is_localized)
+        {
+            let scope = FlexAttachedBatchScope {
+                tenant_id,
+                donor: FlexHistoricalDonor::Topic,
+                entity_ids: vec![topic_id],
+            };
+            read_verified_localized_batch(self.flex_participant()?, txn, &scope)
+                .await
+                .map_err(Self::flex_storage_error)?
+        } else {
+            Default::default()
+        };
+        Ok(resolver
+            .resolve(metadata, localized.get(&topic_id))
+            .unwrap_or_else(|| serde_json::json!({})))
     }
 }
 
@@ -1871,9 +1939,6 @@ impl TopicService {
         let plain_text = crate::richtext::project_discussion(document.clone())?.plain_text;
         content_limits.validate_body(&plain_text)?;
         let stored_body = crate::richtext::serialize_discussion(document.clone())?;
-        let prepared_custom_fields = self
-            .prepare_topic_custom_fields_for_create(tenant_id, &locale, input.metadata.clone())
-            .await?;
         let topic_id = Uuid::new_v4();
         let quotes = super::relation_quote_input::normalize_quote_inputs(quote_inputs)?;
         let relation_service = super::mention_relation::MentionRelationService::new(
@@ -1954,6 +2019,14 @@ impl TopicService {
             TopicStatus::Open
         };
 
+        let prepared_custom_fields = self
+            .prepare_topic_custom_fields_for_create(
+                &txn,
+                tenant_id,
+                &locale,
+                input.metadata.clone(),
+            )
+            .await?;
         let now = Utc::now();
         forum_topic::ActiveModel {
             id: Set(topic_id),
@@ -2009,9 +2082,8 @@ impl TopicService {
             prepared_custom_fields.locale.as_deref(),
             prepared_custom_fields.localized_values.as_ref(),
         ) {
-            persist_localized_values(&txn, tenant_id, "topic", topic_id, persist_locale, values)
-                .await
-                .map_err(|error| ForumError::Validation(error.to_string()))?;
+            self.persist_topic_localized_in_tx(&txn, tenant_id, topic_id, persist_locale, values)
+                .await?;
         }
 
         self.sync_channel_access_in_tx(&txn, tenant_id, topic_id, input.channel_slugs.as_deref())
@@ -2047,6 +2119,16 @@ impl TopicService {
         )
         .await?;
 
+        let persisted = Self::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
+        self.resolve_topic_metadata_in(
+            &txn,
+            tenant_id,
+            topic_id,
+            &persisted.metadata,
+            &locale,
+            None,
+        )
+        .await?;
         txn.commit().await?;
         self.get(tenant_id, security, topic_id, &locale).await
     }
@@ -2111,20 +2193,6 @@ impl TopicService {
             chrono::Utc::now(),
         )?;
         let expected_updated_at = topic.updated_at;
-        let prepared_custom_fields = if let Some(metadata) = input.metadata.clone() {
-            Some(
-                self.prepare_topic_custom_fields_for_update(
-                    tenant_id,
-                    topic_id,
-                    &locale,
-                    &topic.metadata,
-                    metadata,
-                )
-                .await?,
-            )
-        } else {
-            None
-        };
         let normalized_tags = input.tags.as_ref().map(|tags| normalize_tags(tags));
         if let Some(tags) = normalized_tags.as_ref() {
             validate_normalized_topic_tags(tags)?;
@@ -2303,6 +2371,21 @@ impl TopicService {
             lock_active_topic_tag_write_in_tx(&txn, tenant_id, topic_id).await?;
             lock_topic_tag_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
         }
+        let prepared_custom_fields = if let Some(metadata) = input.metadata.clone() {
+            Some(
+                self.prepare_topic_custom_fields_for_update(
+                    &txn,
+                    tenant_id,
+                    topic_id,
+                    &locale,
+                    &topic.metadata,
+                    metadata,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let mut active: forum_topic::ActiveModel = locked_topic.into();
         active.updated_at = Set(claimed_updated_at.into());
         if repend_for_moderation {
@@ -2322,9 +2405,8 @@ impl TopicService {
                 prepared_custom_fields.localized_values.as_ref(),
             )
         {
-            persist_localized_values(&txn, tenant_id, "topic", topic_id, persist_locale, values)
-                .await
-                .map_err(|error| ForumError::Validation(error.to_string()))?;
+            self.persist_topic_localized_in_tx(&txn, tenant_id, topic_id, persist_locale, values)
+                .await?;
         }
 
         self.upsert_translation_in_tx(
@@ -2382,6 +2464,16 @@ impl TopicService {
             tenant_id,
             security.user_id,
             topic_id,
+        )
+        .await?;
+        let persisted = Self::find_topic_in_tx(&txn, tenant_id, topic_id).await?;
+        self.resolve_topic_metadata_in(
+            &txn,
+            tenant_id,
+            topic_id,
+            &persisted.metadata,
+            &locale,
+            None,
         )
         .await?;
         txn.commit().await?;

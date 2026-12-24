@@ -46,6 +46,7 @@ pub struct ForumStorefrontUnreadTopicPage {
 
 /// Visibility-safe storefront composition over canonical Forum owner services.
 pub struct ForumStorefrontReadStateService {
+    flex_runtime: Option<crate::ForumTopicFlexRuntime>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     audience_facts: Option<SharedForumAudienceFactsPort>,
@@ -54,6 +55,11 @@ pub struct ForumStorefrontReadStateService {
 }
 
 impl ForumStorefrontReadStateService {
+    pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
+        self.flex_runtime = runtime;
+        self
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self::with_optional_audience_facts(db, event_bus, None)
     }
@@ -72,6 +78,7 @@ impl ForumStorefrontReadStateService {
         audience_facts: Option<SharedForumAudienceFactsPort>,
     ) -> Self {
         Self {
+            flex_runtime: None,
             db,
             event_bus,
             audience_facts,
@@ -121,6 +128,7 @@ impl ForumStorefrontReadStateService {
             ),
             None => ForumTopicAudienceListService::new(self.db.clone(), self.event_bus.clone()),
         }
+        .with_flex_runtime(self.flex_runtime.clone())
         .with_taxonomy_port(self.taxonomy_port.clone())
         .with_settings_providers(self.settings.clone());
         if unread_only {
@@ -272,6 +280,7 @@ impl ForumStorefrontReadStateService {
             viewer.is_authenticated(),
         )?;
         let service = ForumTopicAudienceListService::new(self.db.clone(), self.event_bus.clone())
+            .with_flex_runtime(self.flex_runtime.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .with_settings_providers(self.settings.clone());
         let AdmittedTopicAudiencePage { page, admissions } = service

@@ -131,8 +131,15 @@ documentation-only changes. Inventory counters remain 84 public, 33 root
 
 ### Sequencing
 
-1. Complete Forum ordinary paths, including the import aggregate and bounded
-   list, as one coherent batch. The existing historical storage port suffices.
+The Forum ordinary value cutover is implemented as the first follow-up to
+the audit; source and feature verification distinguish its remaining historical
+DDL edge from serving runtime. Runtime verification is tracked in the Forum
+owner plan. The audit matrix remains the discovery baseline; the other groups
+are not implicitly closed.
+
+1. **Implemented:** Forum ordinary paths, including the import aggregate and
+   bounded list, use the existing selected native storage port. See the Forum
+   owner plan for passing checks and remaining unrelated regression failures.
 2. Close Auth/User and the selected generic Category storage/Taxonomy cleanup
    (including Product and indirect Blog consumers), then Accounting document
    annotations. Use exact owner and provider selection for every native
@@ -145,6 +152,17 @@ documentation-only changes. Inventory counters remain 84 public, 33 root
    review only is not a completed second-pass certificate.
 
 ## Platform donor rule
+
+Backend capability rule (maintainer clarification, 2026-12-24): a donor
+registers its entity type and consumes the selected Flex backend contracts
+for definitions, validation, and values without requiring a frontend or
+GraphQL session. GraphQL is the FFA adapter exposing the admitted owner
+operations, never an inter-module transport. The donor remains the owner of
+its aggregate, tenant identity, domain invariants, and write transaction; Flex
+owns extension schema/value semantics and declared storage participants. A
+new Digital Case, Product, Blog, Docs, or other donor must be able to reuse
+this onboarding path without a new per-module custom-field engine. Do not
+invent donor registrations for modules without an actual field consumer.
 
 Flex support is explicit product opt-in. A metadata/JSON column is not an extension contract by
 itself. A new module should need only a bounded registration/storage adapter, permissions and its

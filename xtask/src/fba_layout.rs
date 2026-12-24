@@ -326,13 +326,14 @@ fn check_manifests(
     Ok(())
 }
 
-/// The existing schema prerequisites accepted in MP-05. Forum is deliberately
-/// absent: its server feature enables attached Flex operations.
+/// Existing schema prerequisites accepted in MP-05. Topic values now use the
+/// selected native contract, leaving Forum only its historical trigger DDL.
 fn historical_flex_donor_migration(owner: &str) -> Option<&'static str> {
     match owner {
         "rustok-auth" => Some("m20260716_000001_create_flex_field_definition_cache_generation.rs"),
         "rustok-product" => Some("m20260716_000002_add_product_field_cache_generation_trigger.rs"),
         "rustok-commerce" => Some("m20260716_000003_add_order_field_cache_generation_trigger.rs"),
+        "rustok-forum" => Some("m20260716_000004_add_topic_field_cache_generation_trigger.rs"),
         _ => None,
     }
 }
@@ -801,7 +802,14 @@ server = ["flex/migrations"]
         assert!(historical_flex_donor_migration("rustok-auth").is_some());
         assert!(historical_flex_donor_migration("rustok-product").is_some());
         assert!(historical_flex_donor_migration("rustok-commerce").is_some());
-        assert!(historical_flex_donor_migration("rustok-forum").is_none());
+        assert!(historical_flex_donor_migration("rustok-forum").is_some());
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/modules/rustok-forum");
+        verify_historical_flex_source(
+            &root,
+            historical_flex_donor_migration("rustok-forum").unwrap(),
+        )
+        .unwrap();
         assert!(historical_flex_donor_migration("rustok-sample").is_none());
     }
 

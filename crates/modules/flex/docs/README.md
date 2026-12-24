@@ -428,7 +428,7 @@ if !errors.is_empty() {
 | Auth (host adapter) | `user_field_definitions` | `"user"` | `users.metadata` + `flex_attached_localized_values` |
 | Product | `product_field_definitions` / versioned schema projection | `"product"` | `products.metadata` + Product-owned `product_attached_localized_values` |
 | Order | `order_field_definitions` | `"order"` | `orders.metadata` + `flex_attached_localized_values`, selected native storage port |
-| Forum | `topic_field_definitions` | `"topic"` | `forum_topics.metadata` + `flex_attached_localized_values`, selected admin storage port; ordinary CRUD migration pending |
+| Forum | `topic_field_definitions` | `"topic"` | `forum_topics.metadata` + `flex_attached_localized_values`, selected native storage port for administration and ordinary CRUD |
 | Taxonomy | `flex_attached_field_definitions` | `"taxonomy.category"` | `flex_attached_values` + `flex_attached_localized_values`, with Taxonomy identity/revision |
 | Accounting | `flex_attached_field_definitions` | `"accounting.document"` | Accounting-owned `accounting_document_fields`, not shared Flex value storage |
 
@@ -436,8 +436,8 @@ Historical definition tables use identical shapes and are adapted by the host
 registry; generic donors share the Flex definitions table. Product's localized
 data was moved to its owner table by its historical migration, and Accounting's
 document annotations are owner-local. Order now selects Flex's transaction
-storage port; Forum ordinary operations and the other donor/host boundaries
-remain under review. See the [Flex cross-owner inventory](implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation).
+storage port; Forum also selects it for ordinary operations. Other donor/host
+boundaries remain under review. See the [Flex cross-owner inventory](implementation-plan.md#cross-owner-flex-inventory--2026-12-24-codegraph-investigation).
 
 ---
 

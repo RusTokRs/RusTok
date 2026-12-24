@@ -116,6 +116,24 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     } else {
         host
     };
+    #[cfg(feature = "mod-forum")]
+    let host = if registry.contains("forum") {
+        let runtime = host
+            .shared_get::<rustok_forum::ForumTopicFlexRuntime>()
+            .or_else(|| ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
+            .or_else(|| {
+                host.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                    sea_orm::DatabaseTransaction,
+                >>()
+                .map(rustok_forum::ForumTopicFlexRuntime::new)
+            });
+        match runtime {
+            Some(runtime) => host.with_shared_value(runtime),
+            None => host,
+        }
+    } else {
+        host
+    };
     #[cfg(feature = "mod-order")]
     let host = if registry.contains("order") {
         let runtime = host

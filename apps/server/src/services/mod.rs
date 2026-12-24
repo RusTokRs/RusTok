@@ -182,6 +182,29 @@ pub mod module_event_dispatcher {
             auth_config,
         )?;
 
+        #[cfg(feature = "mod-forum")]
+        if registry.contains("forum") {
+            let selected = extensions
+                .get::<rustok_forum::ForumTopicFlexRuntime>()
+                .cloned()
+                .or_else(|| runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
+                .unwrap_or_else(|| {
+                    let participant = extensions
+                        .get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                            sea_orm::DatabaseTransaction,
+                        >>()
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            runtime_ctx.shared_get_or_insert_with(
+                                flex::in_process_attached_values_transaction_port,
+                            )
+                        });
+                    rustok_forum::ForumTopicFlexRuntime::new(participant)
+                });
+            runtime_ctx.shared_insert(selected.clone());
+            extensions.insert(selected);
+        }
+
         if registry.contains("channel") {
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_locale_prefix_read_port(db.clone())
