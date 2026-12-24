@@ -5,6 +5,17 @@
   "role": "provider",
   "status": "in_progress",
   "contract_version": "marketplace.listing.v1",
+  "public_contract_package": "rustok-marketplace-listing-ports",
+  "native_transaction_contracts": [
+    {
+      "port": "MarketplaceBuyerOfferSourcePort",
+      "operations": ["lock_buyer_offers", "lock_buyer_offer_candidates"],
+      "caller_owns_transaction": true,
+      "scope": ["tenant_id", "seller_id", "market_slug", "channel_slug", "listing_id", "product_id", "variant_id"],
+      "missing_or_malformed_proof_fails_closed": true,
+      "remote_transaction": false
+    }
+  ],
   "ports": [
     {
       "name": "MarketplaceListingReadPort",
@@ -64,6 +75,11 @@
       }
     }
   ],
+  "buyer_matching_contract": {
+    "port": "MarketplaceBuyerSellerMatchPort",
+    "operation": "match_buyer_seller_offers",
+    "admitted_candidate_scope_required": true
+  },
   "dependencies": [
     {
       "module": "marketplace_seller",

@@ -55,10 +55,13 @@ export function verifySellerPublicBoundary(s){
   need("Listing native",s.listingNative,"seller_revision: &NativeMarketplaceSellerBuyerRevisionPort");
   need("Listing native",s.listingNative,".lock_buyer_seller_revision(transaction, tenant_id, seller_id)");
   need("Listing native",s.listingNative,"validate_buyer_seller_revision(tenant_id, seller_id, &seller_proof)");
-  need("Index",s.index,"seller_revision.ok_or_else(seller_revision_unavailable)");
-  need("Index",s.index,"lock_buyer_offers(&source, seller_revision, &request.context, &request.scope)");
-  need("Index",s.index,"lock_buyer_offer_candidates(&source, seller_revision, &context, &request)");
-  need("combined",s.combined,"stock.index_storage_id, seller_revision, buyer_context, buyer");
+  need("Index",s.index,"listing_source.ok_or_else(listing_source_unavailable)");
+  need("Index",s.index,"lock_buyer_offers(&source, &request.context, &request.scope)");
+  need("Index",s.index,"validate_buyer_offer_publication(&request.context, &request.scope, &observations)");
+  need("Index",s.index,"validate_buyer_offer_candidates(&context, &request, &observations)");
+  need("Listing native",s.listingNative,"self.seller_revision.as_ref()");
+  need("Index",s.index,"lock_buyer_offer_candidates(&source, &context, &request)");
+  need("combined",s.combined,"listing_source, buyer_context, buyer");
   for(const key of ["marketplaceManifest","adminManifest"]){
     forbid(key,s[key],"rustok-marketplace-seller =");
     forbid(key,s[key],"rustok-marketplace-seller.workspace");

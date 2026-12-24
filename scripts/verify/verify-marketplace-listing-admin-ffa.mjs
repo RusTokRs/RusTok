@@ -10,7 +10,7 @@ const files = {
   adminHost: "apps/admin/Cargo.toml",
   permissions: "crates/libs/rustok-api/src/permissions.rs",
   owner: "crates/modules/rustok-marketplace-listing/src/lib.rs",
-  ownerPorts: "crates/modules/rustok-marketplace-listing/src/ports.rs",
+  ownerPorts: "crates/modules/rustok-marketplace-listing/ports/src/ports.rs",
   ownerGraphql: "crates/modules/rustok-marketplace-listing/src/graphql.rs",
   sellerGraphql: "crates/modules/rustok-marketplace-seller/src/graphql.rs",
   sellerPorts: "crates/modules/rustok-marketplace-seller/ports/src/ports.rs",
@@ -104,7 +104,7 @@ contains(source.transport, '"never falls back"', files.transport);
 for (const marker of [
   "action.permission()",
   "use_context::<HostRuntimeContext>()",
-  "shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()",
+  "shared_get::<rustok_marketplace_listing_ports::MarketplaceListingRuntime>()",
   "leptos_axum::extract::<AuthContext>()",
   "leptos_axum::extract::<TenantContext>()",
   "leptos_axum::extract::<RequestContext>()",

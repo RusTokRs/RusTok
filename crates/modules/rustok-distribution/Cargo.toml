@@ -33,7 +33,7 @@ mod-fulfillment = ["dep:rustok-fulfillment"]
 mod-commerce = ["dep:rustok-commerce", "mod-cart", "mod-product", "mod-region", "mod-pricing", "mod-inventory", "mod-order", "mod-payment", "mod-fulfillment"]
 commerce-marketplace-financial = ["mod-commerce", "mod-marketplace_allocation", "mod-marketplace_commission", "mod-marketplace_balance", "rustok-commerce/marketplace-financial"]
 mod-marketplace_seller = ["dep:rustok-marketplace-seller"]
-mod-marketplace_listing = ["dep:rustok-marketplace-listing", "mod-marketplace_seller", "mod-product"]
+mod-marketplace_listing = ["dep:rustok-marketplace-listing", "dep:rustok-marketplace-listing-ports", "mod-marketplace_seller", "mod-product"]
 mod-marketplace_allocation = ["dep:rustok-marketplace-allocation", "mod-order", "mod-marketplace_seller", "mod-marketplace_listing"]
 mod-marketplace_commission = ["dep:rustok-marketplace-commission", "mod-marketplace_allocation"]
 mod-marketplace_balance = ["dep:rustok-marketplace-balance", "mod-marketplace_commission", "mod-accounting"]
@@ -128,6 +128,7 @@ rustok-fulfillment = { workspace = true, optional = true }
 rustok-commerce = { workspace = true, optional = true, default-features = false, features = ["server"] }
 rustok-marketplace-seller = { workspace = true, optional = true }
 rustok-marketplace-listing = { workspace = true, optional = true }
+rustok-marketplace-listing-ports = { workspace = true, optional = true }
 rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }

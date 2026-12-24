@@ -18,28 +18,50 @@ use crate::{
 pub type NativeMarketplaceSellerBuyerRevisionPort =
     dyn MarketplaceSellerBuyerRevisionPort<DatabaseTransaction>;
 
-pub const BUYER_OFFER_PUBLISH_CLAIM: &str = "marketplace.listing.buyer-offer-publish";
+pub use rustok_marketplace_listing_ports::buyer::{
+    BUYER_OFFER_PUBLISH_CLAIM, BuyerOfferObservation, BuyerOfferScope,
+    MarketplaceBuyerOfferSourcePort,
+};
 
-#[derive(Debug, Clone)]
-pub struct BuyerOfferScope {
-    pub seller_id: Uuid,
-    pub market_slug: String,
-    pub listing_ids: Vec<Uuid>,
+pub type NativeMarketplaceBuyerOfferSourcePort =
+    dyn MarketplaceBuyerOfferSourcePort<DatabaseTransaction>;
+
+struct NativeBuyerOfferSource {
+    seller_revision: std::sync::Arc<NativeMarketplaceSellerBuyerRevisionPort>,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct BuyerOfferObservation {
-    pub listing_id: Uuid,
-    pub product_id: Uuid,
-    pub variant_id: Uuid,
-    pub source_version: u64,
-    /// None is a known inactive offer, not an unverified or missing owner row.
-    pub eligible_terms_version: Option<i32>,
+/// Only a composition root may select the native Listing/Seller participant.
+pub fn in_process_marketplace_buyer_offer_source_port(
+    seller_revision: std::sync::Arc<NativeMarketplaceSellerBuyerRevisionPort>,
+) -> std::sync::Arc<NativeMarketplaceBuyerOfferSourcePort> {
+    std::sync::Arc::new(NativeBuyerOfferSource { seller_revision })
+}
+
+#[async_trait::async_trait]
+impl MarketplaceBuyerOfferSourcePort<DatabaseTransaction> for NativeBuyerOfferSource {
+    async fn lock_buyer_offers(
+        &self,
+        transaction: &DatabaseTransaction,
+        context: &PortContext,
+        scope: &BuyerOfferScope,
+    ) -> Result<Vec<BuyerOfferObservation>, PortError> {
+        lock_buyer_offers(transaction, self.seller_revision.as_ref(), context, scope).await
+    }
+
+    async fn lock_buyer_offer_candidates(
+        &self,
+        transaction: &DatabaseTransaction,
+        context: &PortContext,
+        request: &BuyerSellerMatchRequest,
+    ) -> Result<Vec<BuyerOfferObservation>, PortError> {
+        lock_buyer_offer_candidates(transaction, self.seller_revision.as_ref(), context, request)
+            .await
+    }
 }
 
 /// Source and Seller must be native to this PostgreSQL transaction. Exact
 /// retained identities are required even when an offer is no longer eligible.
-pub async fn lock_buyer_offers(
+async fn lock_buyer_offers(
     transaction: &DatabaseTransaction,
     seller_revision: &NativeMarketplaceSellerBuyerRevisionPort,
     context: &PortContext,
@@ -89,7 +111,7 @@ pub async fn lock_buyer_offers(
 /// repeatable-read or serializable transaction (row locks, no writes).
 /// A missing listing is a non-match; missing terms for a retained listing
 /// are not. Inactive retained listings still require Index tombstones.
-pub async fn lock_buyer_offer_candidates(
+async fn lock_buyer_offer_candidates(
     transaction: &DatabaseTransaction,
     seller_revision: &NativeMarketplaceSellerBuyerRevisionPort,
     context: &PortContext,
@@ -276,6 +298,10 @@ async fn lock_scope(
                 .checked_add(seller_revision)
                 .ok_or_else(unverified)?;
             Ok(BuyerOfferObservation {
+                tenant_id,
+                seller_id,
+                market_slug: market.to_owned(),
+                channel_slug: channel.to_owned(),
                 listing_id,
                 product_id,
                 variant_id,

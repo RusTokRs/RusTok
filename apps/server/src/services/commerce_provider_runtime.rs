@@ -1282,9 +1282,9 @@ pub fn attach_commerce_provider_registries(
         host
     } else {
         let runtime = match host
-            .shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()
+            .shared_get::<rustok_marketplace_listing_ports::MarketplaceListingRuntime>()
             .or_else(|| {
-                server.shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()
+                server.shared_get::<rustok_marketplace_listing_ports::MarketplaceListingRuntime>()
             }) {
             Some(runtime) => runtime,
             None => {
@@ -1330,7 +1330,7 @@ pub fn attach_commerce_provider_registries(
                 );
                 // The synthesized adapter captures selected owner capabilities;
                 // do not cache it as an explicit server-wide owner override.
-                rustok_marketplace_listing::MarketplaceListingRuntime::new(ports)
+                rustok_marketplace_listing_ports::MarketplaceListingRuntime::new(ports)
             }
         };
         host.with_shared_value(runtime)

@@ -162,7 +162,7 @@ async fn marketplace_listing_directory_native(
 ) -> Result<MarketplaceListingAdminDirectory, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_marketplace_listing::{
+        use rustok_marketplace_listing_ports::{
             ListMarketplaceListingsInput, MarketplaceListingReadPort,
         };
 
@@ -212,7 +212,7 @@ async fn marketplace_listing_detail_native(
 ) -> Result<MarketplaceListingAdminDetail, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_marketplace_listing::{
+        use rustok_marketplace_listing_ports::{
             ListMarketplaceListingEventsRequest, MarketplaceListingReadPort,
             ReadMarketplaceListingRequest,
         };
@@ -271,7 +271,7 @@ async fn marketplace_listing_command_native(
 ) -> Result<MarketplaceListingAdminCommandResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use rustok_marketplace_listing::{
+        use rustok_marketplace_listing_ports::{
             CreateMarketplaceListingInput, MarketplaceListingCommandPort,
             ReviewMarketplaceListingInput, SuspendMarketplaceListingInput,
             UpdateMarketplaceListingTermsInput,
@@ -405,7 +405,7 @@ async fn native_request(
     idempotency_key: Option<&str>,
 ) -> Result<
     (
-        rustok_marketplace_listing::MarketplaceListingRuntime,
+        rustok_marketplace_listing_ports::MarketplaceListingRuntime,
         rustok_api::PortContext,
     ),
     ServerFnError,
@@ -416,7 +416,7 @@ async fn native_request(
     let host = use_context::<HostRuntimeContext>()
         .ok_or_else(|| map_runtime_dependency_error(action, "HostRuntimeContext"))?;
     let runtime = host
-        .shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()
+        .shared_get::<rustok_marketplace_listing_ports::MarketplaceListingRuntime>()
         .ok_or_else(|| map_runtime_dependency_error(action, "MarketplaceListingRuntime"))?;
     let auth = leptos_axum::extract::<AuthContext>()
         .await
@@ -493,15 +493,17 @@ fn command_action(command: &MarketplaceListingAdminCommand) -> MarketplaceListin
 #[cfg(feature = "ssr")]
 fn listing_id_request(
     listing_id: String,
-) -> Result<rustok_marketplace_listing::MarketplaceListingIdRequest, ServerFnError> {
-    Ok(rustok_marketplace_listing::MarketplaceListingIdRequest {
-        listing_id: parse_uuid(listing_id.as_str(), "listing_id")?,
-    })
+) -> Result<rustok_marketplace_listing_ports::MarketplaceListingIdRequest, ServerFnError> {
+    Ok(
+        rustok_marketplace_listing_ports::MarketplaceListingIdRequest {
+            listing_id: parse_uuid(listing_id.as_str(), "listing_id")?,
+        },
+    )
 }
 
 #[cfg(feature = "ssr")]
 fn map_list_item(
-    listing: rustok_marketplace_listing::MarketplaceListingResponse,
+    listing: rustok_marketplace_listing_ports::MarketplaceListingResponse,
 ) -> MarketplaceListingAdminListItem {
     MarketplaceListingAdminListItem {
         id: listing.id.to_string(),
@@ -518,7 +520,7 @@ fn map_list_item(
 
 #[cfg(feature = "ssr")]
 fn map_listing(
-    listing: rustok_marketplace_listing::MarketplaceListingResponse,
+    listing: rustok_marketplace_listing_ports::MarketplaceListingResponse,
 ) -> MarketplaceListingAdminRecord {
     let terms = listing.current_terms;
     MarketplaceListingAdminRecord {
@@ -554,11 +556,11 @@ fn map_listing(
 #[cfg(feature = "ssr")]
 fn parse_status(
     value: Option<&str>,
-) -> Result<Option<rustok_marketplace_listing::MarketplaceListingStatus>, ServerFnError> {
+) -> Result<Option<rustok_marketplace_listing_ports::MarketplaceListingStatus>, ServerFnError> {
     value
         .filter(|value| !value.trim().is_empty())
         .map(|value| {
-            rustok_marketplace_listing::MarketplaceListingStatus::parse(value.trim())
+            rustok_marketplace_listing_ports::MarketplaceListingStatus::parse(value.trim())
                 .ok_or_else(|| ServerFnError::new("invalid marketplace listing status"))
         })
         .transpose()
@@ -567,11 +569,12 @@ fn parse_status(
 #[cfg(feature = "ssr")]
 fn parse_approval_status(
     value: Option<&str>,
-) -> Result<Option<rustok_marketplace_listing::MarketplaceListingApprovalStatus>, ServerFnError> {
+) -> Result<Option<rustok_marketplace_listing_ports::MarketplaceListingApprovalStatus>, ServerFnError>
+{
     value
         .filter(|value| !value.trim().is_empty())
         .map(|value| {
-            rustok_marketplace_listing::MarketplaceListingApprovalStatus::parse(value.trim())
+            rustok_marketplace_listing_ports::MarketplaceListingApprovalStatus::parse(value.trim())
                 .ok_or_else(|| ServerFnError::new("invalid marketplace listing approval status"))
         })
         .transpose()
@@ -669,14 +672,14 @@ mod tests {
     fn parse_statuses_validate_input() {
         assert_eq!(
             parse_status(Some("active")).unwrap(),
-            Some(rustok_marketplace_listing::MarketplaceListingStatus::Active)
+            Some(rustok_marketplace_listing_ports::MarketplaceListingStatus::Active)
         );
         assert_eq!(parse_status(Some("  ")).unwrap(), None);
         assert!(parse_status(Some("invalid_status")).is_err());
 
         assert_eq!(
             parse_approval_status(Some("approved")).unwrap(),
-            Some(rustok_marketplace_listing::MarketplaceListingApprovalStatus::Approved)
+            Some(rustok_marketplace_listing_ports::MarketplaceListingApprovalStatus::Approved)
         );
         assert_eq!(parse_approval_status(Some("  ")).unwrap(), None);
         assert!(parse_approval_status(Some("unknown")).is_err());

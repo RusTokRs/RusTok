@@ -73,3 +73,9 @@ external Product deployment must explicitly provide the new publication
 port: no gRPC operation for that capability is added here, so fresh activation
 fails closed until selected. No cross-database atomicity or new serving
 cutover is claimed. Seller now has its separate portable package; Listing uses selected public read/operational and borrowed native buyer revision ports. No Seller runtime remains in Listing normal/build graphs. PostgreSQL two-store evidence includes absent and malformed Seller proof rejection and retained source locks.
+
+### Public contract publication (2026-12-24)
+
+The canonical [Listing ports package](../ports/Cargo.toml) contains read/command DTOs, the selected runtime handle, buyer matching and transaction-generic buyer offer observations. Marketplace and the native Admin SSR adapter import only this package; GraphQL remains the owner transport. Distribution selects a Listing native observation provider with its explicitly composed Seller participant; exact tenant, seller, market, channel, listing and candidate facts are verified before Index writes or comparisons. The native PostgreSQL locks remain in the owner and caller transaction; no new serving route or remote transaction capability is claimed.
+
+Evidence: 135 ordinary Rust tests and three disposable PostgreSQL 16.13 cases passed (Product/Listing dependent lifecycle, exact buyer scope and separate-store Index/Commerce comparison). The comparison rejects missing Listing authority, substituted Listing tenant or Product, missing or substituted Seller revision, and retains owner locks. 54 Marketplace source-mutation tests and five standalone Rust source guards passed; pure, root, SSR and migration-only Cargo graphs, profile-aware strict layout and canonical inventory passed. Locked opt-in Marketplace server and SSR cargo check passed.

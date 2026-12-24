@@ -26,6 +26,8 @@ fn marketplace_listing_schema_preserves_owner_and_version_boundaries() {
     let lifecycle_events = include_str!(
         "../../../crates/modules/rustok-marketplace-listing/src/lifecycle_event_commands.rs"
     );
+    let public_ports =
+        include_str!("../../../crates/modules/rustok-marketplace-listing/ports/src/ports.rs");
     let ports = include_str!("../../../crates/modules/rustok-marketplace-listing/src/ports.rs");
     let registry = include_str!(
         "../../../crates/modules/rustok-marketplace-listing/contracts/marketplace-listing-fba-registry.json"
@@ -213,6 +215,13 @@ fn marketplace_listing_schema_preserves_owner_and_version_boundaries() {
         "pub trait MarketplaceListingReadPort",
         "pub trait MarketplaceListingCommandPort",
         "list_listing_events",
+    ] {
+        assert!(
+            public_ports.contains(marker),
+            "listing public ports are missing {marker}"
+        );
+    }
+    for marker in [
         "create_listing_replay_safe",
         "update_terms_evented",
         "submit_for_review_evented",

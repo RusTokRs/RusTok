@@ -501,34 +501,37 @@ impl rustok_marketplace_balance::MarketplaceLedgerReadPort for DummyLedgerReader
 
 struct DummyListingReader;
 #[async_trait]
-impl rustok_marketplace_listing::MarketplaceListingReadPort for DummyListingReader {
+impl rustok_marketplace_listing_ports::MarketplaceListingReadPort for DummyListingReader {
     async fn read_listing(
         &self,
         _: PortContext,
-        _: rustok_marketplace_listing::ReadMarketplaceListingRequest,
-    ) -> Result<rustok_marketplace_listing::MarketplaceListingResponse, PortError> {
+        _: rustok_marketplace_listing_ports::ReadMarketplaceListingRequest,
+    ) -> Result<rustok_marketplace_listing_ports::MarketplaceListingResponse, PortError> {
         unreachable!()
     }
     async fn list_listings(
         &self,
         _: PortContext,
-        _: rustok_marketplace_listing::ListMarketplaceListingsInput,
-    ) -> Result<rustok_marketplace_listing::MarketplaceListingListResponse, PortError> {
+        _: rustok_marketplace_listing_ports::ListMarketplaceListingsInput,
+    ) -> Result<rustok_marketplace_listing_ports::MarketplaceListingListResponse, PortError> {
         unreachable!()
     }
     async fn list_eligibility(
         &self,
         _: PortContext,
-        _: rustok_marketplace_listing::MarketplaceListingEligibilityRequest,
-    ) -> Result<Vec<rustok_marketplace_listing::MarketplaceListingEligibilityProjection>, PortError>
-    {
+        _: rustok_marketplace_listing_ports::MarketplaceListingEligibilityRequest,
+    ) -> Result<
+        Vec<rustok_marketplace_listing_ports::MarketplaceListingEligibilityProjection>,
+        PortError,
+    > {
         unreachable!()
     }
     async fn list_listing_events(
         &self,
         _: PortContext,
-        _: rustok_marketplace_listing::ListMarketplaceListingEventsRequest,
-    ) -> Result<Vec<rustok_marketplace_listing::MarketplaceListingEventResponse>, PortError> {
+        _: rustok_marketplace_listing_ports::ListMarketplaceListingEventsRequest,
+    ) -> Result<Vec<rustok_marketplace_listing_ports::MarketplaceListingEventResponse>, PortError>
+    {
         unreachable!()
     }
 }

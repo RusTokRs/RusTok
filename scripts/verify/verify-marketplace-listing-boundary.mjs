@@ -19,6 +19,7 @@ const files = {
   receipt: "crates/modules/rustok-marketplace-listing/src/command_receipts.rs",
   replaySafe: "crates/modules/rustok-marketplace-listing/src/replay_safe_commands.rs",
   ports: "crates/modules/rustok-marketplace-listing/src/ports.rs",
+  publicPorts: "crates/modules/rustok-marketplace-listing/ports/src/ports.rs",
   rootManifest: "crates/modules/rustok-marketplace/rustok-module.toml",
   rootRegistry: "crates/modules/rustok-marketplace/contracts/marketplace-fba-registry.json",
   rootConsumer: "crates/modules/rustok-marketplace/src/listing_directory.rs",
@@ -215,6 +216,8 @@ for (const marker of [
   "pub trait MarketplaceListingReadPort",
   "pub trait MarketplaceListingCommandPort",
   "list_listing_events",
+]) requireMarker(sources.publicPorts, marker, files.publicPorts);
+for (const marker of [
   "create_listing_replay_safe",
   "update_terms_evented",
   "submit_for_review_evented",

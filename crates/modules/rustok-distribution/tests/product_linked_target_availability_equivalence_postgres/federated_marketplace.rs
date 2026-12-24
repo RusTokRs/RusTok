@@ -6,8 +6,8 @@ use rustok_distribution::inventory_index::{
     read_verified_channel_stock_from_separate_store,
 };
 use rustok_distribution::marketplace_index::{
-    BuyerOfferPublish, BuyerOfferPublishError, SeparateIndexBuyerSellerMatcher,
-    publish_buyer_offers_to_separate_store,
+    BuyerOfferPublish, BuyerOfferPublishError, NativeMarketplaceBuyerOfferSourcePort,
+    SeparateIndexBuyerSellerMatcher, publish_buyer_offers_to_separate_store,
 };
 use rustok_inventory::source_history::{
     InventoryBaselinePageRequest, InventorySourceHistory, StockLocationChannelVisibilityChange,
@@ -15,7 +15,11 @@ use rustok_inventory::source_history::{
 use rustok_marketplace_listing::{
     BUYER_SELLER_MATCH_CLAIM, BuyerSellerCandidate, BuyerSellerMatchRequest,
     MarketplaceBuyerSellerMatchPort, MarketplaceBuyerSellerMatcher,
-    buyer_offer_source::{BUYER_OFFER_PUBLISH_CLAIM, BuyerOfferScope, lock_buyer_offer_candidates},
+    buyer_offer_source::in_process_marketplace_buyer_offer_source_port,
+};
+use rustok_marketplace_listing_ports::{
+    BUYER_OFFER_PUBLISH_CLAIM, BuyerOfferObservation, BuyerOfferScope,
+    MarketplaceBuyerOfferSourcePort,
 };
 use rustok_marketplace_seller::MarketplaceSellerService;
 use rustok_marketplace_seller_ports::{
@@ -73,18 +77,19 @@ pub(super) async fn exercise_offer_publication(
     // Compose the actual selected Seller owner at the comparison root.
     let seller_revision =
         rustok_marketplace_seller::in_process_marketplace_seller_buyer_revision_port();
+    let listing_source = in_process_marketplace_buyer_offer_source_port(seller_revision.clone());
     let publish = |request| {
         publish_buyer_offers_to_separate_store(
             owner,
             &index.mutation,
-            Some(seller_revision.as_ref()),
+            Some(listing_source.as_ref()),
             request,
         )
     };
     let absent =
         publish_buyer_offers_to_separate_store(owner, &index.mutation, None, request.clone()).await;
     assert!(
-        matches!(absent, Err(BuyerOfferPublishError::Owner(error)) if error.code == "marketplace_listing.seller_revision_capability_unavailable")
+        matches!(absent, Err(BuyerOfferPublishError::Owner(error)) if error.code == "marketplace_listing.listing_source_capability_unavailable")
     );
     for bad in [
         SubstitutedSellerRevision::ForeignSeller,
@@ -93,7 +98,7 @@ pub(super) async fn exercise_offer_publication(
         let refused = publish_buyer_offers_to_separate_store(
             owner,
             &index.mutation,
-            Some(&bad),
+            Some(in_process_marketplace_buyer_offer_source_port(Arc::new(bad)).as_ref()),
             request.clone(),
         )
         .await;
@@ -101,6 +106,16 @@ pub(super) async fn exercise_offer_publication(
             matches!(refused, Err(BuyerOfferPublishError::Owner(error)) if error.code == "marketplace_seller.buyer_revision_unverified")
         );
     }
+    let substituted = Arc::new(SubstitutedListingSource(listing_source.clone()));
+    let refused = publish_buyer_offers_to_separate_store(
+        owner,
+        &index.mutation,
+        Some(substituted.as_ref()),
+        request.clone(),
+    )
+    .await;
+    assert!(matches!(refused, Err(BuyerOfferPublishError::Owner(error))
+        if error.code == "marketplace_listing.buyer_offer_observation_unverified"));
     let mut buyer_only = request.clone();
     buyer_only.context = context.clone();
     assert!(matches!(
@@ -206,7 +221,7 @@ pub(super) async fn exercise_offer_publication(
         owner.clone(),
         index.query.clone(),
         storage,
-        Some(seller_revision.clone()),
+        Some(listing_source.clone()),
     );
     let selection = BuyerSellerMatchRequest {
         seller_id: SELLER,
@@ -235,13 +250,15 @@ pub(super) async fn exercise_offer_publication(
             .await
             .unwrap_err()
             .code,
-        "marketplace_listing.seller_revision_capability_unavailable"
+        "marketplace_listing.listing_source_capability_unavailable"
     );
     let wrong_reader = SeparateIndexBuyerSellerMatcher::new(
         owner.clone(),
         index.query.clone(),
         storage,
-        Some(Arc::new(SubstitutedSellerRevision::ForeignSeller)),
+        Some(in_process_marketplace_buyer_offer_source_port(Arc::new(
+            SubstitutedSellerRevision::ForeignSeller,
+        ))),
     );
     assert_eq!(
         wrong_reader
@@ -251,6 +268,20 @@ pub(super) async fn exercise_offer_publication(
             .code,
         "marketplace_seller.buyer_revision_unverified"
     );
+    let substituted_reader = SeparateIndexBuyerSellerMatcher::new(
+        owner.clone(),
+        index.query.clone(),
+        storage,
+        Some(substituted),
+    );
+    assert_eq!(
+        substituted_reader
+            .match_buyer_seller_offers(context.clone(), selection.clone())
+            .await
+            .unwrap_err()
+            .code,
+        "marketplace_listing.buyer_offer_observation_unverified"
+    );
     for settings in [
         "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
@@ -258,15 +289,11 @@ pub(super) async fn exercise_offer_publication(
         let unsuitable = owner.begin().await?;
         unsuitable.execute_unprepared(settings).await?;
         assert_eq!(
-            lock_buyer_offer_candidates(
-                &unsuitable,
-                seller_revision.as_ref(),
-                &context,
-                &selection
-            )
-            .await
-            .expect_err("owner contract must refuse a nonrepeatable or nonlockable snapshot")
-            .code,
+            listing_source
+                .lock_buyer_offer_candidates(&unsuitable, &context, &selection)
+                .await
+                .expect_err("owner contract must refuse a nonrepeatable or nonlockable snapshot")
+                .code,
             "marketplace_listing.buyer_offer_snapshot_required"
         );
         unsuitable.rollback().await?;
@@ -286,7 +313,7 @@ pub(super) async fn exercise_offer_publication(
         owner.clone(),
         index.query.clone(),
         Uuid::new_v4(),
-        Some(seller_revision.clone()),
+        Some(listing_source.clone()),
     );
     assert!(
         wrong_index
@@ -413,7 +440,7 @@ pub(super) async fn exercise_offer_publication(
             let stock = stock_request.clone();
             let buyer = selection.clone();
             let buyer_context = context.clone();
-            let seller_revision = seller_revision.clone();
+            let listing_source = listing_source.clone();
             let result = port.execute_query_from_snapshot(deadline, move |target| {
                 Box::pin(async move {
                     let eligible = verify_commerce_in_index_snapshot(
@@ -424,7 +451,7 @@ pub(super) async fn exercise_offer_publication(
                             stock: &stock,
                             buyer: &buyer,
                             buyer_context: &buyer_context,
-                            seller_revision: Some(seller_revision.as_ref()),
+                            listing_source: Some(listing_source.as_ref()),
                         },
                     ).await.map_err(|error| DbErr::Custom(error.to_string()))?;
                     if let Some((admitted, resume)) = pause {
@@ -980,5 +1007,35 @@ impl MarketplaceSellerBuyerRevisionPort<sea_orm::DatabaseTransaction>
             },
             status: MarketplaceSellerStatus::Active,
         })
+    }
+}
+
+struct SubstitutedListingSource(Arc<NativeMarketplaceBuyerOfferSourcePort>);
+
+#[async_trait::async_trait]
+impl MarketplaceBuyerOfferSourcePort<sea_orm::DatabaseTransaction> for SubstitutedListingSource {
+    async fn lock_buyer_offers(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &rustok_api::PortContext,
+        scope: &BuyerOfferScope,
+    ) -> Result<Vec<BuyerOfferObservation>, rustok_api::PortError> {
+        let mut facts = self.0.lock_buyer_offers(tx, context, scope).await?;
+        facts[0].tenant_id = Uuid::new_v4();
+        Ok(facts)
+    }
+
+    async fn lock_buyer_offer_candidates(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        context: &rustok_api::PortContext,
+        request: &BuyerSellerMatchRequest,
+    ) -> Result<Vec<BuyerOfferObservation>, rustok_api::PortError> {
+        let mut facts = self
+            .0
+            .lock_buyer_offer_candidates(tx, context, request)
+            .await?;
+        facts[0].product_id = Uuid::new_v4();
+        Ok(facts)
     }
 }

@@ -52,3 +52,7 @@ lock); no Product/Seller owner lock is manufactured.
 - [Implementation Plan](./implementation-plan.md)
 - [Commerce Plan](../../rustok-commerce/docs/implementation-plan.md)
 - [Marketplace listing evidence](../contracts/evidence/README.md)
+
+### Public package
+
+[Marketplace Listing ports](../ports/README.md) publishes storage-neutral DTOs, admin read/commands, buyer matching and the selected transaction-generic buyer observation interface. Native owner SQL, command receipts and events stay in this crate. Index validates exact observation scope and identity before applying any projection.
