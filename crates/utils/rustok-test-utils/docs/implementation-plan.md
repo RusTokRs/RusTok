@@ -914,6 +914,13 @@ expects an unsuccessful agent exit; it confirms only after the expected
 status, exact booted PID absence and closed listener. Stock agent/bridge
 owner settlement remains an explicit opaque obligation; direct
 registration does not imply unknown descendants have exited.
+The first scoped run of this PR compiled Modules but the database-only
+native drain test overflowed its default test thread stack. The owner now
+boxes the large gate future and runs all three drain entrypoints on a
+fixture-local current-thread Tokio runtime with a 16 MiB stack. The thread
+is joined, failures propagate, and the original exact checks stay enabled.
+The scoped job runs the independent group contract before the heavier drain
+contract from the same binary; actual rerun evidence is still pending.
 
 The real stock binaries, TLS/controller, predecessor version mismatch and
 Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not

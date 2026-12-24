@@ -319,7 +319,7 @@ jobs:
             exit 1
           fi
           # Build the independent Modules test artifact once; execute only
-          # the two exact PostgreSQL owner contracts from that same binary.
+          # the profile and two exact PostgreSQL owner contracts from it.
           if ! cargo test --locked -p rustok-modules --no-default-features --lib --no-run --message-format=json-render-diagnostics > modules-native-build.jsonl; then
             jq -r 'select(.reason == "compiler-message") | .message.rendered // empty' modules-native-build.jsonl
             exit 1
@@ -330,7 +330,7 @@ jobs:
           "${modules_tests[0]}" distribution_rollout::tests::native_stock_manifest_defaults_to_content_for_compatible_rehearsal --exact | tee modules-content-profile.log
           grep -Eq '^running 1 test$' modules-content-profile.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' modules-content-profile.log
-          for scenario in postgres_native_drain_database_only_ownership postgres_native_boot_database_group_ownership; do
+          for scenario in postgres_native_boot_database_group_ownership postgres_native_drain_database_only_ownership; do
             "${modules_tests[0]}" "distribution_rollout::tests::$scenario" --ignored --exact | tee "$scenario.log"
             grep -Eq '^running 1 test$' "$scenario.log"
             grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' "$scenario.log"

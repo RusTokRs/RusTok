@@ -793,6 +793,10 @@ settlement. Compatible rehearsal defaults to the Content composition;
 the incompatible Channel journal case defaults to Digital Case. Native
 stock binaries and mTLS/runtime acceptance remain separate owner evidence,
 not implied by the database-only test results.
+The native drain tests use a fixture-local current-thread runtime with a
+16 MiB stack and a boxed gate future, including the SQLite and database-only
+variants. The test thread is joined and panics are propagated; no production
+stack settings or CI-wide environment override are involved.
 
 The stock native-rollout test fixtures use a single narrowly justified stdout
 sink for their 17 existing `PASS:` evidence markers. Fixture bridge shutdown

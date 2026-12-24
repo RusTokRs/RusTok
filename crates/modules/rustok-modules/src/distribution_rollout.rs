@@ -4778,8 +4778,38 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn sqlite_native_staging_keeps_old_lease_until_drain_or_loss_of_health() {
+    // The unoptimized native drain state machine includes the launch, serving
+    // and Recovery branches even in database-only cases. Give only these
+    // tests a bounded stack budget; do not change production thread defaults
+    // or depend on RUST_MIN_STACK being set by a particular CI runner.
+    fn run_native_drain_fixture<F, Fut>(run: F)
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()>,
+    {
+        let result = std::thread::Builder::new()
+            .name("native-drain-fixture".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("native drain fixture runtime")
+                    .block_on(run());
+            })
+            .expect("native drain fixture thread")
+            .join();
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[test]
+    fn sqlite_native_staging_keeps_old_lease_until_drain_or_loss_of_health() {
+        run_native_drain_fixture(verify_sqlite_native_staging);
+    }
+
+    async fn verify_sqlite_native_staging() {
         for scenario in [
             "update-stage",
             "maintenance-window",
@@ -4794,13 +4824,17 @@ mod tests {
             "workers-active-expired",
         ] {
             let db = Database::connect("sqlite::memory:").await.unwrap();
-            verify_native_drain_gate(&db, scenario, None).await;
+            Box::pin(verify_native_drain_gate(&db, scenario, None)).await;
         }
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE and schema privileges"]
-    async fn postgres_native_drain_requires_an_exact_maintenance_decision() {
+    fn postgres_native_drain_requires_an_exact_maintenance_decision() {
+        run_native_drain_fixture(verify_postgres_native_drain_with_stock);
+    }
+
+    async fn verify_postgres_native_drain_with_stock() {
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("test database URL");
         let scenarios = [
             "update-stage",
@@ -4895,7 +4929,7 @@ mod tests {
                                 )
                                 .await?;
                         }
-                        verify_native_drain_gate(&child_db, scenario, Some(&boot)).await;
+                        Box::pin(verify_native_drain_gate(&child_db, scenario, Some(&boot))).await;
                         assert!(
                             tokio::net::TcpStream::connect(("127.0.0.1", boot.port))
                                 .await
@@ -5044,7 +5078,7 @@ mod tests {
                      CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
                      CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
                 ).await?;
-                verify_native_drain_gate(&db, scenario, None).await;
+                Box::pin(verify_native_drain_gate(&db, scenario, None)).await;
             } else {
                 let db = fixture.connect_single_session().await?;
                 let schema = format!("native_drain_test_{}", Uuid::new_v4().simple());
@@ -5057,16 +5091,20 @@ mod tests {
                     "CREATE TABLE registry_module_releases (id TEXT PRIMARY KEY);
                      CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY);",
                 ).await?;
-                verify_native_drain_gate(&db, scenario, None).await;
+                Box::pin(verify_native_drain_gate(&db, scenario, None)).await;
                 db.execute_unprepared("RESET search_path").await?;
             }
             Ok::<_, sea_orm::DbErr>(())
         }).await.unwrap();
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires explicit disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE"]
-    async fn postgres_native_drain_database_only_ownership() {
+    fn postgres_native_drain_database_only_ownership() {
+        run_native_drain_fixture(verify_postgres_native_drain_database_only);
+    }
+
+    async fn verify_postgres_native_drain_database_only() {
         let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL")
             .expect("disposable test database URL");
         // These two owner cases exercise both the one-session schema path
