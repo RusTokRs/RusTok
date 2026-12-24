@@ -850,6 +850,15 @@ resolves the core fallback through Outbox. Formatting and diff review passed.
 Stock successor boot and rollback rehearsal remain distinct external process
 ownership work, not covered by this database-only step.
 
+On exact `cabe1b5751d1813b58e39832ce145c6bbf41f3b0`, the UI workflow
+passed the CSP and Tailwind checks, then the Notifications storefront
+source test rejected the line-wrapped auth/nonce predicate. The actual
+open and pagination callbacks also validate the exact expanded group.
+The source test now normalizes whitespace and verifies each complete
+auth, nonce and group fence before its own post-await state publication.
+The separate navigation fence remains unchanged. No owner UI/runtime
+semantics were modified; rerun the existing Consumer integration test.
+
 
 ## Verification
 
