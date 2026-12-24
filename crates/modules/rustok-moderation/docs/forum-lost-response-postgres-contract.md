@@ -12,7 +12,7 @@ It runs the production Outbox, Taxonomy, Forum and Moderation migrations in one 
 
 ## Lost-response scenario
 
-The test creates one approved Forum reply and records its current Forum moderation subject revision. Moderation then creates an immutable `Hide + SetVisibility(Hidden)` decision against that exact revision.
+The test creates a category and topic through the real Forum services using the native Taxonomy port, then creates one approved Forum reply through the real ReplyService and records its current Forum moderation subject revision. It confirms no prior status-change event before applying the decision. Moderation then creates an immutable `Hide + SetVisibility(Hidden)` decision against that exact revision.
 
 The first producer call intentionally bypasses only the **Moderation finalizer**, not either owner:
 
@@ -71,4 +71,9 @@ does not select the Distribution Product/Inventory/Marketplace suite or
 link a full stock server. Distribution's existing dev-only mock fallback feature remains available to
 its other tests; the actual Outbox writers in this test assert that
 transactional writes are supported and therefore do not enter that fallback.
+The first focused CI run compiled the test, verified admission, and failed
+before the business scenario because the old raw seed inserted the retired
+Forum category `position` column. Seed categories and topics through their
+current native owner services; only platform identity rows are inserted
+directly. The corrected runtime run must still verify the complete replay.
 The full runtime evidence remains separate.

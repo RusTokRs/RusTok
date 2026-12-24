@@ -58,3 +58,9 @@ test("lost-response guard rejects the generic database URL fallback", () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /bypasses database ownership/);
 });
+
+test("lost-response guard rejects writing retired category storage directly", () => {
+  const result = fixture((source) => source + '\nlet obsolete = "INSERT INTO forum_categories";');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /bypasses database ownership/);
+});

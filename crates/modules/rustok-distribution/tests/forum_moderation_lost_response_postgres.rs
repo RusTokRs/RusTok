@@ -1,11 +1,13 @@
 #![cfg(all(feature = "mod-forum", feature = "mod-moderation"))]
 
-use std::{env, error::Error, sync::Arc, time::Duration};
+use std::{env, error::Error, future::Future, sync::Arc, time::Duration};
 
 use rustok_api::{HostRuntimeContext, PortActor, PortContext, RichTextDocument};
 use rustok_core::{MigrationSource, SecurityContext, UserRole, events::EventTransport};
+use rustok_distribution::in_process_forum_taxonomy_port;
 use rustok_forum::{
-    CreateReplyInput, ForumModerationSubjectAdapterFactory, ForumModule, ReplyService,
+    CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
+    ForumModerationSubjectAdapterFactory, ForumModule, ReplyService, TopicService,
 };
 use rustok_moderation::{
     APPLICATION_ADAPTER_DEADLINE_SECONDS, ApplyModerationDecisionCommand,
@@ -109,26 +111,34 @@ async fn forum_receipt_replays_after_lost_response_before_stale_revision_check()
     )?;
     let name = unique_postgres_database_name("rustok_forum_moderation_lost_response");
     with_postgres_databases_from_template0(&admin_url, [&name], |[owner]| async move {
-        let database = TestDatabase::setup(owner).await?;
-        run_lost_response_contract(&database).await
+        let database = at_stage("owner migrations", TestDatabase::setup(owner)).await?;
+        at_stage("receipt replay", run_lost_response_contract(&database)).await
     })
     .await?;
     Ok(())
 }
 
 async fn run_lost_response_contract(database: &TestDatabase) -> TestResult<()> {
-    let seed = seed_approved_reply(&database.db).await?;
-    assert_reply_state(&database.db, &seed, 1, "approved").await?;
+    let seed = at_stage("Forum seed", seed_approved_reply(&database.db)).await?;
+    at_stage(
+        "initial approved reply state",
+        assert_reply_state(&database.db, &seed, 1, "approved"),
+    )
+    .await?;
+    assert_eq!(count_status_events(&database.db).await?, 0);
     let reviewed_revision = reply_revision(&database.db, &seed).await?;
     assert!(reviewed_revision > 0);
 
     let moderation = ModerationService::new(database.peer().await?);
-    let (case, decision) = seed_hide_decision(
-        &moderation,
-        seed.tenant_id,
-        seed.author_id,
-        seed.reply_id,
-        reviewed_revision,
+    let (case, decision) = at_stage(
+        "Moderation decision creation",
+        seed_hide_decision(
+            &moderation,
+            seed.tenant_id,
+            seed.author_id,
+            seed.reply_id,
+            reviewed_revision,
+        ),
     )
     .await?;
     let command = application_command(&case, &decision)?;
@@ -142,12 +152,14 @@ async fn run_lost_response_contract(database: &TestDatabase) -> TestResult<()> {
     // Model a response loss after the producer owner has committed but before Moderation records
     // the result. Forum applies the real effect and completes the real owner-operation receipt;
     // Moderation intentionally remains pending/decided.
-    let first_application = adapter
-        .apply_moderation_decision(
+    let first_application = at_stage(
+        "first Forum moderation application",
+        adapter.apply_moderation_decision(
             application_context(seed.tenant_id, decision.id, "lost-response-first"),
             command,
-        )
-        .await?;
+        ),
+    )
+    .await?;
     assert!(first_application.applied_revision > reviewed_revision);
     assert_reply_state(&database.db, &seed, 0, "hidden").await?;
     let revision_after_first = reply_revision(&database.db, &seed).await?;
@@ -178,17 +190,19 @@ async fn run_lost_response_contract(database: &TestDatabase) -> TestResult<()> {
     // and replayed before Forum touches the subject again.
     let mut registry = ModerationSubjectAdapterRegistry::default();
     registry.register_arc(adapter)?;
-    let dispatched = moderation
-        .dispatch_application_operation_once(
+    let dispatched = at_stage(
+        "Moderation dispatcher receipt replay",
+        moderation.dispatch_application_operation_once(
             &registry,
             seed.tenant_id,
             decision.id,
             "postgres-forum-lost-response-replay",
-        )
-        .await?
-        .ok_or_else(|| {
-            test_error("pending Moderation operation was not claimable after response loss")
-        })?;
+        ),
+    )
+    .await?
+    .ok_or_else(|| {
+        test_error("pending Moderation operation was not claimable after response loss")
+    })?;
 
     assert_eq!(
         dispatched.status,
@@ -220,59 +234,111 @@ async fn run_lost_response_contract(database: &TestDatabase) -> TestResult<()> {
 }
 
 async fn seed_approved_reply(db: &DatabaseConnection) -> TestResult<ForumSeed> {
-    let seed = ForumSeed {
-        tenant_id: Uuid::new_v4(),
-        category_id: Uuid::new_v4(),
-        topic_id: Uuid::new_v4(),
-        author_id: Uuid::new_v4(),
-        reply_id: Uuid::nil(),
-    };
-    db.execute_unprepared(&format!(
-        r#"
-        INSERT INTO tenants (id) VALUES ('{}');
-        INSERT INTO users (id, tenant_id) VALUES ('{}', '{}');
-        INSERT INTO forum_categories
-            (id, tenant_id, position, moderated, topic_count, reply_count)
-        VALUES
-            ('{}', '{}', 0, FALSE, 1, 0);
-        INSERT INTO forum_topics
-            (id, tenant_id, category_id, status, metadata, is_pinned, is_locked, reply_count)
-        VALUES
-            ('{}', '{}', '{}', 'open', '{{}}', FALSE, FALSE, 0);
-        "#,
-        seed.tenant_id,
-        seed.author_id,
-        seed.tenant_id,
-        seed.category_id,
-        seed.tenant_id,
-        seed.topic_id,
-        seed.tenant_id,
-        seed.category_id,
+    let tenant_id = Uuid::new_v4();
+    let admin_id = Uuid::new_v4();
+    let author_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(admin_id));
+
+    // Only platform identity prerequisites are seeded directly. Forum category
+    // placement is now Taxonomy-owned; use the real native binding rather than
+    // writing retired category columns or bypassing the topic's owner setup.
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO tenants (id) VALUES ($1)",
+        [tenant_id.into()],
+    ))
+    .await?;
+    db.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO users (id, tenant_id) VALUES ($1, $2), ($3, $2)",
+        [admin_id.into(), tenant_id.into(), author_id.into()],
     ))
     .await?;
 
-    let reply = ReplyService::new(db.clone(), event_bus(db.clone()))
-        .create(
-            seed.tenant_id,
-            SecurityContext::new(UserRole::Customer, Some(seed.author_id)),
-            seed.topic_id,
+    let taxonomy = in_process_forum_taxonomy_port(db.clone());
+    let bus = event_bus(db.clone());
+    let category_service = CategoryService::new(db.clone())
+        .with_taxonomy_port(taxonomy.clone())
+        .with_event_bus(bus.clone());
+    let category = at_stage(
+        "Forum category creation",
+        category_service.create(
+            tenant_id,
+            admin.clone(),
+            CreateCategoryInput {
+                locale: "en".into(),
+                name: "Lost response replay".into(),
+                slug: "lost-response-replay".into(),
+                description: None,
+                icon: None,
+                color: None,
+                parent_id: None,
+                position: Some(0),
+                moderated: false,
+            },
+        ),
+    )
+    .await?;
+    let topic_service =
+        TopicService::new(db.clone(), bus.clone()).with_taxonomy_port(taxonomy.clone());
+    let topic = at_stage(
+        "Forum topic creation",
+        topic_service.create(
+            tenant_id,
+            admin,
+            CreateTopicInput {
+                locale: "en".into(),
+                category_id: category.id,
+                title: "Lost response replay".into(),
+                slug: Some("lost-response-replay".into()),
+                body: RichTextDocument::single_paragraph("Parent topic for replay"),
+                metadata: json!({}),
+                tags: Vec::new(),
+                channel_slugs: None,
+            },
+        ),
+    )
+    .await?;
+    let reply_service = ReplyService::new(db.clone(), bus).with_taxonomy_port(taxonomy);
+    let reply = at_stage(
+        "Forum reply creation",
+        reply_service.create(
+            tenant_id,
+            SecurityContext::new(UserRole::Customer, Some(author_id)),
+            topic.id,
             CreateReplyInput {
                 locale: "en".to_string(),
                 content: RichTextDocument::single_paragraph("lost response replay fixture"),
                 parent_reply_id: None,
             },
-        )
-        .await?;
-    if reply.status != "approved" {
-        return Err(test_error(format!(
-            "expected approved Forum fixture reply, got `{}`",
-            reply.status
-        )));
-    }
+        ),
+    )
+    .await?;
+    assert_eq!(reply.status, "approved");
     Ok(ForumSeed {
+        tenant_id,
+        category_id: category.id,
+        topic_id: topic.id,
+        author_id,
         reply_id: reply.id,
-        ..seed
     })
+}
+
+// The shared supervisor intentionally redacts primary failure details. Report
+// only static owner-stage names here, preserving the original error and safely
+// distinguishing domain failures from fixture cleanup failures.
+async fn at_stage<T, E>(
+    stage: &'static str,
+    work: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    let result = work.await;
+    if result.is_err() {
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("Forum/Moderation contract failed during {stage}");
+        }
+    }
+    result
 }
 
 async fn seed_hide_decision(

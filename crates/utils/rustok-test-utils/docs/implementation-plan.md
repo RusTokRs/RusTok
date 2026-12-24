@@ -1011,7 +1011,15 @@ Cart, Checkout, Order, Payment, Fulfillment, Inventory, Pricing,
 Marketplace, Commerce or Digital Key runtime owner. Existing mock-only
 Distribution consumers retain the dev fallback; both actual Outbox writers
 assert transactional capability in this specific test. Exact runtime
-evidence is pending.
+evidence is pending. The first exact [run 51678708732](https://github.com/RusTokRs/RusTok/actions/runs/51678708732)
+passed Moderation 9/9, selected only the two expected jobs, and compiled the
+Forum/Moderation target. Its admission case passed; runtime seed failed
+because the preexisting raw INSERT referenced the retired Forum category
+position column. Use the actual Category, Topic and Reply services with the
+native Taxonomy owner port and real Outbox bus; retain the same exactly-once
+assertions and require zero status-change events before the first effect.
+Static stage-only diagnostics complement the supervisor's redacted error.
+Corrected runtime proof remains pending.
 
 ## Verification
 

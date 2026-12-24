@@ -24,7 +24,11 @@ for (const marker of [
   'TaxonomyModule.migrations()',
   'ForumModule.migrations()',
   'rustok_moderation::ModerationModule.migrations()',
+  'CategoryService::new',
+  'TopicService::new',
+  'in_process_forum_taxonomy_port(db.clone())',
   'ReplyService::new',
+  'assert_eq!(count_status_events(&database.db).await?, 0)',
   'assert!(transport.supports_transactional_writes())',
   'OutboxTransport::new(db)',
   'ForumModerationSubjectAdapterFactory::reply()',
@@ -55,7 +59,7 @@ for (const marker of [
   requireText(test, marker, `Forum/Moderation lost-response PostgreSQL contract is missing ${marker}`);
 }
 
-for (const forbidden of ['CREATE SCHEMA', 'DROP SCHEMA', 'env::var("DATABASE_URL")']) {
+for (const forbidden of ['CREATE SCHEMA', 'DROP SCHEMA', 'env::var("DATABASE_URL")', 'INSERT INTO forum_categories', 'INSERT INTO forum_topics']) {
   if (containsMarker(test, forbidden)) {
     throw new Error(`Forum/Moderation contract bypasses database ownership: ${forbidden}`);
   }
