@@ -277,7 +277,14 @@ workspace lock records a launch marker before spawn and retains it after
 interruption or unconfirmed settlement, even when the OS lock is released.
 Forced termination is not clean evidence; operators reconcile processes and
 shared outputs before clearing the marker under the existing exclusive lock.
-This is not a global DB lease, security sandbox or release authority. Unix failure signaling keeps the
+This is not a global DB lease, security sandbox or release authority.
+The trusted static build worker uses the same child owner on Linux for its
+launcher and fixed Cargo, embedded Admin and publisher commands. As specified
+in the [static promotion review boundary](./2026-07-22-static-promotion-review-boundary.md),
+a single-use claim/attempt is not reusable after interrupted execution, and
+receipt replay requires the exact observed launcher settlement digest. Nested
+separate process groups and provider effects remain outside this proof.
+Unix failure signaling keeps the
 original leader pinned; Linux additionally checks cooperative membership.
 Other Unix and Windows do not establish full tree quiescence. Force intent is sticky before signaling and invalidates clean
 evidence even if the original leader returned zero. The watchdog never

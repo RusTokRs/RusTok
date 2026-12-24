@@ -3,7 +3,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    process::Stdio,
+    process::{Command, Stdio},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -17,16 +17,22 @@ use rustok_modules::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
-use crate::StaticDistributionJobConfig;
+use crate::{
+    StaticDistributionJobConfig,
+    fixed_process::{FixedCommandOutcome, run_fixed_command, validate_process_host},
+    job::write_attempt_marker,
+};
 
 const JOB_REQUEST_FILE: &str = "job-request.json";
 const GENERATED_MANIFEST_FILE: &str = "static-distribution.json";
 const CARGO_DEPENDENCIES_FILE: &str = "cargo-dependencies.toml";
 const REGISTRY_SOURCE_FILE: &str = "generated-promotions.rs";
 const JOB_RECEIPT_FILE: &str = "job-receipt.json";
+const LAUNCH_STARTED_FILE: &str = "launcher-started";
+const LAUNCH_SETTLED_FILE: &str = "launcher-settled";
+const DIGEST_BYTES: u64 = 71;
 const MAX_JOB_INPUT_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_JOB_RECEIPT_BYTES: u64 = 128 * 1024;
 const MAX_REFERENCE_BYTES: usize = 512;
@@ -186,6 +192,7 @@ impl StaticDistributionWorker {
     }
 
     fn validate_runtime(&self) -> Result<(), String> {
+        validate_process_host()?;
         validate_regular_file(&self.launcher_path, "job launcher")?;
         validate_regular_file(&self.job_config_path, "job config")?;
         validate_directory(&self.work_root, "work root")?;
@@ -252,24 +259,56 @@ impl StaticDistributionWorker {
         let (job_dir, _active_job) = self.acquire_job_directory(&request)?;
         let paths = prepare_job_inputs(&job_dir, &request_bytes, &generated)?;
 
-        if !path_entry_exists(&paths.receipt_path)
-            .map_err(ModuleStaticDistributionExecutorError::Transport)?
-        {
-            run_launcher_command(
-                &self.launcher_path,
-                &self.job_config_path,
-                &job_dir,
-                &paths,
-                self.execution_timeout,
-            )
-            .await?;
-        }
-        load_and_validate_receipt(
-            &paths.receipt_path,
+        self.execute_attempt(
+            &job_dir,
+            &paths,
             &request,
             &request_digest,
             &generated.manifest,
         )
+        .await
+    }
+
+    async fn execute_attempt(
+        &self,
+        job_dir: &Path,
+        paths: &JobInputPaths,
+        request: &StaticDistributionJobRequest,
+        request_digest: &str,
+        manifest: &GeneratedStaticDistributionManifest,
+    ) -> Result<ModuleStaticDistributionCompletionOutcome, ModuleStaticDistributionExecutorError>
+    {
+        let attempt = AttemptLaunch::new(job_dir);
+        if let Some(expected_digest) = attempt
+            .replay_digest(request_digest)
+            .map_err(ModuleStaticDistributionExecutorError::Transport)?
+        {
+            let (outcome, actual_digest) =
+                load_and_validate_receipt(&paths.receipt_path, request, request_digest, manifest)?;
+            if actual_digest != expected_digest {
+                return Err(ModuleStaticDistributionExecutorError::Transport(
+                    "job receipt changed after observed launcher settlement".into(),
+                ));
+            }
+            return Ok(outcome);
+        }
+        attempt
+            .begin(&paths.receipt_path, request_digest)
+            .map_err(ModuleStaticDistributionExecutorError::Transport)?;
+        run_launcher_command(
+            &self.launcher_path,
+            &self.job_config_path,
+            job_dir,
+            paths,
+            self.execution_timeout,
+        )
+        .await?;
+        let (outcome, digest) =
+            load_and_validate_receipt(&paths.receipt_path, request, request_digest, manifest)?;
+        attempt
+            .record_settlement(&digest)
+            .map_err(ModuleStaticDistributionExecutorError::Transport)?;
+        Ok(outcome)
     }
 
     fn build_job_request(
@@ -369,8 +408,7 @@ fn build_launcher_command(
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .stderr(Stdio::null());
     command
 }
 
@@ -382,20 +420,65 @@ async fn run_launcher_command(
     execution_timeout: Duration,
 ) -> Result<(), ModuleStaticDistributionExecutorError> {
     let mut command = build_launcher_command(launcher_path, job_config_path, job_dir, paths);
-    let status = timeout(execution_timeout, command.status())
+    match run_fixed_command(&mut command, execution_timeout)
         .await
-        .map_err(|_| {
-            ModuleStaticDistributionExecutorError::Transport(
-                "static distribution job launcher timed out".to_string(),
-            )
-        })?
-        .map_err(transport_error)?;
-    if !status.success() {
-        return Err(ModuleStaticDistributionExecutorError::Transport(format!(
-            "static distribution job launcher exited with status {status}"
-        )));
+        .map_err(ModuleStaticDistributionExecutorError::Transport)?
+    {
+        FixedCommandOutcome::Succeeded => Ok(()),
+        FixedCommandOutcome::Failed(status) => {
+            Err(ModuleStaticDistributionExecutorError::Transport(format!(
+                "static distribution job launcher exited with status {status}"
+            )))
+        }
+        FixedCommandOutcome::TimedOut => Err(ModuleStaticDistributionExecutorError::Transport(
+            "static distribution job launcher timed out".into(),
+        )),
     }
-    Ok(())
+}
+
+/// A receipt written by a live or forcibly stopped launcher is not yet a
+/// completion fact. Admission is create-only even across worker processes;
+/// replay requires the worker-observed clean exit bound to the exact bytes.
+struct AttemptLaunch {
+    started: PathBuf,
+    settled: PathBuf,
+}
+
+impl AttemptLaunch {
+    fn new(job_dir: &Path) -> Self {
+        Self {
+            started: job_dir.join(LAUNCH_STARTED_FILE),
+            settled: job_dir.join(LAUNCH_SETTLED_FILE),
+        }
+    }
+
+    fn replay_digest(&self, request_digest: &str) -> Result<Option<String>, String> {
+        if !path_entry_exists(&self.settled)? {
+            return Ok(None);
+        }
+        if read_bounded_regular(&self.started, DIGEST_BYTES)? != request_digest.as_bytes() {
+            return Err("settled launcher does not match the attempt request".into());
+        }
+        let digest = String::from_utf8(read_bounded_regular(&self.settled, DIGEST_BYTES)?)
+            .map_err(|error| error.to_string())?;
+        if !valid_digest(&digest) {
+            return Err("launcher settlement digest is invalid".into());
+        }
+        Ok(Some(digest))
+    }
+
+    fn begin(&self, receipt: &Path, request_digest: &str) -> Result<(), String> {
+        if path_entry_exists(receipt)? {
+            return Err("job receipt has no observed launcher settlement".into());
+        }
+        write_attempt_marker(&self.started, request_digest.as_bytes())
+            .map_err(|error| format!("launcher attempt cannot be started or replayed: {error}"))
+    }
+
+    fn record_settlement(&self, receipt_digest: &str) -> Result<(), String> {
+        write_attempt_marker(&self.settled, receipt_digest.as_bytes())
+            .map_err(|error| error.to_string())
+    }
 }
 
 fn validate_config_inputs(
@@ -476,7 +559,10 @@ fn load_and_validate_receipt(
     request: &StaticDistributionJobRequest,
     request_digest: &str,
     manifest: &GeneratedStaticDistributionManifest,
-) -> Result<ModuleStaticDistributionCompletionOutcome, ModuleStaticDistributionExecutorError> {
+) -> Result<
+    (ModuleStaticDistributionCompletionOutcome, String),
+    ModuleStaticDistributionExecutorError,
+> {
     let bytes = read_bounded_regular(path, MAX_JOB_RECEIPT_BYTES)
         .map_err(ModuleStaticDistributionExecutorError::Transport)?;
     let receipt: StaticDistributionJobReceipt =
@@ -500,7 +586,7 @@ fn load_and_validate_receipt(
             "static distribution job receipt does not match the immutable request".to_string(),
         ));
     }
-    Ok(receipt.outcome)
+    Ok((receipt.outcome, digest_bytes(&bytes)))
 }
 
 fn validate_outcome(outcome: &ModuleStaticDistributionCompletionOutcome) -> Result<(), ()> {
@@ -597,8 +683,17 @@ fn read_bounded_regular(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> 
     if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > max_bytes {
         return Err("static distribution job file is not a bounded regular file".to_string());
     }
-    fs::read(path)
-        .map_err(|error| format!("static distribution job file could not be read: {error}"))
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            file.take(max_bytes.saturating_add(1))
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|error| format!("static distribution job file could not be read: {error}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err("static distribution job file exceeds its byte bound".into());
+    }
+    Ok(bytes)
 }
 
 fn path_entry_exists(path: &Path) -> Result<bool, String> {
@@ -721,4 +816,168 @@ fn valid_text(value: &str, max_bytes: usize) -> bool {
 
 fn transport_error(error: impl std::fmt::Display) -> ModuleStaticDistributionExecutorError {
     ModuleStaticDistributionExecutorError::Transport(error.to_string())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod attempt_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        worker: StaticDistributionWorker,
+        request: StaticDistributionJobRequest,
+        request_digest: String,
+        generated: GeneratedStaticDistributionManifest,
+        paths: JobInputPaths,
+        outcome: ModuleStaticDistributionCompletionOutcome,
+    }
+
+    impl Fixture {
+        fn new(script: &str, timeout: Duration) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            let launcher = path.join("launcher");
+            fs::write(&launcher, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+            let item = crate::contract_tests::sample_work_item(digest_bytes(b"platform"));
+            let worker = StaticDistributionWorker::new_for_test(
+                launcher,
+                digest_bytes(script.as_bytes()),
+                path.join("job-config.json"),
+                digest_bytes(b"config"),
+                path.to_owned(),
+                item.build.toolchain_digest.clone(),
+                item.build.build_target.clone(),
+                timeout,
+            );
+            let generated = generate_static_distribution(&item).unwrap();
+            let (request, request_bytes) = worker.build_job_request(&item, &generated).unwrap();
+            let request_digest = digest_bytes(&request_bytes);
+            let paths = prepare_job_inputs(path, &request_bytes, &generated).unwrap();
+            let outcome = ModuleStaticDistributionCompletionOutcome::Failed {
+                failure_code: "fixture".into(),
+                failure_detail: "fixture failure".into(),
+            };
+            crate::job::write_terminal_receipt(
+                &path.join("fixture-receipt"),
+                &request,
+                &request_digest,
+                outcome.clone(),
+            )
+            .unwrap();
+            Self {
+                dir,
+                worker,
+                request,
+                request_digest,
+                generated: generated.manifest,
+                paths,
+                outcome,
+            }
+        }
+
+        async fn run(
+            &self,
+        ) -> Result<ModuleStaticDistributionCompletionOutcome, ModuleStaticDistributionExecutorError>
+        {
+            self.worker
+                .execute_attempt(
+                    self.dir.path(),
+                    &self.paths,
+                    &self.request,
+                    &self.request_digest,
+                    &self.generated,
+                )
+                .await
+        }
+    }
+
+    #[tokio::test]
+    async fn exact_receipt_replay_requires_observed_exit_and_unchanged_bytes() {
+        let fixture = Fixture::new(
+            "/bin/cp fixture-receipt job-receipt.json; echo run >> runs",
+            Duration::from_secs(5),
+        );
+        assert_eq!(fixture.run().await.unwrap(), fixture.outcome);
+        assert_eq!(fixture.run().await.unwrap(), fixture.outcome);
+        assert_eq!(fs::read(fixture.dir.path().join("runs")).unwrap(), b"run\n");
+        let mut receipt = fs::read(&fixture.paths.receipt_path).unwrap();
+        receipt.push(b'\n'); // valid JSON with different exact bytes
+        fs::write(&fixture.paths.receipt_path, receipt).unwrap();
+        assert!(fixture.run().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn written_receipt_without_clean_exit_cannot_confirm_or_relaunch() {
+        for script in [
+            "/bin/cp fixture-receipt job-receipt.json; exit 7",
+            "/bin/cp fixture-receipt job-receipt.json; sleep 10",
+            "/bin/cp fixture-receipt job-receipt.json; sleep 10 & exit 0",
+        ] {
+            let fixture = Fixture::new(script, Duration::from_secs(2));
+            assert!(fixture.run().await.is_err());
+            assert!(fixture.paths.receipt_path.exists());
+            assert!(fixture.dir.path().join(LAUNCH_STARTED_FILE).exists());
+            assert!(!fixture.dir.path().join(LAUNCH_SETTLED_FILE).exists());
+            assert!(fixture.run().await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn preexisting_receipt_without_admission_is_not_reused() {
+        let fixture = Fixture::new("touch started; exit 0", Duration::from_secs(5));
+        fs::copy(
+            fixture.dir.path().join("fixture-receipt"),
+            &fixture.paths.receipt_path,
+        )
+        .unwrap();
+        assert!(fixture.run().await.is_err());
+        assert!(!fixture.dir.path().join("started").exists());
+        assert!(!fixture.dir.path().join(LAUNCH_STARTED_FILE).exists());
+        assert!(!fixture.dir.path().join(LAUNCH_SETTLED_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn cancellation_and_duplicate_launch_keep_the_attempt_quarantined() {
+        let fixture = Fixture::new(
+            "/bin/cp fixture-receipt job-receipt.json; sleep 2; touch late",
+            Duration::from_secs(5),
+        );
+        let mut run = Box::pin(fixture.run());
+        tokio::select! {
+            result = &mut run => panic!("fixture did not stay running: {result:?}"),
+            result = tokio::time::timeout(Duration::from_secs(3), async {
+                while !fixture.paths.receipt_path.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }) => result.unwrap(),
+        }
+        assert!(fixture.run().await.is_err());
+        drop(run);
+        assert!(fixture.run().await.is_err());
+        tokio::time::sleep(Duration::from_millis(2200)).await;
+        assert!(!fixture.dir.path().join("late").exists());
+        assert!(!fixture.dir.path().join(LAUNCH_SETTLED_FILE).exists());
+    }
+
+    #[test]
+    fn create_only_admission_refuses_duplicate_even_before_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = AttemptLaunch::new(dir.path());
+        let second = AttemptLaunch::new(dir.path());
+        let receipt = dir.path().join(JOB_RECEIPT_FILE);
+        let digest = digest_bytes(b"request");
+        first.begin(&receipt, &digest).unwrap();
+        assert!(second.begin(&receipt, &digest).is_err());
+        assert_eq!(second.replay_digest(&digest).unwrap(), None);
+        assert!(
+            write_attempt_marker(&dir.path().join("job-execution-started"), digest.as_bytes())
+                .is_ok()
+        );
+        assert!(
+            write_attempt_marker(&dir.path().join("job-execution-started"), digest.as_bytes())
+                .is_err()
+        );
+    }
 }

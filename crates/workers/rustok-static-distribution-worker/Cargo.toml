@@ -36,3 +36,6 @@ toml.workspace = true
 tonic = { workspace = true, features = ["tls-ring"] }
 tracing.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

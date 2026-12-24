@@ -73,8 +73,19 @@ of the executor port. It requires a digest-pinned launcher, job configuration,
 toolchain, and target; readiness and every execution re-hash the fixed files.
 For one immutable claim it stages bounded create-only generated inputs in a
 stable attempt directory and invokes only that launcher with fixed arguments,
-an empty environment, closed standard streams, and a bounded lifetime. A
-terminal receipt must bind the exact request bytes, claim, composition,
+an empty environment, closed standard streams, and a bounded lifetime.
+Trusted command execution requires Linux cooperative group observation via
+the shared runtime child owner. Launcher, Cargo, embedded Admin and publisher
+commands use one monotonic deadline from launch through observation; force
+or uncertain settlement cannot certify successful execution. The worker
+persists a create-only launcher admission marker bound to the request before
+spawn, and only after timely successful launcher settlement validates and
+records the exact receipt digest for replay. A receipt written by an
+interrupted launcher without that settlement record is a transport failure.
+The launcher itself records single-use execution before materialization.
+Nested independent process groups, escaped descendants, whole-host loss and
+external publication effects are separate containment/reconciliation concerns.
+A terminal receipt must bind the exact request bytes, claim, composition,
 generated output, launcher, job configuration, toolchain, and target. Missing
 or mismatched output is a reclaimable transport failure, never a fabricated
 terminal result. The launcher is the deployment-owned CI adapter responsible
@@ -97,8 +108,7 @@ canonical role plan and every exact job-local output path that belongs to it.
 Its receipt is accepted only when it binds that request, the immutable
 job/composition/generated output, resolved lock, complete role and surface set,
 per-role artifact digests, browser asset manifests, role-bundle root digest,
-and all required evidence identities. Reclaim rebuilds only the job-owned
-derived workspace; immutable attempt inputs are verified, not overwritten.
+and all required evidence identities. Reclaim rebuilds in a new owner claim/attempt directory; an unsettled attempt is never automatically deleted or rerun. Immutable attempt inputs are verified, not overwritten.
 
 The production publisher is the sole fixed role-bundle publisher in the
 static-distribution worker package. It reads each selected role artifact and

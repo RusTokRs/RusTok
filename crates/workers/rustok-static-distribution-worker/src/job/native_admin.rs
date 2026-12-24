@@ -3,13 +3,13 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Command, Stdio},
 };
 
+use crate::fixed_process::{FixedCommandOutcome, run_fixed_command};
 use rustok_build::{BuildExecutionPlan, FrontendArtifactKind, FrontendBuildTool};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tokio::{process::Command, time::timeout};
 
 use super::{
     StaticDistributionJobConfig, StaticDistributionJobError, digest_bounded_regular, digest_bytes,
@@ -164,18 +164,22 @@ pub(super) async fn build_admin_assets(
         .env("RUSTOK_MODULES_MANIFEST_SHA256", &files.manifest_sha256)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let status = timeout(config.command_timeout(), command.status())
+        .stderr(Stdio::null());
+    match run_fixed_command(&mut command, config.command_timeout())
         .await
-        .map_err(|_| {
-            StaticDistributionJobError::Command("offline embedded Admin build timed out".into())
-        })?
-        .map_err(|error| StaticDistributionJobError::Command(error.to_string()))?;
-    if !status.success() {
-        return Err(StaticDistributionJobError::Command(
-            "offline embedded Admin build failed".into(),
-        ));
+        .map_err(StaticDistributionJobError::Command)?
+    {
+        FixedCommandOutcome::Succeeded => {}
+        FixedCommandOutcome::Failed(_) => {
+            return Err(StaticDistributionJobError::Command(
+                "offline embedded Admin build failed".into(),
+            ));
+        }
+        FixedCommandOutcome::TimedOut => {
+            return Err(StaticDistributionJobError::Command(
+                "offline embedded Admin build timed out".into(),
+            ));
+        }
     }
     if reviewed_npm_lock != digest_bounded_regular(&npm_lock, MAX_NPM_LOCK_BYTES)? {
         return Err(invalid(

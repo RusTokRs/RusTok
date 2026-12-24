@@ -224,7 +224,13 @@ below wherever they differ.
   unresolved launch before spawn; interruption keeps the marker across
   OS-lock release and blocks reuse until operator process/output reconciliation.
   This does not grant release authority, a global lease or DB crash recovery.
-  The R3-24 PostgreSQL caveat is resolved by inspection:
+  The trusted static build worker also owns each fixed command through the
+  same Linux child owner and its original deadline. It records one launch per
+  claim/attempt and binds receipt replay to the exact validated bytes after
+  clean launcher exit. Interrupted attempts retain their workspace and cannot
+  rerun; new owner claims receive new paths. Nested separate groups, escaped
+  processes, remote publication and post-settlement cleanup remain explicit
+  gaps. The R3-24 PostgreSQL caveat is resolved by inspection:
   `module_transition_checkpoints` has no RLS by design (documented in the
   crate operations docs), so the fence is sound on both backends. Deliberately
   deferred with rationale: executor-readiness evaluation stays unwired

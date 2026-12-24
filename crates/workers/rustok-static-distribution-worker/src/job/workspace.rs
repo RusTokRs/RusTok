@@ -201,7 +201,7 @@ pub fn materialize_static_distribution_workspace(
     let job_dir = fs::canonicalize(job_dir).map_err(io_error)?;
     let workspace = job_dir.join("workspace");
     let (source_store, limits) = create_source_store_and_limits(config)?;
-    let result = materialize_sources_and_apply(
+    materialize_owned_workspace(
         &source_store,
         &workspace,
         request,
@@ -209,9 +209,40 @@ pub fn materialize_static_distribution_workspace(
         &payloads,
         config,
         limits,
+    )
+}
+
+fn materialize_owned_workspace(
+    source_store: &CasArchiveStore,
+    workspace: &Path,
+    request: &StaticDistributionJobRequest,
+    generated: &rustok_distribution::GeneratedStaticDistributionFiles,
+    payloads: &GeneratedDistributionPayloads<'_>,
+    config: &StaticDistributionJobConfig,
+    limits: ArchiveLimits,
+) -> Result<PreparedStaticDistributionWorkspace, StaticDistributionJobError> {
+    let job_dir = workspace.parent().ok_or_else(|| {
+        StaticDistributionJobError::InvalidInput("static workspace has no job directory".into())
+    })?;
+    // CAS owns cleanup if its create-new extraction fails. Only a call
+    // which successfully created the platform workspace may remove it.
+    let platform_source = source_store.materialize(
+        &request.work_item.build.platform_source_reference,
+        &request.work_item.build.platform_source_digest,
+        workspace,
+        limits,
+    )?;
+    let result = materialize_sources_and_apply(
+        source_store,
+        workspace,
+        platform_source,
+        generated,
+        payloads,
+        config,
+        limits,
     );
     if result.is_err() {
-        remove_owned_workspace(&job_dir, &workspace);
+        remove_owned_workspace(job_dir, workspace);
     }
     result
 }
@@ -257,27 +288,6 @@ fn validate_materialization_inputs(
     Ok(generated)
 }
 
-fn materialize_platform_source(
-    source_store: &CasArchiveStore,
-    workspace: &Path,
-    request: &StaticDistributionJobRequest,
-    config: &StaticDistributionJobConfig,
-    limits: ArchiveLimits,
-) -> Result<CasArchiveReceipt, StaticDistributionJobError> {
-    let platform_source = source_store.materialize(
-        &request.work_item.build.platform_source_reference,
-        &request.work_item.build.platform_source_digest,
-        workspace,
-        limits,
-    )?;
-    if platform_source.extracted_bytes > config.max_total_extracted_bytes {
-        return Err(StaticDistributionJobError::Source(
-            CasArchiveError::ResourceLimit,
-        ));
-    }
-    Ok(platform_source)
-}
-
 fn apply_workspace_modifications(
     workspace: &Path,
     generated: &rustok_distribution::GeneratedStaticDistributionFiles,
@@ -305,14 +315,17 @@ fn apply_workspace_modifications(
 fn materialize_sources_and_apply(
     source_store: &CasArchiveStore,
     workspace: &Path,
-    request: &StaticDistributionJobRequest,
+    platform_source: CasArchiveReceipt,
     generated: &rustok_distribution::GeneratedStaticDistributionFiles,
     payloads: &GeneratedDistributionPayloads<'_>,
     config: &StaticDistributionJobConfig,
     limits: ArchiveLimits,
 ) -> Result<PreparedStaticDistributionWorkspace, StaticDistributionJobError> {
-    let platform_source =
-        materialize_platform_source(source_store, workspace, request, config, limits)?;
+    if platform_source.extracted_bytes > config.max_total_extracted_bytes {
+        return Err(StaticDistributionJobError::Source(
+            CasArchiveError::ResourceLimit,
+        ));
+    }
     let source_parent = workspace.join(".rustok").join("static-sources");
     create_directory_path(&source_parent)?;
     let (promoted_sources, total_extracted_bytes) = materialize_promoted_sources(
@@ -614,9 +627,57 @@ mod native_candidate_tests {
     impl Drop for Fixture {
         fn drop(&mut self) {
             if let Err(error) = fs::remove_dir_all(&self.0) {
-                eprintln!("failed to remove native candidate fixture: {error}");
+                tracing::warn!(%error, "failed to remove native candidate fixture");
             }
         }
+    }
+
+    #[test]
+    fn static_materialization_refuses_to_delete_an_existing_workspace() {
+        let fixture = Fixture::new();
+        let (store, digest, limits) = fixture.publish_source(false);
+        let work_item = crate::contract_tests::sample_work_item(digest);
+        let generated = generate_static_distribution(&work_item).unwrap();
+        let request = StaticDistributionJobRequest {
+            contract: "rustok.static_distribution.job".into(),
+            distribution_build_id: work_item.build.distribution_build_id,
+            claim_id: work_item.claim_id,
+            attempt_number: work_item.attempt_number,
+            composition_revision: work_item.build.composition_revision,
+            composition_digest: work_item.build.composition_digest.clone(),
+            generated_output_digest: generated.manifest.output_digest.clone(),
+            runner_digest: digest_bytes(b"launcher"),
+            job_config_digest: digest_bytes(b"config"),
+            toolchain_digest: work_item.build.toolchain_digest.clone(),
+            build_target: work_item.build.build_target.clone(),
+            work_item,
+        };
+        let payloads = GeneratedDistributionPayloads {
+            manifest_bytes: &generated.manifest_json,
+            cargo_dependencies_bytes: generated.cargo_dependencies_toml.as_bytes(),
+            registry_source_bytes: generated.registry_source.as_bytes(),
+        };
+        let workspace = fixture.0.join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("foreign-output"), b"still owned").unwrap();
+        assert!(matches!(
+            materialize_owned_workspace(
+                &store,
+                &workspace,
+                &request,
+                &generated,
+                &payloads,
+                &crate::contract_tests::sample_job_config(),
+                limits,
+            ),
+            Err(StaticDistributionJobError::Source(
+                CasArchiveError::DestinationExists
+            ))
+        ));
+        assert_eq!(
+            fs::read(workspace.join("foreign-output")).unwrap(),
+            b"still owned"
+        );
     }
 
     #[test]

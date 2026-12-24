@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::fixed_process::FixedCommandOutcome;
 use rustok_build::{BuildExecutionPlan, NativeCandidateOverlayBinding};
 use rustok_modules::NativeCandidateWork;
 
@@ -14,7 +15,7 @@ use super::{
     native_admin::{
         admin_assets_digest, build_admin_assets, requires_embedded_admin, validate_admin_plan,
     },
-    pipeline::{FixedCommandOutcome, run_fixed_cargo},
+    pipeline::run_fixed_cargo,
     validate_directory,
     workspace::{NativeCandidateFiles, validate_native_workspace_plan},
 };
@@ -291,7 +292,7 @@ async fn compile_server(
     .await?;
     match outcome {
         FixedCommandOutcome::Succeeded => {}
-        FixedCommandOutcome::Failed => {
+        FixedCommandOutcome::Failed(_) => {
             return Err(StaticDistributionJobError::Command(
                 "native candidate Cargo build failed".into(),
             ));
@@ -671,7 +672,7 @@ ai = {{ crate = "rustok-ai" }}
     impl Drop for Fixture {
         fn drop(&mut self) {
             if let Err(error) = fs::remove_dir_all(&self.root) {
-                eprintln!("failed to remove native server fixture: {error}");
+                tracing::warn!(%error, "failed to remove native server fixture");
             }
         }
     }

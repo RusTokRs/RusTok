@@ -2,7 +2,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -10,10 +10,11 @@ use rustok_build_source::{ArchiveLimits, CasArchiveError, CasArchiveReceipt, Cas
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use tokio::{process::Command, time::timeout};
 
 use crate::{
-    StaticDistributionJobReceipt, StaticDistributionJobRequest, executor::validate_evidence,
+    StaticDistributionJobReceipt, StaticDistributionJobRequest,
+    executor::validate_evidence,
+    fixed_process::{FixedCommandOutcome, run_fixed_command, validate_process_host},
 };
 
 mod native_admin;
@@ -100,6 +101,7 @@ impl StaticDistributionJobConfig {
     }
 
     pub fn validate_runtime(&self) -> Result<(), StaticDistributionJobError> {
+        validate_process_host().map_err(StaticDistributionJobError::InvalidConfig)?;
         self.validate_fields()?;
         ArchiveLimits::new(
             self.max_archive_bytes,
@@ -296,7 +298,6 @@ fn prepare_and_materialize_workspace(
     inputs: &LoadedJobInputs,
     job_receipt: &Path,
 ) -> Result<Option<PreparedStaticDistributionWorkspace>, StaticDistributionJobError> {
-    prepare_derived_workspace(&inputs.job_dir)?;
     match materialize_static_distribution_workspace(
         &inputs.job_dir,
         &inputs.request,
@@ -344,6 +345,12 @@ pub async fn run_static_distribution_job(
     paths: StaticDistributionJobPaths,
 ) -> Result<(), StaticDistributionJobError> {
     let inputs = load_job_inputs(&paths)?;
+    // The fixed launcher is single-use, including direct invocations.
+    // An interrupted attempt must never remove or reuse its workspace.
+    write_attempt_marker(
+        &inputs.job_dir.join("job-execution-started"),
+        inputs.job_request_digest.as_bytes(),
+    )?;
     let prepared = match prepare_and_materialize_workspace(&inputs, &paths.job_receipt)? {
         Some(prepared) => prepared,
         None => return Ok(()),
@@ -391,7 +398,7 @@ fn write_test_evidence(
     let test_evidence_bytes = serde_json::to_vec_pretty(&test_evidence)
         .map_err(|error| StaticDistributionJobError::Io(error.to_string()))?;
     let test_evidence_path = job_dir.join(TEST_EVIDENCE_FILE);
-    write_new_or_verify_file(&test_evidence_path, &test_evidence_bytes)?;
+    write_new_file(&test_evidence_path, &test_evidence_bytes)?;
     let test_evidence_digest = digest_bytes(&test_evidence_bytes);
     Ok((test_evidence_path, test_evidence_digest))
 }
@@ -422,7 +429,7 @@ fn write_publisher_request(
     let publisher_request_bytes = serde_json::to_vec_pretty(&publisher_request)
         .map_err(|error| StaticDistributionJobError::Io(error.to_string()))?;
     let publisher_request_path = job_dir.join(PUBLISHER_REQUEST_FILE);
-    write_new_or_verify_file(&publisher_request_path, &publisher_request_bytes)?;
+    write_new_file(&publisher_request_path, &publisher_request_bytes)?;
     let publisher_request_digest = digest_bytes(&publisher_request_bytes);
     Ok((
         publisher_request,
@@ -457,16 +464,19 @@ async fn run_publisher_and_receipt(
             generated_manifest_bytes,
         )?;
     let publisher_receipt_path = job_dir.join(PUBLISHER_RECEIPT_FILE);
-    if !path_entry_exists(&publisher_receipt_path)? {
-        run_publisher(
-            config,
-            &publisher_request_path,
-            workspace,
-            &test_evidence_path,
-            &publisher_receipt_path,
-        )
-        .await?;
+    if path_entry_exists(&publisher_receipt_path)? {
+        return Err(StaticDistributionJobError::InvalidInput(
+            "publisher receipt predates the admitted publication command".into(),
+        ));
     }
+    run_publisher(
+        config,
+        &publisher_request_path,
+        workspace,
+        &test_evidence_path,
+        &publisher_receipt_path,
+    )
+    .await?;
     load_publication_receipt(
         &publisher_receipt_path,
         &publisher_request,
@@ -528,9 +538,16 @@ fn read_bounded_regular(
             "job file is not a bounded regular file".to_string(),
         ));
     }
-    let mut file = fs::File::open(path).map_err(io_error)?;
+    let file = fs::File::open(path).map_err(io_error)?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(io_error)?;
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(StaticDistributionJobError::InvalidInput(
+            "job file exceeds its byte bound".into(),
+        ));
+    }
     Ok(bytes)
 }
 
@@ -544,21 +561,18 @@ pub(super) fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), StaticDist
     file.sync_all().map_err(io_error)
 }
 
-fn write_new_or_verify_file(path: &Path, bytes: &[u8]) -> Result<(), StaticDistributionJobError> {
-    match write_new_file(path, bytes) {
-        Ok(()) => Ok(()),
-        Err(StaticDistributionJobError::Io(_)) => {
-            let existing = read_bounded_regular(path, bytes.len() as u64)?;
-            if existing == bytes {
-                Ok(())
-            } else {
-                Err(StaticDistributionJobError::InvalidInput(
-                    "derived job file conflicts with the immutable request".to_string(),
-                ))
-            }
-        }
-        Err(error) => Err(error),
-    }
+/// Atomically reserve an attempt; never replace an existing marker.
+pub(super) fn write_attempt_marker(
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(), StaticDistributionJobError> {
+    write_new_file(path, bytes)?;
+    let parent = path.parent().ok_or_else(|| {
+        StaticDistributionJobError::InvalidInput("attempt marker has no parent directory".into())
+    })?;
+    fs::File::open(parent)
+        .and_then(|dir| dir.sync_all())
+        .map_err(io_error)
 }
 
 pub(super) fn digest_bounded_regular(
@@ -667,20 +681,18 @@ async fn run_publisher(
         test_evidence,
         publisher_receipt,
     );
-    let status = timeout(config.command_timeout(), command.status())
+    match run_fixed_command(&mut command, config.command_timeout())
         .await
-        .map_err(|_| {
-            StaticDistributionJobError::Command(
-                "evidence publisher exceeded the command deadline".to_string(),
-            )
-        })?
-        .map_err(|error| StaticDistributionJobError::Command(error.to_string()))?;
-    if !status.success() {
-        return Err(StaticDistributionJobError::Command(format!(
+        .map_err(StaticDistributionJobError::Command)?
+    {
+        FixedCommandOutcome::Succeeded => Ok(()),
+        FixedCommandOutcome::Failed(status) => Err(StaticDistributionJobError::Command(format!(
             "evidence publisher exited with status {status}"
-        )));
+        ))),
+        FixedCommandOutcome::TimedOut => Err(StaticDistributionJobError::Command(
+            "evidence publisher exceeded the command deadline".into(),
+        )),
     }
-    Ok(())
 }
 
 fn build_publisher_command(
@@ -708,8 +720,7 @@ fn build_publisher_command(
         .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .stderr(Stdio::null());
     command
 }
 
@@ -763,26 +774,6 @@ fn evidence_matches_target(
     .all(|(reference, digest)| {
         reference == &format!("{}/{}@{}", target.registry, target.repository, digest)
     })
-}
-
-fn prepare_derived_workspace(job_dir: &Path) -> Result<(), StaticDistributionJobError> {
-    let workspace = job_dir.join("workspace");
-    match fs::symlink_metadata(&workspace) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
-            fs::remove_dir_all(&workspace).map_err(io_error)?;
-            if path_entry_exists(&workspace)? {
-                return Err(StaticDistributionJobError::Io(
-                    "stale derived workspace could not be removed".to_string(),
-                ));
-            }
-            Ok(())
-        }
-        Ok(_) => Err(StaticDistributionJobError::InvalidInput(
-            "derived workspace is not an owned directory".to_string(),
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(io_error(error)),
-    }
 }
 
 fn path_entry_exists(path: &Path) -> Result<bool, StaticDistributionJobError> {
