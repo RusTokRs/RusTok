@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - "Cargo.lock"
       - "apps/server/src/services/pages_cache_invalidation.rs"
       - "apps/server/src/services/tenant_generation_delivery_gate.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"
@@ -38,6 +39,7 @@ on:
       - "docs/modules/pages-cache-consumer-exact-main-evidence-actualization-2026-08-15.md"
   pull_request:
     paths:
+      - "Cargo.lock"
       - "apps/server/src/services/pages_cache_invalidation.rs"
       - "apps/server/src/services/tenant_generation_delivery_gate.rs"
       - "apps/server/src/services/module_event_dispatcher.rs"

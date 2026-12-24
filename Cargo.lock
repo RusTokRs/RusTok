@@ -12655,8 +12655,11 @@ name = "rustok-accounting-ports"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "rustok-api",
  "serde",
+ "thiserror 2.0.21",
+ "utoipa",
  "uuid",
 ]
 
@@ -15528,6 +15531,7 @@ dependencies = [
  "chrono",
  "hex",
  "rustok-accounting",
+ "rustok-accounting-ports",
  "rustok-api",
  "rustok-core",
  "rustok-marketplace-balance-ports",
