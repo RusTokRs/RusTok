@@ -31,7 +31,7 @@ where
 pub fn InstallerPage() -> impl IntoView {
     let (setup_token, set_setup_token) = signal(String::new());
     let (instance_root, set_instance_root) = signal("rustok-instance".to_string());
-    let (environment, set_environment) = signal("local".to_string());
+    let (environment, set_environment) = signal("demo".to_string());
     let (profile, set_profile) = signal("dev_local".to_string());
     let (database_engine, set_database_engine) = signal("postgres".to_string());
     let (database_url, set_database_url) = signal(String::new());
@@ -45,7 +45,7 @@ pub fn InstallerPage() -> impl IntoView {
     let (admin_secret_key, set_admin_secret_key) = signal("SUPERADMIN_PASSWORD".to_string());
     let (tenant_slug, set_tenant_slug) = signal("demo".to_string());
     let (tenant_name, set_tenant_name) = signal("Demo Workspace".to_string());
-    let (import_demo_data, set_import_demo_data) = signal(false);
+    let (import_demo_data, set_import_demo_data) = signal(true);
     let (secrets_mode, set_secrets_mode) = signal("dotenv_file".to_string());
     let (enable_modules, set_enable_modules) = signal(String::new());
     let (disable_modules, set_disable_modules) = signal(String::new());
@@ -57,7 +57,9 @@ pub fn InstallerPage() -> impl IntoView {
     let (selected_distribution_profiles, set_selected_distribution_profiles) = signal(Vec::<String>::new());
     let (selected_presets, set_selected_presets) = signal(Vec::<String>::new());
     let (selected_options, set_selected_options) = signal(Vec::<String>::new());
-    let (preset_mode, set_preset_mode) = signal(false);
+    // The default Content composition must be reviewed; an empty unreviewed
+    // module list must not accidentally install only Core.
+    let (preset_mode, set_preset_mode) = signal(true);
     let (composition_preview, set_composition_preview) =
         signal(None::<Result<transport::InstallerCompositionPreview, String>>);
     let (preset_review, set_preset_review) = signal(None::<transport::InstallerPresetReview>);
@@ -74,6 +76,26 @@ pub fn InstallerPage() -> impl IntoView {
         signal(None::<Result<transport::InstallJobStatusResponse, String>>);
     let (receipts, set_receipts) =
         signal(None::<Result<transport::InstallReceiptsResponse, String>>);
+
+    // The fresh interactive setup suggests a demo. Production remains an
+    // explicit opt-in: entering Production clears the suggested demo choice.
+    // Other preset changes never turn content import on or off.
+    #[cfg(target_arch = "wasm32")]
+    Effect::new(move |_| {
+        if environment.get() == "production" {
+            set_import_demo_data.set(false);
+        }
+        set_reviewed_plan.set(None);
+        set_preflight_result.set(None);
+    });
+
+    // A changed checkbox invalidates the exact plan the operator reviewed.
+    #[cfg(target_arch = "wasm32")]
+    Effect::new(move |_| {
+        let _ = import_demo_data.get();
+        set_reviewed_plan.set(None);
+        set_preflight_result.set(None);
+    });
 
     let status_resource = local_resource(
         move || status_refresh.get(),
@@ -250,8 +272,10 @@ pub fn InstallerPage() -> impl IntoView {
                 return;
             }
         };
-        if preset_mode.get_untracked() {
-            let accepted = preset_review.get_untracked().is_some()
+        let review_mode = preset_mode.get_untracked();
+        let selection_review = preset_review.get_untracked();
+        if review_mode {
+            let accepted = selection_review.is_some()
                 && composition_preview
                     .get_untracked()
                     .and_then(Result::ok)
@@ -275,11 +299,19 @@ pub fn InstallerPage() -> impl IntoView {
         set_preflight_result.set(None);
         set_reviewed_plan.set(None);
         spawn_local(async move {
-            let result = transport::preflight(plan.clone(), token).await;
-            if result.as_ref().is_ok_and(|response| response.passed) {
-                set_reviewed_plan.set(Some(plan));
+            let result = transport::preflight(plan.clone(), token.clone()).await;
+            // The operator can edit fields while a network request is pending.
+            // An old preflight response must not restore a stale reviewed plan.
+            if build_plan().as_ref() == Ok(&plan)
+                && preset_mode.get_untracked() == review_mode
+                && preset_review.get_untracked() == selection_review
+                && setup_token.get_untracked() == token
+            {
+                if result.as_ref().is_ok_and(|response| response.passed) {
+                    set_reviewed_plan.set(Some(plan));
+                }
+                set_preflight_result.set(Some(result));
             }
-            set_preflight_result.set(Some(result));
             set_busy.set(false);
         });
     };
@@ -292,7 +324,9 @@ pub fn InstallerPage() -> impl IntoView {
                 return;
             }
         };
-        if reviewed_plan.get_untracked().as_ref() != Some(&plan) {
+        if reviewed_plan.get_untracked().as_ref() != Some(&plan)
+            || (preset_mode.get_untracked() && preset_review.get_untracked().is_none())
+        {
             set_apply_result.set(Some(Err(
                 "Run Preflight again for the current module and demo selection.".into(),
             )));
@@ -446,16 +480,6 @@ pub fn InstallerPage() -> impl IntoView {
                                     ("headless_leptos".to_string(), "Headless Leptos".to_string()),
                                 ]
                             />
-                            <div class="space-y-1">
-                                <CheckboxField
-                                    label="Import demo data"
-                                    checked=import_demo_data
-                                    set_checked=set_import_demo_data
-                                />
-                                <p class="text-xs text-muted-foreground">
-                                    "Optional in every environment; off by default. Imports only verified enabled module owners without creating demo accounts."
-                                </p>
-                            </div>
                             <SelectField
                                 label="Secrets mode"
                                 value=secrets_mode
@@ -537,6 +561,16 @@ pub fn InstallerPage() -> impl IntoView {
                         <h2 class="mb-4 text-base font-semibold text-card-foreground">"Build and module selection"</h2>
                         <div class="mb-4 space-y-3">
                             <p class="text-sm text-muted-foreground">"Core is mandatory. Select Content, Digital Case, or both, optionally extending them with functional presets. A different build must be prepared and admitted before installation."</p>
+                            <div class="space-y-1">
+                                <CheckboxField
+                                    label="Import demo data"
+                                    checked=import_demo_data
+                                    set_checked=set_import_demo_data
+                                />
+                                <p class="text-xs text-muted-foreground">
+                                    "Selected for a new demo site; uncheck for an empty installation. In Production it is off until explicitly selected. Changing builds never changes this choice. Only enabled owners receive demo content; no demo accounts are created."
+                                </p>
+                            </div>
                             <button type="button" class="rounded border px-3 py-1 text-sm" disabled=busy on:click=load_composition_catalog>
                                 "Load build and presets"
                             </button>
@@ -550,7 +584,7 @@ pub fn InstallerPage() -> impl IntoView {
                                         let toggle_id = id;
                                         view! {
                                             <label class="flex items-center gap-2 text-sm">
-                                                <input type="checkbox" disabled=mandatory
+                                                <input type="checkbox" disabled=move || mandatory || busy.get()
                                                     prop:checked=move || mandatory || selected_distribution_profiles.get().contains(&checked_id)
                                                     on:change=move |event| {
                                                         if mandatory { return; }
@@ -572,7 +606,7 @@ pub fn InstallerPage() -> impl IntoView {
                                         let toggle_id = preset.id;
                                         view! {
                                             <label class="flex items-center gap-2 text-sm">
-                                                <input type="checkbox" prop:checked=move || selected_presets.get().contains(&checked_id)
+                                                <input type="checkbox" disabled=busy prop:checked=move || selected_presets.get().contains(&checked_id)
                                                     on:change=move |event| {
                                                         set_selected_presets.update(|ids| {
                                                             ids.retain(|id| id != &toggle_id);
@@ -593,7 +627,7 @@ pub fn InstallerPage() -> impl IntoView {
                                         let label = if option.advanced { format!("{} (advanced)", option.slug) } else { option.slug };
                                         view! {
                                             <label class="flex items-center gap-2 text-sm">
-                                                <input type="checkbox" prop:checked=move || selected_options.get().contains(&checked_slug)
+                                                <input type="checkbox" disabled=busy prop:checked=move || selected_options.get().contains(&checked_slug)
                                                     on:change=move |event| {
                                                         set_selected_options.update(|ids| {
                                                             ids.retain(|slug| slug != &toggle_slug);
@@ -677,6 +711,13 @@ pub fn InstallerPage() -> impl IntoView {
                 <aside class="space-y-6">
                     <section class="rounded-lg border border-border bg-card p-5 shadow-sm">
                         <h2 class="text-base font-semibold text-card-foreground">"Run"</h2>
+                        <p class="mt-2 text-sm text-muted-foreground">
+                            {move || if import_demo_data.get() {
+                                "Demo content: import for verified enabled modules"
+                            } else {
+                                "Demo content: do not import"
+                            }}
+                        </p>
                         <div class="mt-4 flex flex-wrap gap-3">
                             <button
                                 type="button"
