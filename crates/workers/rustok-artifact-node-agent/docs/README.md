@@ -144,7 +144,17 @@ public or fleet route. It checks the exact child owns the private listener
 before and after each upstream connect, and verifies readiness and ordinary
 HTTP through the ingress before reporting `Active`. The still-running
 supervisor claims and renews the converged assignment, periodically checks
-readiness, and withdraws ingress on health or lease loss. On shutdown it
+readiness, and withdraws ingress on health or lease loss. The listener and
+each forwarded connection have a bounded owner-clock-derived monotonic
+deadline even on first install. Every accepted heartbeat updates the live
+window, and a repeated owner expiry cannot extend it. The Healthy-to-Active
+claim and first heartbeat finish within the previous window and preserve
+the exact deployment, assignment, agent and next observation identity.
+There is no unbounded first-install ingress or reopening after expiry.
+If the supervisor is awaiting an RPC, the separately scheduled ingress
+tasks close at the previous deadline; they are not an external OS watchdog
+against process/runtime freeze and do not autonomously terminate workers.
+On shutdown it
 closes ingress, drains the exact child, and records the stopped assignment
 under the retained lease. Ingress withdrawal is terminal: the listener is
 closed, all admitted forwarding tasks are joined, and an unsuccessful or

@@ -20,9 +20,14 @@ drain timeout perform bounded termination and wait on the retained child
 handle; a forced or uncertain stop never clears the launch fence or produces
 a clean exit receipt. Local ingress closure joins the acceptor and every
 forwarding task before a planned EOF, and rechecks the original stop budget.
-Cancellation without an acknowledged close cannot free the fence. This is
-not a guarantee about descendant processes, host crash, provider effects or
-sustained Recovery.
+Cancellation without an acknowledged close cannot free the fence. Every
+local ingress now has a conservative monotonic window, including first
+install: the acceptor and each connection expire independently of the
+supervisor coroutine. Only an accepted heartbeat or exact Healthy-to-Active
+handoff may renew this window while still live; the same owner expiry cannot
+extend it. This is not a hard real-time guarantee during runtime/host freeze,
+or a guarantee about descendant processes, worker cessation, provider
+effects or sustained Recovery.
 
 The agent authenticates to `rustok-artifact-node-controller` with mTLS, reads
 only the exact admitted payload digest from platform CAS, writes it atomically

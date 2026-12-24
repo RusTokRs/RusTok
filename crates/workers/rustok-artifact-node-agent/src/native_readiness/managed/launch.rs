@@ -692,7 +692,7 @@ impl ManagedSuccessorBoot {
             original_socket,
             self.snapshot.executable().to_owned(),
             self.loopback_port,
-            Some(deadline),
+            deadline,
         );
         let running = async {
             let observation = tokio::select! {
@@ -2175,7 +2175,7 @@ mod tests {
             ListeningSocket { pid, identity },
             executable,
             backend,
-            Some(Instant::now() + Duration::from_secs(5)),
+            Instant::now() + Duration::from_secs(5),
         );
         let http = reqwest::Client::builder()
             .no_proxy()

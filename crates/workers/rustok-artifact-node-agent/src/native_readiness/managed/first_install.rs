@@ -158,15 +158,14 @@ impl ManagedFirstInstall {
             .ok_or("managed Core health was not acknowledged")?;
         let work = observer.claim_managed_assignment().await?;
         let assignment = &work.assignment;
-        if work.rollout.rollout_id != self.work.rollout.rollout_id
-            || work.rollout.rollout_revision != self.work.rollout.rollout_revision
-            || work.rollout.distribution_release_id != self.work.rollout.distribution_release_id
-            || work.rollout.bundle_root_digest != self.work.rollout.bundle_root_digest
+        let mut expected = self.work.rollout.clone();
+        expected.status = ModuleStaticDistributionRolloutStatus::Activating;
+        if work.rollout != expected
             || work.rollout.predecessor_rollout_id.is_some()
-            || work.rollout.status != ModuleStaticDistributionRolloutStatus::Activating
             || assignment.phase != ModuleReconciliationPhase::Healthy
             || assignment.node_id != observer.node_id.to_string()
             || assignment.node_id != self.work.assignment.node_id
+            || assignment.ordinal != self.work.assignment.ordinal
             || assignment.role != ModuleStaticDistributionRole::Monolith
             || assignment.predecessor_artifact_digest.is_some()
             || assignment.candidate_artifact_digest != self.snapshot.artifact_digest()
@@ -174,6 +173,11 @@ impl ManagedFirstInstall {
             || work.expected_observation_revision != revision
             || work.claim_id.is_nil()
             || assignment.active_claim_id != Some(work.claim_id)
+            || assignment.claim_expires_at != Some(work.lease_expires_at)
+            || assignment
+                .claimed_by_agent
+                .as_ref()
+                .is_none_or(String::is_empty)
         {
             return Err("managed traffic requires the exact owner's Healthy assignment".into());
         }

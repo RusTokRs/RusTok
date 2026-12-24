@@ -229,7 +229,18 @@ arbitrary-command, or Next.js authority, and reports authenticated monotonic
 receipts. Application/module processes cannot write the deployment root or
 access the agent control socket.
 
-For a retained native child, terminal local ingress withdrawal must join all
+For a retained native child, every local ingress is bounded by the
+conservative monotonic deadline derived from the accepted owner grant.
+The acceptor and each connection observe expiry independently of the
+supervisor's RPC or observation future. Only a live accepted renewal or the
+exact owner-authorized claim transition may replace the local deadline.
+Replaying the same owner expiry cannot extend it; an expired window cannot
+reopen. The first-install Healthy-to-Active handoff must settle inside the
+incumbent local window. This local task deadline does not establish a
+hard real-time guarantee during process/host freeze or physical worker
+quiescence.
+
+Terminal local ingress withdrawal must join all
 forwarding tasks before a planned control-pipe EOF. Recheck the original
 non-renewable stop deadline immediately before that irreversible request.
 A failed/uncertain drain may trigger bounded direct-child termination using

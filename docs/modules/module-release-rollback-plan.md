@@ -1908,7 +1908,15 @@ backend preflight.
   immediately before EOF; if it expired, no planned exit receipt is emitted.
   Failed startup, unclean drain or an unconfirmed ingress join triggers
   bounded direct-child cleanup without clearing the launch fence. The
-  verified direct-child exit is not process-tree or external-effect proof. Successor launch now has a separate
+  verified direct-child exit is not process-tree or external-effect proof.
+  First-install ingress now shares the same bounded local deadline mechanism
+  as temporary successor/Recovery ingress. Its accepted owner heartbeat
+  updates the independently timed forwarding window, and the exact
+  Healthy-to-Active claim handoff is bounded by the incumbent local budget.
+  Repeated owner expiry cannot extend authority and expired windows cannot
+  reopen. This constrains local TCP admission/forwarding even while the
+  supervisor is awaiting owner IO; it does not certify termination of the
+  private backend or workers when the entire agent/runtime is stalled. Successor launch now has a separate
   operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only

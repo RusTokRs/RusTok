@@ -159,8 +159,14 @@ below wherever they differ.
   direct-child termination/reaping on failed startup or drain. Lost offline
   probe authority does not discard process ownership. Forced or uncertain
   stops retain the launch fence; previously exited successors cannot prove
-  a clean drain. Descendant quiescence, abrupt host/agent loss, external
-  effects and sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
+  a clean drain. Every native loopback ingress, including first install, now
+  has an independently timed owner-derived monotonic budget. Accepted
+  heartbeats update it without reviving an expired window or extending the
+  same owner expiry; the Healthy-to-Active claim handoff is bounded by the
+  previous deadline and exact immutable deployment/assignment identity.
+  This closes the local supervisor-await ingress gap, not whole-process
+  freeze, autonomous worker termination, descendant quiescence, abrupt
+  host/agent loss, external effects or sustained Recovery cutover. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

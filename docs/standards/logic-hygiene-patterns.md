@@ -5046,6 +5046,14 @@ Reference: [Rust Reference — numeric casts](https://doc.rust-lang.org/referenc
 
 Reference: [Serde field attributes](https://serde.rs/field-attrs.html).
 
+### P-LEASE-BOUND-INGRESS — Local admission must independently expire
+
+- **Category:** Runtime authority and transport lifecycle. **Logic dimensions:** clocks, ownership, concurrency and terminal transitions.
+- **Failure:** An unbounded listener can continue forwarding while its owner-renewal coroutine awaits an RPC. Renewing from another clock sample with the same durable expiry can silently extend local authority. A claim handoff after expiry can revive the old endpoint.
+- **Canonical remediation:** Require a bounded monotonic deadline for the acceptor and every admitted connection, deduct the full RPC latency and margin, cap a repeated owner expiry to the previous budget, and update only after an exact accepted renewal. Complete claim transition inside the incumbent deadline; terminal/expired windows cannot reopen. Independent local tasks are not an OS watchdog or proof of process/worker termination.
+- **Detection:** Inspect unbounded local ingress construction, accepted heartbeat-to-deadline propagation, same-expiry replay and claim handoff across await points.
+- **Regression:** [Lease budget](../../crates/workers/rustok-artifact-node-agent/src/native_lease.rs), [local ingress](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/ingress.rs), [first-install handoff](../../crates/workers/rustok-artifact-node-agent/src/native_readiness/managed/first_install/supervisor.rs). Cover same-expiry cap, live renewal, old-window handoff and held TCP connection expiry without supervisor polls.
+
 ### P-RUST-ASYNC-TERMINATION-PROOF — Cancellation is not quiescence
 
 - **Category:** Runtime and resource lifecycle. **Logic dimensions:** cancellation, completion, state integrity and side-effect ordering.

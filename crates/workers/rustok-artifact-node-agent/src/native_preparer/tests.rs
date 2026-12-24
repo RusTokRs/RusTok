@@ -145,6 +145,42 @@ fn lease_window_is_conservative_and_denies_stale_or_mismatched_receipts() {
     );
 }
 
+#[test]
+fn same_owner_expiry_cannot_extend_or_revive_a_local_lease() {
+    let work = work(Uuid::new_v4(), b"verified");
+    let sent = Instant::now();
+    let checked = work.lease_expires_at - chrono::Duration::seconds(20);
+    let receipt = ModuleStaticDistributionAssignmentHeartbeatReceipt {
+        claim_id: work.claim_id,
+        lease_checked_at: checked,
+        lease_expires_at: work.lease_expires_at,
+    };
+    let mut lease = NativeAssignmentLease::new(&work);
+    lease.accept(sent, sent, receipt.clone()).unwrap();
+    let original = sent + Duration::from_secs(19);
+    // A delayed repeat with the identical owner expiry/sample would
+    // otherwise shift the local deadline forward by five seconds.
+    let later = sent + Duration::from_secs(5);
+    lease.accept(later, later, receipt.clone()).unwrap();
+    assert_eq!(lease.deadline, Some(original));
+    // A repeat can shorten, but never extend, the original local budget.
+    let shorter = ModuleStaticDistributionAssignmentHeartbeatReceipt {
+        lease_checked_at: checked + chrono::Duration::seconds(12),
+        ..receipt.clone()
+    };
+    lease.accept(later, later, shorter).unwrap();
+    assert_eq!(lease.deadline, Some(sent + Duration::from_secs(12)));
+    let advanced = ModuleStaticDistributionAssignmentHeartbeatReceipt {
+        lease_expires_at: receipt.lease_expires_at + chrono::Duration::seconds(10),
+        lease_checked_at: checked + chrono::Duration::seconds(10),
+        ..receipt
+    };
+    lease.accept(later, later, advanced.clone()).unwrap();
+    assert_eq!(lease.deadline, Some(later + Duration::from_secs(19)));
+    let expired = later + Duration::from_secs(19);
+    assert!(lease.accept(expired, expired, advanced).is_err());
+}
+
 struct TestOwner {
     pending: Mutex<VecDeque<ModuleStaticDistributionAssignmentWorkItem>>,
     reports: Mutex<Vec<ModuleStaticDistributionAssignmentReport>>,
