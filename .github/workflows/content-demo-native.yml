@@ -52,9 +52,36 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --locked -p rustok-installer-persistence --no-default-features --test admin_provisioning_atomicity seed_module_retry_reuses_original_revision_and_detects_later_change
 
+  native-process:
+    name: Exact native process ownership and managed admission
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: native-content-process
+      - name: Verify exact process ownership and reaping
+        run: cargo test --locked -p rustok-runtime --lib native_process
+      - name: Verify launch fence and first-install failure settlement
+        run: cargo test --locked -p rustok-artifact-node-agent --lib native_readiness::managed::first_install
+      - name: Verify control pipe withdrawal and owned stop
+        run: cargo test --locked -p rustok-artifact-node-agent --lib native_readiness::managed::control_pipe
+      - name: Verify bounded termination retains failed admission
+        run: cargo test --locked -p rustok-artifact-node-agent --lib native_process::termination
+
   native-demo:
     name: Signed fixture Content with demo off and on
-    needs: static-settings
+    needs: [static-settings, native-process]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

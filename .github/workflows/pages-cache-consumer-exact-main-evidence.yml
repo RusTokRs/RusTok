@@ -37,6 +37,7 @@ on:
       - "crates/modules/rustok-pages/contracts/evidence/pages-outbox-relay-restart-postgres-source.json"
       - "crates/modules/rustok-pages/contracts/evidence/pages-publish-rollback-outbox-cache-postgres-source.json"
       - "docs/modules/pages-cache-consumer-exact-main-evidence-actualization-2026-08-15.md"
+      - ".github/workflows/pages-cache-consumer-exact-main-evidence.yml"
   pull_request:
     paths:
       - "Cargo.lock"
@@ -79,8 +80,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CARGO_TERM_COLOR: always

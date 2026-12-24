@@ -17,9 +17,9 @@ pub(crate) async fn terminate_after_failure(
     reason: String,
 ) -> String {
     match terminate_owned_child(child).await {
-        Ok(_) => {
-            format!("{reason}; owned process exit confirmed after failure; local fence retained")
-        }
+        Ok(status) => format!(
+            "{reason}; owned process exit confirmed after failure ({status}); local fence retained"
+        ),
         Err(error) => {
             tracing::warn!(kind = ?error.kind(), "owned native process termination unconfirmed");
             format!("{reason}; owned process termination unconfirmed; local fence retained")
@@ -93,10 +93,11 @@ mod tests {
             .unwrap();
             let result = confirm_clean_exit(&mut child, Duration::from_secs(2), "fixture").await;
             assert_eq!(result.is_ok(), code == 0);
-            assert_eq!(
-                terminate_owned_child(&mut child).await.unwrap().code(),
-                Some(code)
-            );
+            let status = terminate_owned_child(&mut child).await.unwrap();
+            assert_eq!(status.code(), Some(code));
+            let failure = terminate_after_failure(&mut child, "fixture".into()).await;
+            assert!(failure.contains(&format!("({status})")), "{failure}");
+            assert!(failure.ends_with("local fence retained"), "{failure}");
         }
     }
 

@@ -24,7 +24,8 @@ use rustok_api::module_policy::{
 use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
     ModuleEffectivePolicyDecisionView, ModuleEffectivePolicySelectionSource,
-    ModuleEffectivePolicyView, ResolvedRequestLocale, SiteLocaleAdmission, TenantContext,
+    ModuleEffectivePolicyView, ResolvedRequestLocale, SharedStaticModuleSettingsReader,
+    SharedStaticModuleSettingsTransactionReader, SiteLocaleAdmission, TenantContext,
     TenantContextExtension,
 };
 use rustok_channel::homepage_assignments::in_process_homepage_read_port;
@@ -139,7 +140,14 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
     ))
     .await?;
 
+    let schemas = rustok_distribution::compiled_module_settings_schemas();
     for &slug in MODULES {
+        let schema = schemas
+            .get(slug)
+            .ok_or_else(|| std::io::Error::other(format!("missing compiled settings: {slug}")))?
+            .as_ref()
+            .map_err(|error| std::io::Error::other(error.clone()))?;
+        let settings = rustok_modules::normalize_module_settings(slug, schema, json!({}))?;
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -148,7 +156,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
                 tenant_id.into(),
                 slug.into(),
                 1i32.into(),
-                "{\"builder\":{\"publish\":{\"enabled\":true}}}".into(),
+                settings.to_string().into(),
                 now.to_rfc3339().into(),
                 now.to_rfc3339().into(),
             ],
@@ -158,6 +166,12 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
 
     // 2. Run migrations for all affected domain modules
     let manager = SchemaManager::new(&db);
+    let tenant_identity = rustok_tenant::TenantModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261102_000002_tenant_identity_keys")
+        .ok_or_else(|| std::io::Error::other("missing Tenant identity migration"))?;
+    tenant_identity.up(&manager).await?;
     db.execute_unprepared(
         "CREATE TABLE oauth_apps (id TEXT PRIMARY KEY NOT NULL, tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, UNIQUE (tenant_id, id))",
     ).await?;
@@ -239,7 +253,22 @@ impl MountedFixture {
         let owner_channel = ChannelService::new(db.clone())
             .get_channel_for_tenant(tenant_id, channel_id)
             .await?;
+        let settings = Arc::new(rustok_modules::DatabaseStaticModuleSettingsReader::new(
+            db.clone(),
+        ));
+        let static_settings = SharedStaticModuleSettingsReader(settings.clone());
+        let forum_settings = static_settings
+            .settings(tenant_id, "forum")
+            .await?
+            .expect("installed Forum settings");
+        assert_eq!(forum_settings.enabled, Some(true));
+        assert_eq!(
+            forum_settings.settings["allow_anonymous_reading"],
+            json!(true)
+        );
         let host = HostRuntimeContext::new(db.clone())
+            .with_shared_value(static_settings)
+            .with_shared_value(SharedStaticModuleSettingsTransactionReader(settings))
             .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(ContentPolicy(
                 tenant_id,
             ))))
@@ -365,6 +394,10 @@ async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> Te
     let forum_path = "/ru/modules/forum";
     let topic = "Добро пожаловать на форум RusToK! Правила и навигация";
     assert!(!clean.document(forum_path, "ru").await?.contains(topic));
-    assert!(demo.document(forum_path, "ru").await?.contains(topic));
+    let forum = demo.document(forum_path, "ru").await?;
+    assert!(
+        forum.contains(topic),
+        "published Forum demo topic missing from anonymous storefront"
+    );
     Ok(())
 }
