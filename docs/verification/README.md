@@ -265,12 +265,49 @@ run only by manual dispatch or on staggered daily UTC schedules (04:57,
 05:07, 05:17 and 05:37 respectively). [Tenant Isolation Smoke](../../.github/workflows/tenant-isolation-smoke.yml)
 uses the existing Rust-host reusable suite manually or at 06:07 UTC. Required
 repository ruleset and migration-approval evaluators are unchanged.
-Dependency-specific and remaining owner-specific path-triggered evidence
-workflows retain their triggers; they are not uniformly light and require
-an owner-by-owner review before changing exact-revision evidence. A direct
-push or PR therefore does not guarantee full test/SAST evidence for that
-exact revision; manually dispatch against the intended revision for release
-evidence.
+Dependency-specific checks on manifest/lockfile changes, release workflows,
+and required repository approval evaluators retain their own triggers.
+
+### Owner evidence scheduling
+
+Owner-specific compilation, PostgreSQL, multi-replica, Redis, Windows and
+WASM evidence is costly and should not automatically compete with agents'
+focused dispatches. The first owner workflow batch uses staggered weekly
+slots (07:11–13:11 UTC across the seven days) and manual dispatch:
+
+- 34 whole runtime suites: cache feature/memory, cache and worker/Redis
+  hardening, event runtime/journal, field-definition and locale cache,
+  marketplace cache/listing/seller, Groups moderation and Forum ACL
+  runtime, registered Translation targets and policy/retention PostgreSQL,
+  Translation composition, tenant background, scaffolding, Windows native
+  deployment, and Leptos cart boundaries.
+- 11 mixed suites: Forum locale/read-model/binding/backfill; Groups
+  moderation adapter; Taxonomy Flex donor and PostgreSQL; Index contract,
+  storage smoke and Product current-schema promotion; RBAC runtime.
+  Their existing path-triggered source-contract jobs remain automatic.
+  Compilation, database/runtime jobs and full evidence gates execute only on
+  weekly schedule or manual dispatch. Skipped runtime/gate jobs on a source
+  check do not constitute runtime success.
+
+Every existing test, source verifier, toolchain, artifact and runtime gate
+condition is retained; no automatic source-only job can publish a full
+runtime-gate success. Manual runs at different revisions are isolated in
+concurrency groups where the workflow has concurrency control. Dispatch
+from a ref pointing to the revision under review and verify the checked-out
+SHA and evidence metadata, for example:
+
+```sh
+gh workflow run groups-moderation-subject-postgres.yml --ref <branch-or-tag>
+gh workflow run taxonomy-postgres-evidence.yml --ref <branch-or-tag>
+```
+
+A weekly snapshot is not exact evidence for an arbitrary earlier revision.
+A change to a fingerprinted runtime input still requires a fresh successful
+run for that revision. Existing historical run IDs and evidence receipts
+are not rewritten. Workflows with strict push-only exact-main receipt
+contracts (notably Pages artifact recovery), PR-diff-specific admission
+checks, release/migration authority checks and the remaining owner-specific
+suites are unchanged pending separate contract-aware review.
 
 These are reproducible local commands with the pinned workspace toolchain:
 

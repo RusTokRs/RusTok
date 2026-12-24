@@ -1,37 +1,15 @@
 ﻿name: Settings Translation Target PostgreSQL Evidence
 
 on:
-  pull_request:
-    paths:
-      - "apps/server/**"
-      - "crates/utils/rustok-migrations/**"
-      - "crates/modules/rustok-modules/**"
-      - "crates/modules/rustok-modules-translation/**"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/modules/rustok-translation-targets/**"
-      - "docs/modules/translation-implementation-plan.md"
-      - "docs/modules/translation-surfaces.json"
-      - ".github/workflows/settings-translation-target-postgres.yml"
-  push:
-    branches:
-      - main
-    paths:
-      - "apps/server/**"
-      - "crates/utils/rustok-migrations/**"
-      - "crates/modules/rustok-modules/**"
-      - "crates/modules/rustok-modules-translation/**"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/modules/rustok-translation-targets/**"
-      - "docs/modules/translation-implementation-plan.md"
-      - "docs/modules/translation-surfaces.json"
-      - ".github/workflows/settings-translation-target-postgres.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 12 * * 4"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

@@ -161,11 +161,28 @@ Configuration/evidence checkpoint, 2026-12-24:
   configuration. Confirm pinned tool versions with locally downloaded
   checksummed binaries, and run the actual Nextest/LLVM-cov command and
   coverage gate on a one-test fixture (100% line coverage, not platform evidence).
+- [x] Batch owner-workflow scheduling: move 34 costly focused suites to
+  weekly staggered/manual triggers and 11 mixed suites to automatic
+  source-only checks plus scheduled/manual runtime. Preserve all job
+  commands and exact SHA/evidence constraints, isolate manual-run
+  concurrency from automatic triggers, and require the full runtime
+  gate to fail when required evidence does not succeed. No new execution
+  evidence is claimed by YAML changes. Do not convert push-only receipt,
+  PR comparison or required admission workflows without reviewing their
+  owner contracts. Structural regression replay: 40 of 44 related source
+  verifiers passed; four failed identically on the untouched base
+  `a503a23b3a71e3d4e64aaa12cebec059d8121a1b` (Forum read-model Category
+  copy, Forum Taxonomy Category binding, Taxonomy Flex donor and Taxonomy
+  Translation PostgreSQL source contract). Preserve the failures for
+  owner reconciliation; do not mark stale receipt or source evidence green.
+- [ ] Verify actual scheduled/manual owner-runtime jobs and automated
+  source-only runs, including no runtime gate on automatic source checks.
+  Review remaining owner workflows and exact-main/PR-diff contracts
+  separately.
 - [ ] Verify real quick workflow, scheduled and manual full CI and
   extended Clippy runs; triage review findings before promoting selected
   diagnostics to strict policy. Verify minimal/optional feature profiles
-  and target-specific builds with owning crates. Owner-specific heavy
-  path-triggered evidence workflows still need contract-aware review.
+  and target-specific builds with owning crates.
 - [ ] Remediate the reported Cargo Deny advisories with owner evidence;
   review feature-specific Clippy scope,
   cargo-udeps evidence, actual Nextest/coverage and npm high findings on

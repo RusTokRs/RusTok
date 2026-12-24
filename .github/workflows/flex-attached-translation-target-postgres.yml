@@ -1,73 +1,15 @@
 ﻿name: Flex Attached Translation Target PostgreSQL Evidence
 
 on:
-  pull_request:
-    paths:
-      - "apps/server/src/services/flex_attached_translation_owner.rs"
-      - "apps/server/src/services/flex_attached_translation_progress_owner.rs"
-      - "apps/server/src/services/flex_attached_values.rs"
-      - "apps/server/src/services/field_definition_registry_bootstrap.rs"
-      - "crates/modules/flex/src/registry.rs"
-      - "crates/modules/flex/src/orchestration.rs"
-      - "apps/server/tests/module_surface_boundary_guard.rs"
-      - "crates/modules/rustok-forum/src/services/topic_facade.rs"
-      - "crates/modules/rustok-forum/src/services/topic.rs"
-      - "crates/modules/rustok-order/src/services/order.rs"
-      - "apps/server/src/services/mod.rs"
-      - "apps/server/tests/taxonomy_category_flex_translation_target_postgres.rs"
-      - "apps/server/tests/support/flex_journal_order.rs"
-      - "crates/modules/flex/src/attached_translation_*.rs"
-      - "crates/modules/flex/src/attached.rs"
-      - "crates/libs/rustok-core/src/field_schema/attached_values.rs"
-      - "crates/modules/flex/src/attached_field_policy.rs"
-      - "crates/modules/flex/src/migrations/**"
-      - "crates/modules/flex/src/lib.rs"
-      - "crates/modules/rustok-taxonomy/src/owner_category_revision.rs"
-      - "crates/modules/rustok-taxonomy/src/lib.rs"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/utils/rustok-migrations/**"
-      - "docs/modules/translation-implementation-plan.md"
-      - "crates/modules/rustok-translation/docs/implementation-plan.md"
-      - ".github/workflows/flex-attached-translation-target-postgres.yml"
-  push:
-    branches:
-      - main
-    paths:
-      - "apps/server/src/services/flex_attached_translation_owner.rs"
-      - "apps/server/src/services/flex_attached_translation_progress_owner.rs"
-      - "apps/server/src/services/flex_attached_values.rs"
-      - "apps/server/src/services/field_definition_registry_bootstrap.rs"
-      - "crates/modules/flex/src/registry.rs"
-      - "crates/modules/flex/src/orchestration.rs"
-      - "apps/server/tests/module_surface_boundary_guard.rs"
-      - "crates/modules/rustok-forum/src/services/topic_facade.rs"
-      - "crates/modules/rustok-forum/src/services/topic.rs"
-      - "crates/modules/rustok-order/src/services/order.rs"
-      - "apps/server/src/services/mod.rs"
-      - "apps/server/tests/taxonomy_category_flex_translation_target_postgres.rs"
-      - "apps/server/tests/support/flex_journal_order.rs"
-      - "crates/modules/flex/src/attached_translation_*.rs"
-      - "crates/modules/flex/src/attached.rs"
-      - "crates/libs/rustok-core/src/field_schema/attached_values.rs"
-      - "crates/modules/flex/src/attached_field_policy.rs"
-      - "crates/modules/flex/src/migrations/**"
-      - "crates/modules/flex/src/lib.rs"
-      - "crates/modules/rustok-taxonomy/src/owner_category_revision.rs"
-      - "crates/modules/rustok-taxonomy/src/lib.rs"
-      - "crates/modules/rustok-translation-targets/**"
-      - "crates/modules/rustok-outbox/**"
-      - "crates/utils/rustok-migrations/**"
-      - "docs/modules/translation-implementation-plan.md"
-      - "crates/modules/rustok-translation/docs/implementation-plan.md"
-      - ".github/workflows/flex-attached-translation-target-postgres.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 8 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

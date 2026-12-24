@@ -93,12 +93,14 @@ on:
       - "scripts/verify/verify-index-storage-adr-tooling.mjs"
       - "scripts/verify/verify-index-storage-adr-integrity.mjs"
       - ".github/workflows/index-storage-smoke.yml"
+  schedule:
+    - cron: "11 10 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -178,6 +180,7 @@ jobs:
           retention-days: 7
 
   smoke-evidence:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: PostgreSQL smoke evidence
     needs: contract
     runs-on: ubuntu-latest

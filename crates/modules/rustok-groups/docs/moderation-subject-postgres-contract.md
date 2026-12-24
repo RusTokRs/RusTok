@@ -49,7 +49,8 @@ audit row, semantic event, group-version increment, or lifecycle-count change is
 ## Execution
 
 The durable workflow is
-`.github/workflows/groups-moderation-subject-postgres.yml`. It supplies PostgreSQL 16 and executes:
+`.github/workflows/groups-moderation-subject-postgres.yml`. It runs on a weekly schedule or manual dispatch against the selected exact revision, not automatically
+on push or PR. It supplies PostgreSQL 16 and executes:
 
 ```bash
 node scripts/verify/verify-groups-moderation-subject-postgres.mjs

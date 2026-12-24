@@ -157,12 +157,14 @@ on:
       - ".github/workflows/index-product-refresh-redelivery-evidence.yml"
       - ".github/workflows/index-product-current-schema-promotion-evidence.yml"
       - ".github/workflows/index-contract-ci.yml"
+  schedule:
+    - cron: "11 9 * * 6"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -221,6 +223,7 @@ jobs:
         run: node scripts/verify/verify-index-product-current-schema-promotion-evidence.mjs
 
   canonical-digest:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: Canonical event digest drift
     needs: source-contracts
     runs-on: ubuntu-latest
@@ -241,6 +244,7 @@ jobs:
         run: bash scripts/ci/index-check.sh git diff --exit-code -- crates/libs/rustok-events/contracts/event-contract-digests.json
 
   focused-cargo:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: Events Product Index cargo checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -316,6 +320,7 @@ jobs:
         run: bash scripts/ci/index-check.sh cargo test --locked -p rustok-distribution --features mod-product product_index::refresh_event::tests --lib
 
   product-host:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: Product refresh and Index operator host checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -358,6 +363,7 @@ jobs:
         run: bash scripts/ci/index-check.sh cargo test --locked -p rustok-server --no-default-features --features mod-product product_index_refresh_worker::tests --lib
 
   admin-profiles:
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     name: Index admin (${{ matrix.profile }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -411,7 +417,7 @@ jobs:
 
   gate:
     name: Index Contract Gate
-    if: always()
+    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     needs:
       - source-contracts
       - canonical-digest

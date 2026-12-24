@@ -1,24 +1,15 @@
 ﻿name: Flex Schema Copy Translation PostgreSQL Evidence
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "apps/server/src/services/flex_schema_translation_owner.rs"
-      - "apps/server/src/services/flex_schema_translation_progress_owner.rs"
-      - "apps/server/src/services/flex_standalone_service.rs"
-      - "apps/server/tests/flex_schema_translation_target_postgres.rs"
-      - "crates/modules/flex/src/schema_translation*.rs"
-      - "crates/modules/flex/src/migrations/*schema_translation_change*.rs"
-      - ".github/workflows/flex-schema-copy-translation-target-postgres.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "11 8 * * 2"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
