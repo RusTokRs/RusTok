@@ -155,6 +155,13 @@ An immutable adjacent code binding and the same error identity are
 required. Dynamic code selection, additional transformations, unrelated
 constructors and generic Storage or other owner Display policies are not
 inferred by this whole-error selector.
+The exact Pages `map_pages_error` and `starter_error` adapters additionally
+match the typed PagesError's literal wildcard `PAGES_OPERATION_FAILED`
+code and the same raw-message plus code-extension structure. Its Database
+Display retains the backend diagnostic. This exception is restricted to
+those verified owner adapters, not all wildcard operation-failed codes;
+the artifact audit and repair adapters with fixed public messages remain
+outside the selector.
 At the canonical AI query, mutation and subscription owner roots, the
 same ID also recognizes direct awaited `crate::AiManagementService`
 calls to the reviewed AiResult-returning methods, with their visible

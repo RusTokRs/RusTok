@@ -10158,3 +10158,71 @@ impl MessengerQuery {
         expected
     );
 }
+
+#[test]
+fn graphql_pages_generic_failure_code_does_not_redact_typed_owner_error() {
+    let path = "crates/modules/rustok-pages/src/graphql/mutation.rs";
+    let source = r#"use async_graphql::ErrorExtensions;
+use crate::PagesError;
+fn map_pages_error(error: PagesError) -> async_graphql::Error {
+    let code = match &error {
+        PagesError::PageNotFound(_) => "PAGE_NOT_FOUND",
+        PagesError::Validation(_) => "PAGE_INVALID",
+        _ => "PAGES_OPERATION_FAILED",
+    };
+    async_graphql::Error::new(error.to_string()).extend_with(|_, ext| {
+        ext.set("code", code);
+    })
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let findings = selected(path, source);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 9);
+    assert!(
+        findings[0]
+            .message
+            .contains("generic operation-failed code")
+    );
+    assert_eq!(
+        selected(
+            "crates/modules/rustok-pages/src/graphql/starters.rs",
+            &source.replace("map_pages_error", "starter_error")
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        selected(
+            path,
+            &source
+                .replace("use crate::PagesError;\n", "")
+                .replace("error: PagesError", "error: crate::PagesError")
+        )
+        .len(),
+        1
+    );
+
+    for changed in [
+        source.replace("use crate::PagesError", "use other::PagesError"),
+        source.replace("PagesError", "OtherError"),
+        source.replace("map_pages_error", "unknown_error"),
+        source.replace("\"PAGES_OPERATION_FAILED\"", "\"UNKNOWN\""),
+        source.replace("_ =>", "_ if condition =>"),
+        source.replace("error.to_string()", "\"Page operation unavailable\""),
+        source.replace("ext.set(\"code\", code)", "ext.set(\"code\", other_code)"),
+        source.replace(
+            "use async_graphql::ErrorExtensions;",
+            "use other::ErrorExtensions;",
+        ),
+    ] {
+        assert!(selected(path, &changed).is_empty(), "{changed}");
+    }
+    assert!(selected("crates/other/src/graphql/mutation.rs", source).is_empty());
+    assert!(selected("crates/modules/rustok-pages/src/graphql/query.rs", source).is_empty());
+}

@@ -2985,6 +2985,63 @@ dependency pin, workflows or default gate changed. Full package
 and runtime tests remain with the maintainer. D07.8 remains open
 for residual evidence; D08 remains conditional on managed Rust CodeQL.
 
+### D07.8: generic Pages operation-failed code is not redaction — 2026-12-24
+
+Input main `35dacb3a855dfa1ffb0557c3b037b33bf2537523`.
+The Pages owner publishes page and starter GraphQL adapters. Both
+`graphql/mutation.rs::map_pages_error` (465) and
+`graphql/starters.rs::starter_error` (28) borrow PagesError to
+select a stable code, ending in an unguarded wildcard
+PAGES_OPERATION_FAILED. They then format the entire original
+error into the GraphQL message. PagesError::Database(DbErr) has
+a Display that includes the nested diagnostic; PageStarterService
+list/list_summaries and PageService paths propagate their actual
+database errors into this variant. The owner RichError conversion
+already distinguishes a bounded public database message and
+retains the source separately. The artifact audit and repair
+GraphQL mappers use distinct fixed public messages and are
+negative controls. Existing Pages HTTP findings stay independent.
+This is evidence of two whole-error message projections, not
+proof of actual deployed sensitive payloads.
+
+Reuse the existing `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`
+classifier and two-statement raw-message/extension proof. In only
+the exact named Pages mutation/starter functions and owner files,
+admit the explicit imported or crate-qualified PagesError input
+with the final unguarded literal wildcard PAGES_OPERATION_FAILED.
+Require the same immutable code binding, borrowed error identity,
+whole error to_string and recognized ErrorExtensions closure
+setting the same code. Different types/owners, guarded wildcard,
+unrelated codes, safe messages and different extension values
+are excluded. The previous generic explicit Database-to-internal
+classification and other owner scopes retain their original
+semantics. In particular, the superficially similar Alloy cron
+Storage error and FormsError::Database have static Display
+messages and are not evidence for generic wildcard classification.
+
+**Independent evidence:** pinned thiserror 2.0.21 fixture combines
+the PagesError::Database Display format with the actual
+PAGES_OPERATION_FAILED classification and a synthetic backend
+marker. The stable code leaves the raw marker in the message;
+an explicitly bounded database message removes it while ordinary
+validation retains useful context. Fixture and strict Clippy
+passed. The earlier pinned async-graphql schema fixture already
+verified standard Error::new and code extension semantics;
+no actual Pages GraphQL request, credential or backend payload
+was accessed. General sensitive dataflow remains an independent
+CodeQL responsibility.
+
+**Verification:** six focused GraphQL hygiene tests, 33 security
+CLI tests, one independent Display fixture (40 distinct tests),
+scoped strict Clippy and formatter passed. At input main across
+40 selected scopes, 4,701 Rust files, all 1,752 prior complete
+finding records preserved, exactly two new Pages candidates and
+zero AST parse failures. Security coverage JSON unchanged (56 IDs).
+Documentation and strict new-hygiene delta passed. No owner source,
+CI triggers, dependencies or default gates changed; full package
+and runtime tests remain with the maintainer. D07.8 remains open
+for residual evidence; D08 remains conditional on Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

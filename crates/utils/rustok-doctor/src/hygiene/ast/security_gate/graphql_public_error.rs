@@ -26,6 +26,7 @@ struct Symbols {
     error: bool,
     field_error: bool,
     graphql_error: bool,
+    pages_error: bool,
     entity: bool,
     error_extensions: bool,
 }
@@ -42,6 +43,7 @@ impl Symbols {
             error: imported(&["async_graphql", "Error"]),
             field_error: imported(&["async_graphql", "FieldError"]),
             graphql_error: imported(&["rustok_api", "graphql", "GraphQLError"]),
+            pages_error: imported(&["crate", "PagesError"]),
             entity: imported(&["sea_orm", "EntityTrait"]),
             error_extensions: imported(&["async_graphql", "ErrorExtensions"])
                 && !file.items.iter().any(|item| match item {
@@ -110,7 +112,8 @@ impl Symbols {
         &self,
         sig: &syn::Signature,
         block: &syn::Block,
-    ) -> Option<usize> {
+        pages_owner: bool,
+    ) -> Option<(usize, ClassifiedSource)> {
         if !self.error_extensions || !sig.generics.params.is_empty() || sig.inputs.len() != 1 {
             return None;
         }
@@ -183,9 +186,26 @@ impl Symbols {
                 && matches!(direct(&arm.body), Some(Expr::Lit(lit)) if matches!(&lit.lit, syn::Lit::Str(text)
                     if matches!(text.value().as_str(), "INTERNAL_ERROR" | "INTERNAL_SERVER_ERROR")))
         });
-        if !classified {
+        let source = if classified {
+            ClassifiedSource::ExplicitDatabase
+        } else if pages_owner
+            && ((self.pages_error && ty.path.is_ident("PagesError"))
+                || path_matches(&ty.path, &["crate", "PagesError"]))
+            && classification.arms.last().is_some_and(|arm| {
+                arm.attrs.is_empty()
+                    && matches!(&arm.pat, syn::Pat::Wild(wild) if wild.attrs.is_empty())
+                    && matches!(direct(&arm.body), Some(Expr::Lit(literal))
+                        if matches!(&literal.lit, syn::Lit::Str(text)
+                            if text.value() == "PAGES_OPERATION_FAILED"))
+            })
+        {
+            // The verified PagesError::Database Display retains its source.
+            // Only this owner's actual literal default classification is
+            // interpreted; other wildcard-coded error types stay unknown.
+            ClassifiedSource::PagesFallback
+        } else {
             return None;
-        }
+        };
         let Expr::MethodCall(extension) = direct(tail)? else {
             return None;
         };
@@ -241,7 +261,7 @@ impl Symbols {
         {
             return None;
         }
-        Some(constructor.span().start().line)
+        Some((constructor.span().start().line, source))
     }
 
     // Restrict inferred database provenance to a conventional SeaORM
@@ -389,6 +409,11 @@ fn graphql_owner(path: &std::path::Path, file: &syn::File) -> Option<(&'static s
         _ => false,
     });
     (imported && !shadowed).then_some(owner)
+}
+
+enum ClassifiedSource {
+    ExplicitDatabase,
+    PagesFallback,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -600,15 +625,24 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                         .filter(|line| seen.insert(*line)),
                 );
             }
+            let pages_owner = (path
+                .ends_with("crates/modules/rustok-pages/src/graphql/mutation.rs")
+                && sig.ident == "map_pages_error")
+                || (path.ends_with("crates/modules/rustok-pages/src/graphql/starters.rs")
+                    && sig.ident == "starter_error");
             if context == ScanContext::FreeFunction
-                && let Some(line) = symbols.classified_database_adapter(sig, block)
+                && let Some((line, source)) =
+                    symbols.classified_database_adapter(sig, block, pages_owner)
             {
                 findings.push(AstFinding {
                     line,
                     pattern_id: RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE,
                     rule_name: "Internal Diagnostic Forwarded to GraphQL Message",
                     severity: Severity::High,
-                    message: "The owner explicitly classifies a database error as an internal GraphQL code, but constructs the response message from the whole raw error. Adding the code extension does not redact the message.".to_owned(),
+                    message: match source {
+                        ClassifiedSource::ExplicitDatabase => "The owner explicitly classifies a database error as an internal GraphQL code, but constructs the response message from the whole raw error. Adding the code extension does not redact the message.",
+                        ClassifiedSource::PagesFallback => "The recognized Pages error adapter uses a generic operation-failed code, but constructs the response message from the whole error. The Pages database variant retains its internal diagnostic in Display; the code does not redact it.",
+                    }.to_owned(),
                     suggested_fix: "Preserve the typed code and map the database variant to an owner-approved bounded public message; keep appropriate internal diagnostics separate.".to_owned(),
                 });
             }

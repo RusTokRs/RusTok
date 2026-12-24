@@ -9202,3 +9202,47 @@ impl MessengerQuery {
         "information_exposure"
     );
 }
+
+#[test]
+fn pages_graphql_fallback_error_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-pages/src/graphql/starters.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use async_graphql::ErrorExtensions;
+use crate::PagesError;
+fn starter_error(error: PagesError) -> async_graphql::Error {
+    let code = match &error {
+        PagesError::Validation(_) => "PAGE_STARTER_INVALID",
+        _ => "PAGES_OPERATION_FAILED",
+    };
+    async_graphql::Error::new(error.to_string()).extend_with(|_, SYNTHETIC_PAGES_ERROR| SYNTHETIC_PAGES_ERROR.set("code", code))
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_PAGES_ERROR"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PAGES_ERROR"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
