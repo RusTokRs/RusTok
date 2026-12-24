@@ -3,6 +3,7 @@
 Canonical FBA contract crate for `rustok-product`.
 
 Publishes:
+- [Named Search snapshot](src/search_projection.rs): generic ProductNamedSearchReadPort and borrowed ProductNamedSearchAdmissionPort for candidate paging, exact Channel admission, bounded axis witnesses and document copies in the same caller transaction. Product commerce facts and Search axis/document DTOs are storage-independent. The host selects the native Channel and Product capabilities; effective pricing additionally requires the selected Product variant pricing reference. No remote transaction or serving route is implied.
 - [Catalog query grammar](src/catalog_query_input.rs): portable Storefront/Admin request parsing, exact bounded search and grouped attribute filtering. The native Product owner delegates its compatibility extensions to this same validation, preserving its existing error type.
 - [Channel visibility](src/channel_visibility.rs): canonical metadata normalization and fail-closed public admission, shared by Product and checkout.
 - [Inventory refusal presentation](src/inventory_error.rs) and portable `ProductPublicError`: stable safe error envelopes shared by owner and consumers; no storage/runtime dependency.

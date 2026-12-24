@@ -7,7 +7,15 @@ the embedded catalog-only operation for one deployment-selected scope.
 Without a supplied scope it is off. It uses the host's trusted
 `RequestContext` and requires the exact tenant, Channel UUID, current slug
 and effective locale; the live owner checks still run inside the ranked
-snapshot. The query input is not a scope selector. The pilot uses the default
+snapshot. Distribution consumes a selected ProductNamedSearchReadPort
+specialized to the host's borrowed transaction and Channel collaborator, not
+a concrete Product CatalogService. The admitted session binds Channel, tenant
+and locale; pricing quotes and copy freshness stay in that same snapshot.
+Effective internal price filtering requires a separately selected native
+Product pricing reference. The base-price pilot does not manufacture one.
+The host explicitly selects the native Channel transaction capability; an
+explicitly absent Product/Channel slot does not fall back.
+The query input is not a scope selector. The pilot uses the default
 complete limit (512 Products, 4,096 SKUs), a five-second deadline, and no
 fallback to another corpus or budget. It accepts channel base-price and stock
 filters, not price-list selection. This is not an installed route or an

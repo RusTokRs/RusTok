@@ -1,9 +1,9 @@
 //! Explicit embedded server composition for a single Product Search scope.
 
 use super::{
-    CandidateRead, CatalogService, ChannelPort, DatabaseConnection, Duration, Error,
-    PgSearchEngine, ProductChannelProjectionScope, Result, Uuid, candidate_pages, owner_context,
-    projector, storefront_product_catalog_provider,
+    CandidateRead, ChannelPort, DatabaseConnection, Duration, Error,
+    NativeProductNamedSearchReadPort, PgSearchEngine, ProductChannelProjectionScope, Result, Uuid,
+    candidate_pages, owner_context, projector, storefront_product_catalog_provider,
 };
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_product::ProductCatalogReadRuntime;
@@ -22,7 +22,7 @@ use tokio::sync::{Mutex, OnceCell};
 
 pub struct ProductCatalogPilotEnrollment {
     db: DatabaseConnection,
-    catalog: Arc<CatalogService>,
+    catalog: Arc<NativeProductNamedSearchReadPort>,
     channel: ChannelPort,
     scope: ProductChannelProjectionScope,
 }
@@ -88,10 +88,23 @@ pub fn configure_product_catalog_pilot(
                 .into(),
         ));
     }
-    let catalog = extensions.get::<ProductCatalogReadRuntime>()
-        .and_then(ProductCatalogReadRuntime::search_projection_catalog_service)
+    type ProductRead = Arc<NativeProductNamedSearchReadPort>;
+    let catalog = extensions.get::<Option<ProductRead>>().cloned()
+        .unwrap_or_else(|| extensions.get::<ProductRead>().cloned().or_else(|| {
+            extensions.get::<ProductCatalogReadRuntime>()
+                .and_then(ProductCatalogReadRuntime::named_search_projection_port)
+        }))
         .ok_or_else(|| Error::Validation("Product Search pilot requires the selected embedded Product owner with Pricing, Inventory and Taxonomy".into()))?;
-    let channel = rustok_channel::in_process_active_identity_transaction_read_port();
+    let channel = extensions
+        .get::<Option<ChannelPort>>()
+        .cloned()
+        .unwrap_or_else(|| extensions.get::<ChannelPort>().cloned())
+        .ok_or_else(|| {
+            Error::Validation(
+                "Product Search pilot requires the selected native Channel transaction capability"
+                    .into(),
+            )
+        })?;
     extensions.insert(storefront_product_catalog_provider(
         PgSearchEngine::new(db.clone()),
         catalog.clone(),
