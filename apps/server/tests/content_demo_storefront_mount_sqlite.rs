@@ -354,6 +354,21 @@ impl MountedFixture {
     }
 }
 
+// The fixture uses actual SSR anchor attributes, not synthetic owner IDs or a
+// guessed detail route. Only the generated ASCII routes are selected below.
+fn rendered_anchor_href(document: &str, matches: impl Fn(&str) -> bool) -> &str {
+    document
+        .split("<a ")
+        .skip(1)
+        .filter_map(|tag| {
+            let attributes = tag.split_once('>')?.0;
+            let href = attributes.split_once("href=\"")?.1;
+            Some(href.split_once('"')?.0)
+        })
+        .find(|href| matches(href))
+        .expect("expected owner link in mounted document")
+}
+
 #[tokio::test]
 async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> TestResult<()> {
     let clean = MountedFixture::new(false).await?;
@@ -386,10 +401,30 @@ async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> Te
 
     // Follow the actual authored entry route into owner-backed views, rather
     // than using a mocked GraphQL response or injecting rendered article HTML.
-    let blog_path = "/en/modules/blog?view=archive";
-    let article = "Welcome to RusToK: a universal modular platform";
-    assert!(!clean.document(blog_path, "en").await?.contains(article));
-    assert!(demo.document(blog_path, "en").await?.contains(article));
+    for (locale, title, body) in [
+        (
+            "en",
+            "Welcome to RusToK: a universal modular platform",
+            "RusToK is a universal modular platform built on Rust and Tokio.",
+        ),
+        (
+            "ru",
+            "Добро пожаловать в RusToK: универсальная модульная платформа",
+            "RusToK — универсальная модульная платформа на Rust и Tokio.",
+        ),
+    ] {
+        let blog_path = format!("/{locale}/modules/blog?view=archive");
+        assert!(!clean.document(&blog_path, locale).await?.contains(title));
+        let archive = demo.document(&blog_path, locale).await?;
+        assert!(archive.contains(title));
+        let prefix = format!("/{locale}/");
+        let article_href = rendered_anchor_href(&archive, |href| {
+            href.starts_with(&prefix) && href.ends_with("?slug=welcome-to-rustok")
+        });
+        let article = demo.document(article_href, locale).await?;
+        assert!(article.contains(title));
+        assert!(article.contains(body), "localized article body missing");
+    }
 
     let forum_path = "/ru/modules/forum";
     let topic = "Добро пожаловать на форум RusToK! Правила и навигация";
@@ -399,5 +434,26 @@ async fn mounted_content_demo_off_and_on_render_real_home_blog_and_forum() -> Te
         forum.contains(topic),
         "published Forum demo topic missing from anonymous storefront"
     );
+
+    // Follow the solved badge rendered by the actual Forum feed. Its topic and
+    // reply identifiers are allocated by the owners during this import.
+    let solution_href = rendered_anchor_href(&forum, |href| {
+        href.starts_with("/ru/forum/t/")
+            && href.contains("/first-run-faq?")
+            && href.contains("reply=")
+    })
+    .replace("&amp;", "&");
+    let solution_uri: axum::http::Uri = solution_href.parse()?;
+    let reply = url::form_urlencoded::parse(solution_uri.query().expect("reply query").as_bytes())
+        .find(|(key, _)| key == "reply")
+        .map(|(_, value)| value.into_owned())
+        .expect("accepted reply identifier");
+    let reply_id = Uuid::parse_str(&reply)?;
+    let thread = demo.document(&solution_href, "ru").await?;
+    assert!(thread.contains("Часто задаваемые вопросы (FAQ) по первому запуску сервера"));
+    assert!(thread.contains("Стандартный профиль scripts/dev-start.sh использует один сервер"));
+    let reply_anchor = format!("forum-reply-{reply_id}");
+    assert!(thread.contains(&format!(r#"id="{reply_anchor}""#)));
+    assert!(thread.contains(&format!("href=\"#{reply_anchor}\"")));
     Ok(())
 }
