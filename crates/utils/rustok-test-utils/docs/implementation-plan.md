@@ -300,6 +300,33 @@ before integrating; never replace the branch history.
   acceptance boxes can close. Integrate later main changes as a normal merge
   and rerun scoped verification on the resulting head.
 
+### First scoped CI run on the development branch
+
+[Run 51519398073](https://github.com/RusTokRs/RusTok/actions/runs/51519398073)
+checked out exactly `3d46093b16dccd3a70f824b42516dbdb455bf390`. Four of the
+five jobs passed; the Blog target failed compilation under `-Dwarnings`
+before running tests.
+
+- Shared default unit and public integration targets: **42 passed, zero
+  ignored**. Serial isolation rerun: 19 passed. Doctests: 23 passed and three
+  explicitly ignored examples (migrated setup, transaction and polling).
+  JWT feature: 17 passed; opt-in Axum response tests: 7 passed.
+  The dependency and formatting guards also passed.
+- Digital Keys exact mounted bridge filter: one passed, 20 filtered out.
+- Outbox without test transport fallback: seven transactional tests passed.
+  The separate exact rejection case ran and passed (six filtered out).
+- Job-local disposable PostgreSQL: all three collision, failure/panic and
+  cancellation scenarios passed, zero ignored.
+- Blog: `postgres_database_url` was declared in the common support module
+  even in the SQLite/native-schema-only edit test target. Moved the URL
+  helper unchanged to a dedicated support module and import it only from
+  the ten integration targets that use it. No warning suppression or
+  environment fallback was added. Rerun on the next PR head is required.
+
+This evidence applies to the checked-out SHA, not to subsequent branch
+commits. A fresh scoped run after integration of the current main and the
+Blog correction is required before closing the PR verification gates.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

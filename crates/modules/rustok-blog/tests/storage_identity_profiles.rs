@@ -1,4 +1,6 @@
 mod support;
+#[path = "support/postgres.rs"]
+mod postgres_support;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -40,7 +42,7 @@ where
     F: FnOnce(DatabaseConnection, String) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
-    let url = support::postgres_database_url().unwrap();
+    let url = postgres_support::postgres_database_url().unwrap();
     let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name(prefix);
     create_postgres_database(&control, &name).await.unwrap();

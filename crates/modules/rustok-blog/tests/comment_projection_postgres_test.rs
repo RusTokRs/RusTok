@@ -1,4 +1,6 @@
 mod support;
+#[path = "support/postgres.rs"]
+mod postgres_support;
 
 use std::{
     error::Error,
@@ -885,7 +887,7 @@ async fn count_outbox_events(db: &DatabaseConnection) -> Result<i64, sea_orm::Db
 }
 
 fn postgres_database_url() -> TestResult<String> {
-    support::postgres_database_url()
+    postgres_support::postgres_database_url()
 }
 
 async fn connect(database_url: &str) -> TestResult<DatabaseConnection> {

@@ -1,4 +1,6 @@
 mod support;
+#[path = "support/postgres.rs"]
+mod postgres_support;
 
 use std::{sync::Arc, time::Duration};
 
@@ -92,7 +94,7 @@ async fn outbox_count(db: &DatabaseConnection) -> i64 {
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
-    let url = support::postgres_database_url().unwrap();
+    let url = postgres_support::postgres_database_url().unwrap();
     let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name("blog_edit_cas");
     create_postgres_database(&control, &name).await.unwrap();

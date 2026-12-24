@@ -1,4 +1,6 @@
 mod support;
+#[path = "support/postgres.rs"]
+mod postgres_support;
 
 use std::{sync::Arc, time::Duration};
 
@@ -62,7 +64,7 @@ async fn cardinalities(db: &DatabaseConnection) -> (i64, i64) {
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
-    let control_url = support::postgres_database_url().unwrap();
+    let control_url = postgres_support::postgres_database_url().unwrap();
     let control = connect_postgres(&control_url).await.unwrap();
     let name = unique_postgres_database_name("blog_create_replay");
     create_postgres_database(&control, &name).await.unwrap();
@@ -182,7 +184,7 @@ async fn concurrent_creation_retries_commit_one_identity_and_one_event() {
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn creation_outbox_failure_rolls_back_and_allows_the_same_command() {
-    let control_url = support::postgres_database_url().unwrap();
+    let control_url = postgres_support::postgres_database_url().unwrap();
     let control = connect_postgres(&control_url).await.unwrap();
     let name = unique_postgres_database_name("blog_create_rollback");
     create_postgres_database(&control, &name).await.unwrap();

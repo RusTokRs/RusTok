@@ -1,4 +1,6 @@
 mod support;
+#[path = "support/postgres.rs"]
+mod postgres_support;
 #[path = "support/transport.rs"]
 mod transport;
 
@@ -171,7 +173,7 @@ async fn postgres_graphql_creation_contract() {
         connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
         postgres_database_url, unique_postgres_database_name,
     };
-    let control_url = support::postgres_database_url().unwrap();
+    let control_url = postgres_support::postgres_database_url().unwrap();
     let control = connect_postgres(&control_url).await.unwrap();
     let name = unique_postgres_database_name("blog_creation_transport");
     create_postgres_database(&control, &name).await.unwrap();

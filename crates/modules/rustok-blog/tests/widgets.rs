@@ -1,4 +1,6 @@
 mod support;
+#[path = "support/postgres.rs"]
+mod postgres_support;
 #[path = "support/transport.rs"]
 mod transport;
 use transport::{Fixture, fixture, fixture_on, http, request_context, router};
@@ -593,7 +595,7 @@ async fn postgres_widget_owner_preview_contract() {
         connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
         postgres_database_url, unique_postgres_database_name,
     };
-    let url = support::postgres_database_url().unwrap();
+    let url = postgres_support::postgres_database_url().unwrap();
     let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name("blog_widgets");
     create_postgres_database(&control, &name).await.unwrap();
