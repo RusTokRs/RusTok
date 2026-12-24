@@ -417,6 +417,11 @@ fn load_dev_only_crates_by_manifest(
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
     budget: &mut ManifestContextBudget,
 ) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, String> {
+    // A Git manifest snapshot is a complete index of relevant manifests;
+    // its absent entries need neither filesystem I/O nor negative caching.
+    if manifest_blobs.is_some_and(BTreeMap::is_empty) {
+        return Ok(BTreeMap::new());
+    }
     let mut reader = discovery::SourceReader::new(root);
     let mut manifests = BTreeMap::new();
     let mut absent = BTreeSet::new();
@@ -444,11 +449,16 @@ fn load_dev_only_crates_by_manifest(
                         manifests.insert(path, dev_only);
                         break;
                     }
-                    let bytes =
-                        std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len());
-                    budget.reserve(&path, bytes)?;
-                    absent_bytes += bytes;
-                    absent.insert(path);
+                    // Only working-tree absence costs a filesystem lookup.
+                    // The staged/baseline map already proves absence without
+                    // accumulating cloned ancestor paths per selected file.
+                    if manifest_blobs.is_none() {
+                        let bytes =
+                            std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len());
+                        budget.reserve(&path, bytes)?;
+                        absent_bytes += bytes;
+                        absent.insert(path);
+                    }
                 }
                 dir = current.parent();
             }
@@ -475,6 +485,9 @@ fn dev_only_crates_for_target<'a>(
     target_path: &Path,
     manifests: &'a BTreeMap<PathBuf, BTreeSet<String>>,
 ) -> Option<&'a BTreeSet<String>> {
+    if manifests.is_empty() {
+        return None;
+    }
     let mut dir = target_path.parent();
     while let Some(current) = dir {
         let candidate = current.join("Cargo.toml");
@@ -1655,6 +1668,17 @@ mod scan_worker_tests {
                 .unwrap();
         assert_eq!(previous, current);
         assert_eq!(budget.remaining, negative);
+        let mut exact = ManifestContextBudget::new(positive);
+        let snapshot =
+            load_dev_only_crates_by_manifest(root, &targets, Some(&baseline_blobs), &mut exact)
+                .unwrap();
+        assert_eq!(snapshot, current);
+        assert_eq!(exact.remaining, 0);
+        assert!(
+            load_dev_only_crates_by_manifest(root, &targets, Some(&BTreeMap::new()), &mut exact)
+                .unwrap()
+                .is_empty()
+        );
         assert!(
             load_dev_only_crates_by_manifest(root, &targets, None, &mut budget)
                 .unwrap_err()

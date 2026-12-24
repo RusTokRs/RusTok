@@ -1568,6 +1568,89 @@ fn staged_batch_invalid_utf8_fails_without_a_partial_report() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn deep_staged_manifest_lookup_retains_only_actual_manifest_contexts() {
+    use std::io::{BufWriter, Write};
+    use std::process::Stdio;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(root.join("blob"), "use helper::Fixture;\n").unwrap();
+    let oid = command(root, "git", &["hash-object", "-w", "blob"]);
+    assert!(oid.status.success());
+    let oid = std::str::from_utf8(&oid.stdout).unwrap().trim();
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    let descendants = "d/".repeat(1000);
+    for i in 0..120 {
+        write!(
+            input,
+            "100644 {oid}\tbranch_{i:03}/{descendants}source.rs\0"
+        )
+        .unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+    // Index-only sources have no ancestor manifests in the first snapshot.
+    let args = ["--staged", "--threads", "1", "--json"];
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 120);
+    assert_eq!(report["total_findings"], 0);
+
+    // A real root dependency context is shared by all branches except the
+    // one with its own nearer manifest, even without working-tree sources.
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    fs::create_dir(root.join("branch_001")).unwrap();
+    fs::write(
+        root.join("branch_001/Cargo.toml"),
+        "[dependencies]\nhelper = \"1\"\n",
+    )
+    .unwrap();
+    git(root, &["add", "--", "Cargo.toml", "branch_001/Cargo.toml"]);
+    let output = doctor(root, &args);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 120);
+    assert_eq!(report["total_findings"], 119);
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| {
+                finding["pattern_id"] == "P-DEV-DEP-PROD-LEAK"
+                    && !finding["file"].as_str().unwrap().starts_with("branch_001/")
+            })
+    );
+}
+
 #[test]
 fn staged_scan_uses_index_manifests() {
     let dir = TempDir::new().unwrap();

@@ -2128,6 +2128,61 @@ are unchanged; strict three-file delta against the refreshed parent
 still has six baseline matches, no new findings/failures and identical
 1/4-worker JSON.
 
+### D09: remove staged ancestor-path amplification — 2026-12-24
+
+Input main `49b66943fd3b4378ed44075e34586c8d776b9443`. The per-command
+Git capture limit did not bound the ancestor-manifest path set constructed
+by staged discovery. For every selected source, the selector cloned every
+ancestor plus `Cargo.toml`, even when no manifest existed. One path of
+depth d could retain quadratic path bytes; a subsequent snapshot-context
+loader independently cached missing ancestor paths despite having the
+complete immutable manifest map. Reproduce with 120 actual index-only
+Rust paths, each in a distinct branch with 1,000 nested one-character
+directory components, one shared clean source blob and no manifests.
+Git's staged raw response is only 254,400 bytes; the baseline aborts
+at 96/128 MiB virtual address-space limits, and even at 384 MiB returns
+the manifest-context budget error without scanning the valid selection.
+
+Use component-wise sorted borrowed target paths to query strict descendants
+of directories of actual staged manifest records. A binary partition
+lookup finds the first possible descendant; path-component prefix checking
+prevents selecting a similarly named sibling. This retains linear borrowed
+target slots and actual manifest records, rather than copied speculative
+ancestor paths. Immutable staged/baseline manifest maps already establish
+absence via lookup, so omit their redundant negative cache; an empty map
+immediately establishes empty context. Keep the working-tree negative
+cache and shared accounted positive-context admission, nearest-manifest
+boundaries, source ordering, Git errors and exact blob identity unchanged.
+
+Same-input locked Debug single-worker replay (process virtual address-space
+cap, wait4 peak RSS KiB):
+
+| Cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 96 MiB | abort / 86,276 | 0 / 55,860 |
+| 128 MiB | abort / 119,304 | 0 / 55,976 |
+| 384 MiB | 2 / 279,892 | 0 / 16,356 |
+
+The candidate scans all 120 files with zero findings/failures under all
+three caps. With actual root and nearer nested manifests the candidate
+also succeeds (peak 64,892 KiB at 96 MiB); a separate Linux CLI fixture
+uses a dev-only root dependency and a normal dependency in one nested
+manifest, preserving exactly 119 findings and the shielded branch after
+scanning all 120 staged sources. Two focused units cover component-prefix
+and strict-descendant boundaries, and exact positive-only snapshot
+budget including empty-map admission. Sixteen manifest-related CLI
+tests including deep staged coverage and existing malformed, rename,
+baseline, and nested boundary controls passed (18 focused tests total).
+Locked warnings-denied Doctor Clippy, formatting and remediation/
+architecture checks pass. Strict three-file delta has six baseline
+matches, zero new findings or parse failures and identical 1/4-worker
+JSON. Seven previous non-Product selections preserve all 1,172 files,
+319 findings and 257,960 report bytes. No new dependency, rule, owner
+or Product scan/change, full package/workspace tests or manual full
+CI. D09 remains open for other aggregate path/metadata storage and
+high-worker allocation; this removes a measured expansion rather than
+adding an arbitrary depth cap.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

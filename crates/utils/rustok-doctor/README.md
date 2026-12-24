@@ -89,8 +89,11 @@ Cargo manifests are limited to 1 MiB; an oversized required current or
 baseline manifest is an operational error rather than a guessed context.
 A separate 32 MiB accounted manifest-context budget covers retained
 normalized dependency names, record slots and paths, including temporary
-negative ancestor lookups. Current and baseline contexts share this budget;
-negative lookups are released at the end of each snapshot load. Exhaustion
+working-tree negative ancestor lookups. Current and baseline contexts share
+this budget; the temporary working-tree negative cache is released when
+that load completes. Git snapshot manifests are selected by component-wise
+directory membership against borrowed, sorted target paths. They do not
+materialize speculative ancestor-manifest paths or cache absent entries. Exhaustion
 returns exit 2 before scanning or report output, not a partial dependency
 context. This is not an allocator or RSS ceiling.
 Native lexical/AST findings also have an independent 32 MiB accounted
