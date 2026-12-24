@@ -11,7 +11,7 @@ pub mod categories;
 mod category_image;
 mod combinations;
 mod initial_variants;
-pub mod leptos;
+pub(crate) mod leptos;
 pub mod product_editor;
 pub mod product_grid;
 mod variant_axes;

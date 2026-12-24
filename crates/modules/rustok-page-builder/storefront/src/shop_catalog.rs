@@ -51,27 +51,26 @@ pub fn discover_shop_catalog_sources(html: &str) -> Vec<ShopCatalogRequest> {
             {
                 continue;
             }
-            if name.ns == ns!(html) && name.local == local_name!("div") {
-                if let Some(kind) =
+            if name.ns == ns!(html)
+                && name.local == local_name!("div")
+                && let Some(kind) =
                     attr(SHOP_CATALOG_SLOT_ATTRIBUTE).and_then(ShopCatalogSlot::from_marker)
-                {
-                    if empty_slot(&node) {
-                        match kind {
-                            ShopCatalogSlot::Overview => overview = true,
-                            ShopCatalogSlot::Categories => categories = true,
-                            _ if arrivals.is_none() => {
-                                if let Ok(category_id) = parse_shop_catalog_category(attr(
-                                    SHOP_CATALOG_CATEGORY_ATTRIBUTE,
-                                )) {
-                                    arrivals = Some(ShopCatalogRequest {
-                                        kind,
-                                        category_id: category_id.map(|id| id.to_string()),
-                                    });
-                                }
-                            }
-                            _ => {}
+                && empty_slot(&node)
+            {
+                match kind {
+                    ShopCatalogSlot::Overview => overview = true,
+                    ShopCatalogSlot::Categories => categories = true,
+                    _ if arrivals.is_none() => {
+                        if let Ok(category_id) =
+                            parse_shop_catalog_category(attr(SHOP_CATALOG_CATEGORY_ATTRIBUTE))
+                        {
+                            arrivals = Some(ShopCatalogRequest {
+                                kind,
+                                category_id: category_id.map(|id| id.to_string()),
+                            });
                         }
                     }
+                    _ => {}
                 }
             }
         }

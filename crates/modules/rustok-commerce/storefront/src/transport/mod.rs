@@ -101,18 +101,27 @@ mod tests {
 #[cfg(feature = "ssr")]
 pub async fn read_admitted_shop_routes(
     locales: &[String],
-) -> Result<Option<Vec<rustok_commerce::storefront_shop_routes::ShopLocaleRoute>>, ()> {
+) -> Result<
+    Option<Vec<rustok_commerce::storefront_shop_routes::ShopLocaleRoute>>,
+    rustok_api::PortError,
+> {
     use leptos::prelude::use_context;
     use rustok_api::{HostRuntimeContext, RequestContext, TenantContext};
     use rustok_commerce::storefront_shop_routes::{read_shop_routes, shop_route_channel_admitted};
 
-    let host = use_context::<HostRuntimeContext>().ok_or(())?;
+    let unavailable = || {
+        rustok_api::PortError::unavailable(
+            "commerce.shop_routes_unavailable",
+            "Storefront shop routes are unavailable",
+        )
+    };
+    let host = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;
     let tenant = leptos_axum::extract::<TenantContext>()
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| unavailable())?;
     let request = leptos_axum::extract::<RequestContext>()
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| unavailable())?;
     if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
         return Ok(None);
     }
@@ -120,14 +129,14 @@ pub async fn read_admitted_shop_routes(
     // storefront may expose Commerce and Product routes.
     let reader = host
         .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
-        .ok_or(())?;
+        .ok_or_else(unavailable)?;
     let policy = tokio::time::timeout(
         std::time::Duration::from_secs(2),
         reader.0.resolve(tenant.id),
     )
     .await
-    .map_err(|_| ())?
-    .map_err(|_| ())?;
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?;
     if !["commerce", "product"].iter().all(|slug| {
         policy
             .decisions
@@ -138,7 +147,7 @@ pub async fn read_admitted_shop_routes(
     }
     if !shop_route_channel_admitted(Some(&host), tenant.id, &request)
         .await
-        .map_err(|_| ())?
+        .map_err(|_| unavailable())?
     {
         return Ok(None);
     }
@@ -156,5 +165,5 @@ pub async fn read_admitted_shop_routes(
     read_shop_routes(Some(&host), tenant.id, locales, selected.as_ref())
         .await
         .map(Some)
-        .map_err(|_| ())
+        .map_err(|_| unavailable())
 }

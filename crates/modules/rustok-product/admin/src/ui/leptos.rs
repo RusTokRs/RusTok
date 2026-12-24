@@ -608,7 +608,7 @@ fn ProductCatalogReference() -> impl IntoView {
             let submit_locale = command.draft.locale.clone();
             let result = match command.mode {
                 SaveMode::Update { product_id } => {
-                    transport::update_product(
+                    catalog_transport::update_product(
                         token_value.clone(),
                         tenant_value.clone(),
                         command.tenant_id,
@@ -619,7 +619,7 @@ fn ProductCatalogReference() -> impl IntoView {
                     .await
                 }
                 SaveMode::Create => {
-                    transport::create_product(
+                    catalog_transport::create_product(
                         token_value.clone(),
                         tenant_value.clone(),
                         command.tenant_id,
@@ -1518,7 +1518,7 @@ fn mutate_status(
     set_busy.set(true);
     set_error.set(None);
     spawn_local(async move {
-        let outcome = match transport::change_product_status(
+        let outcome = match catalog_transport::change_product_status(
             token,
             tenant,
             command.tenant_id,
@@ -1585,7 +1585,7 @@ fn mutate_delete(
     set_error.set(None);
     spawn_local(async move {
         let deleted_product_id = command.product_id.clone();
-        let outcome = match transport::delete_product(
+        let outcome = match catalog_transport::delete_product(
             token,
             tenant,
             command.tenant_id,
@@ -2452,7 +2452,7 @@ pub(super) fn ProductMediaPanel(
                         })
                     />
                 <form class="space-y-3" on:submit={
-                    let on_submit = on_add_submit.clone();
+                    let on_submit = on_add_submit;
                     move |ev| on_submit(ev)
                 }>
                     <div class="grid gap-3 md:grid-cols-3">
@@ -2472,7 +2472,7 @@ pub(super) fn ProductMediaPanel(
                         />
                         <input
                             type="number"
-                            class=move || if (position.get().trim().is_empty() || parse_product_admin_quantity_input(&position.get()).is_ok()) { "rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary" } else { "rounded-xl border border-rose-400 bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-rose-400" }
+                            class=move || if position.get().trim().is_empty() || parse_product_admin_quantity_input(&position.get()).is_ok() { "rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary" } else { "rounded-xl border border-rose-400 bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-rose-400" }
                             placeholder="Position (empty = append)"
                             disabled=move || picker_disabled.get() || attach_as_cover.get()
                             prop:value=move || position.get()

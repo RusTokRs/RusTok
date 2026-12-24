@@ -37,3 +37,12 @@
 - **Upstream UI Primitives & Systems:** Depends on `leptos`, `leptos-router`, `rustok-auth-ui`, `rustok-ui-leptos`, `leptos-ui-routing`, `rustok-ui`, `rustok-ui-core`, `rustok-ui-i18n`, `rustok-ui-transport`, `rustok-graphql`, `rustok-web`.
 - **Module Admin Packages:** Composes module admin crates (`rustok-*-admin`) via registered entrypoints and route manifests.
 - **Zero Cross-Module Direct Access:** Never accesses internal databases or private module tables directly; all operations execute through public module endpoints or GraphQL queries.
+
+### Module-management native authority
+
+Native module inventory and tenant transitions require a matching active tenant
+and admitted module permission. Platform build history and active-build are
+separate host-global reads: both native server functions require a typed
+`HostAuthority::Read` context before resolving the build control, just as
+GraphQL does. A tenant Modules permission, including manage, is insufficient;
+missing host composition or a denied read is not an empty successful history.

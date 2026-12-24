@@ -77,6 +77,12 @@ type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires a disposable PostgreSQL server and an isolated RUSTOK_INSTANCE_ROOT"]
 async fn full_host_mounts_exact_product_search_over_both_transports() -> TestResult<()> {
+    rustok_telemetry::init(rustok_telemetry::TelemetryConfig {
+        service_name: "product-search-pilot-host-fixture".into(),
+        log_format: rustok_telemetry::LogFormat::Pretty,
+        metrics: false,
+        otel: None,
+    })?;
     let admin_url = std::env::var(ADMIN_URL_ENV)?;
     let fixture_root = std::env::var("RUSTOK_INSTANCE_ROOT")?;
     if !Path::new(&fixture_root).is_absolute() || std::fs::read_dir(&fixture_root)?.next().is_some()
@@ -360,7 +366,7 @@ async fn verify_capacity_quote_transports(
             assert!(serde_json::from_str::<Value>(&body).ok()
                 .is_none_or(|value| value.get("variants").is_none()));
         }
-        eprintln!("capacity HTTP quote parity: 256 exact prices; native partial, substituted and oversized requests refused");
+        tracing::info!("capacity HTTP quote parity: 256 exact prices; native partial, substituted and oversized requests refused");
         // Explicit tenant override in the disposable fixture. Module Manager owns the effective decision.
         db.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
             "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES ($1, $2, 'commerce', FALSE, '{}'::jsonb, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
@@ -389,7 +395,7 @@ async fn verify_capacity_quote_transports(
         let (status, body) = post(native_path, native(ordered)).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(quote_lines(&serde_json::from_str(&body)?)?, graphql);
-        eprintln!("capacity HTTP tenant module policy: both routes deny after disable and restore all 256 prices after removal");
+        tracing::info!("capacity HTTP tenant module policy: both routes deny after disable and restore all 256 prices after removal");
         if browser {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
             let origin = format!("http://{}", listener.local_addr()?);

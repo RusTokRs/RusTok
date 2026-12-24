@@ -686,10 +686,10 @@ impl OfflineContractDrainObserver {
             {
                 return Err(Error::Validation("Successor host settlement changed during observation".into()));
             }
-            if let Some((id, _)) = &owner_evidence {
-                if settlement.get("observation_id") != Some(&serde_json::json!(id)) {
-                    return Err(Error::Validation("Host and owner transition identities differ".into()));
-                }
+            if let Some((id, _)) = &owner_evidence
+                && settlement.get("observation_id") != Some(&serde_json::json!(id))
+            {
+                return Err(Error::Validation("Host and owner transition identities differ".into()));
             }
             let committed_profile: Option<EventDeliveryProfile> = match &action {
                 SuccessorSettlementAction::Verify { .. } => None,
@@ -1794,9 +1794,7 @@ impl EventRuntime {
             .map_err(ConsumerOpenError::Open)?;
         let Some(runtime) = self.iggy_consumer_runtime.as_ref() else {
             return Err(ConsumerOpenError::Open(rustok_core::Error::External(
-                "Events Iggy consumer runtime is unavailable"
-                    .to_string()
-                    .into(),
+                "Events Iggy consumer runtime is unavailable".to_string(),
             )));
         };
         runtime.open_contract_consumer(group, topic, stop).await
@@ -1939,13 +1937,11 @@ pub async fn finish_iggy_consumer<E>(
                     "Consumer cursor close also failed"
                 );
             }
-            Err(rustok_core::Error::External(
-                format!("{worker}: {code}").into(),
-            ))
+            Err(rustok_core::Error::External(format!("{worker}: {code}")))
         }
-        ConsumerLoopExit::Stopped if close_failed => Err(rustok_core::Error::External(
-            format!("{worker}: consumer group shutdown failed").into(),
-        )),
+        ConsumerLoopExit::Stopped if close_failed => Err(rustok_core::Error::External(format!(
+            "{worker}: consumer group shutdown failed"
+        ))),
         ConsumerLoopExit::Stopped => Ok(()),
     }
 }
@@ -1985,7 +1981,7 @@ where
         Err(error) => match close(cursor).await {
             Ok(()) => Err(ConsumerOpenError::Open(error)),
             Err(cleanup) => Err(ConsumerOpenError::Close(rustok_core::Error::External(
-                format!("{error}; failed to close refused Iggy cursor: {cleanup}").into(),
+                format!("{error}; failed to close refused Iggy cursor: {cleanup}"),
             ))),
         },
         Ok(()) if !rustok_runtime::may_admit_next_worker_operation(stop) => {

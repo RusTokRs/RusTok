@@ -7,9 +7,7 @@ use async_graphql::extensions::{
 use async_graphql::{Request, ServerResult};
 use rustok_api::TenantContext;
 use rustok_api::graphql::GraphQLError;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
-};
+use sea_orm::{ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use rustok_tenant::{TenantError, TenantService, entities::tenant as tenants};

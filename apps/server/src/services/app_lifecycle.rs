@@ -3361,7 +3361,9 @@ mod tests {
             1,
             tokio::spawn(async move {
                 stopped.wait_for(|requested| *requested).await.unwrap();
-                let _ = finished_tx.send(());
+                finished_tx
+                    .send(())
+                    .expect("worker completion receiver must remain live");
             }),
         );
         let mut startup = Box::pin(async {

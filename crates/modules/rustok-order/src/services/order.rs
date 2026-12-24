@@ -1125,11 +1125,7 @@ impl OrderService {
         let txn = self.db.begin().await.map_err(OrderError::from)?;
         let existing = find_order_for_update_in_tx(&txn, tenant_id, order_id).await?;
         let preferred_locale = Self::preferred_order_locale_from_metadata(&existing.metadata)
-            .unwrap_or(
-                load_tenant_default_locale(&txn, tenant_id)
-                    .await
-                    .map_err(OrderError::from)?,
-            );
+            .unwrap_or(load_tenant_default_locale(&txn, tenant_id).await?);
         if !admission.allows(&existing.status) {
             txn.rollback().await.map_err(OrderError::from)?;
             return Err(OrderError::InvalidTransition {
@@ -1189,8 +1185,7 @@ impl OrderService {
             &old_status,
             STATUS_CANCELLED,
         )
-        .await
-        .map_err(OrderError::from)?;
+        .await?;
         self.event_bus
             .publish_in_tx(
                 &txn,

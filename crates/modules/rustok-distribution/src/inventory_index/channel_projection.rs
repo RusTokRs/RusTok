@@ -203,7 +203,7 @@ pub(super) async fn refresh_batch(
             let mut checkpoint = None;
             let batch = match batch {
                 StockBatch::Scheduled { key, limit } => {
-                    if channels != &[(key.channel_id, key.channel_slug.as_str())]
+                    if channels != [(key.channel_id, key.channel_slug.as_str())]
                         || skip_inactive
                         || index_storage_id != key.index_storage_id
                     {

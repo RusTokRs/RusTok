@@ -1,17 +1,19 @@
 use crate::i18n::t;
+#[cfg(test)]
+use crate::model::StorefrontCheckoutCompletion;
 use crate::model::{
-    StorefrontCheckoutCompletion, StorefrontCheckoutDeliveryGroup,
-    StorefrontCheckoutPaymentCollection, StorefrontCommerceData,
+    StorefrontCheckoutDeliveryGroup, StorefrontCheckoutPaymentCollection, StorefrontCommerceData,
 };
+#[cfg(test)]
 use rustok_cart_storefront::core::CartCheckoutHandoffLabels;
 use rustok_fulfillment_storefront::core::ShippingSelectionLabels;
 use rustok_fulfillment_storefront::{
     StorefrontDeliveryGroup as FulfillmentDeliveryGroup,
     StorefrontShippingOption as FulfillmentShippingOption,
 };
-use rustok_order_storefront::core::{
-    OrderCheckoutActionLabels, OrderCheckoutResultData, OrderCheckoutResultLabels,
-};
+use rustok_order_storefront::core::OrderCheckoutActionLabels;
+#[cfg(test)]
+use rustok_order_storefront::core::{OrderCheckoutResultData, OrderCheckoutResultLabels};
 use rustok_payment_storefront::core::PaymentCollectionActionLabels;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,6 +143,7 @@ pub fn build_fulfillment_shipping_selection_labels(
     }
 }
 
+#[cfg(test)]
 pub fn build_cart_checkout_handoff_labels(locale: Option<&str>) -> CartCheckoutHandoffLabels {
     CartCheckoutHandoffLabels {
         cart_label: t(locale, "commerce.checkout.cart.id", "Cart"),
@@ -181,6 +184,7 @@ pub fn checkout_payment_status(
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 pub fn build_order_checkout_result_data(
     result: StorefrontCheckoutCompletion,
 ) -> OrderCheckoutResultData {
@@ -190,6 +194,7 @@ pub fn build_order_checkout_result_data(
     }
 }
 
+#[cfg(test)]
 pub fn build_order_checkout_result_labels(locale: Option<&str>) -> OrderCheckoutResultLabels {
     OrderCheckoutResultLabels {
         badge: t(locale, "commerce.checkout.result.badge", "checkout result"),

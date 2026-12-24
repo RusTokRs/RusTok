@@ -777,7 +777,7 @@ async fn shop_document_response(
     let routes = match rustok_commerce_storefront::read_admitted_shop_routes(&locales).await {
         Ok(Some(routes)) => routes,
         Ok(None) => return legacy.then(|| module_route_not_found(&locale, nonce)),
-        Err(()) => return legacy.then(|| policy_document_response(Err(()), &locale, nonce)),
+        Err(_) => return legacy.then(|| policy_document_response(Err(()), &locale, nonce)),
     };
     // Relative, fully reconstructible locations only. Re-check the path parts
     // before using owner output in an HTTP Location or the public head.
@@ -1036,21 +1036,21 @@ async fn render_module_page_with_modules(
         rustok_core::html_escape(&enabled_modules.join(","))
     );
     let mut head = head_html;
-    if seo_context.is_none() {
-        if let Some(links) = head_links {
+    if seo_context.is_none()
+        && let Some(links) = head_links
+    {
+        head.push_str(&format!(
+            r#"<link rel="canonical" href="{}" />"#,
+            rustok_core::html_escape(&links.canonical)
+        ));
+        let mut paths = links.language_paths.iter().collect::<Vec<_>>();
+        paths.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        for (locale, href) in paths {
             head.push_str(&format!(
-                r#"<link rel="canonical" href="{}" />"#,
-                rustok_core::html_escape(&links.canonical)
+                r#"<link rel="alternate" hreflang="{}" href="{}" />"#,
+                rustok_core::html_escape(locale),
+                rustok_core::html_escape(href)
             ));
-            let mut paths = links.language_paths.iter().collect::<Vec<_>>();
-            paths.sort_unstable_by(|a, b| a.0.cmp(b.0));
-            for (locale, href) in paths {
-                head.push_str(&format!(
-                    r#"<link rel="alternate" hreflang="{}" href="{}" />"#,
-                    rustok_core::html_escape(locale),
-                    rustok_core::html_escape(href)
-                ));
-            }
         }
     }
     if !head.is_empty() {
@@ -1474,13 +1474,13 @@ async fn render_admitted_module_page_response(
     } else {
         match fetch_seo_page_context(locale, route_segment, &query_params).await {
             Ok(Some(resolved)) => {
-                if section_links.is_none() {
-                    if let Some(redirect) = resolved.route.redirect.as_ref() {
-                        return redirect_response(
-                            redirect.target_url.as_str(),
-                            Some(redirect.status_code),
-                        );
-                    }
+                if section_links.is_none()
+                    && let Some(redirect) = resolved.route.redirect.as_ref()
+                {
+                    return redirect_response(
+                        redirect.target_url.as_str(),
+                        Some(redirect.status_code),
+                    );
                 }
                 Some(resolved)
             }
@@ -1563,10 +1563,10 @@ fn resolve_storefront_locale(
     query_params: &std::collections::HashMap<String, String>,
     policy: Option<&rustok_api::SiteLocaleAdmission>,
 ) -> String {
-    if locale_path_prefix.is_none() {
-        if let Some(mode) = locale_urls::current().filter(|mode| mode.bare) {
-            return mode.locale;
-        }
+    if locale_path_prefix.is_none()
+        && let Some(mode) = locale_urls::current().filter(|mode| mode.bare)
+    {
+        return mode.locale;
     }
     let preference = locale_path_prefix
         .and_then(normalize_storefront_locale)

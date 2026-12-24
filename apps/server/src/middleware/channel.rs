@@ -242,10 +242,10 @@ pub async fn resolve(
     let (mut parts, body) = req.into_parts();
     let facts = resolve_request_facts(&ctx, tenant.id, &parts).await?;
     let context = resolve_channel_context_for_facts(&ctx, facts.clone()).await?;
-    if let Some(host) = required_web_host.as_deref() {
-        if !matches_required_web_target(host, context.as_ref()) {
-            return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
-        }
+    if let Some(host) = required_web_host.as_deref()
+        && !matches_required_web_target(host, context.as_ref())
+    {
+        return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
     }
     let selected_channel_id = context.as_ref().map(|context| context.id);
     if let Some(context) = context {
@@ -861,7 +861,9 @@ mod version_registry_tests {
         assert!(!super::channel_resolution_cache_usable(&ctx));
         for task in tasks {
             task.abort();
-            let _ = task.await;
+            if let Err(error) = task.await {
+                assert!(error.is_cancelled(), "listener task failed during shutdown");
+            }
         }
     }
 

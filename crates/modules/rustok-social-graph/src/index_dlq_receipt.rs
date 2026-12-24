@@ -638,10 +638,10 @@ impl SocialGraphIndexDlqReceiptStore {
                 format!("INSERT INTO social_graph_index_source_routes (consumer_group, route_fingerprint) VALUES ({prefix}1, {prefix}2) ON CONFLICT (consumer_group) DO NOTHING"),
                 vec![group.to_owned().into(), route.to_owned().into()],
             )).await.map_err(storage_error)?.rows_affected();
-            if inserted == 1 {
-                if Self::has_physical_history_on(&transaction, group).await? {
-                    return Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory);
-                }
+            if inserted == 1
+                && Self::has_physical_history_on(&transaction, group).await?
+            {
+                return Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory);
             }
             let admission = Self::physical_route_admission_on(&transaction, group).await?
                 .ok_or_else(|| SocialGraphIndexDlqReceiptError::Storage("physical route binding missing".into()))?;
@@ -2196,10 +2196,9 @@ impl SocialGraphIndexDlqReceiptStore {
                 &identity.payload,
             )
             .await?
+                && existing.identity != *identity
             {
-                if existing.identity != *identity {
-                    return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
-                }
+                return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
             }
         }
         let mut insert_values = receipt_key_values(identity, backend);

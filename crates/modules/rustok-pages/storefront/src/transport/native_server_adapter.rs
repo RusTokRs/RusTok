@@ -117,26 +117,32 @@ pub struct AdmittedStorefrontSectionRoutes {
 #[cfg(feature = "ssr")]
 pub async fn read_admitted_section_routes(
     locales: &[String],
-) -> Result<Option<AdmittedStorefrontSectionRoutes>, ()> {
+) -> Result<Option<AdmittedStorefrontSectionRoutes>, rustok_api::PortError> {
     use rustok_api::{
         HostRuntimeContext, OptionalChannel, RequestContext, TenantContext,
         module_policy::SharedModuleEffectivePolicyReader,
     };
     use rustok_pages::storefront_section_routes::read_section_routes;
 
-    let host = use_context::<HostRuntimeContext>().ok_or(())?;
+    let unavailable = || {
+        rustok_api::PortError::unavailable(
+            "pages.section_routes_unavailable",
+            "Storefront section routes are unavailable",
+        )
+    };
+    let host = use_context::<HostRuntimeContext>().ok_or_else(unavailable)?;
     let tenant = leptos_axum::extract::<TenantContext>()
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| unavailable())?;
     let request = leptos_axum::extract::<RequestContext>()
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| unavailable())?;
     if !tenant.is_active || tenant.id.is_nil() || tenant.id != request.tenant_id {
         return Ok(None);
     }
     let selected = leptos_axum::extract::<OptionalChannel>()
         .await
-        .map_err(|_| ())?
+        .map_err(|_| unavailable())?
         .0;
     match (
         request.channel_id,
@@ -155,11 +161,11 @@ pub async fn read_admitted_section_routes(
     }
     let policy = host
         .shared_get::<SharedModuleEffectivePolicyReader>()
-        .ok_or(())?
+        .ok_or_else(unavailable)?
         .0
         .resolve(tenant.id)
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| unavailable())?;
     let enabled = |slug| {
         policy
             .decisions
@@ -172,7 +178,7 @@ pub async fn read_admitted_section_routes(
         && !rustok_pages::PagesChannelAvailability::from_host(&host)
             .for_request_or_selected(tenant.id, Some(&request), selected.as_ref())
             .await
-            .map_err(|_| ())?
+            .map_err(|_| unavailable())?
     {
         return Ok(None);
     }
@@ -189,7 +195,7 @@ pub async fn read_admitted_section_routes(
         forum_enabled,
     )
     .await
-    .map_err(|_| ())?;
+    .map_err(|_| unavailable())?;
     Ok(Some(AdmittedStorefrontSectionRoutes {
         routes,
         blog_enabled,

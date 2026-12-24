@@ -448,6 +448,7 @@ impl JournalState for AxisJournalPhase {
     fn is_terminal(&self) -> bool {
         matches!(self, Self::Confirmed { .. } | Self::Rejected { .. })
     }
+    #[cfg(any(target_arch = "wasm32", test))]
     fn is_confirmed(&self) -> bool {
         matches!(self, Self::Confirmed { .. })
     }

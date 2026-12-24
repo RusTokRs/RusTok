@@ -16,7 +16,7 @@ use leptos::server_fn::error::ServerFnErrorErr;
 /// read from the canonical browser auth storage and are never serialized into
 /// a server-function input or exposed in rendered HTML.
 #[derive(Debug, thiserror::Error)]
-#[allow(dead_code)]
+#[cfg(target_arch = "wasm32")]
 pub enum AuthorizedBrowserClientError {
     #[error("Authentication metadata could not be applied")]
     AuthMetadataFailed,
@@ -45,10 +45,11 @@ where
     type Request = BrowserRequest;
     type Response = BrowserResponse;
 
+    // Browser admission must capture the credential and epoch when the
+    // request is created, not when its returned future is first polled.
+    #[cfg(target_arch = "wasm32")]
     fn send(request: Self::Request) -> impl Future<Output = Result<Self::Response, Error>> + Send {
-        #[cfg(target_arch = "wasm32")]
         let expected_epoch = crate::transport::browser_epoch::read();
-        #[cfg(target_arch = "wasm32")]
         let prepared =
             (|| -> Result<Option<crate::model::AuthSession>, AuthorizedBrowserClientError> {
                 let epoch = expected_epoch
@@ -89,26 +90,30 @@ where
                 Ok(Some(session))
             })();
         async move {
-            #[cfg(target_arch = "wasm32")]
+            let session = prepared.map_err(|error| {
+                Error::from_server_fn_error(ServerFnErrorErr::Request(error.to_string()))
+            })?;
+            // The returned future may be polled after the access deadline
+            // or after the verified projection has been replaced.
+            if !expected_epoch
+                .as_ref()
+                .is_ok_and(crate::transport::browser_epoch::matches)
+                || super::storage::request_session() != session
             {
-                let session = prepared.map_err(|error| {
-                    Error::from_server_fn_error(ServerFnErrorErr::Request(error.to_string()))
-                })?;
-                // The returned future may be polled after the access deadline
-                // or after the verified projection has been replaced.
-                if !expected_epoch
-                    .as_ref()
-                    .is_ok_and(crate::transport::browser_epoch::matches)
-                    || super::storage::request_session() != session
-                {
-                    return Err(Error::from_server_fn_error(ServerFnErrorErr::Request(
-                        AuthorizedBrowserClientError::SessionUnavailable.to_string(),
-                    )));
-                }
+                return Err(Error::from_server_fn_error(ServerFnErrorErr::Request(
+                    AuthorizedBrowserClientError::SessionUnavailable.to_string(),
+                )));
             }
             <BrowserClient as Client<Error, InputStreamError, OutputStreamError>>::send(request)
                 .await
         }
+    }
+
+    // Native builds have no browser metadata to capture synchronously.
+    // Keep the same BrowserClient delegation without a redundant future wrapper.
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn send(request: Self::Request) -> Result<Self::Response, Error> {
+        <BrowserClient as Client<Error, InputStreamError, OutputStreamError>>::send(request).await
     }
 
     fn open_websocket(

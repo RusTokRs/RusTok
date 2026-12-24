@@ -317,10 +317,22 @@ mod parsed_document_policy_tests {
         for (schema, query) in [
             (&security, "{ users }"),
             (&security, "{ dashboardStats }"),
-            (&modules, "{ moduleRegistry { rows { moduleSlug } } }"),
+            // This fixture exposes a Boolean, not the production inventory page.
+            // A valid document must reach authorization instead of failing schema validation.
+            (&modules, "{ moduleRegistry }"),
         ] {
             let response = schema.execute(parsed_request(query)).await;
             assert_eq!(response.errors.len(), 1, "{query}: {response:?}");
+            if query == "{ moduleRegistry }" {
+                assert_eq!(
+                    response.errors[0]
+                        .extensions
+                        .as_ref()
+                        .and_then(|extensions| extensions.get("code")),
+                    Some(&async_graphql::Value::String("PERMISSION_DENIED".into())),
+                    "{response:?}"
+                );
+            }
             assert!(
                 schema
                     .execute(parsed_request("{ ping }"))
