@@ -110,6 +110,11 @@ The existing `P-RUST-MATCH-ERROR-FALLBACK` advisory is also selected by
 security review. In addition to its established literal/default fallback
 shapes, it detects a direct `Ok(Some(...))` success arm paired with
 `Ok(None)` from an unclassified error (including direct returns).
+It also recognizes a lookup-shaped call converted via `.ok()` at a direct
+or immediately adjacent `let Some(...) ... else { return Ok(None); }`
+boundary, or in a direct `Ok(...)` wrapper. Standalone Option conversion,
+input parsing, explicit error propagation, and intervening operations are
+not treated as successful absence by this selector.
 An operational failure is not proof of an absent entity; explicit
 missing-entity handling, typed error propagation and intentional
 observed recovery remain distinct. It is nonblocking and does not

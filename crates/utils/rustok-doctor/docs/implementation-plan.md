@@ -1711,6 +1711,47 @@ Product SEO correction `c64d7834702cf3de89265d7714c5019c66e6ef96` as
 independent evidence. Compare actual tool coverage and require the visible
 absence boundary; do not flag every intentional Result-to-Option conversion.
 
+### D07.8: lookup error erased before successful absence — 2026-12-24
+
+- Extended `P-RUST-MATCH-ERROR-FALLBACK` without another rule ID or
+  changing its security profile. Detect direct conventional lookup-shaped
+  calls (get/load/lookup/find/fetch/read/query and underscore suffixes,
+  including await but excluding get-or-create-like operations) whose
+  `.ok()` conversion is consumed by a single-binding Some let-else with
+  an unconditional `return Ok(None)`, either directly or through one
+  immediately adjacent named local. Also detect the equivalent direct
+  `Ok(lookup(...).ok())` wrapper. The alias selector requires the exact
+  visible binding and no intervening statements; no arbitrary dataflow,
+  resolved return types or external policy inference. Bare Option results,
+  input parsing, environment defaults, optional presentation, classified
+  errors, recovery with an effect, nested patterns, unknown transformations
+  and intervening writes are not flagged by the new shape. All established
+  rule identities and default gate remain unchanged.
+- **Concrete regression evidence:** Product SEO correction
+  `c64d7834702cf3de89265d7714c5019c66e6ef96` replaced unclassified .ok()
+  followed by successful absence with a typed missing-product helper.
+  The old source in `src/seo_targets.rs` matched twice at lines 57 and
+  214, the corrected source matched zero. The pinned Rust 1.100.1
+  Result truth-table fixture preserves completed records and true absence
+  but distinguishes StorageUnavailable from NotFound after classification.
+  Pinned Clippy with warnings denied accepts both adapters, so the
+  advisory is an outcome-contract check rather than a competing lint.
+  No claim about CodeQL alerts.
+- Verification: 33 logic tests, 14 security CLI regressions, scoped Clippy
+  and fmt. Inclusive scans of server, Alloy, Auth, Blog, Forum, Modules,
+  Outbox, Product and Commerce: 2,907 files, all 1,055 prior findings
+  unchanged (including the two Alloy absence advisories), zero new current
+  findings and no AST parse failures. Current Commerce's explicitly
+  optional primary-brand presentation is outside the selector. Security
+  inventory stays at 51 IDs (50 source, one compiler); no new gate or
+  owner file changes. Full workspace/owner integration and CodeQL unrun.
+
+Next D07.8: distinguish explicit typed access concealment from a whole
+operational error being translated into NotFound. Evaluate the Blog
+visibility correction `d61f39e0d1107fe07b102b5e0b6f7e7de39129fc` and
+current negative controls before broadening any existing ID. Do not
+treat deliberate privacy concealment or every is_err guard as a defect.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

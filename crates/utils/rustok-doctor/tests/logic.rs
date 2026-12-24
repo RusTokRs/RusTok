@@ -1542,3 +1542,57 @@ fn test_only() { match get() { Ok(value) => Ok(Some(value)), Err(_) => Ok(None) 
         assert!(hits.iter().all(|finding| finding.rule_name == "Lookup Error Replaced With Successful Absence"));
     }
 }
+
+#[test]
+fn match_error_fallback_covers_direct_and_adjacent_lookup_ok_absence() {
+    let source = r#"async fn lookup() -> Result<Option<Record>, Error> {
+    let product = service.get_product(id, locale).await.ok();
+    let Some(product) = product else { return Ok(None); };
+    let Some(record) = repo.find(id).await.ok() else { return Ok(None); };
+    let wrapped = Ok(load_record(id).ok());
+    let mut candidate = repo.fetch_record(id).await.ok();
+    let Some(candidate) = candidate else { return Ok(None); };
+    let deliberate = Uuid::parse_str(id).ok();
+    let Some(parsed) = deliberate else { return Ok(None); };
+    let Some(env) = env::var(name).ok() else { return Ok(None); };
+    let Some(classified) = repo.find_optional(id).await? else { return Ok(None); };
+    let mut unrelated = repo.get(id).await.ok();
+    unrelated = override_value;
+    let Some(unrelated) = unrelated else { return Ok(None); };
+    let observed = repo.get(id).await.ok();
+    let Some(observed) = observed else { record_failure(); return Ok(None); };
+    let first = repo.get(id).await.ok();
+    let Some(other) = independent else { return Ok(None); };
+    let Some(nonlookup) = repo.get_or_create(id).await.ok() else { return Ok(None); };
+    let Some(transformed) = repo.get(id).await.ok().filter(valid) else { return Ok(None); };
+    #[cfg(feature = "extra")]
+    let Some(conditional) = repo.get(id).await.ok() else { return Ok(None); };
+    let nested = repo.get(id).await.ok();
+    let Some(Some(inner)) = nested else { return Ok(None); };
+    let bare = repo.get(id).await.ok();
+    let Some(checked) = bare else { return Err(Error); };
+    let wrapped_parse = Ok(Uuid::parse_str(id).ok());
+    let wrapped_optional = Ok(unknown.ok());
+    Ok(Some(product))
+}
+async fn best_effort() -> Option<Record> { repo.get(id).await.ok() }
+#[cfg(test)]
+fn test_only() { let Some(record) = lookup(id).ok() else { return Ok(None); }; }
+"#;
+    for path in ["src/seo_targets.rs", "crates/other/src/reader.rs"] {
+        let findings = scan_source(Path::new(path), source);
+        let hits: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-MATCH-ERROR-FALLBACK")
+            .collect();
+        // Block-pair diagnostics precede expression visitation in scan_source;
+        // assert the occurrence set rather than depending on traversal order.
+        let mut lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, [3, 4, 5, 7], "{hits:?}");
+        assert!(
+            hits.iter()
+                .all(|finding| finding.confidence == Confidence::Heuristic)
+        );
+    }
+}

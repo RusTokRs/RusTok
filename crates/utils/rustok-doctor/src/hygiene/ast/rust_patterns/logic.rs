@@ -653,6 +653,55 @@ fn present_result_arm(expr: &Expr) -> bool {
         .is_some()
 }
 
+// A bare Result-to-Option conversion can be a deliberate presentation or
+// parsing policy. Require both a lookup-shaped source and a visible
+// successful absence boundary; do not follow arbitrary aliases.
+fn lookup_error_erased(expr: &Expr) -> bool {
+    if super::conditional_expression(expr) {
+        return false;
+    }
+    let Expr::MethodCall(conversion) = strip_parens(expr) else {
+        return false;
+    };
+    if !conversion.attrs.is_empty()
+        || conversion.method != "ok"
+        || !conversion.args.is_empty()
+        || conversion.turbofish.is_some()
+    {
+        return false;
+    }
+    call_name(&conversion.receiver).is_some_and(|method| {
+        let method = method.to_string();
+        ["get", "load", "lookup", "find", "fetch", "read", "query"]
+            .iter()
+            .any(|prefix| {
+                method == *prefix
+                    || method.strip_prefix(*prefix).is_some_and(|suffix| {
+                        suffix.starts_with('_') && !suffix.starts_with("_or_")
+                    })
+            })
+    })
+}
+
+fn successful_absence_guard(local: &syn::Local) -> Option<&Expr> {
+    if !local.attrs.is_empty() || plain_pattern(variant_pattern(&local.pat, "Some")?).is_none() {
+        return None;
+    }
+    let init = local.init.as_ref()?;
+    let (_, alternative) = init.diverge.as_ref()?;
+    let Expr::Block(block) = strip_parens(alternative) else {
+        return None;
+    };
+    if !block.attrs.is_empty() || block.label.is_some() {
+        return None;
+    }
+    let returned = direct_return(&block.block)?;
+    (constructor_argument(returned, "Ok")
+        .and_then(name)
+        .is_some_and(|ident| ident == "None"))
+    .then_some(&init.expr)
+}
+
 fn literal_default(expr: &Expr) -> bool {
     if literal(expr)
         || matches!(strip_parens(expr), Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty())
@@ -1984,8 +2033,42 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+    fn report_erased_lookup_absence(&mut self, line: usize) {
+        self.add(
+            line, RUST_MATCH_ERROR_FALLBACK, "Lookup Error Replaced With Successful Absence", super::Severity::High,
+            "A direct lookup-shaped call discards its error with .ok() at a visible successful-absence boundary. Failed lookup may become indistinguishable from a successful absence.",
+            "Preserve typed operational failures and map only the documented missing-entity outcome to None. Verify any intended best-effort or concealment policy.",
+        );
+    }
+
+    pub(super) fn check_lookup_absence_local(&mut self, local: &syn::Local) {
+        if successful_absence_guard(local).is_some_and(lookup_error_erased) {
+            self.report_erased_lookup_absence(local.span().start().line);
+        }
+    }
+
+    pub(super) fn check_lookup_absence_wrap(&mut self, call: &syn::ExprCall) {
+        if !call.attrs.is_empty() || call.args.len() != 1 {
+            return;
+        }
+        if matches!(strip_parens(&call.func), Expr::Path(path)
+            if path.attrs.is_empty() && path.qself.is_none() && path.path.is_ident("Ok"))
+            && call.args.first().is_some_and(lookup_error_erased)
+        {
+            self.report_erased_lookup_absence(call.span().start().line);
+        }
+    }
+
     fn check_flow_pair(&mut self, first: &Stmt, second: &Stmt) {
         let line = second.span().start().line;
+        if let Stmt::Local(local) = second
+            && let Some(source) = successful_absence_guard(local)
+            && let Some((binding, value)) = local_binding(first)
+            && name(source) == Some(binding)
+            && lookup_error_erased(value)
+        {
+            self.report_erased_lookup_absence(line);
+        }
         let overwritten = local_binding(first)
             .zip(local_binding(second))
             .or_else(|| assignment(first).zip(assignment(second)))

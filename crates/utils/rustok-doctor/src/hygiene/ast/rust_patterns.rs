@@ -1322,6 +1322,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&local.attrs) {
             return;
         }
+        self.check_lookup_absence_local(local);
         if self.loop_depth > 0
             && let Some(init) = &local.init
             && let Some(owner) = fresh_buffer(&init.expr)
@@ -2194,6 +2195,7 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         if is_test_item(&item.attrs) {
             return;
         }
+        self.check_lookup_absence_wrap(item);
         if matches!(strip_parens(&item.func), Expr::Path(_)) {
             self.check_boolean_arguments(&item.args);
         }
