@@ -1,7 +1,8 @@
 //! Shared bounded local service proof for explicitly reviewed SSR owners.
 use super::super::imports;
 use super::{
-    binding, conditional_attributes, direct, ident, imported_names, path_matches, unshadowed,
+    binding, conditional_attributes, direct, ident, imported_names, path_matches, raw_message,
+    unshadowed,
 };
 use std::collections::BTreeSet;
 use syn::visit::{self, Visit};
@@ -166,10 +167,46 @@ pub(super) fn service_local(
     })
 }
 
-pub(super) fn raw_call(
+pub(super) fn raw_closure(expr: &Expr) -> bool {
+    let Some(Expr::Closure(closure)) = direct(expr) else {
+        return false;
+    };
+    if !closure.attrs.is_empty()
+        || closure.asyncness.is_some()
+        || closure.constness.is_some()
+        || closure.lifetimes.is_some()
+        || closure.inputs.len() != 1
+        || !matches!(closure.output, syn::ReturnType::Default)
+    {
+        return false;
+    }
+    let Some(parameter) = closure.inputs.first().and_then(binding) else {
+        return false;
+    };
+    let Some(Expr::Call(call)) = direct(&closure.body) else {
+        return false;
+    };
+    path(&call.func, &["ServerFnError", "new"])
+        && call.args.len() == 1
+        && call
+            .args
+            .first()
+            .is_some_and(|arg| raw_message(arg, parameter))
+}
+
+pub(super) fn awaited_method(expr: &Expr) -> Option<&syn::ExprMethodCall> {
+    let Expr::Await(wait) = direct(expr)? else {
+        return None;
+    };
+    let Expr::MethodCall(call) = direct(&wait.base)? else {
+        return None;
+    };
+    call.turbofish.is_none().then_some(call)
+}
+
+pub(super) fn raw_mapped(
     expr: &Expr,
-    service: &str,
-    expected: &[(&str, usize)],
+    admits: impl Fn(&syn::ExprMethodCall) -> bool,
     raw: impl Fn(&Expr) -> bool,
 ) -> Option<usize> {
     let Expr::Try(propagate) = direct(expr)? else {
@@ -179,16 +216,25 @@ pub(super) fn raw_call(
     if !raw(mapped.args.first()?) {
         return None;
     }
-    let Expr::Await(wait) = direct(&mapped.receiver)? else {
-        return None;
-    };
-    let Expr::MethodCall(call) = direct(&wait.base)? else {
-        return None;
-    };
-    (call.turbofish.is_none()
-        && ident(direct(&call.receiver)?).is_some_and(|name| name == service)
-        && expected
-            .iter()
-            .any(|(name, arity)| call.method == *name && call.args.len() == *arity))
-    .then_some(mapped.method.span().start().line)
+    admits(awaited_method(&mapped.receiver)?).then_some(mapped.method.span().start().line)
+}
+
+pub(super) fn raw_call(
+    expr: &Expr,
+    service: &str,
+    expected: &[(&str, usize)],
+    raw: impl Fn(&Expr) -> bool,
+) -> Option<usize> {
+    raw_mapped(
+        expr,
+        |call| {
+            direct(&call.receiver)
+                .and_then(ident)
+                .is_some_and(|name| name == service)
+                && expected
+                    .iter()
+                    .any(|(name, arity)| call.method == *name && call.args.len() == *arity)
+        },
+        raw,
+    )
 }

@@ -11800,3 +11800,84 @@ async fn brand_command_native(command: BrandAdminCommand) -> Result<Payload, Ser
         assert_eq!(selected(path, &replacement), expected, "{replacement}");
     }
 }
+
+#[test]
+fn pages_public_route_raw_errors_require_reviewed_owner_and_visible_return_boundary() {
+    let path = "crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "pages/route-decision")]
+async fn storefront_page_route_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_pages::{PageRouteService, PageService, PageBuilderArtifactService, PagesError};
+        use rustok_tenant::TenantService;
+        let tenant = if let Some(tenant) = context {
+            tenant
+        } else {
+            let tenant = TenantService::new(db).get_tenant_by_slug(slug).await.map_err(ServerFnError::new)?;
+            tenant
+        };
+        let route_service = PageRouteService::new(db);
+        for candidate_locale in locale_candidates {
+            let route = match route_service.resolve(tenant, candidate_locale, slug).await {
+                Ok(route) => route,
+                Err(error) if page_error_code(&error) == Some(PAGE_ROUTE_NOT_FOUND) => continue,
+                Err(error) => return Err(ServerFnError::new(error.to_string())),
+            };
+            let page = match PageService::new(db, bus).get_with_locale_fallback(tenant, security, id, candidate_locale, fallback).await {
+                Ok(page) => page,
+                Err(PagesError::PageNotFound(_)) | Err(PagesError::Forbidden(_)) => return Ok(not_found()),
+                Err(error) => return Err(ServerFnError::new(error.to_string())),
+            };
+            let landing = PageBuilderArtifactService::new(db).has_public_bound_artifact_with_fallback(tenant, id, candidate_locale, fallback, channel).await.map_err(|error| ServerFnError::new(error.to_string()))?;
+            return Ok(payload(route, page, landing));
+        }
+        Ok(not_found())
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [11, 19, 24, 26]);
+    assert!(selected("src/host_route_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("use rustok_pages::", "use other::"),
+        source.replace("use rustok_tenant::", "use other::"),
+        source
+            .replace("error.to_string()", "\"unavailable\"")
+            .replace(
+                "map_err(ServerFnError::new)?",
+                "map_err(|_| ServerFnError::new(\"unavailable\"))?",
+            ),
+        source.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        source
+            .replace("let route_service =", "let mut route_service =")
+            .replace(
+                "map_err(ServerFnError::new)?",
+                "map_err(|_| ServerFnError::new(\"unavailable\"))?",
+            ),
+        format!("use other as rustok_pages;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    for (replacement, expected) in [
+        (source.replace("get_tenant_by_slug(slug)", "get_tenant_by_slug(slug, other)"), vec![19,24,26]),
+        (source.replace("resolve(tenant, candidate_locale, slug)", "resolve(tenant, slug)"), vec![11,24,26]),
+        (source.replace("PageService::new(db, bus)", "OtherService::new(db, bus)"), vec![11,19,26]),
+        (source.replace("has_public_bound_artifact_with_fallback(tenant, id, candidate_locale, fallback, channel)", "has_public_bound_artifact_with_fallback(tenant, id, channel)"), vec![11,19,24]),
+        (source.replace("Err(error) => return Err(ServerFnError::new(error.to_string()))", "Err(error) if allowed => return Err(ServerFnError::new(error.to_string()))"), vec![11,26]),
+        (source.replace("for candidate_locale in locale_candidates", "for candidate_locale in other_locales"), vec![11]),
+        (source.replace("let landing = PageBuilderArtifactService", "let landing = async { PageBuilderArtifactService").replace("map_err(|error| ServerFnError::new(error.to_string()))?;", "map_err(|error| ServerFnError::new(error.to_string()))? }.await;"), vec![11,19,24]),
+        (source.replace("let route = match route_service", "let route_service = other; let route = match route_service"), vec![]),
+    ] {
+        assert_eq!(selected(path, &replacement), expected, "{replacement}");
+    }
+}

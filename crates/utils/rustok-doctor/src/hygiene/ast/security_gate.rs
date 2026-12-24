@@ -246,7 +246,10 @@ pub(in crate::hygiene) fn scan(
     }
     if source.contains("ServerFnError")
         && source.contains("leptos::prelude")
-        && source.contains("map_err")
+        && (source.contains("map_err")
+            || (path.ends_with(
+                "crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs",
+            ) && source.contains("storefront_page_route_native")))
     {
         findings.extend(server_fn_public_error::scan(path, file));
     }

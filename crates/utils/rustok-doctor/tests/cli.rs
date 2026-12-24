@@ -9838,3 +9838,40 @@ async fn detail() -> Result<Payload, ServerFnError> {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn pages_public_route_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "pages/route-decision")]
+async fn storefront_page_route_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_pages::{PageRouteService, PageService, PageBuilderArtifactService};
+        use rustok_tenant::TenantService;
+        let route_service = PageRouteService::new(db);
+        for candidate_locale in locale_candidates {
+            let route = match route_service.resolve(tenant, candidate_locale, slug).await {
+                Ok(route) => route,
+                Err(SYNTHETIC_ROUTE_DB) => return Err(ServerFnError::new(SYNTHETIC_ROUTE_DB.to_string())),
+            };
+            return Ok(payload(route));
+        }
+        Ok(not_found())
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_ROUTE_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

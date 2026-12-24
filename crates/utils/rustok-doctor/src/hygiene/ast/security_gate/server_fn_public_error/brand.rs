@@ -1,35 +1,8 @@
 //! Exact BrandPort native admin calls, including the returned command match.
-use super::local_service::{Owner, path, raw_call, service_local, statement_expr};
-use super::{binding, direct, endpoint, ident, path_matches, raw_message, ssr_block, tail};
+use super::local_service::{Owner, raw_call, raw_closure, service_local, statement_expr};
+use super::{direct, endpoint, ident, path_matches, ssr_block, tail};
 use std::collections::BTreeSet;
 use syn::{Expr, Item, Pat, Stmt};
-
-fn raw_closure(expr: &Expr) -> bool {
-    let Some(Expr::Closure(closure)) = direct(expr) else {
-        return false;
-    };
-    if !closure.attrs.is_empty()
-        || closure.asyncness.is_some()
-        || closure.constness.is_some()
-        || closure.lifetimes.is_some()
-        || closure.inputs.len() != 1
-        || !matches!(closure.output, syn::ReturnType::Default)
-    {
-        return false;
-    }
-    let Some(parameter) = closure.inputs.first().and_then(binding) else {
-        return false;
-    };
-    let Some(Expr::Call(call)) = direct(&closure.body) else {
-        return false;
-    };
-    path(&call.func, &["ServerFnError", "new"])
-        && call.args.len() == 1
-        && call
-            .args
-            .first()
-            .is_some_and(|arg| raw_message(arg, parameter))
-}
 
 fn command_arms(block: &syn::Block) -> Vec<(&[Stmt], &'static str, usize)> {
     let Some(Expr::Match(command)) = tail(block).and_then(direct) else {

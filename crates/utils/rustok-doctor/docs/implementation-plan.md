@@ -3866,6 +3866,60 @@ No owner runtime code, dependencies, or gate changes. Full
 workspace/runtime tests remain with maintainer. D07.8 evidence-led;
 D08 conditional on managed Rust CodeQL evidence.
 
+### D07.8: Public Pages native route-decision raw errors — 2026-12-25
+
+Input main `2a19031f52e38b9f1a3b0dedc4b9efcd0797ee43`.
+The default public route-decision server function in
+`crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs`
+has four distinct raw internal-error paths:
+
+- Line 97: the selected fallback branch calls the owner
+  TenantService::get_tenant_by_slug returning TenantResult. Its
+  tenant metadata lookup forwards DbErr via ?, and TenantError::Database
+  formats that backing diagnostic. The SSR branch propagates through
+  ServerFnError::new.
+- Line 171: PageRouteService::resolve returns PagesResult after a
+  database snapshot and route lookup; its remaining unguarded Err(error)
+  explicitly returns Err(ServerFnError::new(error.to_string())).
+- Line 201: PageService::get_with_locale_fallback returns PagesResult
+  after the same class of database snapshot/read; its remaining
+  unguarded Err(error) similarly returns raw Display.
+- Line 225: PageBuilderArtifactService::has_public_bound_artifact_with_fallback
+  returns PagesResult after transaction/binding reads and propagates
+  through a raw map_err closure with ?. PagesError::Database retains
+  DbErr and Core retains the wrapped internal diagnostic.
+
+Earlier fixed not-found/conflict route handling, PageNotFound and
+Forbidden concealment, and the bounded module/channel messages
+remain intentionally excluded. No bypass or observed deployed
+secret disclosure is claimed; the verified default ServerFnError
+HTTP encoder retains the supplied text.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Exact public Pages host
+route owner only: require the canonical explicit imported services,
+unambiguous roots and noncompeting bindings, unique immutable route
+service constructor, reviewed inline constructor/method arities,
+and the actual fallback/locale-loop statement shape. Admit the raw
+unguarded Err(binding) arm only when it visibly returns the
+canonical Err(ServerFnError::new(raw)) at the endpoint boundary.
+Other calls require immediate ? propagation. Exclude guarded arms,
+other owner roots, custom codec, shadowed or deferred bodies,
+unmodeled loops and bounded messages. Share the existing raw closure
+and awaited method helpers with Region/Brand. A match-only route
+fixture exposed the previous map_err-only source prefilter; admit
+this exact owner/function even without map_err, without widening
+source traversal to arbitrary files.
+
+**Verification:** three focused source tests (Pages, Region and
+Brand) and 50 security CLI tests passed (53 targeted tests). Strict
+scoped Clippy, formatting, documentation, remediation gate and strict
+new-hygiene delta pass. Across 46 owner scopes, 5,022 Rust files,
+all 1,916 previous findings retained plus four public Pages route
+candidates; no AST parse failures. Security coverage JSON unchanged
+(56 IDs). No owner runtime code, dependencies or gate changes.
+Full workspace/runtime tests remain with maintainer. D07.8 remains
+evidence-led; D08 conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
