@@ -51,7 +51,11 @@ a single physical session, use `PostgresDatabase::connect_single_session().await
 so even a retained pool clone is closed during supervised cleanup. Spawn subprocesses with
 `PostgresDatabase::spawn_child`; use `PostgresChild::try_wait().await` for a
 readiness-loop exit probe without relinquishing ownership. A failed reap retains the database and
-reports a typed cleanup error. Detached descendants are not supported. For a test using multiple databases or
+reports a typed cleanup error. A trusted nested process may use the explicit
+completion contract; missing successful exit and verified descendant
+completion retains the owned database group even after direct-child reap.
+The supervisor never promises to enumerate or kill unknown grandchildren.
+Bound captured streams using `wait_with_output_bounded`. For a test using multiple databases or
 processes across independent database owners, use `with_postgres_databases` with
 a fixed array of distinct names, rather than nesting independent supervisors.
 One worker and shared child registry prevent early deletion of a sibling database.

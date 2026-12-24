@@ -4,7 +4,10 @@ use super::CleanupFailure;
 use std::{
     io,
     process::{ExitStatus, Output},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -19,9 +22,11 @@ type SharedChild = Arc<AsyncMutex<Child>>;
 /// A handle to a direct child registered with the fixture supervisor.
 ///
 /// Dropping the handle or cancelling a wait does not relinquish ownership.
-/// Spawn only direct children that do not leave independent descendants.
+/// For a trusted tree-owning command, the explicit completion contract
+/// retains databases if successful descendant settlement is unconfirmed.
 pub struct PostgresChild {
     child: SharedChild,
+    completion: Option<Arc<AtomicBool>>,
 }
 
 impl PostgresChild {
@@ -58,10 +63,60 @@ impl PostgresChild {
     /// After cancellation the supervisor still owns the process, but partial
     /// output is discarded. Configure stdout/stderr on the command first.
     pub async fn wait_with_output(self) -> io::Result<Output> {
-        async fn read_pipe<R: AsyncRead + Unpin>(pipe: Option<R>) -> io::Result<Vec<u8>> {
+        self.collect_output(None).await
+    }
+
+    /// Collect both streams concurrently, with a strict byte cap per stream.
+    /// Overflow or cancellation discards partial output without relinquishing
+    /// registered child ownership.
+    pub async fn wait_with_output_bounded(
+        &self,
+        max_bytes_per_stream: usize,
+    ) -> io::Result<Output> {
+        self.collect_output(Some(max_bytes_per_stream)).await
+    }
+
+    /// After a successful exit AND the command-specific descendant completion
+    /// evidence has been checked, settle a registered completion contract.
+    /// This deliberately does not infer descendant cleanup from a kill or an
+    /// unsuccessful exit. The caller must verify the trusted command's proof.
+    pub async fn confirm_descendant_completion(&self) -> io::Result<()> {
+        let completion = self
+            .completion
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no descendant completion contract"))?;
+        if !self
+            .try_wait()
+            .await?
+            .is_some_and(|status| status.success())
+        {
+            return Err(io::Error::other(
+                "descendant completion requires successful child exit",
+            ));
+        }
+        completion.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    async fn collect_output(&self, limit: Option<usize>) -> io::Result<Output> {
+        async fn read_pipe<R: AsyncRead + Unpin>(
+            pipe: Option<R>,
+            limit: Option<usize>,
+        ) -> io::Result<Vec<u8>> {
             let mut bytes = Vec::new();
             if let Some(mut pipe) = pipe {
-                pipe.read_to_end(&mut bytes).await?;
+                if let Some(limit) = limit {
+                    let capacity = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+                    pipe.take(capacity).read_to_end(&mut bytes).await?;
+                    if bytes.len() > limit {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "fixture child output exceeds configured bound",
+                        ));
+                    }
+                } else {
+                    pipe.read_to_end(&mut bytes).await?;
+                }
             }
             Ok(bytes)
         }
@@ -69,8 +124,11 @@ impl PostgresChild {
         let mut child = self.child.lock().await;
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let (status, stdout, stderr) =
-            tokio::try_join!(child.wait(), read_pipe(stdout), read_pipe(stderr))?;
+        let (status, stdout, stderr) = tokio::try_join!(
+            child.wait(),
+            read_pipe(stdout, limit),
+            read_pipe(stderr, limit)
+        )?;
         Ok(Output {
             status,
             stdout,
@@ -81,25 +139,50 @@ impl PostgresChild {
 
 #[derive(Clone, Default)]
 pub(super) struct ChildRegistry {
-    children: Arc<Mutex<Vec<SharedChild>>>,
+    children: Arc<Mutex<Vec<PostgresChild>>>,
 }
 
 impl ChildRegistry {
     pub(super) fn spawn(&self, command: &mut Command) -> io::Result<PostgresChild> {
+        self.spawn_registered(command, None)
+    }
+
+    pub(super) fn spawn_with_completion_contract(
+        &self,
+        command: &mut Command,
+    ) -> io::Result<PostgresChild> {
+        self.spawn_registered(command, Some(Arc::new(AtomicBool::new(false))))
+    }
+
+    fn spawn_registered(
+        &self,
+        command: &mut Command,
+        completion: Option<Arc<AtomicBool>>,
+    ) -> io::Result<PostgresChild> {
         // No await between spawn and registration. Cancellation cannot lose a
         // live child. kill_on_drop is only a fallback for runtime shutdown.
         let mut children = self.children.lock().unwrap();
         let child = Arc::new(AsyncMutex::new(command.kill_on_drop(true).spawn()?));
-        children.push(Arc::clone(&child));
-        Ok(PostgresChild { child })
+        children.push(PostgresChild {
+            child: Arc::clone(&child),
+            completion: completion.clone(),
+        });
+        Ok(PostgresChild { child, completion })
     }
 
     pub(super) async fn reap_all(&self) -> Vec<CleanupFailure> {
         let children = std::mem::take(&mut *self.children.lock().unwrap());
         let mut failures = Vec::new();
         for child in children.into_iter().rev() {
-            if let Err(error) = (PostgresChild { child }).terminate().await {
+            if let Err(error) = child.terminate().await {
                 failures.push(CleanupFailure::ReapChild(error));
+            }
+            if child
+                .completion
+                .as_ref()
+                .is_some_and(|flag| !flag.load(Ordering::Acquire))
+            {
+                failures.push(CleanupFailure::UnconfirmedDescendantCompletion);
             }
         }
         failures
@@ -188,6 +271,55 @@ mod tests {
             "probe must not relinquish ownership"
         );
         assert_eq!(exited.try_wait().await.unwrap(), Some(status));
+    }
+
+    #[tokio::test]
+    async fn overflow_preserves_child_ownership_and_completion_contract() {
+        let registry = ChildRegistry::default();
+        let child = registry
+            .spawn_with_completion_contract(
+                Command::new("sh")
+                    .args(["-c", "printf 123456789; exec sleep 60"])
+                    .stdout(Stdio::piped()),
+            )
+            .unwrap();
+        let error = tokio::time::timeout(REAP_TIMEOUT, child.wait_with_output_bounded(8))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(child.confirm_descendant_completion().await.is_err());
+        let failures = registry.reap_all().await;
+        assert!(matches!(
+            failures.as_slice(),
+            [CleanupFailure::UnconfirmedDescendantCompletion]
+        ));
+        assert!(child.try_wait().await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn external_tree_completion_requires_explicit_success_witness() {
+        let registry = ChildRegistry::default();
+        let unconfirmed = registry
+            .spawn_with_completion_contract(Command::new("sh").args(["-c", "exit 0"]))
+            .unwrap();
+        assert!(unconfirmed.wait().await.unwrap().success());
+        assert!(matches!(
+            registry.reap_all().await.as_slice(),
+            [CleanupFailure::UnconfirmedDescendantCompletion]
+        ));
+        let confirmed = registry
+            .spawn_with_completion_contract(
+                Command::new("sh")
+                    .args(["-c", "printf 12345678"])
+                    .stdout(Stdio::piped()),
+            )
+            .unwrap();
+        let output = confirmed.wait_with_output_bounded(8).await.unwrap();
+        assert_eq!(output.stdout, b"12345678");
+        assert!(output.status.success());
+        confirmed.confirm_descendant_completion().await.unwrap();
+        assert!(registry.reap_all().await.is_empty());
     }
 
     #[tokio::test]

@@ -247,8 +247,21 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
         assert_eq!(root.landing.page_id, page_id);
         assert_eq!(root.landing.locale, locale);
         assert!(root.landing.body_html.contains(expected));
-        assert!(root.landing.body_html.contains("/modules/blog"));
-        assert!(root.landing.body_html.contains("/modules/forum"));
+        // An explicit language document must not navigate through the tenant
+        // default language when following its authored section links.
+        for section in ["blog", "forum"] {
+            assert!(
+                root.landing
+                    .body_html
+                    .contains(&format!("href=\"/{locale}/modules/{section}\""))
+            );
+            assert!(
+                !root
+                    .landing
+                    .body_html
+                    .contains(&format!("href=\"/modules/{section}\""))
+            );
+        }
         // Fly owns the published component hook; GrapesJS editor classes
         // are not a promise of the static public HTML contract.
         assert!(

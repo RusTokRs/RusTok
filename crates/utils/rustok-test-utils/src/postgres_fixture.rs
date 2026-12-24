@@ -35,6 +35,8 @@ pub enum FixtureFailure<E> {
 pub enum CleanupFailure {
     /// The fixture database is retained when child termination is uncertain.
     ReapChild(std::io::Error),
+    /// A trusted process-tree owner did not provide successful completion evidence.
+    UnconfirmedDescendantCompletion,
     CloseDatabase(DbErr),
     DropDatabase(DbErr),
     CloseAdmin(DbErr),
@@ -49,9 +51,12 @@ pub struct PostgresFixtureError<E> {
 }
 
 fn child_reap_failed(cleanup: &[CleanupFailure]) -> bool {
-    cleanup
-        .iter()
-        .any(|failure| matches!(failure, CleanupFailure::ReapChild(_)))
+    cleanup.iter().any(|failure| {
+        matches!(
+            failure,
+            CleanupFailure::ReapChild(_) | CleanupFailure::UnconfirmedDescendantCompletion
+        )
+    })
 }
 
 fn fixture_stage<E>(primary: &Option<FixtureFailure<E>>) -> &'static str {
@@ -135,9 +140,12 @@ impl<E> PostgresFixtureGroupError<E> {
     }
 
     fn child_reap_failed(&self) -> bool {
-        self.cleanup
-            .iter()
-            .any(|entry| matches!(&entry.failure, CleanupFailure::ReapChild(_)))
+        self.cleanup.iter().any(|entry| {
+            matches!(
+                &entry.failure,
+                CleanupFailure::ReapChild(_) | CleanupFailure::UnconfirmedDescendantCompletion
+            )
+        })
     }
 }
 
@@ -253,6 +261,18 @@ impl PostgresDatabase {
     /// cleanup and deletion of any database in the group. Detached descendants are not supported.
     pub fn spawn_child(&self, command: &mut Command) -> std::io::Result<PostgresChild> {
         self.children.spawn(command)
+    }
+
+    /// Register a trusted test process that internally owns descendant work.
+    /// The caller must confirm its successful exit and owner-specific
+    /// completion evidence. If it fails, times out, is cancelled, or lacks
+    /// confirmation, the supervisor reaps the direct child but retains all
+    /// acquired databases. This does not kill or enumerate grandchildren.
+    pub fn spawn_child_with_completion_contract(
+        &self,
+        command: &mut Command,
+    ) -> std::io::Result<PostgresChild> {
+        self.children.spawn_with_completion_contract(command)
     }
 }
 

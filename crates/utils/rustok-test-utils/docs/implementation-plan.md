@@ -663,6 +663,22 @@ server browser pilot, installer native/controller tests, and Product Flex
 projection with optional mounted browser descendants. These need explicit
 child/runtime lifetime contracts; they are not evidence of completed adoption.
 
+Product/Flex projection's independent stores now use grouped exclusive
+ownership; register the two consecutive Product launches, optional Taxonomy
+and mounted HTTP host before readiness probing, and abort the embedded Flex
+gRPC task on unwind. The optional browser/probe subprocess path has a trusted
+completion contract: the supervisor reaps its direct child, but retains both
+databases unless a successful exit and mounted transport/trace evidence
+explicitly confirm descendant settlement. This is fail-safe retention, not
+a claim to kill unknown grandchildren. Captured stdout/stderr are bounded
+per stream. New regressions exercise overflow, missing/confirmed completion
+and retention of both actually acquired PostgreSQL databases, followed by
+explicit synthetic-fixture-only cleanup. Existing scoped CI now verifies
+seven real PostgreSQL ownership cases; existing Product Flex workflow runs
+its owner service case. Heavy mounted browser runtime remains manual. The preexisting storefront
+parity source verifier currently rejects an unchanged catalog query marker;
+the Product refresh source verifier passes. No source evidence is falsified.
+
 
 ## Verification
 

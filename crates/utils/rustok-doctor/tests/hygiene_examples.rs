@@ -8152,3 +8152,145 @@ impl OciRegistryTransport {
     }
     assert!(select("src/oci_transport.rs", old).is_empty());
 }
+
+#[test]
+fn auth_credential_queue_deadline_owner_review_checks_exclusive_observation() {
+    let path = "crates/modules/rustok-auth/src/credentials.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-CREDENTIAL-QUEUE-DEADLINE")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"impl CredentialWorkBudget {
+    async fn reserve(&self) -> Result<OwnedSemaphorePermit> {
+        if let Ok(permit) = self.try_reserve() { return Ok(permit); }
+        let _waiting = self.waiting.try_acquire().map_err(error)?;
+        tokio::time::timeout(self.wait_timeout, Arc::clone(&self.running).acquire_owned())
+            .await.map_err(error)?.map_err(error)
+    }
+}"#;
+    let findings = select(path, old);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 5);
+    assert_eq!(findings[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(findings[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(select("src/credentials.rs", old).is_empty());
+    assert!(select(path, &old.replace("self.running", "other.running")).is_empty());
+    assert!(select(path, &old.replace("CredentialWorkBudget", "OtherBudget")).is_empty());
+    let fixed = r#"impl CredentialWorkBudget {
+    async fn reserve(&self) -> Result<OwnedSemaphorePermit> {
+        if let Ok(permit) = self.try_reserve() { return Ok(permit); }
+        let _waiting = self.waiting.try_acquire().map_err(error)?;
+        let deadline = tokio::time::Instant::now() + self.wait_timeout;
+        let permit = tokio::time::timeout_at(deadline, Arc::clone(&self.running).acquire_owned()).await.map_err(error)?.map_err(error)?;
+        if tokio::time::Instant::now() >= deadline { return Err(AuthError::CredentialWorkUnavailable); }
+        Ok(permit)
+    }
+}"#;
+    assert!(select(path, fixed).is_empty());
+    let missing = fixed.replace("        if tokio::time::Instant::now() >= deadline { return Err(AuthError::CredentialWorkUnavailable); }\n", "");
+    assert_eq!(select(path, &missing).len(), 1);
+    let late = select(
+        path,
+        &fixed.replace("now() >= deadline", "now() > deadline"),
+    );
+    assert_eq!(late.len(), 1);
+    assert!(late[0].rule_name.contains("Exclusive Deadline"));
+    assert_eq!(
+        select(
+            path,
+            &fixed.replace(
+                "tokio::time::Instant::now() >= deadline",
+                "deadline < tokio::time::Instant::now()"
+            )
+        )
+        .len(),
+        1
+    );
+    assert!(
+        select(
+            path,
+            &fixed.replace("now() >= deadline", "owner_rejects(deadline)")
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &fixed.replace("timeout_at(deadline", "timeout_at(other_deadline")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn media_image_response_admission_owner_review_checks_backing_bytes() {
+    let path = "crates/modules/rustok-media/src/controllers/mod.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-MEDIA-IMAGE-RESPONSE-ADMISSION")
+            .collect::<Vec<_>>()
+    };
+    let old = r#"pub async fn public_image() -> HttpResult<Response<Body>> {
+    let image = read_public_image().await?;
+    if unchanged { return Response::builder().status(StatusCode::NOT_MODIFIED).body(Body::empty()).map_err(error); }
+    Response::builder().status(StatusCode::OK).header(CONTENT_TYPE, image.mime_type)
+        .body(Body::from(image.bytes)).map_err(error)
+}"#;
+    let findings = select(path, old);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 5);
+    assert_eq!(findings[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(
+        select(path, &old.replace("image.bytes)", "image.bytes.clone())")).len(),
+        1
+    );
+    assert!(
+        select(
+            path,
+            &old.replace(
+                "Body::from(image.bytes)",
+                "Body::from(admitted_image_bytes(image.bytes, permit))"
+            )
+        )
+        .is_empty()
+    );
+    assert!(
+        select(
+            path,
+            &old.replace("StatusCode::OK", "StatusCode::NOT_MODIFIED")
+        )
+        .is_empty()
+    );
+    assert!(select("src/controllers/mod.rs", old).is_empty());
+    assert!(select(path, &old.replace("public_image", "other_image")).is_empty());
+    let helper = r#"fn admitted_image_bytes(bytes: bytes::Bytes, permit: SemaphorePermit<'static>) -> bytes::Bytes {
+    bytes::Bytes::from_owner(AdmittedImageBytes { bytes, _permit: permit })
+}"#;
+    assert!(select(path, helper).is_empty());
+    for replacement in [
+        "bytes",
+        "bytes.clone()",
+        "drop(permit); bytes",
+        "let _permit = permit; bytes",
+        "let _ = permit; bytes",
+    ] {
+        let regressed = helper.replace(
+            "bytes::Bytes::from_owner(AdmittedImageBytes { bytes, _permit: permit })",
+            replacement,
+        );
+        assert_eq!(select(path, &regressed).len(), 1, "{regressed}");
+    }
+    assert!(
+        select(
+            path,
+            &helper.replace(
+                "bytes::Bytes::from_owner(AdmittedImageBytes { bytes, _permit: permit })",
+                "other_backing_owner(bytes, permit)"
+            )
+        )
+        .is_empty()
+    );
+}

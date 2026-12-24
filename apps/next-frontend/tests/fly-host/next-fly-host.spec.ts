@@ -31,8 +31,8 @@ test('assigned site root renders the exact locale published landing and scoped C
     await expect(landing.getByRole('heading', { name: title, exact: true })).toBeVisible();
     await expect(landing).toHaveCSS('color', 'rgb(10, 20, 30)');
     await expect(page.locator('[data-fly-page-body="true"]')).toHaveAttribute('lang', locale);
-    await expect(landing.getByRole('link', { name: blog })).toHaveAttribute('href', '/modules/blog');
-    await expect(landing.getByRole('link', { name: forum })).toHaveAttribute('href', '/modules/forum');
+    await expect(landing.getByRole('link', { name: blog })).toHaveAttribute('href', `/${locale}/modules/blog`);
+    await expect(landing.getByRole('link', { name: forum })).toHaveAttribute('href', `/${locale}/modules/forum`);
     const stylesheet = page.locator('style[data-fly-landing-styles="true"]');
     const nonce = await stylesheet.evaluate((element) => (element as HTMLStyleElement).nonce);
     expect(nonce).not.toBe('');
@@ -69,6 +69,21 @@ test('shared demo links lead to the live Forum owner feed', async ({ page }) => 
   await expect(page).toHaveURL(/\/en\/modules\/forum$/);
   await expect(page.getByText('Smoke community discussion', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Smoke Forum layout', level: 1 })).toBeVisible();
+});
+
+test('shared demo links retain the Russian document locale with English browser preferences', async ({ page }) => {
+  await page.context().clearCookies();
+  await page.setExtraHTTPHeaders({ 'Accept-Language': 'en-US,en;q=0.9' });
+  const home = await page.goto('/ru', { waitUntil: 'domcontentloaded' });
+  expect(home?.status()).toBe(200);
+  await page.getByTestId('published-site-home').getByRole('link', { name: 'Читать блог' }).click();
+  await expect(page).toHaveURL(/\/ru\/blog$/);
+  await expect(page.getByRole('heading', { name: 'Published Blog smoke homepage', exact: true })).toBeVisible();
+
+  await page.goto('/ru', { waitUntil: 'domcontentloaded' });
+  await page.getByTestId('published-site-home').getByRole('link', { name: 'Перейти на форум' }).click();
+  await expect(page).toHaveURL(/\/ru\/modules\/forum$/);
+  await expect(page.getByText('Smoke community discussion', { exact: true })).toBeVisible();
 });
 
 test('Forum heading fallback is visible until its matching owner heading renders', async ({ page }) => {

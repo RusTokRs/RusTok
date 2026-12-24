@@ -7994,3 +7994,60 @@ impl OciRegistryTransport {
         );
     }
 }
+
+#[test]
+fn deadline_and_media_security_reviews_are_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pairs = [
+        (
+            "crates/modules/rustok-auth/src/credentials.rs",
+            "P-AUTH-CREDENTIAL-QUEUE-DEADLINE",
+            r#"impl CredentialWorkBudget {
+    async fn reserve(&self) -> Result<OwnedSemaphorePermit> {
+        if let Ok(permit) = self.try_reserve() { return Ok(permit); }
+        let _waiting = self.waiting.try_acquire().map_err(error)?;
+        tokio::time::timeout(self.wait_timeout, Arc::clone(&self.running).acquire_owned()).await.map_err(SYNTHETIC_DEADLINE_SENTINEL)?.map_err(error)
+    }
+}"#,
+        ),
+        (
+            "crates/modules/rustok-media/src/controllers/mod.rs",
+            "P-MEDIA-IMAGE-RESPONSE-ADMISSION",
+            r#"pub async fn public_image() -> HttpResult<Response<Body>> {
+    Response::builder().status(StatusCode::OK).body(Body::from(image.bytes)).map_err(SYNTHETIC_DEADLINE_SENTINEL)
+}"#,
+        ),
+    ];
+    for (path, id, source) in pairs {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), source).unwrap();
+        let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+        assert!(normal.status.success(), "{normal:?}");
+        let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+        assert_eq!(report["total_findings"], 0);
+        let inclusive = doctor(
+            root,
+            &[
+                "hygiene",
+                "--path",
+                path,
+                "--include-contract-review",
+                "--json",
+            ],
+        );
+        assert!(inclusive.status.success(), "{inclusive:?}");
+        assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_DEADLINE_SENTINEL"));
+        let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+        assert!(security.status.success(), "{security:?}");
+        assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_DEADLINE_SENTINEL"));
+        let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+        assert_eq!(report["total_findings"], 1);
+        assert_eq!(report["findings"][0]["pattern_id"], id);
+        assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+        assert_eq!(
+            report["security_rules"][id]["evidence_level"],
+            "potential_vulnerability"
+        );
+    }
+}

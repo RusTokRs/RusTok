@@ -149,7 +149,7 @@
                                   ],
                                   "content": "Читать блог",
                                   "attributes": {
-                                    "href": "/modules/blog"
+                                    "href": "/ru/modules/blog"
                                   },
                                   "style": {
                                     "display": "inline-block",
@@ -171,7 +171,7 @@
                                   ],
                                   "content": "Обсудить на форуме",
                                   "attributes": {
-                                    "href": "/modules/forum"
+                                    "href": "/ru/modules/forum"
                                   },
                                   "style": {
                                     "display": "inline-block",
@@ -1314,7 +1314,7 @@
                                       ],
                                       "content": "Read the blog",
                                       "attributes": {
-                                        "href": "/modules/blog"
+                                        "href": "/en/modules/blog"
                                       },
                                       "style": {
                                         "display": "inline-block",
@@ -1336,7 +1336,7 @@
                                       ],
                                       "content": "Visit the forum",
                                       "attributes": {
-                                        "href": "/modules/forum"
+                                        "href": "/en/modules/forum"
                                       },
                                       "style": {
                                         "display": "inline-block",

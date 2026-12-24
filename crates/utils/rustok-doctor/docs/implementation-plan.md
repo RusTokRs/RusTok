@@ -1391,6 +1391,62 @@ Next D07.7: assess the Media response allocation's retained transport slot,
 Auth's exclusive credential queue deadline, and credential broker's joined
 pipe/exit deadline against independently reproduced behavior.
 
+### D07.7: exclusive Auth queue deadline and retained Media response slot — 2026-12-24
+
+Promoted the existing owner-review ID `P-AUTH-CREDENTIAL-QUEUE-DEADLINE`
+to source ContractReview and introduced `P-MEDIA-IMAGE-RESPONSE-ADMISSION`
+in the resource-safety family:
+
+- The Auth rule recognizes the canonical saturated reserve tail that
+  relied on relative `timeout` alone, and current `timeout_at` forms
+  with an omitted recheck or strict greater-than rejection. A successful
+  ready semaphore acquisition may win the timeout poll when observed at
+  or after its deadline. Require one original monotonic deadline and
+  reject at equality as well as later. Recognized waiting admission and
+  returned running permit are part of the source shape; alternate guards,
+  clock sources and arbitrary deadlines remain owner review.
+- The Media rule recognizes the successful public-image response's direct
+  raw `Body::from(image.bytes)` (including a direct clone) and the
+  canonical `admitted_image_bytes` helper returning raw/clone bytes
+  after dropping or retaining the slot only in its own scope. The
+  process-wide admission must follow the backing allocation through the
+  final transport clone; a validated bodyless 304 is not a finding.
+  Arbitrary body wrappers, transfer paths, external buffering and the
+  separate upload admission/deadline contract are not inferred.
+
+**Actual evidence:** `0b895ab537a327d3729f5ec8148250b12fdabb85` corrected
+the exclusive credential queue boundary: previous Doctor missed the
+historical timeout tail, candidate finds it at line 75 and not on the
+fixed/current owner. The unrelated historical PHC finding remains
+unchanged. `6e32679d0917a9e7fe97a4aa8693839fb25393c5` corrected owner
+image response admission and backing ownership; previous Doctor missed
+the historical raw response, candidate reports line 421 and zero on
+fixed/current. Six current-source copies (remove the deadline recheck,
+change it to strict greater-than, return raw image response, return raw
+bytes from the helper, drop the helper permit, bind it only in the
+helper) each report one relevant finding.
+
+**Independent control:** actual Tokio 1.54.1 with a paused clock and
+one-slot semaphore demonstrates that the historical timeout admits a
+ready acquisition observed at 1,999, 2,000 and 2,001 ms against a 2,000 ms
+deadline. The current exclusive check accepts only 1,999 ms. Both
+branches restore the slot after completion/rejection. Actual bytes
+1.12.2 confirms raw returned bytes release a local permit while a
+transport clone remains live, whereas `Bytes::from_owner` retains the
+slot through the final clone drop. The synthetic fixture passes strict
+Clippy; no credential or real image storage/transport was used.
+
+**Verification:** nine focused source, eight security CLI regressions,
+scoped Clippy and fmt passed. Previous versus candidate inclusive reports
+byte-match Auth (87 files / 33 findings), Media (41 / 7), server (410 /
+129), with zero AST parse failures. Security coverage now selects 44 IDs
+(43 source and one compiler); the Auth promotion reduces owner-review
+inventory by one. Both are advisory, with no default gate change.
+No full package, xtask or owner integration, and no standalone CodeQL
+owner scan. Continue D07.7 with the credential broker's joined pipe/exit
+deadline and Media upload's overall multipart deadline only if the
+evidence supports unique owner diagnostics.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

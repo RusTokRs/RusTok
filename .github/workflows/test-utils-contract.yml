@@ -24,6 +24,7 @@ on:
       - "crates/modules/rustok-region/tests/**"
       - "crates/modules/rustok-region/Cargo.toml"
       - "crates/modules/rustok-pricing/tests/storefront_process.rs"
+      - "crates/modules/rustok-product/tests/flex_schema_projection.rs"
       - "crates/modules/rustok-pricing/Cargo.toml"
       - "crates/modules/rustok-distribution/src/product_index/storefront_federation_postgres.rs"
       - "crates/modules/rustok-distribution/src/product_index/variant_replay_postgres_tests.rs"
@@ -206,8 +207,8 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           cargo test --locked -p rustok-test-utils --no-default-features --test postgres_fixture -- --ignored | tee postgres-fixture.log
-          grep -Eq '^running 6 tests$' postgres-fixture.log
-          grep -Eq 'test result: ok\. 6 passed; 0 failed; 0 ignored' postgres-fixture.log
+          grep -Eq '^running 7 tests$' postgres-fixture.log
+          grep -Eq 'test result: ok\. 7 passed; 0 failed; 0 ignored' postgres-fixture.log
 
       - name: Verify isolated Taxonomy journal late-commit fixture
         env:

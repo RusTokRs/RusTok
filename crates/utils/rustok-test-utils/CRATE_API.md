@@ -33,7 +33,14 @@
   `wait`, non-exit-blocking `try_wait` status probes, explicit bounded
   `terminate` (including intentional service restart),
   and consuming `wait_with_output` with concurrent piped output collection.
-  Only direct children are supported; independent descendants are forbidden.
+  Direct children are the default. For a trusted command that owns descendants,
+  `PostgresDatabase::spawn_child_with_completion_contract` requires explicit
+  `confirm_descendant_completion().await` after successful exit and its own
+  completion proof. Without confirmation, the supervisor reaps the direct
+  child but retains all acquired databases and returns typed
+  `CleanupFailure::UnconfirmedDescendantCompletion`. It never enumerates or
+  kills unknown grandchildren. `wait_with_output_bounded(limit)` drains
+  both pipes with a per-stream byte limit; overflow leaves cleanup owned.
   If a child cannot be confirmed reaped, `CleanupFailure::ReapChild` retains
   the owned database for operator recovery rather than racing the process. Work errors, panics, and cleanup errors are retained separately.
   Default Display/Debug identify the fixture, stage and cleanup count without

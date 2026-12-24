@@ -8,6 +8,8 @@ use rustok_test_utils::{
     },
     unique_postgres_database_name,
 };
+#[cfg(unix)]
+use rustok_test_utils::{drop_postgres_database_if_exists, postgres_fixture::CleanupFailure};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement};
 use std::time::Duration;
 
@@ -339,4 +341,46 @@ async fn group_success_preserves_handle_order_and_drops_all_owned_databases() {
     assert!(!exists(&admin, &first_name).await);
     assert!(!exists(&admin, &second_name).await);
     admin.close().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn missing_descendant_completion_retains_every_owned_database() {
+    let url = disposable_admin_url();
+    let owner = unique_postgres_database_name("fixture_tree_owner");
+    let target = unique_postgres_database_name("fixture_tree_target");
+    let result = with_postgres_databases(&url, [&owner, &target], |[owner, _target]| async move {
+        let child = owner
+            .spawn_child_with_completion_contract(
+                tokio::process::Command::new("sh").args(["-c", "exit 0"]),
+            )
+            .unwrap();
+        assert!(child.wait().await.unwrap().success());
+        // Intentionally omit confirmation. This synthetic process has no
+        // descendants, but the registry must not assume that from its exit.
+        Ok::<(), DbErr>(())
+    })
+    .await;
+    let error = result.unwrap_err();
+    let admin = connect_postgres(&url).await.unwrap();
+    let expected = vec![owner.clone(), target.clone()];
+    // Only this test's exact, confirmed acquisitions may be cleaned up after
+    // proving the retention outcome. The synthetic child has no descendants.
+    assert_eq!(error.confirmed_names, expected);
+    assert!(error.cleanup.iter().any(|entry| matches!(
+        &entry.failure,
+        CleanupFailure::UnconfirmedDescendantCompletion
+    )));
+    let retained = [exists(&admin, &owner).await, exists(&admin, &target).await];
+    assert_eq!(retained, [true, true]);
+    // The retention error and existence checks confirm the supervisor did not
+    // release ownership; never drop a name if the expected retention failed.
+    for name in &expected {
+        drop_postgres_database_if_exists(&admin, name)
+            .await
+            .unwrap();
+    }
+    admin.close().await.unwrap();
+    assert!(error.primary.is_none());
 }

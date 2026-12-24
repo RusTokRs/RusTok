@@ -7,6 +7,7 @@
 // Deterministic test boundary for the real Next production host. This is NOT the Rust server,
 // an authorization test, or a substitute for exercising the real Product/Pricing/Cart services.
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 
 const port = Number(process.env.FLY_HOST_API_PORT || 3311);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid FLY_HOST_API_PORT');
@@ -16,6 +17,28 @@ const productId = '55555555-5555-4555-8555-555555555555';
 const cartId = '22222222-2222-4222-8222-222222222222';
 const sellerId = '77777777-7777-4777-8777-777777777777';
 const requests = [];
+
+// Use the actual built-in authored destinations, keeping the rest of the
+// fixture intentionally fake. This makes the mounted browser test sensitive
+// to locale/link regressions in the starter blueprint itself.
+const blueprint = JSON.parse(readFileSync(new URL(
+  '../../../../crates/utils/rustok-starter/src/embedded/default_starter.json',
+  import.meta.url,
+), 'utf8'));
+const authoredHome = blueprint.content.pages.find(page => page.assign_as_homepage);
+function sectionHref(locale, section) {
+  const body = locale === blueprint.locale ? authoredHome.body : authoredHome.translations[locale].body;
+  const links = [];
+  function visit(value) {
+    if (value === null || typeof value !== 'object') return;
+    if (typeof value.attributes?.href === 'string') links.push(value.attributes.href);
+    Object.values(value).forEach(visit);
+  }
+  visit(body.document);
+  const href = links.find(link => link === `/modules/${section}` || link === `/${locale}/modules/${section}`);
+  if (!href) throw new Error(`Missing authored demo ${locale} ${section} link`);
+  return href;
+}
 
 const product = {
   id: productId, status: 'published', handle: 'cup', sellerId, vendor: null,
@@ -110,18 +133,19 @@ createServer(async (req, res) => {
       description: english ? 'Assigned published landing' : 'Назначенная опубликованная страница',
       landing: {
         locale, artifactHash: 'fake-site-home-' + locale,
-        html: `<section data-testid="published-site-home" class="demo-site-hero"><h1>${title}</h1><a href="/modules/blog">${english ? 'Read the blog' : 'Читать блог'}</a><a href="/modules/forum">${english ? 'Visit the forum' : 'Перейти на форум'}</a></section>`,
+        html: `<section data-testid="published-site-home" class="demo-site-hero"><h1>${title}</h1><a href="${sectionHref(locale, 'blog')}">${english ? 'Read the blog' : 'Читать блог'}</a><a href="${sectionHref(locale, 'forum')}">${english ? 'Visit the forum' : 'Перейти на форум'}</a></section>`,
         css: '.demo-site-hero { color: rgb(10, 20, 30); }',
       },
     };
     return send(res, 200, { data: { storefrontHomePage: home } });
   }
   if (op === 'StorefrontSectionHome') {
+    const locale = payload.variables?.locale === 'ru' ? 'ru' : 'en';
     const home = payload.variables?.section === 'BLOG'
-      ? { locale: 'en', html: blogHome, css: '', artifactHash: 'fake-blog-hash' }
+      ? { locale, html: blogHome, css: '', artifactHash: 'fake-blog-hash-' + locale }
       : payload.variables?.section === 'FORUM'
         ? {
-          locale: 'en', artifactHash: 'fake-forum-hash', css: '',
+          locale, artifactHash: 'fake-forum-hash-' + locale, css: '',
           html: '<h1 data-rustok-forum-heading-fallback="home-v1">Smoke Forum layout</h1>' +
             '<div data-rustok-forum-workspace="listing-header-v1"></div>' +
             '<div data-rustok-forum-workspace="topics-v1"></div>' +
