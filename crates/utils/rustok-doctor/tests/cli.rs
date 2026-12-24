@@ -7634,3 +7634,48 @@ impl std::fmt::Debug for SmtpSettings {
     assert_eq!(profile["family"], "information_exposure");
     assert_eq!(profile["evidence_level"], "potential_vulnerability");
 }
+
+#[test]
+fn secret_debug_ack_owner_security_projection_redacts_enum_match() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-iggy-connector/src/lib.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-iggy-connector/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"enum ConnectorAckToken { IggySdk { delivery_nonce: uuid::Uuid } }
+impl std::fmt::Debug for ConnectorAckToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IggySdk { delivery_nonce: nonce } => f.debug_struct("ConnectorAckToken::IggySdk")
+                .field("SYNTHETIC_ACK_DEBUG_SENTINEL", nonce)
+                .finish(),
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_ACK_DEBUG_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_ACK_DEBUG_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-DEBUG-CONFIG-SECRET-REDACTION"
+    );
+    assert_eq!(report["findings"][0]["line"], 6);
+}

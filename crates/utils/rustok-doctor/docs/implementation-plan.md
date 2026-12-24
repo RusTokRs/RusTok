@@ -1026,6 +1026,56 @@ omitted from security output. Full tests/xtask acceptance are deferred
 to maintainer. D07.5 still needs the remaining Iggy/Storage/connector/Auth
 owner cases and external evidence; no general confidentiality proof.
 
+### D07.5: more confidentiality owner boundaries — 2026-12-24
+
+Extended the same `P-DEBUG-CONFIG-SECRET-REDACTION` AST contract-review ID
+and security profile, rather than registering duplicate rules, to Iggy,
+its connector, Storage and Auth GraphQL/bootstrap/REST. Only the documented
+owner files/types and specific raw fields are selected, including string
+vectors/maps and the opaque acknowledgement enum's historical consumer ID
+and current delivery nonce. The shared single-expression formatter-chain
+scanner now handles the exact unguarded enum-match binding as well as raw
+struct fields. Conditional patterns, shadowed/multistatement builders,
+unknown wrappers, macros, aliases and indirect formatting remain outside
+the rule. Nested Iggy configurations are checked at the actual unsafe leaf,
+not duplicated on the outer wrapper. Rule title/observation text now covers
+credential DTOs as well as configurations.
+
+**History:** compared unchanged previous Doctor with the candidate on
+seven exact before/after pairs (the previous Doctor produced no matches for
+these newly selected owners). Corrected direct exposures:
+
+- `78878bee2` Iggy runtime: 2 leaf configurations (outer wrapper
+  duplicates are not counted).
+- `db1f47681` connector configuration: 2 (2 separate acknowledgement
+  defects remained until the next fix).
+- `f4a861a61` acknowledgement metadata/enum: 2.
+- `368768a9b` S3 endpoint/public URL formatter: 2.
+- `8e1b955f2` local storage base URL: 1 (also visible before the S3 fix;
+  counted only here).
+- `974e5fbe8` Auth credential inputs/bootstrap/browser authorization: 12.
+- `59bf52f9e` Auth recovery input and OAuth redirect formatter: 2 (the
+  two distinct observations that remained after the previous Auth fix).
+
+Total: 23 distinct repaired findings, not an estimate of live
+vulnerabilities. The final corrected owner versions are clean for this
+rule. Six deliberate edits to current source copies (Iggy environment,
+S3 endpoint, GraphQL recovery email, bootstrap password, OAuth redirect,
+and acknowledgement match-arm nonce forwarding) each produce one review.
+The ecosystem comparison from the preceding checkpoint still applies:
+this is an owner-level Debug exposure contract, not a replacement for
+CodeQL's source-to-log-sink analysis. No CodeQL run is claimed.
+
+**Verification:** two focused source tests, two focused CLI tests, three
+security CLI regressions, scoped Clippy and fmt pass. On nine actual owner
+files, ordinary inclusive and security JSON are byte-identical before and
+after (7 inclusive unrelated findings, zero security findings, zero parse
+failures). On 410 real server files, inclusive JSON remains byte-identical
+(129 findings, no parse failures). The ordinary catalog remains unchanged;
+34 executable security IDs, no new gate or CI trigger. Full package tests
+and xtask acceptance are left to the maintainer. D07.5 broader secret-flow,
+crypto/randomness and owner-review gaps remain open.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

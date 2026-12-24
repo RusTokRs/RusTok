@@ -97,16 +97,20 @@ gate restrictions. A clean security review does not demonstrate absence
 of vulnerability. Neither security evidence level establishes exploitability,
 regardless of severity or confidence.
 
-The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks the documented host
-settings/database/JWT types and current Cache deployment settings owner
-(with the historical host Cache declaration retained for baseline scans).
-It detects a direct Debug derive on a recognized raw credential/configuration
-field or direct raw field forwarding in the canonical formatter builder
-chain. It is an advisory owner-contract check before any actual log sink,
-not a general diagnostic taint detector. Redacting wrappers, unrelated
-types, conditional declarations, aliases and other formatting flows
-remain outside this narrow source proof. See the canonical catalog
-for owner names, historical evidence and the remaining review surface.
+The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
+settings/database/JWT, Cache deployment settings, Iggy runtime and connector
+settings, Storage configuration, and Auth GraphQL/bootstrap/REST credential
+types (including historical owner shapes for baseline scans). It detects
+direct Debug derives on recognized raw fields and direct raw forwarding in
+the single-expression formatter builder chain. The connector's opaque
+acknowledgement enum also checks its historical consumer ID/current
+delivery nonce, including direct forwarding from a recognized match arm.
+This is an advisory owner-contract check before any actual log sink, not
+a general diagnostic taint detector. Nested redacting owners are checked
+independently rather than warning on an outer wrapper. Redacting wrappers,
+unrelated types, conditional declarations, aliases, shadowed/multi-statement
+builders and other formatter flows remain outside this narrow source review.
+See the canonical catalog for precise owner contracts and limitations.
 
 ## Selecting files
 

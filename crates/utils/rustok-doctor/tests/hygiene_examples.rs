@@ -7396,3 +7396,134 @@ impl std::fmt::Debug for SmtpSettings {
     );
     assert!(selected(path, cache).is_empty());
 }
+
+#[test]
+fn secret_debug_extended_owner_review_checks_raw_collections_and_credentials() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .collect::<Vec<_>>()
+    };
+    let iggy = "crates/modules/rustok-iggy/src/config.rs";
+    let source = r#"#[derive(Debug)] struct BundledConfig { arguments: Vec<String>, environment: std::collections::BTreeMap<String, String> }
+struct ExternalConfig { addresses: std::vec::Vec<String>, password: String }
+impl std::fmt::Debug for ExternalConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalConfig")
+            .field("addresses_configured", &self.addresses)
+            .field("password_configured", &!self.password.is_empty())
+            .finish()
+    }
+}
+#[derive(Debug)] struct IggyConfig { bundled: BundledConfig, external: ExternalConfig }
+"#;
+    assert_eq!(
+        selected(iggy, source)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [1, 6]
+    );
+    assert!(selected("src/config.rs", source).is_empty());
+    let clean = r#"#[derive(Debug)] struct BundledConfig { arguments: Vec<SecretString>, environment: BTreeMap<String, SecretString> }
+#[derive(Debug)] struct ExternalConfig { addresses: Vec<RedactedAddress>, password: SecretString }
+"#;
+    assert!(selected(iggy, clean).is_empty());
+
+    let connector = "crates/modules/rustok-iggy-connector/src/lib.rs";
+    let source = r#"#[derive(Debug)] struct BundledConnectorConfig { environment: BTreeMap<String, String> }
+#[derive(Debug)] struct ExternalConnectorConfig { addresses: Vec<String> }
+#[derive(Debug)] struct SubscriberMessageMetadata { ack_token: Option<String> }
+#[derive(Debug)] enum ConnectorAckToken { IggySdk { consumer_id: String }, Simulated { stream: String } }
+"#;
+    assert_eq!(selected(connector, source).len(), 4);
+    let current = r#"enum ConnectorAckToken { IggySdk { delivery_nonce: uuid::Uuid }, Simulated { stream: String } }
+impl std::fmt::Debug for ConnectorAckToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IggySdk { delivery_nonce: nonce } => f.debug_struct("ConnectorAckToken::IggySdk")
+                .field("nonce_configured", nonce)
+                .finish(),
+            Self::Simulated { stream } => f.debug_struct("ConnectorAckToken::Simulated").field("stream", stream).finish(),
+        }
+    }
+}
+"#;
+    let hits = selected(connector, current);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [6]);
+    assert!(selected("src/lib.rs", current).is_empty());
+    for clean in [
+        current.replace(".field(\"nonce_configured\", nonce)", ".field(\"nonce_configured\", &true)"),
+        current.replace("Self::IggySdk { delivery_nonce: nonce } =>", "Self::IggySdk { delivery_nonce: nonce } if condition =>"),
+        r#"#[derive(Debug)] enum ConnectorAckToken { IggySdk { delivery_nonce: Opaque }, Simulated { consumer_id: String } }"#.to_string(),
+    ] {
+        assert!(selected(connector, &clean).is_empty(), "{clean}");
+    }
+
+    let storage = "crates/utils/rustok-storage/src/runtime.rs";
+    let s3 = r#"struct S3StorageConfig { endpoint_url: Option<String>, public_base_url: Option<String>, bucket: String }
+impl fmt::Debug for S3StorageConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("S3StorageConfig").field("endpoint_url", &self.endpoint_url)
+            .field("public_base_url", &self.public_base_url)
+            .field("bucket", &self.bucket)
+            .finish()
+    }
+}"#;
+    assert_eq!(
+        selected(storage, s3)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [4, 5]
+    );
+
+    let graphql = "crates/modules/rustok-auth/src/graphql/auth_types.rs";
+    let credentials = r#"#[derive(Debug)] struct SignInInput { email: String, password: String }
+#[derive(Debug)] struct ForgotPasswordInput { email: String }
+#[derive(Debug)] struct UpdateProfileInput { name: Option<String> }
+#[derive(Debug)] struct SignUpInput { password: SecretString }
+"#;
+    assert_eq!(
+        selected(graphql, credentials)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        selected(
+            "crates/modules/rustok-auth/src/bootstrap.rs",
+            "#[derive(Debug)] struct AuthUserBootstrapRequest { email: String, password: String }"
+        )
+        .len(),
+        1
+    );
+    let rest = "crates/modules/rustok-auth/src/rest.rs";
+    let oauth = r#"struct TokenRequest { redirect_uri: Option<String>, client_secret: Option<String>, grant_type: String }
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenRequest").field("redirect_uri", &self.redirect_uri)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
+            .field("grant_type", &self.grant_type).finish()
+    }
+}
+#[derive(Debug)] struct AuthorizeRequest { code_challenge: String }
+"#;
+    assert_eq!(
+        selected(rest, oauth)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [4, 9]
+    );
+    let shadowed = r#"struct TokenRequest { redirect_uri: Option<String> }
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let f = other_builder;
+        f.debug_struct("TokenRequest").field("redirect_uri", &self.redirect_uri).finish()
+    }
+}"#;
+    assert!(selected(rest, shadowed).is_empty());
+}
