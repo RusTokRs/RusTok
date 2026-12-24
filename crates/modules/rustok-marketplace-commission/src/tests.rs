@@ -6,7 +6,7 @@ use std::sync::{
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_marketplace_allocation::{
+use rustok_marketplace_allocation_ports::{
     ListMarketplaceAllocationsByOrderRequest, ListMarketplaceAllocationsBySellerRequest,
     MarketplaceAllocationListResponse, MarketplaceAllocationReadPort, MarketplaceAllocationStatus,
     MarketplaceOrderAllocationResponse, ReadMarketplaceAllocationByLineRequest,
@@ -503,4 +503,97 @@ async fn nil_uuid_inputs_are_rejected() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn substituted_allocation_batches_fail_before_receipt_and_can_retry() {
+    let db = setup_database().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let order = Uuid::new_v4();
+    let good = allocation(tenant, order, Uuid::new_v4(), Uuid::new_v4(), 1_000);
+    let service = MarketplaceCommissionService::new(
+        db.clone(),
+        Arc::new(FakeAllocationReader::new(vec![good.clone()])),
+    );
+    service
+        .create_rule_version_with_receipt(
+            tenant,
+            actor,
+            "rule",
+            rule_input(
+                Uuid::new_v4(),
+                None,
+                None,
+                100,
+                0,
+                Utc::now().fixed_offset() - Duration::hours(1),
+            ),
+        )
+        .await
+        .unwrap();
+    let input = AssessMarketplaceOrderCommissionsInput {
+        order_id: order,
+        assessed_at: Utc::now().fixed_offset(),
+    };
+    let mut duplicate_line = good.clone();
+    duplicate_line.id = Uuid::new_v4();
+    let mut foreign_currency = good.clone();
+    foreign_currency.id = Uuid::new_v4();
+    foreign_currency.order_line_item_id = Uuid::new_v4();
+    foreign_currency.currency_code = "EUR".into();
+    for bad in [
+        vec![MarketplaceOrderAllocationResponse {
+            tenant_id: Uuid::new_v4(),
+            ..good.clone()
+        }],
+        vec![MarketplaceOrderAllocationResponse {
+            seller_id: Uuid::nil(),
+            ..good.clone()
+        }],
+        vec![MarketplaceOrderAllocationResponse {
+            total_amount: 2_000,
+            ..good.clone()
+        }],
+        vec![MarketplaceOrderAllocationResponse {
+            unit_amount: i64::MAX,
+            quantity: 2,
+            ..good.clone()
+        }],
+        vec![good.clone(), duplicate_line],
+        vec![good.clone(), foreign_currency],
+    ] {
+        let selected =
+            MarketplaceCommissionService::new(db.clone(), Arc::new(FakeAllocationReader::new(bad)));
+        assert!(matches!(
+            selected
+                .assess_order_with_receipt(
+                    port_context(tenant, actor, "selected-assess"),
+                    tenant,
+                    actor,
+                    "selected-assess",
+                    input.clone()
+                )
+                .await,
+            Err(MarketplaceCommissionError::Validation(_))
+        ));
+        assert!(
+            selected
+                .list_assessments_by_order(tenant, order)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let assessed = service
+        .assess_order_with_receipt(
+            port_context(tenant, actor, "selected-assess"),
+            tenant,
+            actor,
+            "selected-assess",
+            input,
+        )
+        .await
+        .unwrap();
+    assert_eq!(assessed.assessments.len(), 1);
 }

@@ -26,6 +26,48 @@ fn select_product_capability<T: Clone + Send + Sync + 'static>(
         .unwrap_or_else(|| server.shared_get::<T>().or(fallback))
 }
 
+#[cfg(feature = "commerce-marketplace-financial")]
+pub(crate) fn compose_marketplace_financial_runtime(
+    db: sea_orm::DatabaseConnection,
+    allocation: rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime,
+) -> rustok_commerce::MarketplaceFinancialRuntime {
+    let commission = Arc::new(
+        rustok_marketplace_commission::MarketplaceCommissionService::new(
+            db.clone(),
+            allocation.read_port(),
+        ),
+    );
+    let ledger = Arc::new(rustok_marketplace_balance::MarketplaceLedgerService::new(
+        db,
+        commission.clone(),
+    ));
+    rustok_commerce::MarketplaceFinancialRuntime::from_selected_ports(
+        allocation.command_port(),
+        commission,
+        ledger,
+    )
+}
+
+#[cfg(feature = "commerce-marketplace-financial")]
+pub(crate) fn ensure_marketplace_financial_runtime(
+    server: &ServerRuntimeContext,
+) -> rustok_commerce::MarketplaceFinancialRuntime {
+    if let Some(runtime) = server.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>() {
+        return runtime;
+    }
+    let allocation = server
+        .shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>()
+        .unwrap_or_else(|| {
+            server.shared_get_or_insert(
+                rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(
+                    server.db_clone(),
+                ),
+            )
+        });
+    let runtime = compose_marketplace_financial_runtime(server.db_clone(), allocation);
+    server.shared_get_or_insert(runtime)
+}
+
 /// Attach the host-composed commerce provider registries and owner runtimes to a capability
 /// runtime.
 ///
@@ -455,16 +497,20 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
+    #[cfg(all(feature = "commerce-marketplace-financial", feature = "mod-payment"))]
+    let host_financial_override = host
+        .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
+        .is_some()
+        || host
+            .shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>()
+            .is_some();
     #[cfg(feature = "commerce-marketplace-financial")]
     let host = {
-        let runtime = server
-            .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
-            .unwrap_or_else(|| {
-                let runtime =
-                    rustok_commerce::MarketplaceFinancialRuntime::in_process(server.db_clone());
-                server.shared_insert(runtime.clone());
-                runtime
-            });
+        // Host override wins; a host-selected Allocation does not inherit a stale
+        // cached native financial chain from a different composition.
+        let runtime = host.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
+            .or_else(|| host.shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>().map(|allocation| compose_marketplace_financial_runtime(server.db_clone(), allocation)))
+            .unwrap_or_else(|| ensure_marketplace_financial_runtime(server));
         host.with_shared_value(runtime)
     };
 
@@ -1338,13 +1384,21 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(all(feature = "commerce-marketplace-financial", feature = "mod-payment"))]
     let host = {
-        let observers = server
+        let observers = host
             .shared_get::<rustok_payment::PaymentProviderEventObservers>()
             .or_else(|| {
-                let runtime =
-                    server.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()?;
+                if host_financial_override {
+                    None
+                } else {
+                    server.shared_get::<rustok_payment::PaymentProviderEventObservers>()
+                }
+            })
+            .or_else(|| {
+                let runtime = host.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()?;
                 let observers = runtime.payment_provider_event_observers(server.db_clone());
-                server.shared_insert(observers.clone());
+                if !host_financial_override {
+                    server.shared_insert(observers.clone());
+                }
                 Some(observers)
             });
         if let Some(observers) = observers {

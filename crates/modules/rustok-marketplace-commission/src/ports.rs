@@ -62,9 +62,8 @@ pub trait MarketplaceCommissionCommandPort: Send + Sync {
 /// typed commission command port.
 pub fn in_process_marketplace_commission_command_port(
     db: sea_orm::DatabaseConnection,
+    allocation: Arc<dyn rustok_marketplace_allocation_ports::MarketplaceAllocationReadPort>,
 ) -> Arc<dyn MarketplaceCommissionCommandPort> {
-    let allocation =
-        Arc::new(rustok_marketplace_allocation::MarketplaceAllocationService::new(db.clone()));
     Arc::new(crate::MarketplaceCommissionService::new(db, allocation))
 }
 

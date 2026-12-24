@@ -40,6 +40,8 @@ pub struct StorefrontCheckoutRuntime {
     event_bus: TransactionalEventBus,
     cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
+    #[cfg(feature = "marketplace-financial")]
+    marketplace_financial: Option<crate::MarketplaceFinancialRuntime>,
 }
 
 impl StorefrontCheckoutRuntime {
@@ -57,7 +59,7 @@ impl StorefrontCheckoutRuntime {
         host: &rustok_api::HostRuntimeContext,
         event_bus: TransactionalEventBus,
     ) -> Self {
-        Self::with_cart_runtime(
+        let runtime = Self::with_cart_runtime(
             host.db_clone(),
             event_bus,
             crate::graphql_runtime::cart_shipping_runtime_from_host(host),
@@ -66,7 +68,11 @@ impl StorefrontCheckoutRuntime {
             host,
         ))
         .with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
-        .with_host_stored_channel_admission(Some(host))
+        .with_host_stored_channel_admission(Some(host));
+        #[cfg(feature = "marketplace-financial")]
+        let runtime = runtime
+            .with_marketplace_financial(host.shared_get::<crate::MarketplaceFinancialRuntime>());
+        runtime
     }
 
     pub(crate) fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
@@ -109,7 +115,25 @@ impl StorefrontCheckoutRuntime {
             event_bus,
             cart_shipping_runtime: cart,
             product_catalog_read_port: None,
+            #[cfg(feature = "marketplace-financial")]
+            marketplace_financial: None,
         }
+    }
+
+    #[cfg(feature = "marketplace-financial")]
+    pub fn with_marketplace_financial(
+        mut self,
+        runtime: Option<crate::MarketplaceFinancialRuntime>,
+    ) -> Self {
+        self.marketplace_financial = runtime;
+        self
+    }
+
+    #[cfg(feature = "marketplace-financial")]
+    pub(crate) fn selected_marketplace_financial(
+        &self,
+    ) -> Option<&crate::MarketplaceFinancialRuntime> {
+        self.marketplace_financial.as_ref()
     }
 
     pub fn with_product_catalog_read_port(

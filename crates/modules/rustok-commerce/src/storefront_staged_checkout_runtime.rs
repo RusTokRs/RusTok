@@ -243,24 +243,9 @@ pub async fn complete_storefront_checkout_input(
     )
     .with_stored_channel_admission(runtime.stored_channel_admission());
     #[cfg(feature = "marketplace-financial")]
-    let pipeline = {
-        // Marketplace checkout receives typed owner capabilities. Concrete allocation, commission,
-        // and ledger services are composed only inside their respective owner factories.
-        let allocation_port =
-            rustok_marketplace_allocation::in_process_marketplace_allocation_command_port(
-                runtime.db_clone(),
-            );
-        let commission_port =
-            rustok_marketplace_commission::in_process_marketplace_commission_command_port(
-                runtime.db_clone(),
-            );
-        let ledger_port = rustok_marketplace_balance::in_process_marketplace_ledger_command_port(
-            runtime.db_clone(),
-        );
-        pipeline
-            .with_marketplace_allocation_port(allocation_port)
-            .with_marketplace_commission_port(commission_port)
-            .with_marketplace_ledger_port(ledger_port)
+    let pipeline = match runtime.selected_marketplace_financial() {
+        Some(financial) => financial.bind_checkout(pipeline),
+        None => pipeline,
     };
     let pipeline = pipeline.with_payment_provider_registry(payment_provider_registry);
 

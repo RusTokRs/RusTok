@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
-use rustok_marketplace_allocation::{
+use rustok_marketplace_allocation_ports::{
     ListMarketplaceAllocationsByOrderRequest, ListMarketplaceAllocationsBySellerRequest,
     MarketplaceAllocationListResponse, MarketplaceAllocationReadPort, MarketplaceAllocationStatus,
     MarketplaceOrderAllocationResponse, ReadMarketplaceAllocationByLineRequest,

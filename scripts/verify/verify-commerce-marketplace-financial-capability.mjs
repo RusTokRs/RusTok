@@ -38,7 +38,7 @@ const commerceCargo = read("crates/modules/rustok-commerce/Cargo.toml");
 const commerceFeature = featureBody(commerceCargo, "marketplace-financial");
 for (const dependency of [
   "dep:rustok-marketplace",
-  "dep:rustok-marketplace-allocation",
+  "dep:rustok-marketplace-allocation-ports",
   "dep:rustok-marketplace-commission",
   "dep:rustok-marketplace-balance",
 ]) {
@@ -48,7 +48,7 @@ for (const dependency of [
 }
 for (const dependency of [
   "rustok-marketplace",
-  "rustok-marketplace-allocation",
+  "rustok-marketplace-allocation-ports",
   "rustok-marketplace-commission",
   "rustok-marketplace-balance",
 ]) {
@@ -192,11 +192,15 @@ requireMatch(
 const runtime = read("crates/modules/rustok-commerce/src/services/marketplace_financial_runtime.rs");
 requireMatch(
   runtime,
-  /MarketplaceAllocationService[\s\S]*MarketplaceCommissionService[\s\S]*(?:MarketplaceLedgerService|MarketplaceBalanceService)/,
-  "mounted marketplace owner construction must exist inside marketplace financial runtime",
+  /from_selected_ports[\s\S]*MarketplaceFinancialOrchestrationService::new/,
+  "mounted financial runtime must consume the selected owner ports",
 );
 
 const providerRuntime = read("apps/server/src/services/commerce_provider_runtime.rs");
+requireMatch(providerRuntime, /compose_marketplace_financial_runtime[\s\S]*MarketplaceCommissionService::new[\s\S]*allocation\.read_port\(\)[\s\S]*MarketplaceLedgerService::new[\s\S]*from_selected_ports\(\s*allocation\.command_port\(\)/,
+  "server composition must use one selected Allocation read and command chain");
+forbidMatch(runtime.split("#[cfg(test)]")[0], /MarketplaceAllocationService::new|in_process_marketplace_allocation_runtime/,
+  "production Commerce runtime must not construct Allocation");
 requireMatch(
   providerRuntime,
   /#\[cfg\(feature = "commerce-marketplace-financial"\)\][\s\S]*MarketplaceFinancialRuntime/,

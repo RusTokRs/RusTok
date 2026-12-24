@@ -11,35 +11,7 @@ use crate::dto::{
 };
 use crate::error::MarketplaceAllocationError;
 
-#[async_trait]
-pub trait MarketplaceAllocationReadPort: Send + Sync {
-    async fn read_allocation_by_line(
-        &self,
-        context: PortContext,
-        request: ReadMarketplaceAllocationByLineRequest,
-    ) -> Result<MarketplaceOrderAllocationResponse, PortError>;
-
-    async fn list_allocations_by_order(
-        &self,
-        context: PortContext,
-        request: ListMarketplaceAllocationsByOrderRequest,
-    ) -> Result<Vec<MarketplaceOrderAllocationResponse>, PortError>;
-
-    async fn list_allocations_by_seller(
-        &self,
-        context: PortContext,
-        request: ListMarketplaceAllocationsBySellerRequest,
-    ) -> Result<MarketplaceAllocationListResponse, PortError>;
-}
-
-#[async_trait]
-pub trait MarketplaceAllocationCommandPort: Send + Sync {
-    async fn allocate_order_lines(
-        &self,
-        context: PortContext,
-        request: AllocateMarketplaceOrderLinesInput,
-    ) -> Result<AllocateMarketplaceOrderLinesResponse, PortError>;
-}
+pub use rustok_marketplace_allocation_ports::ports::*;
 
 /// Build the owner-controlled in-process command adapter for checkout composition.
 ///
@@ -48,6 +20,14 @@ pub fn in_process_marketplace_allocation_command_port(
     db: sea_orm::DatabaseConnection,
 ) -> Arc<dyn MarketplaceAllocationCommandPort> {
     Arc::new(crate::MarketplaceAllocationService::new(db))
+}
+
+/// Native owner selection; both capabilities belong to the same service.
+pub fn in_process_marketplace_allocation_runtime(
+    db: sea_orm::DatabaseConnection,
+) -> MarketplaceAllocationRuntime {
+    let service = Arc::new(crate::MarketplaceAllocationService::new(db));
+    MarketplaceAllocationRuntime::new(service.clone(), service)
 }
 
 #[async_trait]

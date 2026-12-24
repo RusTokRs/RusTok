@@ -14062,6 +14062,7 @@ dependencies = [
  "rustok-inventory-ports",
  "rustok-marketplace",
  "rustok-marketplace-allocation",
+ "rustok-marketplace-allocation-ports",
  "rustok-marketplace-balance",
  "rustok-marketplace-commission",
  "rustok-media-ports",
@@ -15469,7 +15470,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "rustok-core",
- "rustok-marketplace-allocation",
+ "rustok-marketplace-allocation-ports",
  "rustok-marketplace-balance",
  "rustok-marketplace-commission",
  "rustok-marketplace-listing-ports",
@@ -15492,6 +15493,7 @@ dependencies = [
  "hex",
  "rustok-api",
  "rustok-core",
+ "rustok-marketplace-allocation-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -15499,6 +15501,18 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-marketplace-allocation-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-api",
+ "serde",
+ "serde_json",
  "utoipa",
  "uuid",
 ]
@@ -15513,7 +15527,6 @@ dependencies = [
  "rustok-accounting",
  "rustok-api",
  "rustok-core",
- "rustok-marketplace-allocation",
  "rustok-marketplace-commission",
  "sea-orm",
  "sea-orm-migration",
@@ -15535,7 +15548,7 @@ dependencies = [
  "hex",
  "rustok-api",
  "rustok-core",
- "rustok-marketplace-allocation",
+ "rustok-marketplace-allocation-ports",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -17900,6 +17913,7 @@ dependencies = [
  "rustok-manifest",
  "rustok-marketplace",
  "rustok-marketplace-allocation",
+ "rustok-marketplace-allocation-ports",
  "rustok-marketplace-balance",
  "rustok-marketplace-commission",
  "rustok-marketplace-listing",

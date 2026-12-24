@@ -267,7 +267,7 @@ async fn directory_services_reject_nil_identifiers_and_invalid_currency() {
         allocation_dir
             .list_by_seller(
                 ctx.clone(),
-                rustok_marketplace_allocation::ListMarketplaceAllocationsBySellerRequest {
+                rustok_marketplace_allocation_ports::ListMarketplaceAllocationsBySellerRequest {
                     seller_id: Uuid::nil(),
                     page: 1,
                     per_page: 10,
@@ -391,27 +391,31 @@ async fn directory_services_reject_nil_identifiers_and_invalid_currency() {
 
 struct DummyAllocationReader;
 #[async_trait]
-impl rustok_marketplace_allocation::MarketplaceAllocationReadPort for DummyAllocationReader {
+impl rustok_marketplace_allocation_ports::MarketplaceAllocationReadPort for DummyAllocationReader {
     async fn read_allocation_by_line(
         &self,
         _: PortContext,
-        _: rustok_marketplace_allocation::ReadMarketplaceAllocationByLineRequest,
-    ) -> Result<rustok_marketplace_allocation::MarketplaceOrderAllocationResponse, PortError> {
+        _: rustok_marketplace_allocation_ports::ReadMarketplaceAllocationByLineRequest,
+    ) -> Result<rustok_marketplace_allocation_ports::MarketplaceOrderAllocationResponse, PortError>
+    {
         unreachable!()
     }
     async fn list_allocations_by_order(
         &self,
         _: PortContext,
-        _: rustok_marketplace_allocation::ListMarketplaceAllocationsByOrderRequest,
-    ) -> Result<Vec<rustok_marketplace_allocation::MarketplaceOrderAllocationResponse>, PortError>
-    {
+        _: rustok_marketplace_allocation_ports::ListMarketplaceAllocationsByOrderRequest,
+    ) -> Result<
+        Vec<rustok_marketplace_allocation_ports::MarketplaceOrderAllocationResponse>,
+        PortError,
+    > {
         unreachable!()
     }
     async fn list_allocations_by_seller(
         &self,
         _: PortContext,
-        _: rustok_marketplace_allocation::ListMarketplaceAllocationsBySellerRequest,
-    ) -> Result<rustok_marketplace_allocation::MarketplaceAllocationListResponse, PortError> {
+        _: rustok_marketplace_allocation_ports::ListMarketplaceAllocationsBySellerRequest,
+    ) -> Result<rustok_marketplace_allocation_ports::MarketplaceAllocationListResponse, PortError>
+    {
         unreachable!()
     }
 }

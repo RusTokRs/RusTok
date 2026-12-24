@@ -24,7 +24,6 @@ server = [
     "dep:hex",
     "dep:rustok-accounting",
     "dep:rustok-api",
-    "dep:rustok-marketplace-allocation",
     "dep:rustok-marketplace-commission",
     "dep:sea-orm",
     "dep:serde",
@@ -42,7 +41,6 @@ hex = { workspace = true, optional = true }
 rustok-accounting = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }

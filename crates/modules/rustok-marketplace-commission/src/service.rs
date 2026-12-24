@@ -3,7 +3,7 @@ use std::{cmp::Ordering, collections::HashSet, sync::Arc};
 use chrono::Utc;
 use rustok_api::PortContext;
 use rustok_core::generate_id;
-use rustok_marketplace_allocation::{
+use rustok_marketplace_allocation_ports::{
     ListMarketplaceAllocationsByOrderRequest, MarketplaceAllocationReadPort,
     MarketplaceOrderAllocationResponse,
 };
@@ -588,6 +588,10 @@ fn validate_allocation_batch(
     allocations: &[MarketplaceOrderAllocationResponse],
 ) -> MarketplaceCommissionResult<()> {
     let mut ids = HashSet::with_capacity(allocations.len());
+    let mut line_ids = HashSet::with_capacity(allocations.len());
+    let currency = allocations
+        .first()
+        .map(|allocation| allocation.currency_code.as_str());
     for allocation in allocations {
         // INVARIANT: In-memory input validation ensuring port-provided allocation batch matches tenant and order scope.
         if allocation.tenant_id != tenant_id || allocation.order_id != order_id {
@@ -601,11 +605,50 @@ fn validate_allocation_batch(
                 allocation.id
             )));
         }
-        if allocation.total_amount < 0 {
-            return Err(MarketplaceCommissionError::Validation(format!(
-                "allocation {} has a negative total",
-                allocation.id
-            )));
+        if !line_ids.insert(allocation.order_line_item_id) {
+            return Err(MarketplaceCommissionError::Validation(
+                "allocation batch repeats an order line".to_string(),
+            ));
+        }
+        if [
+            allocation.id,
+            allocation.order_line_item_id,
+            allocation.seller_id,
+            allocation.listing_id,
+            allocation.master_product_id,
+            allocation.master_variant_id,
+        ]
+        .iter()
+        .any(Uuid::is_nil)
+            || allocation.quantity <= 0
+            || allocation.listing_terms_version <= 0
+            || allocation.currency_code.len() != 3
+            || !allocation
+                .currency_code
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase())
+            || currency != Some(allocation.currency_code.as_str())
+            || [
+                allocation.unit_amount,
+                allocation.subtotal_amount,
+                allocation.discount_amount,
+                allocation.tax_amount,
+                allocation.total_amount,
+            ]
+            .iter()
+            .any(|amount| *amount < 0)
+            || allocation.unit_amount.checked_mul(allocation.quantity)
+                != Some(allocation.subtotal_amount)
+            || allocation.discount_amount > allocation.subtotal_amount
+            || allocation
+                .subtotal_amount
+                .checked_sub(allocation.discount_amount)
+                .and_then(|amount| amount.checked_add(allocation.tax_amount))
+                != Some(allocation.total_amount)
+        {
+            return Err(MarketplaceCommissionError::Validation(
+                "allocation batch has invalid identity, currency or amounts".to_string(),
+            ));
         }
     }
     Ok(())

@@ -37,8 +37,8 @@ pub use error::{MarketplaceAllocationError, MarketplaceAllocationResult};
 pub use module::MarketplaceAllocationModule;
 #[cfg(feature = "server")]
 pub use ports::{
-    MarketplaceAllocationCommandPort, MarketplaceAllocationReadPort,
-    in_process_marketplace_allocation_command_port,
+    MarketplaceAllocationCommandPort, MarketplaceAllocationReadPort, MarketplaceAllocationRuntime,
+    in_process_marketplace_allocation_command_port, in_process_marketplace_allocation_runtime,
 };
 #[cfg(feature = "server")]
 pub use service::MarketplaceAllocationService;

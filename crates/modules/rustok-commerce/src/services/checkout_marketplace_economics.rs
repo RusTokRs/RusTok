@@ -1,5 +1,5 @@
 use chrono::Utc;
-use rustok_marketplace_allocation::{
+use rustok_marketplace_allocation_ports::{
     AllocateMarketplaceOrderLinesResponse, MarketplaceAllocationStatus,
 };
 use rustok_marketplace_commission::{

@@ -86,12 +86,8 @@ pub trait MarketplaceLedgerCommandPort: Send + Sync {
 /// The factory composes only inside the Ledger owner boundary; Commerce receives the typed port.
 pub fn in_process_marketplace_ledger_command_port(
     db: sea_orm::DatabaseConnection,
+    commission: Arc<dyn rustok_marketplace_commission::MarketplaceCommissionReadPort>,
 ) -> Arc<dyn MarketplaceLedgerCommandPort> {
-    let allocation =
-        Arc::new(rustok_marketplace_allocation::MarketplaceAllocationService::new(db.clone()));
-    let commission = Arc::new(
-        rustok_marketplace_commission::MarketplaceCommissionService::new(db.clone(), allocation),
-    );
     Arc::new(crate::MarketplaceLedgerService::new(db, commission))
 }
 

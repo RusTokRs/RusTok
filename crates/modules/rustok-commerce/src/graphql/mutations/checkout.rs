@@ -318,6 +318,11 @@ impl CommerceCheckoutMutation {
                 }),
         )
         .with_stored_channel_admission(crate::graphql_runtime::selected_channel_admission_port(ctx));
+        #[cfg(feature = "marketplace-financial")]
+        let runtime = runtime.with_marketplace_financial(
+            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+                .and_then(|inputs| inputs.shared_get::<crate::MarketplaceFinancialRuntime>()),
+        );
         let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input(
             &runtime,
             crate::graphql_runtime::payment_provider_registry_from_context(ctx),

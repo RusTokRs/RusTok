@@ -431,9 +431,8 @@ fn enrich_runtime_extensions_after_event_start(
 
     #[cfg(feature = "commerce-marketplace-financial")]
     {
-        let financial_runtime = ctx.shared_get_or_insert(
-            rustok_commerce::MarketplaceFinancialRuntime::in_process(ctx.db_clone()),
-        );
+        let financial_runtime =
+            crate::services::commerce_provider_runtime::ensure_marketplace_financial_runtime(ctx);
         enriched.insert(financial_runtime.clone());
 
         #[cfg(feature = "mod-payment")]
@@ -1456,13 +1455,10 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
 
     #[cfg(feature = "commerce-marketplace-financial")]
     {
-        let financial_runtime = runtime_ctx
-            .shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
-            .unwrap_or_else(|| {
-                let runtime = rustok_commerce::MarketplaceFinancialRuntime::in_process(db.clone());
-                runtime_ctx.shared_insert(runtime.clone());
-                runtime
-            });
+        let financial_runtime =
+            crate::services::commerce_provider_runtime::ensure_marketplace_financial_runtime(
+                &runtime_ctx,
+            );
         extensions.insert(financial_runtime.clone());
 
         #[cfg(feature = "mod-payment")]
@@ -3038,9 +3034,14 @@ mod lifecycle_tests {
         assert!(!snapshot().required);
         assert_eq!(snapshot().finished, None);
 
-        ctx.shared_insert(rustok_commerce::MarketplaceFinancialRuntime::in_process(
-            ctx.db_clone(),
-        ));
+        ctx.shared_insert(
+            crate::services::commerce_provider_runtime::compose_marketplace_financial_runtime(
+                ctx.db_clone(),
+                rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(
+                    ctx.db_clone(),
+                ),
+            ),
+        );
         spawn_marketplace_financial_worker_if_enabled(&ctx)
             .expect("financial runtime enables the worker");
         assert!(ctx.shared_contains::<MarketplaceFinancialWorkerHandle>());

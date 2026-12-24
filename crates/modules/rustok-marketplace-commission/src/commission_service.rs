@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rustok_api::PortContext;
-use rustok_marketplace_allocation::MarketplaceAllocationReadPort;
+use rustok_marketplace_allocation_ports::MarketplaceAllocationReadPort;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

@@ -396,6 +396,9 @@ pub async fn complete_cart_checkout(
         .with_order_compensation_port(runtime.selected_order_compensation_port())
         .with_payment_compensation_port(runtime.selected_payment_compensation_port())
         .with_stored_channel_admission(runtime.stored_channel_admission.clone());
+    #[cfg(feature = "marketplace-financial")]
+    let storefront_runtime = storefront_runtime
+        .with_marketplace_financial(Some(runtime.marketplace_financial_runtime.clone()));
     let response =
         crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input(
             &storefront_runtime,

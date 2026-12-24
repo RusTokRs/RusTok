@@ -271,3 +271,107 @@ async fn input_validation_and_arithmetic_invariants_are_enforced() {
             .is_err()
     );
 }
+
+/// Exercise the published read/command carrier against two native connections.
+/// The caller supplies a disposable DB; no ordinary test connects to PostgreSQL.
+#[tokio::test]
+#[ignore = "requires explicit disposable PostgreSQL in RUSTOK_ALLOCATION_TEST_DATABASE_URL"]
+async fn postgres_selected_allocation_ports_share_receipt_and_reject_foreign_scope()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use rustok_api::{PortActor, PortContext};
+    use rustok_marketplace_allocation_ports::ListMarketplaceAllocationsByOrderRequest;
+    use sea_orm::ConnectionTrait;
+    let url = std::env::var("RUSTOK_ALLOCATION_TEST_DATABASE_URL")?;
+    assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
+    let mut options = ConnectOptions::new(url);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let first = Database::connect(options.clone()).await?;
+    let second = Database::connect(options).await?;
+    let schema = format!("allocation_ports_{}", Uuid::new_v4().simple());
+    first
+        .execute_unprepared(&format!(
+            "CREATE SCHEMA \"{schema}\"; SET search_path TO \"{schema}\""
+        ))
+        .await?;
+    second
+        .execute_unprepared(&format!("SET search_path TO \"{schema}\""))
+        .await?;
+    let result: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
+        let manager = SchemaManager::new(&first);
+        for migration in crate::migrations::migrations() {
+            migration.up(&manager).await?;
+        }
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let order = Uuid::new_v4();
+        let request = allocation_request(order, 2);
+        let context = |tenant: Uuid, key: &str| {
+            PortContext::new(
+                tenant.to_string(),
+                PortActor::user(actor.to_string()),
+                "en",
+                "allocation-pg",
+            )
+            .with_deadline(std::time::Duration::from_secs(5))
+            .with_idempotency_key(key)
+        };
+        let a = crate::in_process_marketplace_allocation_runtime(first.clone());
+        let b = crate::in_process_marketplace_allocation_runtime(second.clone());
+        let a_write = a.command_port();
+        let b_write = b.command_port();
+        let (left, right) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(
+                a_write.allocate_order_lines(context(tenant, "shared"), request.clone()),
+                b_write.allocate_order_lines(context(tenant, "shared"), request.clone()),
+            )
+        })
+        .await?;
+        let left = left?;
+        let right = right?;
+        assert_eq!(left, right);
+        assert_eq!(left.allocations.len(), 2);
+        let read = b
+            .read_port()
+            .list_allocations_by_order(
+                context(tenant, "read"),
+                ListMarketplaceAllocationsByOrderRequest { order_id: order },
+            )
+            .await?;
+        assert_eq!(read.len(), 2);
+        assert!(
+            read.iter()
+                .all(|row| row.tenant_id == tenant && row.order_id == order)
+        );
+        let foreign = b
+            .read_port()
+            .list_allocations_by_order(
+                context(Uuid::new_v4(), "foreign"),
+                ListMarketplaceAllocationsByOrderRequest { order_id: order },
+            )
+            .await?;
+        assert!(foreign.is_empty());
+        let conflict = b
+            .command_port()
+            .allocate_order_lines(context(tenant, "different"), request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            conflict.code,
+            "marketplace_allocation.line_already_allocated"
+        );
+        assert_eq!(allocation::Entity::find().count(&first).await?, 2);
+        assert_eq!(allocation_receipt::Entity::find().count(&first).await?, 1);
+        Ok(())
+    }
+    .await;
+    second.close().await?;
+    let cleanup = first
+        .execute_unprepared(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
+        .await;
+    result?;
+    cleanup?;
+    Ok(())
+}
