@@ -74,7 +74,7 @@ The Prometheus family `rustok_module_errors_total` records the same bounded dire
 - The standalone admin middleware inserts the same nonce type into Axum request extensions and copies it into the Leptos render context through the UI nonce contract. Its SSR shell intentionally contains no transitional auth bootstrap or hydration script; module-owned server-preview and inline elements consume the context nonce, and browser hydrate/CSR reads the nonce from the trusted script that booted it.
 - The classic standalone admin shell intentionally contains no `HydrationScripts`, `AutoReload` or inline style element producer.
 - Missing nonce state fails closed to the API deny policy rather than restoring a blanket `unsafe-inline` source.
-- The Next storefront proxy issues one request-local nonce per HTML response from 16 Web Crypto random bytes (128 bits); framework scripts, published landing CSS and JSON-LD use the same value. `apps/next-frontend` locks nonce generation, validation and strict-policy construction with `npm run test:csp`; after a production build, `npm run test:csp-runtime` checks SSR/policy nonce agreement, per-response uniqueness, spoof resistance, no-store caching, plain and dotted HTML 404s, and cacheable Next static assets over HTTP. Browser visual/interaction smoke remains required separately. The only reviewed Next runtime `<style>` element is the nonce-bearing published-landing stylesheet; the runtime-style-element ratchet is one.
+- The Next storefront proxy issues one request-local nonce per HTML response from 16 Web Crypto random bytes (128 bits); framework scripts, published landing CSS and JSON-LD use the same value. The root layout preserves that HTML document nonce across client-side RSC navigation through `DocumentNonceProvider`. Later requests still receive fresh nonces, but the published landing stylesheet and host JSON-LD use the existing document nonce until a full navigation establishes a new policy. `apps/next-frontend` locks nonce generation, validation and strict-policy construction with `npm run test:csp`; after a production build, `npm run test:csp-runtime` checks SSR/policy nonce agreement, per-response uniqueness, spoof resistance, no-store caching, plain and dotted HTML 404s, and cacheable Next static assets over HTTP. Browser visual/interaction smoke remains required separately. The only reviewed Next runtime `<style>` element is the nonce-bearing published-landing stylesheet; the runtime-style-element ratchet is one.
 
 ## Connection Profile Boundary
 
@@ -104,7 +104,7 @@ This does not register any Rust-hosted markup exception.
 
 ### Next/React boundary
 
-`docs/security/csp-next-style-exceptions.json` registers exactly one runtime stylesheet element in `PageBuilderContent`. Its gate currently observes:
+`docs/security/csp-next-style-exceptions.json` registers exactly one runtime stylesheet element in `PublishedLandingStyles` (server-scoped CSS from `PageBuilderContent`). Its gate currently observes:
 
 - **0 JSX style props across 1 registered source file**;
 - **1 nonce-bearing runtime style element**;

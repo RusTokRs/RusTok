@@ -18,7 +18,7 @@ const excludedDirectories = new Set([
   "out",
 ]);
 // The Next storefront owns exactly one reviewed runtime style element: the
-// published-landing stylesheet carries the request-local CSP nonce. All other
+// published-landing stylesheet carries the active HTML document nonce. All other
 // Next sources remain at zero.
 const maxRegisteredFiles = 1;
 const maxStyleAttributeSites = 0;
@@ -425,9 +425,25 @@ requireMarkers("apps/next-frontend/src/proxy.ts", [
   "private, no-store",
   "matcher",
 ]);
+requireMarkers("apps/next-frontend/src/app/layout.tsx", [
+  "const nonce = await getRequestCspNonce();",
+  "<DocumentNonceProvider nonce={nonce}>",
+]);
+requireMarkers("apps/next-frontend/src/shared/security/document-nonce.tsx", [
+  "useState(() => ({ nonce }))",
+  "DocumentNonceContext.Provider value={documentNonce}",
+  "documentNonce === null ? requestNonce : documentNonce.nonce",
+  "useDocumentCspNonce(requestNonce)",
+  "type=\"application/ld+json\"",
+  "nonce={nonce}",
+]);
 requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/page-builder-content.tsx", [
   "LANDING_CONTAINMENT_CSS",
   "scopeLandingCss(css, \".fly-page-container\")",
+  "PublishedLandingStyles css={landingCss} requestNonce={nonce}",
+]);
+requireMarkers("apps/next-frontend/packages/rustok-pages/src/components/published-landing-styles.tsx", [
+  "useDocumentCspNonce(requestNonce)",
   "data-fly-landing-styles=\"true\"",
   "nonce={nonce}",
 ]);
@@ -449,7 +465,7 @@ requireMarkers("apps/next-frontend/src/app/[locale]/blog/[slug]/page.tsx", [
 ]);
 requireMarkers("apps/next-frontend/packages/rustok-blog/src/components/blog-detail.tsx", [
   "nonce?: string",
-  "nonce={nonce}",
+  "DocumentJsonLd requestNonce={nonce} json={serializeJsonLd(jsonLd)}",
 ]);
 requireMarkers("apps/next-frontend/src/app/not-found.tsx", [
   "getRequestCspNonce",
@@ -470,7 +486,7 @@ forbidMarkers("apps/next-frontend/src/app/global-error.tsx", [
 for (const [relativePath, counts] of observed) {
   if (counts.styleElements > 0 && !read(relativePath).includes("nonce={nonce}")) {
     failures.push(
-      `${relativePath}: runtime style element must carry the request-local nonce`,
+      `${relativePath}: runtime style element must carry the active document nonce`,
     );
   }
 }

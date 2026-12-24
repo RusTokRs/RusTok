@@ -18,6 +18,7 @@ import {
 } from "@/shared/seo/metadata";
 import { resolveSeoPageContextForRoute } from "@/shared/seo/runtime";
 import { getRequestCspNonce } from "@/shared/security/nonce";
+import { DocumentJsonLd } from "@/shared/security/document-nonce";
 import { storefrontGraphql } from "@/shared/lib/graphql.server";
 import { Button } from "@/shared/ui/base/button";
 import { ModulePolicyError } from "@/app/providers/module-policy-error";
@@ -46,12 +47,7 @@ function HomeDocument({ children, scripts, nonce }: {
     <>
       {children}
       {scripts.map((script) => (
-        <script
-          key={script.key}
-          type="application/ld+json"
-          nonce={nonce}
-          dangerouslySetInnerHTML={{ __html: script.json }}
-        />
+        <DocumentJsonLd key={script.key} requestNonce={nonce} json={script.json} />
       ))}
     </>
   );

@@ -216,8 +216,10 @@ createServer(async (req, res) => {
         }
         : payload.variables?.section === 'FORUM_TOPIC'
           ? {
-            locale, artifactHash: 'fake-forum-topic-hash-' + locale, css: '',
+            locale, artifactHash: 'fake-forum-topic-hash-' + locale,
+            css: '.topic-layout-marker { color: rgb(20, 30, 40); }',
             html: '<h1 data-rustok-forum-heading-fallback="topic-v1">Smoke Forum topic layout</h1>' +
+              '<p class="topic-layout-marker" data-testid="topic-layout-marker">Published topic layout</p>' +
               '<div data-rustok-forum-workspace="v1"></div>',
           }
           : null;

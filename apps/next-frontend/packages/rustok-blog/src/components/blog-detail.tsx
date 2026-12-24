@@ -14,6 +14,7 @@ import Image from "next/image";
 import Link from "@/shared/locale/shopper-navigation";
 import { ArrowLeft, Calendar, Clock, Tag } from "lucide-react";
 import { RichTextHtml } from "@rustok/richtext/view";
+import { DocumentJsonLd } from "@/shared/security/document-nonce";
 import type { BlogPostDetail, BlogPostSummary } from "../api/posts";
 import { AuthorBioCard } from "./author-card";
 import { AuthorMiniBadge } from "./author-mini-badge";
@@ -97,11 +98,7 @@ export async function BlogPostDetailView({
       <ReadingProgressBar locale={locale} />
 
       {/* Schema.org JSON-LD structured data for article */}
-      <script
-        type="application/ld+json"
-        nonce={nonce}
-        dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
-      />
+      <DocumentJsonLd requestNonce={nonce} json={serializeJsonLd(jsonLd)} />
 
       <article className="mx-auto max-w-6xl px-4 sm:px-6 py-10 space-y-8">
         {/* Navigation Breadcrumb */}

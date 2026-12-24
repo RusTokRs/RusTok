@@ -62,7 +62,10 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   const article = page.getByRole('heading', { name: englishArticle, exact: true });
   await expect(article).toBeVisible();
   // Shared authored entry preserves archive/filter queries across owner redirect.
-  await page.goto('/en/modules/blog?view=archive', { waitUntil: 'domcontentloaded' });
+  const archiveResponse = await page.goto('/en/modules/blog?view=archive', { waitUntil: 'domcontentloaded' });
+  const archiveNonce = archiveResponse?.headers()['content-security-policy']?.match(/'nonce-([^']+)'/)?.[1];
+  expect(Boolean(archiveNonce), 'initial archive document has CSP nonce').toBe(true);
+  const archiveTimeOrigin = await page.evaluate(() => performance.timeOrigin);
   await expect(page).toHaveURL(/\/en\/blog\?view=archive$/);
   await expect(article).toBeVisible();
   const articleLink = article.getByRole('link', { name: englishArticle });
@@ -72,6 +75,10 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   await expect(page.getByRole('heading', { name: englishArticle, level: 1 })).toBeVisible();
   await expect(page.locator('#article-body [data-richtext]')).toHaveAttribute('lang', 'en');
   await expect(page.locator('#article-body')).toContainText('RusToK is a universal modular platform built on Rust and Tokio.');
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(archiveTimeOrigin);
+  const articleJsonLd = page.locator('script[type="application/ld+json"]').filter({ hasText: englishArticle });
+  await expect.poll(() => articleJsonLd.evaluate((element, expected) =>
+    (element as HTMLScriptElement).nonce === expected, archiveNonce)).toBe(true);
 });
 
 test('shared demo links lead to the live Forum owner feed', async ({ page }) => {
@@ -117,8 +124,22 @@ test('shared demo links open the canonical Forum FAQ and its accepted reply', as
   await expect(page).toHaveURL(/\/ru\/modules\/forum$/);
   const faq = page.getByRole('link', { name: faqTitle, exact: true });
   await expect(faq).toHaveAttribute('href', faqPath);
+  const homeStyle = page.locator('[data-rustok-forum-layout-host] style[data-fly-landing-styles="true"]');
+  const documentNonce = await homeStyle.evaluate(element => (element as HTMLStyleElement).nonce);
+  expect(Boolean(documentNonce), 'initial Forum document has CSP nonce').toBe(true);
+  expect(await homeStyle.evaluate(element => Boolean((element as HTMLStyleElement).sheet))).toBe(true);
+  const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
   await faq.click();
   await expect(page).toHaveURL(new RegExp(faqPath + '$'));
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
+  const topicStyle = page.locator('[data-rustok-forum-layout-host] style[data-fly-landing-styles="true"]');
+  // Neither an RSC nonce nor a dropped sheet is valid in the existing document.
+  // Compare booleans rather than logging the actual nonce on failure.
+  await expect.poll(() => topicStyle.evaluate((element, expected) => {
+    const style = element as HTMLStyleElement;
+    return { documentNonce: style.nonce === expected, activeSheet: Boolean(style.sheet) };
+  }, documentNonce)).toEqual({ documentNonce: true, activeSheet: true });
+  await expect(page.getByTestId('topic-layout-marker')).toHaveCSS('color', 'rgb(20, 30, 40)');
   await expect(page.getByRole('heading', { name: faqTitle, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Smoke Forum topic layout' })).toBeHidden();
   await expect(page.locator('[data-forum-quote-body]:visible').filter({

@@ -14,6 +14,7 @@ import type { BlogEditorialContent } from "./blog-editorial-slots";
 import { PublishedBlogEditorialPortal } from "./published-blog-editorial-portal";
 import { FlyActionBridge } from "./fly-action-bridge";
 import { scopeLandingCss } from "./css-scope";
+import { PublishedLandingStyles } from "./published-landing-styles";
 
 export { scopeLandingCss };
 
@@ -64,11 +65,7 @@ export function PageBuilderContent({
 
   return (
     <div className={`fly-page-container ${className}`}>
-      <style
-        data-fly-landing-styles="true"
-        nonce={nonce}
-        dangerouslySetInnerHTML={{ __html: landingCss }}
-      />
+      <PublishedLandingStyles css={landingCss} requestNonce={nonce} />
       <div
         className="fly-page-body"
         data-fly-page-body="true"

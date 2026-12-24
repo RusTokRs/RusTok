@@ -99,6 +99,8 @@ jobs:
         run: npm run typecheck
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
+      - name: Verify the strict document CSP style boundary
+        run: node ../../scripts/verify/verify-csp-next-style-boundary.mjs
       - name: Verify canonical Forum feed route contract
         run: >-
           node --experimental-strip-types --test --test-name-pattern "topic feed uses the canonical owner locale"
