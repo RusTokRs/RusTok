@@ -161,7 +161,7 @@ code and the same raw-message plus code-extension structure. Its Database
 Display retains the backend diagnostic. This exception is restricted to
 those verified owner adapters, not all wildcard operation-failed codes;
 the artifact audit and repair adapters with fixed public messages remain
-outside the selector. The Pages scenario-baseline, site-symbol and layout-template GraphQL owners additionally review direct or explicitly bound services constructed from the typed context database. A success-only Result::map does not redact PagesError; arbitrary aliases, unrelated services, JSON serialization and transformed messages are excluded.
+outside the selector. The Pages scenario-baseline, site-symbol and layout-template GraphQL owners additionally review direct or explicitly bound services constructed from the typed context database. A success-only Result::map does not redact PagesError; arbitrary aliases, unrelated services, JSON serialization and transformed messages are excluded. The Pages domain query also checks the typed PageService database/event-bus constructor, public-list helper parameters, the two canonical slug-read alternatives, the raw page lookup catch-all and the typed published-artifact cache builder. Explicit not-found/public-forbidden concealment remains distinct from raw backing failures.
 At the canonical AI query, mutation and subscription owner roots, the
 same ID also recognizes direct awaited `crate::AiManagementService`
 calls to the reviewed AiResult-returning methods, with their visible

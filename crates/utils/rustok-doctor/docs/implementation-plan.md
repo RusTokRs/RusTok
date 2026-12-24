@@ -3556,6 +3556,66 @@ changes, dependency or gate changes. Full tests remain with the
 maintainer. D07.8 remains open for demonstrated remaining owner
 gaps; D08 remains conditional on managed Rust CodeQL evidence.
 
+### D07.8: Pages domain and public read error-message boundary — 2026-12-25
+
+Input main `56095117ff977b90a3924a2b6f68345c457e5824`.
+The same PagesError database-display contract now has eight
+demonstrated unchecked projections in graphql/query.rs:179,321,403,
+450,475,535,571,723. PageService methods get_with_locale_fallback,
+get_by_slug_with_locale_fallback/get_public_by_slug_with_locale_fallback,
+list, body_revision_history, site_symbol_usage, page_publish_schedule
+and list_public_visible_with_locale_fallback all return PagesResult
+and perform actual database reads. PageBuilderArtifactService's
+load_public_bound_artifact_with_fallback begins and commits a
+database transaction; its with_cache builder returns Self. The
+page-by-ID match deliberately returns None for PageNotFound and
+public Forbidden. Those concealment branches must remain intact;
+only the unqualified Err binding carrying a raw message is
+selected. The slug reader joins two direct PagesResult reads
+before mapping the raw error; a public-channel selection is not
+a message-redaction mechanism. No tenant bypass or actual live
+backend exposure was exercised.
+
+Extend the existing Pages service selector and reuse
+P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE. Admit only the exact
+PagesQuery root, the typed DatabaseConnection/TransactionalEventBus
+context origins, the same typed public-list helper parameters,
+the recognized immutable local service or direct constructor,
+and the canonical published_landing helper's typed artifact cache
+builder. Review the known service methods/arities, one success
+Result::map, direct case-specific slug conditional with the
+public_channel_slug(ctx) binding, and raw Err catch-all. No
+general cross-function flow, type-resolution or branch engine.
+The canonical sibling DTO glob is admitted only for this read
+owner; it exports no competing selected roots. Reject alternate
+db/bus, imports, receiver, branch, service aliases, shadowed
+bindings, transformed or bounded errors and deferred closure
+bodies. Preserve the existing authoring and typed error-adapter
+findings, and avoid duplicating calls to map_pages_error.
+
+**Independent evidence:** representative thiserror 2.0.21 fixture
+on Rust 1.100.1 demonstrates that the two raw slug branches and
+unqualified PagesError database catch-all preserve distinct
+synthetic diagnostic markers. Variant-specific bounded message
+mapping removes the marker while preserving None for deliberate
+PageNotFound/public Forbidden and a distinct non-public Forbidden
+error. Fixture and strict Clippy pass. Prior actual async-graphql
+7.2.1 message-sink replay establishes the unchanged constructor
+behavior. No real page, database driver, tenant or network endpoint
+was accessed by the fixture.
+
+**Verification:** 11 GraphQL-focused hygiene tests, 44 security
+CLI tests and the independent fixture (56 distinct tests) pass.
+Strict Clippy/fmt pass. Across 43 owner scopes, 4,801 Rust files,
+all 1,834 previous complete findings preserved and exactly eight
+new Pages query candidates at the verified locations; zero AST
+parse failures. Security coverage JSON unchanged (56 executable
+IDs). Documentation and strict new-hygiene delta pass. Owner
+implementation, dependencies and gate policy unchanged. Full
+package/runtime tests remain with the maintainer. D07.8 remains
+open for demonstrated residual gaps; D08 is conditional on
+managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

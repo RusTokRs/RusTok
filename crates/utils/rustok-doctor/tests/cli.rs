@@ -9626,3 +9626,42 @@ impl PageTemplateQuery {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn pages_public_read_security_projection_keeps_redacted_message() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-pages/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use rustok_core::events::TransactionalEventBus;
+use crate::PageService;
+async fn list_public_visible_pages(db: &DatabaseConnection, event_bus: &TransactionalEventBus, tenant: Uuid) -> Result<List> {
+    let service = PageService::new(db.clone(), event_bus.clone());
+    let result = service.list_public_visible_with_locale_fallback(tenant, filter, fallback, channel).await
+        .map_err(|SYNTHETIC_PUBLIC_PAGE_DB| async_graphql::Error::new(SYNTHETIC_PUBLIC_PAGE_DB.to_string()))?;
+    Ok(result)
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_PUBLIC_PAGE_DB"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PUBLIC_PAGE_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

@@ -11174,3 +11174,135 @@ impl PageBuilderScenarioBaselineQuery {
     );
     assert_eq!(selected(scenario_path, &scenario.replace("let evaluation = service.evaluate_publish(tenant, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;", "let evaluation = async { service.evaluate_publish(tenant, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))? }.await;")), [9, 17]);
 }
+
+#[test]
+fn graphql_pages_query_reads_require_owned_database_and_bus() {
+    let path = "crates/modules/rustok-pages/src/graphql/query.rs";
+    let source = r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use rustok_core::events::TransactionalEventBus;
+use crate::{PageService, PageBuilderArtifactService};
+use super::types::*;
+#[Object(name = "PagesDomainQuery")]
+impl PagesQuery {
+    async fn page(&self, ctx: &Context<'_>) -> Result<Option<Page>> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = PageService::new(db.clone(), event_bus.clone());
+        let page = match service.get_with_locale_fallback(tenant, security, id, locale, fallback).await {
+            Ok(page) => page,
+            Err(crate::PagesError::PageNotFound(_)) => return Ok(None),
+            Err(crate::PagesError::Forbidden(_)) if public(ctx) => return Ok(None),
+            Err(error) => return Err(async_graphql::Error::new(error.to_string())), // report
+        };
+        Ok(Some(page))
+    }
+    async fn page_by_slug(&self, ctx: &Context<'_>) -> Result<Option<Page>> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = PageService::new(db.clone(), event_bus.clone());
+        let page = if can_read_non_public_pages(&security) {
+            service.get_by_slug_with_locale_fallback(tenant, security, locale, slug, fallback).await
+        } else {
+            let channel_slug = public_channel_slug(ctx);
+            service.get_public_by_slug_with_locale_fallback(tenant, security, locale, slug, fallback, channel_slug.as_deref()).await
+        }.map_err(|err| async_graphql::Error::new(err.to_string()))?; // report
+        Ok(page)
+    }
+    async fn pages(&self, ctx: &Context<'_>) -> Result<List> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = PageService::new(db.clone(), event_bus.clone());
+        let started = Instant::now();
+        let rows = service.list(tenant, security, filter).await.map_err(|err| async_graphql::Error::new(err.to_string()))?; // report
+        Ok(rows)
+    }
+    async fn history(&self, ctx: &Context<'_>) -> Result<Vec<Revision>> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        PageService::new(db.clone(), event_bus.clone()).body_revision_history(tenant, security, id, locale).await
+            .map(|rows| rows.into_iter().map(Into::into).collect())
+            .map_err(|err| async_graphql::Error::new(err.to_string())) // report
+    }
+}
+async fn list_public_visible_pages(db: &DatabaseConnection, event_bus: &TransactionalEventBus, tenant: Uuid) -> Result<List> {
+    let service = PageService::new(db.clone(), event_bus.clone());
+    let rows = service.list_public_visible_with_locale_fallback(tenant, filter, fallback, channel).await
+        .map_err(|err| async_graphql::Error::new(err.to_string()))?; // report
+    Ok(rows)
+}
+async fn published_landing(ctx: &Context<'_>, page: &Page) -> Result<Option<Landing>> {
+    let db = ctx.data::<DatabaseConnection>()?;
+    PageBuilderArtifactService::new(db.clone()).with_cache(cache(ctx))
+        .load_public_bound_artifact_with_fallback(tenant, id, locale, fallback, channel).await
+        .map(|artifact| artifact.map(Into::into))
+        .map_err(|err| async_graphql::Error::new(err.to_string())) // report
+}
+"#;
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| line.contains("// report").then_some(i + 1))
+        .collect();
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), expected);
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    for clean in [
+        source
+            .replace(
+                "async_graphql::Error::new(err.to_string())",
+                "async_graphql::Error::new(\"unavailable\")",
+            )
+            .replace(
+                "async_graphql::Error::new(error.to_string())",
+                "async_graphql::Error::new(\"unavailable\")",
+            ),
+        source.replace(
+            "use crate::{PageService, PageBuilderArtifactService}",
+            "use other::{PageService, PageBuilderArtifactService}",
+        ),
+        source.replace("db.clone()", "unknown.clone()"),
+        format!("use unknown::*;\n{source}"),
+        format!("mod async_graphql {{}}\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    let unknown_branch =
+        source.replace("get_public_by_slug_with_locale_fallback", "unknown_by_slug");
+    assert_eq!(
+        selected(path, &unknown_branch),
+        expected
+            .iter()
+            .copied()
+            .filter(|n| *n != expected[1])
+            .collect::<Vec<_>>()
+    );
+    let safe_match = source.replace(
+        "Err(error) => return Err(async_graphql::Error::new(error.to_string()))",
+        "Err(error) => return Err(map_pages_error(error))",
+    );
+    assert_eq!(selected(path, &safe_match), expected[1..]);
+    let alternate_bus = source.replace("event_bus.clone()", "other_bus.clone()");
+    assert_eq!(selected(path, &alternate_bus), [expected[5]]);
+    let alternate_builder =
+        source.replace(".with_cache(cache(ctx))", ".unknown_builder(cache(ctx))");
+    assert_eq!(selected(path, &alternate_builder), expected[..5]);
+    let shadowed = source.replace(
+        "let rows = service.list(tenant",
+        "let service = unknown(); let rows = service.list(tenant",
+    );
+    assert_eq!(
+        selected(path, &shadowed),
+        expected
+            .iter()
+            .copied()
+            .filter(|n| *n != expected[2])
+            .collect::<Vec<_>>()
+    );
+}
