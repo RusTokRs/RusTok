@@ -14,10 +14,12 @@
     "crates/modules/rustok-pages/src/entities/page_publish_operation.rs",
     "crates/modules/rustok-pages/src/services/page/rollback.rs",
     "crates/modules/rustok-pages/src/services/page/reviewed_publish.rs",
+    "crates/modules/rustok-pages/src/services/page/persistence.rs",
     "crates/modules/rustok-pages/src/cache_invalidation.rs",
-    "crates/modules/rustok-outbox/src/transactional.rs",
-    "crates/modules/rustok-outbox/src/transport.rs",
-    "crates/modules/rustok-outbox/src/entity.rs",
+    "crates/libs/rustok-core/src/events/transactional.rs",
+    "crates/libs/rustok-outbox-storage/src/transactional.rs",
+    "crates/libs/rustok-outbox-storage/src/transport.rs",
+    "crates/libs/rustok-outbox-storage/src/entity.rs",
     "crates/modules/rustok-page-builder/contracts/page-builder-fba-registry.json",
     "crates/modules/rustok-pages/contracts/evidence/pages-artifact-rollback-postgres-execution.json",
     ".github/workflows/pages-artifact-rollback-postgres-evidence.yml"
@@ -26,7 +28,7 @@
     "event": "push",
     "branch": "main",
     "postgres": "16",
-    "rust_toolchain": "1.96.0",
+    "rust_toolchain": "1.100.1",
     "source_verifiers": [
       "node crates/modules/rustok-pages/scripts/verify/verify-pages-artifact-rollback.mjs",
       "node crates/modules/rustok-pages/scripts/verify/verify-pages-publish-rollback-outbox-cache-postgres.mjs"
