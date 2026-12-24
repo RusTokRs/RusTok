@@ -7832,6 +7832,102 @@ pub fn generate_refresh_token() -> String {
 }
 
 #[test]
+fn remote_credential_file_reads_reuse_full_stream_budget_rule() {
+    let path = "crates/utils/rustok-secrets/src/remote.rs";
+    let source = r#"impl VaultResolver {
+    async fn token(&self) -> Result<SecretString> {
+        match &self.auth {
+            VaultAuth::Token(token) => Ok(token.clone()),
+            VaultAuth::Kubernetes { role, auth_mount, service_account_token_path } => {
+                let jwt = tokio::fs::read_to_string(service_account_token_path).await.map_err(vault_error)?; // report
+                login(jwt).await
+            }
+        }
+    }
+}
+impl KubernetesSecretResolver {
+    async fn in_cluster_async(namespace: String) -> Result<Self> {
+        let ca = tokio::fs::read("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt").await.map_err(kubernetes_error)?; // report
+        Self::from_ca_bytes(namespace, &ca)
+    }
+    fn in_cluster(namespace: String) -> Result<Self> {
+        let ca = {
+            use std::io::Read;
+            let mut file = std::fs::File::open("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt").map_err(kubernetes_error)?;
+            let mut buffer = Vec::new();
+            file.read_to_end(&mut buffer).map_err(kubernetes_error)?; // report
+            buffer
+        };
+        Self::from_ca_bytes(namespace, &ca)
+    }
+}
+impl SecretResolver for KubernetesSecretResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString> {
+        let token = tokio::fs::read_to_string(&self.token_path).await.map_err(kubernetes_error)?; // report
+        fetch(key, token).await
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .collect::<Vec<_>>()
+    };
+    let findings = selected(path, source);
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// report").then_some(index + 1))
+        .collect();
+    let mut observed: Vec<_> = findings.iter().map(|f| f.line).collect();
+    observed.sort_unstable();
+    assert_eq!(observed, expected);
+    assert!(
+        findings
+            .iter()
+            .all(|f| f.rule_name.contains("Workload Credential"))
+    );
+    assert!(selected("src/remote.rs", source).is_empty());
+    for (old, new) in [
+        (
+            "tokio::fs::read_to_string(service_account_token_path)",
+            "bounded_token(service_account_token_path)",
+        ),
+        (
+            "tokio::fs::read_to_string(&self.token_path)",
+            "bounded_token(&self.token_path)",
+        ),
+        (
+            "tokio::fs::read(\"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\")",
+            "bounded_ca()",
+        ),
+        (
+            "file.read_to_end(&mut buffer)",
+            "file.take(MAX_BYTES + 1).read_to_end(&mut buffer)",
+        ),
+        ("VaultAuth::Kubernetes", "OtherAuth::Kubernetes"),
+        ("async fn token", "#[cfg(test)] async fn token"),
+        ("impl SecretResolver for", "impl OtherResolver for"),
+        (
+            "std::fs::File::open(\"/var/run/secrets/kubernetes.io/serviceaccount/ca.crt\")",
+            "other::File::open(ca_path)",
+        ),
+    ] {
+        let result = selected(path, &source.replace(old, new));
+        assert_eq!(result.len(), 3, "{old} -> {new}");
+    }
+    assert_eq!(
+        selected(
+            path,
+            &source.replace("KubernetesSecretResolver", "OtherResolver")
+        )
+        .len(),
+        1
+    );
+}
+
+#[test]
 fn mounted_secret_read_boundary_owner_review_checks_path_and_byte_limits() {
     let path = "crates/utils/rustok-secrets/src/lib.rs";
     let legacy = r#"impl SecretResolver for MountedFileResolver {

@@ -2716,6 +2716,67 @@ no AST parse failures. Security coverage JSON is byte-identical
 trigger or dependency pin changed. Full package/runtime tests are
 left to the maintainer.
 
+### D07.6/D07.7: bound workload token and trust-file reads — 2026-12-24
+
+Input main `d4bdcb5d9d083720fe08c6a9ead1b99f2d120ad3`. Followed
+the mounted-file containment work to the remote resolver credential
+boundary. AI deployment configuration constructs Vault's Kubernetes
+auth using the configured service-account token path and invokes the
+Kubernetes in-cluster constructor. These are process-selected paths,
+not tenant-supplied file selectors. Do not apply a generic path
+injection or no-symlink rule to projected Kubernetes volumes.
+
+Four actual whole-file reads in
+`crates/utils/rustok-secrets/src/remote.rs` have no enforced byte
+limit at their visible read: bound Vault service-account token (97),
+asynchronous CA file (196), synchronous CA file (215), Kubernetes
+resolver service-account token (277). The previous Doctor emitted
+neither file-size candidate. The mounted-file resolver's existing
+4 MiB descriptor admission and path containment are independent;
+the resolver's existing HTTP response observation at line 417 is
+preserved. The token/CA inputs are small by intended use; a configured
+path alone is not an application byte cap. No assertion about a
+deployed oversized token, special file, compromised mount, or
+caller ability to choose a path is made.
+
+Extended `P-RUST-FULL-STREAM-BUFFER` (existing CodeQuality /
+ResourceSafety / PotentialVulnerability), not the mounted-path
+containment rule. The new source branch targets the exact remote
+owner file and named Vault/Kubernetes inherent or resolver methods:
+the Kubernetes auth variant's bound token path, direct
+`tokio::fs::read_to_string` of the receiver's token_path, the fixed
+CA path's async whole read, and the exact synchronous CA block
+with standard Read import, File::open, fresh Vec, direct
+read_to_end and returned buffer. Require the original mapped and
+propagated error/await shape; unknown methods, alternate paths,
+conditional/generic declarations, bounded helper or take-based
+reads and other transforms are outside this selector. The new
+diagnostic advises owner-approved descriptor/byte admission while
+preserving projected-volume rotation and error/encoding semantics.
+No generic dataflow, path traversal or provider protocol proof.
+
+**Independent evidence:** pinned Tokio 1.54.1 and real standard
+filesystem helpers on synthetic temporary files. Both Tokio full
+file helpers and direct std File::read_to_end read 8 KiB against
+a fixture-only comparison cap of 4 KiB; bounded maximum-plus-one
+read rejects and accepts exactly-at-limit control. In a temporary
+projected-link simulation, reopening a trusted symlink after changing
+its target reads the new value and rejects a cap-plus-one target
+rather than truncating. This tests regular-file byte behavior and
+rotation, not secure opening of special files or containment against
+an adversarial mount. Strict Clippy and both fixtures passed.
+No real credential path, provider or secret accessed.
+
+**Verification:** two focused source tests, 29 security CLI tests,
+two independent filesystem tests (33 distinct tests), scoped Clippy
+and formatter passed. Across the same 38 selected scopes at this
+input, 4,623 parsed Rust files, all 1,680 previous complete findings
+preserved and exactly four new remote credential/trust file
+candidates; zero AST failures. Security coverage JSON is identical
+(56 executable IDs). No owner files, dependency pins, CI triggers,
+or strict gate settings changed. Full package/runtime tests remain
+with the maintainer.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

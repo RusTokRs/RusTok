@@ -7915,6 +7915,40 @@ pub fn generate_refresh_token() -> String {
 }
 
 #[test]
+fn remote_credential_file_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/utils/rustok-secrets/src/remote.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"impl SecretResolver for KubernetesSecretResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString> {
+        let token = tokio::fs::read_to_string(&self.token_path).await.map_err(kubernetes_error)?; let marker = "SYNTHETIC_FILE_SENTINEL";
+        fetch(key, token).await
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_FILE_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_FILE_SENTINEL"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-FULL-STREAM-BUFFER";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "resource_safety");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
+}
+
+#[test]
 fn mounted_secret_read_boundary_owner_review_is_advisory_and_redacted() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
