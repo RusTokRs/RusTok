@@ -13,6 +13,15 @@
   and tenant isolation. Verify only one edit and no extra Outbox events.
   Record schema execution separately from the HTTP GraphQL endpoint.
 
+Implementation authored (runtime verification pending): the shared mounted
+Axum collector replaces the permissive raw-body fallback throughout the
+three HTTP fixture consumers. Creation requires a typed JSON UUID, edit replay
+requires an empty HTTP 200 body, and errors use their explicit JSON or
+extractor text contracts. The edit schema test checks data separately from
+GraphQL errors and durable rejection extensions. The synthetic malformed JSON
+control is in the shared crate. No acceptance box is closed until CI evidence
+on the development branch is recorded.
+
 ## Reference readiness review (2026-11-05)
 
 Blog is enrolled as the physical source reference for the native scaffold.

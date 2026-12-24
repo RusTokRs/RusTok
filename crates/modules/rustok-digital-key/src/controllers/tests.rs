@@ -1,5 +1,5 @@
 use axum::{
-    body::{Body, to_bytes},
+    body::Body,
     http::{Request, Response},
 };
 use rustok_api::{
@@ -11,6 +11,7 @@ use rustok_api::{
     module_policy::{ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError},
 };
 use sea_orm::{ConnectionTrait, Database, Statement};
+use rustok_test_utils::response::axum::collect;
 use sea_orm_migration::SchemaManager;
 use tower::ServiceExt;
 
@@ -109,6 +110,11 @@ impl TestBridge {
     }
 }
 
+async fn json_response(operation: &'static str, response: Response<Body>, limit: usize) -> serde_json::Value {
+    collect(operation, StatusCode::OK, response, limit)
+        .await.unwrap().check().json().unwrap()
+}
+
 #[tokio::test]
 async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client() {
     use rustok_core::MigrationSource;
@@ -179,7 +185,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         r#"{"store_id":"1","invoice_id":"financial","invoice_number":"F100","order_id":"O-F","paid_at":1000,"lines":[{"line_id":"A","pool":"POOL","quantity":1}]}"#).await;
     assert_eq!(invoice.status(), StatusCode::OK);
     let invoice: serde_json::Value =
-        serde_json::from_slice(&to_bytes(invoice.into_body(), 1024).await.unwrap()).unwrap();
+        json_response("digital keys response", invoice, 1024).await;
     let path = format!(
         "/api/digital-keys/invoices/{}/financial-facts",
         invoice["id"].as_str().unwrap()
@@ -204,7 +210,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         .await;
     assert_eq!(accepted.status(), StatusCode::OK);
     let fact: serde_json::Value =
-        serde_json::from_slice(&to_bytes(accepted.into_body(), 1024).await.unwrap()).unwrap();
+        json_response("digital keys response", accepted, 1024).await;
     let fact_path = format!("{path}/{}", fact["id"].as_str().unwrap());
     let settlement_path = format!("{fact_path}/settlement");
     let settlement = r#"{"payout_id":"payout-25","payout_line":"row-1","settled_at":2000,"currency":"USD","gross_minor":1000,"provider_fee_minor":20,"marketplace_fee_minor":30,"net_minor":950}"#;
@@ -222,8 +228,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         if expected == StatusCode::OK {
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
             let body: serde_json::Value =
-                serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap())
-                    .unwrap();
+                json_response("digital keys response", response, 2048).await;
             assert_eq!(body["capture_id"], fact["id"]);
             assert_eq!(body["net_minor"], 950);
         }
@@ -248,7 +253,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let chargeback: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap()).unwrap();
+        json_response("digital keys response", response, 2048).await;
     let chargeback_path = format!("{chargebacks_path}/{}", chargeback["id"].as_str().unwrap());
     let recoveries_path = format!("{chargeback_path}/recoveries");
     let recovery = r#"{"source_event":"credit-15","source_line":"row-1","credited_at":2800,"currency":"USD","principal_minor":80}"#;
@@ -277,7 +282,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let recovery: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap()).unwrap();
+        json_response("digital keys response", response, 2048).await;
     let recovery_path = format!("{recoveries_path}/{}", recovery["id"].as_str().unwrap());
     for (path, field, value, permissions, expected) in [
         (
@@ -367,8 +372,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         if expected == StatusCode::OK {
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
             let body: serde_json::Value =
-                serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap())
-                    .unwrap();
+                json_response("digital keys response", response, 2048).await;
             assert_eq!(body[field], value);
             if field == "amount_minor" {
                 assert_eq!(body["line_id"], "A");
@@ -396,7 +400,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         let response = bridge.request(app, availability, request).await;
         assert_eq!(response.status(), StatusCode::OK);
         let body: serde_json::Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+            json_response("digital keys response", response, 1024).await;
         assert_eq!(body, expected);
     }
     for request in [r#"{"pools":["OTHER"]}"#, r#"{"pools":[]}"#] {
@@ -405,18 +409,20 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
             StatusCode::FORBIDDEN
         );
     }
-    let submit = bridge.request(bridge.client, "/api/digital-keys/invoices",
-        r#"{"store_id":"1","invoice_id":"100","invoice_number":"100","order_id":"O1","lines":[{"line_id":"A","pool":"POOL","quantity":1}]}"#).await;
-    assert_eq!(submit.status(), StatusCode::OK);
-    let response: serde_json::Value =
-        serde_json::from_slice(&to_bytes(submit.into_body(), 1024).await.unwrap()).unwrap();
-    let receipt = response["id"].as_str().unwrap();
+    let submission = r#"{"store_id":"1","invoice_id":"100","invoice_number":"100","order_id":"O1","lines":[{"line_id":"A","pool":"POOL","quantity":1}]}"#;
+    let submit = bridge.request(bridge.client, "/api/digital-keys/invoices", submission).await;
+    let submitted = collect("submit invoice", StatusCode::OK, submit, 1024).await.unwrap();
+    let receipt = submitted.check().json_at::<Uuid>("/id").unwrap();
+    let replay = bridge.request(bridge.client, "/api/digital-keys/invoices", submission).await;
+    let replay = collect("replay invoice", StatusCode::OK, replay, 1024).await.unwrap();
+    assert_eq!(replay.check().json_at::<Uuid>("/id").unwrap(), receipt);
+    let receipt = receipt.to_string();
     let lookup = "/api/digital-keys/invoices/lookup";
     let external_id = r#"{"invoice_id":"100"}"#;
     let resolved = bridge.request(bridge.client, lookup, external_id).await;
     assert_eq!(resolved.status(), StatusCode::OK);
     let resolved: serde_json::Value =
-        serde_json::from_slice(&to_bytes(resolved.into_body(), 1024).await.unwrap()).unwrap();
+        json_response("digital keys response", resolved, 1024).await;
     assert_eq!(resolved["id"], receipt);
     assert_eq!(resolved["issued"], false);
     assert_eq!(
@@ -430,15 +436,15 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     let wrong = bridge.request(bridge.other_client, &path, "{}").await;
     assert_eq!(wrong.status(), StatusCode::NOT_FOUND);
     let owner = bridge.request(bridge.client, &path, "{}").await;
-    assert_eq!(owner.status(), StatusCode::OK);
-    assert_eq!(owner.headers()[header::CACHE_CONTROL], "no-store");
-    let payload: serde_json::Value =
-        serde_json::from_slice(&to_bytes(owner.into_body(), 1024).await.unwrap()).unwrap();
-    assert_eq!(payload[0]["product_key"], "DEMO-KEY-001");
+    let delivered = collect("invoice delivery", StatusCode::OK, owner, 1024).await.unwrap();
+    delivered.header(header::CACHE_CONTROL, "no-store").unwrap();
+    let key = delivered.check().json_at::<String>("/0/product_key").unwrap();
+    assert!(key == "DEMO-KEY-001", "unexpected fixture delivery key");
+    assert_eq!(delivered.check().json::<Vec<serde_json::Value>>().unwrap().len(), 1);
     let resolved = bridge.request(bridge.client, lookup, external_id).await;
     assert_eq!(resolved.status(), StatusCode::OK);
     let resolved: serde_json::Value =
-        serde_json::from_slice(&to_bytes(resolved.into_body(), 1024).await.unwrap()).unwrap();
+        json_response("digital keys response", resolved, 1024).await;
     assert_eq!(resolved["issued"], true);
     let ack_path = format!("/api/digital-keys/invoices/{receipt}/delivered");
     for (store, pool) in [("1", "EMPTY"), ("2", "POOL")] {
@@ -464,17 +470,14 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
             StatusCode::NOT_FOUND
         );
     }
-    assert_eq!(
-        bridge.request(client, &path, "{}").await.status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        bridge
-            .request(bridge.client, &ack_path, "{}")
-            .await
-            .status(),
-        StatusCode::OK
-    );
+    let replay = bridge.request(client, &path, "{}").await;
+    let replay = collect("replay delivery", StatusCode::OK, replay, 1024).await.unwrap();
+    replay.header(header::CACHE_CONTROL, "no-store").unwrap();
+    assert!(replay.check().json_at::<String>("/0/product_key").unwrap() == key, "delivery replay changed the key");
+    assert_eq!(replay.check().json::<Vec<serde_json::Value>>().unwrap().len(), 1);
+    let acknowledged = bridge.request(bridge.client, &ack_path, "{}").await;
+    let acknowledged = collect("acknowledge delivery", StatusCode::OK, acknowledged, 1024).await.unwrap();
+    assert_eq!(acknowledged.check().json_at::<String>("/id").unwrap(), receipt);
     assert_eq!(
         bridge.request(bridge.client, &path, "{}").await.status(),
         StatusCode::CONFLICT
@@ -482,7 +485,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     let response = bridge.request(client, availability, "{}").await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+        json_response("digital keys response", response, 1024).await;
     assert_eq!(body, serde_json::json!({"POOL": 0, "EMPTY": 0}));
 
     let report = "/api/digital-keys/pool-report";
@@ -494,7 +497,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         let response = bridge.request(app, report, request).await;
         assert_eq!(response.status(), StatusCode::OK);
         let body: serde_json::Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+            json_response("digital keys response", response, 4096).await;
         let rows = body.as_array().unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 5));

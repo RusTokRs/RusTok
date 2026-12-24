@@ -4,6 +4,7 @@ use axum::{Extension, Router, body::Body, http::StatusCode};
 use rustok_api::{AuthContext, RequestContext, TenantContext};
 use rustok_core::UserRole;
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use rustok_test_utils::response::axum::{CollectedResponse, collect};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection,
     sea_query::{Alias, Expr, Query},
@@ -161,7 +162,13 @@ pub fn router_with_channel(
     }
 }
 
-pub async fn http(router: Router, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+pub async fn http(
+    router: Router,
+    method: &'static str,
+    path: &str,
+    body: Value,
+    expected: StatusCode,
+) -> CollectedResponse {
     let response = router
         .oneshot(
             axum::http::Request::builder()
@@ -177,11 +184,7 @@ pub async fn http(router: Router, method: &str, path: &str, body: Value) -> (Sta
         )
         .await
         .unwrap();
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+    collect(method, expected, response, 1024 * 1024)
         .await
-        .unwrap();
-    let json = serde_json::from_slice(&bytes)
-        .unwrap_or_else(|_| json!({"raw_body": String::from_utf8_lossy(&bytes)}));
-    (status, json)
+        .unwrap()
 }

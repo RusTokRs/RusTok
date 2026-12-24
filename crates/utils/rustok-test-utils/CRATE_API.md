@@ -39,6 +39,9 @@
   absence, empty bodies, UTF-8 text and binary media types. Diagnostics contain
   only static operation labels, assertions and expected pointers, never decoder
   messages or response bytes. Collection must enforce the limit before buffering.
+- `response::axum::collect` (opt-in `axum` feature): bounded stream collection
+  against the exact HTTP status, explicit media types and header assertions.
+  This test dependency is enabled by Blog and Digital Keys, not by default.
 - `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
   consumer's schema or HTTP host; asserts error counts, codes and paths
   independently from typed data, null and absence. This helper does not mount

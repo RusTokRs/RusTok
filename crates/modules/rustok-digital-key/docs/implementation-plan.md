@@ -92,6 +92,14 @@ identity and the current standalone service until the cutover checks pass.
   context. Repeat with real service authentication during installation
   acceptance. Check Accounting effects only with posting configured.
 
+Implementation authored (runtime verification pending): the mounted bridge
+uses the same bounded Axum collector as Blog without a Blog dependency.
+The invoice replay checks the same typed receipt, disclosure replay compares
+the synthetic key without printing it, and delivery acknowledgment checks
+the receipt identity. Existing grant, scope, inventory and report assertions
+remain. The fixture still injects principal context; installed authentication
+and second-tenant evidence are not claimed.
+
 ## Installed operator scenario
 
 After [public contracts and build verification](../../../../docs/roadmaps/platform-delivery.md#start-here),

@@ -6,6 +6,7 @@ use async_graphql::{EmptySubscription, Request, Schema};
 use axum::http::StatusCode;
 use rustok_api::{AuthContext, RichTextDocument};
 use rustok_blog::{BlogMutation, BlogQuery};
+use rustok_test_utils::response::GraphqlCheck;
 use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};
 use transport::{fixture, http, request_context, router};
@@ -14,8 +15,8 @@ use uuid::Uuid;
 #[tokio::test]
 async fn rest_edit_requires_identity_and_replays_exact_patch() {
     let (db, bus, tenant, auth) = fixture().await;
-    let app = router(db.clone(), bus, tenant, Some(auth));
-    let (status, created) = http(
+    let app = router(db.clone(), bus.clone(), tenant.clone(), Some(auth.clone()));
+    let created = http(
         app.clone(),
         "POST",
         "/api/blog/posts",
@@ -23,28 +24,41 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
             "command_id": Uuid::new_v4(), "locale": "en", "title": "Original",
             "content": RichTextDocument::single_paragraph("Body"), "publish": false, "tags": [],
         }),
+        StatusCode::CREATED,
     )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    let path = format!("/api/blog/posts/{}", created.as_str().unwrap());
+    .await
+    .check()
+    .json::<Uuid>()
+    .unwrap();
+    let path = format!("/api/blog/posts/{created}");
     let mut patch = json!({
         "command_id": Uuid::new_v4(), "version": 1, "locale": "en",
         "title": "Edited", "excerpt": null,
     });
     for _ in 0..2 {
-        let (status, response) = http(app.clone(), "PUT", &path, patch.clone()).await;
-        assert_eq!(status, StatusCode::OK, "{response}");
+        http(app.clone(), "PUT", &path, patch.clone(), StatusCode::OK)
+            .await
+            .check()
+            .empty()
+            .unwrap();
     }
+    let mut denied = auth;
+    denied.permissions.clear();
+    let denied_app = router(db.clone(), bus, tenant, Some(denied));
+    http(denied_app, "PUT", &path, patch.clone(), StatusCode::FORBIDDEN)
+        .await
+        .check()
+        .json::<rustok_web::ErrorBody>()
+        .unwrap();
     patch["title"] = json!("Rebound");
-    assert_eq!(
-        http(app.clone(), "PUT", &path, patch.clone()).await.0,
-        StatusCode::CONFLICT
-    );
+    http(app.clone(), "PUT", &path, patch.clone(), StatusCode::CONFLICT)
+        .await
+        .check()
+        .json::<rustok_web::ErrorBody>()
+        .unwrap();
     patch.as_object_mut().unwrap().remove("command_id");
-    assert_eq!(
-        http(app, "PUT", &path, patch).await.0,
-        StatusCode::UNPROCESSABLE_ENTITY
-    );
+    let malformed = http(app, "PUT", &path, patch, StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert!(!malformed.check().text("text/plain").unwrap().is_empty());
     let row = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),
@@ -77,8 +91,13 @@ async fn graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirm
                 "content": RichTextDocument::single_paragraph("Body"), "publish": false, "tags": [],
             }}))), auth.clone(),
     )).await;
-    assert!(created.errors.is_empty(), "{:?}", created.errors);
-    let id = created.data.into_json().unwrap()["createPost"].clone();
+    let created = serde_json::to_value(created).unwrap();
+    let id = GraphqlCheck::new("createPost", &created)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_at::<Uuid>("/createPost")
+        .unwrap();
     let execute = |input: Value, actor: AuthContext| {
         context(Request::new("mutation($id: UUID!, $input: UpdatePostInput!) { updatePost(id: $id, input: $input) }")
             .variables(async_graphql::Variables::from_json(json!({"id": id, "input": input}))), actor)
@@ -89,13 +108,21 @@ async fn graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirm
         json!({"commandId": Uuid::new_v4(), "version": 1, "locale": "en", "title": "Edited"});
     for _ in 0..2 {
         let result = schema.execute(execute(patch.clone(), writer.clone())).await;
-        assert!(result.errors.is_empty(), "{:?}", result.errors);
-        assert_eq!(result.data.into_json().unwrap()["updatePost"], json!(true));
+        let response = serde_json::to_value(result).unwrap();
+        assert!(GraphqlCheck::new("updatePost", &response)
+            .unwrap()
+            .assert_no_errors()
+            .unwrap()
+            .data_at::<bool>("/updatePost")
+            .unwrap());
     }
     let mut denied = writer.clone();
     denied.permissions.clear();
     let result = schema.execute(execute(patch.clone(), denied)).await;
-    assert!(!result.errors.is_empty());
+    let denied_response = serde_json::to_value(&result).unwrap();
+    let denied_check = GraphqlCheck::new("denied updatePost", &denied_response).unwrap();
+    denied_check.assert_error_count(1).unwrap();
+    denied_check.data_missing("/updatePost").unwrap();
     assert!(result.errors.iter().all(|error| {
         error
             .extensions
@@ -114,11 +141,12 @@ async fn graphql_edit_replays_and_distinguishes_durable_rejection_from_unconfirm
     );
     patch["commandId"] = json!(Uuid::new_v4());
     let first = schema.execute(execute(patch.clone(), writer.clone())).await;
-    assert_eq!(first.errors.len(), 1);
-    assert_eq!(
-        first.errors[0].extensions.as_ref().unwrap().get("outcome"),
-        Some(&async_graphql::Value::from("rejected"))
-    );
+    let rejected = serde_json::to_value(&first).unwrap();
+    let rejected_check = GraphqlCheck::new("rejected updatePost", &rejected).unwrap();
+    rejected_check.assert_error_count(1).unwrap();
+    rejected_check.error_extension(0, "/extensions/outcome", "rejected").unwrap();
+    rejected_check.error_path(0, &[json!("updatePost")]).unwrap();
+    rejected_check.data_missing("/updatePost").unwrap();
     let again = schema.execute(execute(patch, writer)).await;
     assert_eq!(first.errors, again.errors);
     let row = db

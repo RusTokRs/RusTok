@@ -227,6 +227,26 @@ Third implementation pass (main base `141908f553984f29d2f957eebabadabed13148fc`)
   `RUSTOK_TEST_UTILS_POSTGRES_ADMIN_URL`; no server was contacted.
   Integration and cleanup-failure evidence are still pending.
 
+Fourth implementation pass (main base `9cc06e1be1b9aeda1a5978fe9ca647d99c3ab271`):
+
+- Authored an opt-in bounded Axum body collector with exact status, explicit
+  JSON/text/empty contracts, header checks, and synthetic stream-failure and
+  byte-limit controls. No schema-engine dependency.
+- Blog's shared fixture no longer substitutes a raw body for invalid JSON.
+  Creation, edit and widget callers use the collector; edit explicitly checks
+  empty successful PUT responses, denied JSON and malformed-request text.
+  Native GraphQL edit checks typed scalar data and rejection extensions.
+- Digital Keys uses the same test-only feature, preserves receipt and grant
+  assertions, and adds receipt and delivery replay checks without printing
+  key material. No new production dependency or authentication claim.
+- Replaced the shell dev-only scan with Cargo metadata checking workspace
+  members, including nested, renamed and target-specific declarations.
+  The lockfile dependency entries were updated for the added test-only feature.
+- Per maintainer instruction, these changes are source-only; Rust checks,
+  metadata guard, before/after consumer tests and all acceptance results
+  await the separate development-branch verification. Scaffold generation
+  remains with its owner.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

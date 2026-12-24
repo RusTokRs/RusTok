@@ -16,9 +16,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
+axum = ["dep:axum"]
 jwt = ["dep:aws-lc-rs", "dep:pem"]
 
 [dependencies]
+axum = { workspace = true, optional = true }
 aws-lc-rs = { workspace = true, optional = true }
 pem = { workspace = true, optional = true }
 async-trait.workspace = true
@@ -36,6 +38,7 @@ tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-test = "0.4"
 

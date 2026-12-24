@@ -287,3 +287,67 @@ impl<'a> GraphqlCheck<'a> {
         Ok(())
     }
 }
+
+/// Optional mounted Axum adapter. Collects the stream with an enforced byte
+/// limit before exposing the transport-neutral assertions.
+#[cfg(feature = "axum")]
+pub mod axum {
+    use super::{ResponseCheck, ResponseError, error};
+    use ::axum::{
+        body::{Body, Bytes, to_bytes},
+        http::{HeaderMap, HeaderName, StatusCode, header::CONTENT_TYPE},
+        response::Response,
+    };
+
+    pub struct CollectedResponse {
+        operation: &'static str,
+        headers: HeaderMap,
+        body: Bytes,
+    }
+
+    impl CollectedResponse {
+        /// The supplied response header must exactly match the expected value.
+        /// The name/value contents are not emitted in failure diagnostics.
+        pub fn header(&self, name: HeaderName, expected: &str) -> Result<(), ResponseError> {
+            let values = self.headers.get_all(name);
+            let mut values = values.iter();
+            if values.next().and_then(|value| value.to_str().ok()) == Some(expected)
+                && values.next().is_none()
+            {
+                Ok(())
+            } else {
+                Err(error(self.operation, "unexpected HTTP header", None))
+            }
+        }
+
+        pub fn check(&self) -> ResponseCheck<'_> {
+            // Multiple content type headers are ambiguous even if one looks valid.
+            let content_type = if self.headers.get_all(CONTENT_TYPE).iter().count() == 1 {
+                self.headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok())
+            } else {
+                None
+            };
+            ResponseCheck {
+                operation: self.operation,
+                content_type,
+                body: &self.body,
+            }
+        }
+    }
+
+    pub async fn collect(
+        operation: &'static str,
+        expected_status: StatusCode,
+        response: Response<Body>,
+        limit: usize,
+    ) -> Result<CollectedResponse, ResponseError> {
+        let (parts, body) = response.into_parts();
+        if parts.status != expected_status {
+            return Err(error(operation, "unexpected HTTP status", None));
+        }
+        let body = to_bytes(body, limit)
+            .await
+            .map_err(|_| error(operation, "bounded body collection failed", None))?;
+        Ok(CollectedResponse { operation, headers: parts.headers, body })
+    }
+}

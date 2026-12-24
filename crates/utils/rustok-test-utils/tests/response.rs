@@ -184,3 +184,34 @@ fn graphql_errors_and_partial_data_are_independent() {
     let success = json!({"data":{"created":true}});
     assert!(GraphqlCheck::new("edit post", &success).unwrap().assert_no_errors().unwrap().data_at::<bool>("/created").unwrap());
 }
+
+#[cfg(feature = "axum")]
+#[tokio::test]
+async fn mounted_adapter_rejects_invalid_json_and_stream_failures() {
+    use axum::{
+        body::{Body, Bytes},
+        http::{Response, StatusCode},
+    };
+    use rustok_test_utils::response::axum::collect;
+
+    let response = |body| Response::builder()
+        .status(StatusCode::OK)
+        .header("content-type", "application/json")
+        .body(body)
+        .unwrap();
+    let exact = collect("edit post", StatusCode::OK, response(Body::from("true")), 4).await.unwrap();
+    assert!(exact.check().json::<bool>().unwrap());
+    let invalid = collect("edit post", StatusCode::OK, response(Body::from("SYNTHETIC_SECRET")), 32).await.unwrap();
+    failure(invalid.check().json::<Value>().unwrap_err(), "invalid JSON", None);
+    let too_large = collect("edit post", StatusCode::OK, response(Body::from("true ")), 4).await;
+    failure(too_large.err().unwrap(), "bounded body collection failed", None);
+    let broken = Body::from_stream(futures_util::stream::iter([
+        Ok(Bytes::from_static(b"true")),
+        Err(std::io::Error::other("SYNTHETIC_SECRET"))
+    ]));
+    failure(
+        collect("edit post", StatusCode::OK, response(broken), 32).await.err().unwrap(),
+        "bounded body collection failed",
+        None,
+    );
+}
