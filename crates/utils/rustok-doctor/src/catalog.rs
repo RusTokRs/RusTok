@@ -31,6 +31,7 @@ enum RuleScope {
 #[serde(rename_all = "snake_case")]
 pub enum SecurityFamily {
     Authorization,
+    Cryptography,
     MemorySafety,
     Ffi,
     Injection,
@@ -45,6 +46,7 @@ impl SecurityFamily {
     pub fn label(self) -> &'static str {
         match self {
             Self::Authorization => "authorization",
+            Self::Cryptography => "cryptography",
             Self::MemorySafety => "memory_safety",
             Self::Ffi => "ffi",
             Self::Injection => "injection",
@@ -134,6 +136,12 @@ pub(crate) mod rule {
     rules! {
         ANTI_SWALLOW = "P-ANTI-SWALLOW" => Source, CodeQuality,
         ATOMIC_BACKPRESSURE = "P-ATOMIC-BACKPRESSURE" => Source, CodeQuality,
+        AUTH_PHC_REHASH_DIMENSIONS = "P-AUTH-PHC-REHASH-DIMENSIONS" => Source, ContractReview; Cryptography, PotentialVulnerability,
+            "The recognized Auth password rehash decision checks Argon2 costs but omits one or both credential-strength dimensions.",
+            "Verify decoded salt length and digest output length against issuance targets; preserve supported legacy verification and upgrade on successful login.",
+        AUTH_REFRESH_RNG_FAILURE = "P-AUTH-REFRESH-RNG-FAILURE" => Source, ContractReview; Cryptography, PotentialVulnerability,
+            "The recognized Auth refresh-token generator uses the panic-capable OS RNG fill rather than the fallible operation.",
+            "Propagate a typed entropy-source failure before issuing a credential; preserve the nonzero 256-bit token and canonical wire format.",
         BATCH_QUERY = "P-BATCH-QUERY" => Source, CodeQuality,
         BLOCKING_IO_IN_ASYNC = "P-BLOCKING-IO-IN-ASYNC" => Source, CodeQuality,
         BOUNDED_OWNER_FACTS = "P-BOUNDED-OWNER-FACTS" => Source, ContractReview; InformationExposure, PotentialVulnerability,
@@ -147,7 +155,7 @@ pub(crate) mod rule {
         CLIENT_PER_REQUEST = "P-CLIENT-PER-REQUEST" => Source, CodeQuality,
         DEAD_TWIN = "P-DEAD-TWIN" => Source, CodeQuality,
         DEBUG_CONFIG_SECRET_REDACTION = "P-DEBUG-CONFIG-SECRET-REDACTION" => Source, ContractReview; InformationExposure, PotentialVulnerability,
-            "A documented secret-bearing configuration type derives Debug or directly exposes a recognized raw field in its formatter.",
+            "A documented secret-bearing configuration, Auth transport or connector acknowledgement type derives Debug or directly exposes a recognized raw field in its formatter.",
             "Use a Debug field allowlist with configured-state facts or omission for secret-bearing fields; test compact and pretty formatting with synthetic sentinels.",
         DEV_DEP_PROD_LEAK = "P-DEV-DEP-PROD-LEAK" => Source, CodeQuality,
         DISTRIBUTED_LEASE_OWNER = "P-DISTRIBUTED-LEASE-OWNER" => Source, ContractReview,
@@ -165,6 +173,9 @@ pub(crate) mod rule {
         LOOP_HELPER_AWAIT = "P-LOOP-HELPER-AWAIT" => Source, CodeQuality,
         LOSSY_JSON_NUMBER = "P-LOSSY-JSON-NUMBER" => Source, CodeQuality,
         MAP_ERR_STRING_CONVERSION_MISMATCH = "P-MAP-ERR-STRING-CONVERSION-MISMATCH" => Compiler, CodeQuality,
+        MOUNTED_SECRET_READ_BOUNDARY = "P-MOUNTED-SECRET-READ-BOUNDARY" => Source, ContractReview; NetworkFilesystem, PotentialVulnerability,
+            "The recognized mounted-secret owner reopens a checked path by name or reads its descriptor without an effective reject-on-oversize byte boundary.",
+            "Use the owner root-relative Unix descriptor open, verify an opened regular file, enforce a maximum-plus-one bounded read and reject oversize before returning a secret.",
         MIGRATION_PANIC = "P-MIGRATION-PANIC" => Source, CodeQuality,
         NIL_IDENTITY_FALLBACK = "P-NIL-IDENTITY-FALLBACK" => Source, ContractReview; Authorization, PotentialVulnerability,
             "A conventionally named identity has an absent-value default or nil fallback.",

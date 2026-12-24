@@ -151,22 +151,47 @@ window, and a repeated owner expiry cannot extend it. The Healthy-to-Active
 claim and first heartbeat finish within the previous window and preserve
 the exact deployment, assignment, agent and next observation identity.
 There is no unbounded first-install ingress or reopening after expiry.
-If the supervisor is awaiting an RPC, the separately scheduled ingress
-tasks close at the previous deadline; they are not an external OS watchdog
-against process/runtime freeze and do not autonomously terminate workers.
-On shutdown it
-closes ingress, drains the exact child, and records the stopped assignment
+If the supervisor is awaiting an RPC, separately scheduled ingress
+tasks close at the previous deadline. A distinct task also owns the sole
+first-install control writer before the W worker admission. Accepted
+heartbeats publish the same conservative deadline throughout the Prepared
+health observation, exact Prepared-to-Healthy handoff and Active
+supervision. The incumbent Prepared budget is retained instead of inferred
+from the stale original assignment. Cancellation or expiry during a
+control write closes the pipe without replaying a partial admission.
+The host's existing EOF protocol immediately closes its admission gate
+and requests ordinary worker shutdown, without needing another supervisor
+poll. This is an independent local EOF request, not hard real-time OS
+enforcement or a proof that accepted work has ceased. The stock Update
+and Recovery worker-control sequences still require their equivalent guard.
+On intentional shutdown it closes ingress, obtains a live explicit EOF
+acknowledgement, drains the exact child, and records the stopped assignment
 under the retained lease. Ingress withdrawal is terminal: the listener is
 closed, all admitted forwarding tasks are joined, and an unsuccessful or
 cancelled close cannot be used to release a launch fence. The stop dispatch
-is checked again after closing ingress and immediately before EOF. On a
-normal error path or drain timeout the supervisor attempts bounded direct
-child termination and waits for the owned child handle. This is failure
-cleanup, never a clean stop receipt. Before a successful drain, a previously
-exited successor or missing control pipe is rejected. Offline startup probes
-retain the child outside the lease-watched future and explicitly reap it on
-lease loss. Agent cancellation/crash, descendants outside this direct child,
-and externally committed operations require separate host evidence. A controller outage or ambiguous exit can leave
+is checked again after closing ingress and inside the sole writer task
+immediately before acknowledged EOF. Watchdog/cancelled EOF never
+authorizes a planned stop receipt or fence release. Failure cleanup joins
+the writer with a bounded wait, allows ordinary host shutdown, and retains
+the fence even if the resulting process exit is successful. On a
+normal error path or drain timeout the supervisor attempts bounded
+termination and waits for the owned child handle. Linux stock launches
+use a dedicated process group, retain the leader without reaping during
+status checks, and inspect group members before accepting the leader's
+successful exit. Executing residual members invalidate clean drain and
+trigger bounded forced group cleanup; if it cannot be confirmed, the fence
+remains quarantined. A previously reaped leader cannot authorize numeric
+PGID signaling or certify group cleanup. Public Linux borrowed drain requires
+its caller to create the dedicated group. Windows retains direct-child
+termination; there is no Windows tree guarantee in this slice. Before a
+successful drain, a previously exited successor or missing control pipe is
+rejected. Offline startup probes retain the child outside the lease-watched
+future and explicitly reap it on lease loss. Drop requests Linux group
+termination before releasing the leader handle, but it cannot wait.
+Trusted roles must not escape the group, change UID to evade proc visibility,
+or run an independent reaper. This is bounded group observation, not an
+atomic kernel cgroup membership proof. Abrupt agent/host death, escaped
+descendants and externally committed operations require separate host evidence. A controller outage or ambiguous exit can leave
 the owner state requiring reconciliation. Do not automatically restart this
 first-install mode or clear a quarantined lock. Use a separate deliberate
 recovery operation.

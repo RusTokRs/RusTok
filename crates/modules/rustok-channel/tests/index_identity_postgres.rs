@@ -18,8 +18,8 @@ use rustok_channel::{
 use rustok_channel_ports::grpc::GrpcChannelIndexIdentity;
 use rustok_core::MigrationSource;
 use rustok_test_utils::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
+    postgres_fixture::{PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DbBackend, IsolationLevel, Statement,
@@ -35,7 +35,7 @@ const OTHER_TENANT: Uuid = Uuid::from_u128(2);
 const FIRST: Uuid = Uuid::from_u128(10);
 const SECOND: Uuid = Uuid::from_u128(20);
 const THIRD: Uuid = Uuid::from_u128(30);
-type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 fn context(tenant_id: Uuid) -> PortContext {
     PortContext::new(
@@ -52,20 +52,14 @@ fn context(tenant_id: Uuid) -> PortContext {
 #[ignore = "requires a disposable PostgreSQL database and starts the standalone Channel binary"]
 async fn channel_identity_generation_and_membership_match_in_process_and_grpc() -> TestResult {
     let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
-    let admin = connect_postgres(&admin_url).await?;
     let name = unique_postgres_database_name("channel_index_identity");
-    create_postgres_database(&admin, &name).await?;
-    let result = async {
-        let url = postgres_database_url(&admin_url, &name);
-        let db = connect_postgres(&url).await?;
+    with_postgres_database(&admin_url, &name, |fixture| async move {
+        let db = fixture.connection();
         install_owner_schema(&db).await?;
         verify_canonical_slug_migration(&db).await?;
-        verify(&db, &url).await
-    }
-    .await;
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    result?;
-    cleanup?;
+        verify(&db, &fixture).await
+    })
+    .await?;
     Ok(())
 }
 
@@ -168,7 +162,7 @@ async fn verify_canonical_slug_migration(db: &DatabaseConnection) -> TestResult 
     Ok(())
 }
 
-async fn verify(db: &DatabaseConnection, url: &str) -> TestResult {
+async fn verify(db: &DatabaseConnection, fixture: &PostgresDatabase) -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let bind = listener.local_addr()?;
     drop(listener);
@@ -179,17 +173,16 @@ async fn verify(db: &DatabaseConnection, url: &str) -> TestResult {
     {
         command.env_remove(key);
     }
-    let mut child = command
-        .env("RUSTOK_CHANNEL_DATABASE_URL", url)
+    command
+        .env("RUSTOK_CHANNEL_DATABASE_URL", fixture.url())
         .env("RUSTOK_CHANNEL_SERVICE_BIND", bind.to_string())
         .env("RUSTOK_CHANNEL_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
         .env("RUSTOK_CHANNEL_INDEX_IDENTITY_TENANTS", TENANT.to_string())
-        .env("RUSTOK_CHANNEL_INDEX_IDENTITY_GRPC_BEARER_TOKEN", TOKEN)
-        .kill_on_drop(true)
-        .spawn()?;
+        .env("RUSTOK_CHANNEL_INDEX_IDENTITY_GRPC_BEARER_TOKEN", TOKEN);
+    let child = fixture.spawn_child(&mut command)?;
     let remote = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            if let Some(status) = child.try_wait()? {
+            if let Some(status) = child.try_wait().await? {
                 return Err(std::io::Error::other(format!(
                     "Channel service exited: {status}"
                 )));
@@ -204,11 +197,8 @@ async fn verify(db: &DatabaseConnection, url: &str) -> TestResult {
     .await??;
 
     let local = PostgresChannelIndexIdentity::new(db.clone());
-    let outcome = verify_observations(db, &local, &remote, &endpoint).await;
-    let stop = child.kill().await;
-    outcome?;
-    stop?;
-    Ok(())
+    // The fixture supervisor always terminates and reaps the direct service.
+    verify_observations(db, &local, &remote, &endpoint).await
 }
 
 async fn verify_observations(

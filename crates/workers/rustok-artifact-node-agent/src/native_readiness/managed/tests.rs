@@ -19,6 +19,8 @@ pub(super) const CHILD_PORT: &str = "RUSTOK_MANAGED_TEST_PORT";
 const CHILD_RELEASE: &str = "RUSTOK_MANAGED_TEST_RELEASE";
 pub(super) const CHILD_HTTP: &str = "RUSTOK_MANAGED_TEST_HTTP";
 const CHILD_ERROR: &str = "RUSTOK_MANAGED_TEST_ERROR";
+#[cfg(target_os = "linux")]
+const CHILD_DESCENDANT: &str = "RUSTOK_MANAGED_TEST_DESCENDANT";
 
 struct TestRoot(PathBuf);
 
@@ -93,6 +95,19 @@ fn managed_child_fixture() {
         stopped.store(true, Ordering::Release);
         server.join().unwrap();
         return;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(witness) = std::env::var_os(CHILD_DESCENDANT) {
+        // Reap the intermediate shell. Its background member deliberately
+        // remains in the native role's own group after the role exits.
+        assert!(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", r#"/bin/sleep 60 & echo $! > "$1"; exit 0"#, "fixture"])
+                .arg(witness)
+                .status()
+                .unwrap()
+                .success()
+        );
     }
     let mut bytes = Vec::new();
     std::io::stdin().read_to_end(&mut bytes).unwrap();
@@ -235,5 +250,63 @@ async fn managed_drain_waits_for_exact_child_and_refuses_unclean_exit() {
                 assert!(error.contains("without confirming clean drain"));
             }
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn managed_drain_refuses_zero_exit_with_residual_group_member() {
+    let root =
+        TestRoot(std::env::temp_dir().join(format!("rustok-drain-group-{}", Uuid::new_v4())));
+    std::fs::create_dir(&root.0).unwrap();
+    let snapshot = snapshot(&root.0);
+    let reserve = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reserve.local_addr().unwrap().port();
+    drop(reserve);
+    let witness = root.0.join("descendant");
+    let release = root.0.join("release");
+    let child = crate::native_process::command(&snapshot)
+        .unwrap()
+        .args([
+            "--exact",
+            "native_readiness::managed::tests::managed_child_fixture",
+        ])
+        .env(CHILD_PORT, port.to_string())
+        .env(CHILD_RELEASE, &release)
+        .env(CHILD_DESCENDANT, &witness)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut child = crate::native_process::OwnedNativeChild::from_spawned(child).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let descendant = loop {
+        if let Ok(raw) = std::fs::read_to_string(&witness)
+            && let Ok(pid) = raw.trim().parse::<u32>()
+            && exact_listener(&mut child, &snapshot, port).await.is_ok()
+        {
+            break pid;
+        }
+        assert!(child.is_running().unwrap() && Instant::now() < deadline);
+        sleep(Duration::from_millis(20)).await;
+    };
+    let mut drain = ManagedNativeDrain::track(&snapshot, &mut child, port)
+        .await
+        .unwrap();
+    std::fs::write(release, []).unwrap();
+    let error = drain.drain(Duration::from_secs(5)).await.unwrap_err();
+    assert!(error.contains("executing process-group members"), "{error}");
+    assert!(error.contains("forced cleanup completed"), "{error}");
+    assert!(drain.drain(Duration::from_secs(5)).await.is_err());
+    drop(drain);
+    assert!(child.id().is_none());
+    match std::fs::read(format!("/proc/{descendant}/stat")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(stat) => {
+            let close = stat.windows(2).rposition(|pair| pair == b") ").unwrap();
+            assert!(matches!(stat.get(close + 2), Some(b'Z' | b'X' | b'x')));
+        }
+        Err(error) => panic!("could not inspect descendant: {error}"),
     }
 }

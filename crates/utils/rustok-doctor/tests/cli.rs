@@ -7634,3 +7634,160 @@ impl std::fmt::Debug for SmtpSettings {
     assert_eq!(profile["family"], "information_exposure");
     assert_eq!(profile["evidence_level"], "potential_vulnerability");
 }
+
+#[test]
+fn secret_debug_ack_owner_security_projection_redacts_enum_match() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-iggy-connector/src/lib.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-iggy-connector/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"enum ConnectorAckToken { IggySdk { delivery_nonce: uuid::Uuid } }
+impl std::fmt::Debug for ConnectorAckToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IggySdk { delivery_nonce: nonce } => f.debug_struct("ConnectorAckToken::IggySdk")
+                .field("SYNTHETIC_ACK_DEBUG_SENTINEL", nonce)
+                .finish(),
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_ACK_DEBUG_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_ACK_DEBUG_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-DEBUG-CONFIG-SECRET-REDACTION"
+    );
+    assert_eq!(report["findings"][0]["line"], 6);
+}
+
+#[test]
+fn auth_crypto_owner_review_is_advisory_and_classified() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-auth/src/credentials.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-auth/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use rand_core::{OsRng, RngCore};
+pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
+    let Some((parsed, params)) = parse_bounded_password_hash(password_hash) else { return true; };
+    if parsed.algorithm.as_str() != "argon2id" { return true; }
+    if parsed.version != Some(0x13) { return true; }
+    params.m_cost() < Params::DEFAULT_M_COST
+        || params.t_cost() < Params::DEFAULT_T_COST
+        || params.p_cost() < Params::DEFAULT_P_COST
+}
+pub fn generate_refresh_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+"#,
+    )
+    .unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert!(!report["findings"].as_array().unwrap().iter().any(|f| {
+        f["pattern_id"] == "P-AUTH-PHC-REHASH-DIMENSIONS"
+            || f["pattern_id"] == "P-AUTH-REFRESH-RNG-FAILURE"
+    }));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let profiles = report["security_rules"].as_object().unwrap();
+    for id in ["P-AUTH-PHC-REHASH-DIMENSIONS", "P-AUTH-REFRESH-RNG-FAILURE"] {
+        assert_eq!(profiles[id]["family"], "cryptography");
+        assert_eq!(profiles[id]["evidence_level"], "potential_vulnerability");
+        let matches = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["pattern_id"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0]["confidence"], "heuristic");
+        assert_eq!(
+            matches[0]["content"],
+            "[source evidence omitted in security review]"
+        );
+    }
+}
+
+#[test]
+fn mounted_secret_read_boundary_owner_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/utils/rustok-secrets/src/lib.rs";
+    fs::create_dir_all(root.join("crates/utils/rustok-secrets/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"impl SecretResolver for MountedFileResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString, SecretError> {
+        let path = self.root.join(key);
+        let root = self.root.canonicalize().map_err(error)?;
+        let path = path.canonicalize().map_err(error)?;
+        if !path.starts_with(&root) { return Err(error); }
+        let value = tokio::fs::read_to_string(path).await.map_err(|_| "SYNTHETIC_MOUNTED_SECRET")?;
+        Ok(SecretString::from(value))
+    }
+}
+"#,
+    )
+    .unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["pattern_id"] == "P-MOUNTED-SECRET-READ-BOUNDARY")
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_MOUNTED_SECRET"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_MOUNTED_SECRET"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(
+        report["findings"][0]["pattern_id"],
+        "P-MOUNTED-SECRET-READ-BOUNDARY"
+    );
+    assert_eq!(
+        report["security_rules"]["P-MOUNTED-SECRET-READ-BOUNDARY"]["family"],
+        "network_filesystem"
+    );
+}

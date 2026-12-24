@@ -17,6 +17,8 @@ on:
       - "crates/modules/rustok-outbox/tests/support/**"
       - "crates/modules/rustok-outbox/Cargo.toml"
       - "crates/modules/rustok-taxonomy/tests/translation_target_postgres.rs"
+      - "crates/modules/rustok-channel/tests/**"
+      - "crates/modules/rustok-channel/Cargo.toml"
       - "crates/libs/rustok-core/src/events/**"
       - "scripts/verify/verify-code-quality.sh"
   workflow_dispatch:
@@ -204,6 +206,25 @@ jobs:
           cargo test --locked -p rustok-taxonomy --test translation_target_postgres change_cursor_keeps_a_write_that_commits_after_a_later_insert -- --exact --nocapture | tee taxonomy-journal.log
           grep -Eq '^running 1 test$' taxonomy-journal.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' taxonomy-journal.log
+
+      - name: Verify small Channel owner fixtures and task cancellation
+        env:
+          RUSTOK_MIGRATION_SMOKE_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-channel --test lifecycle_invariants_postgres fixture_tasks_abort_when_owner_is_dropped -- --exact | tee channel-task.log
+          grep -Eq '^running 1 test$' channel-task.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' channel-task.log
+          for scenario in historical_channel_lifecycle_migration_rolls_back_on_its_own_schema channel_write_reference_port_pins_identity_until_consumer_commit channel_translation_provider_round_trip_on_postgres; do
+            cargo test --locked -p rustok-channel --test lifecycle_invariants_postgres "$scenario" -- --ignored --exact | tee "channel-$scenario.log"
+            grep -Eq '^running 1 test$' "channel-$scenario.log"
+            grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' "channel-$scenario.log"
+          done
+          cargo test --locked -p rustok-channel --test lifecycle_invariants_sqlite channel_translation_provider_round_trip_on_sqlite -- --exact | tee channel-translation-sqlite.log
+          grep -Eq '^running 1 test$' channel-translation-sqlite.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' channel-translation-sqlite.log
+          cargo check --locked -p rustok-channel --features service --test index_identity_postgres
 
   blog-postgres:
     name: Blog owner PostgreSQL contracts

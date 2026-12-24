@@ -1,31 +1,46 @@
 //! Explicit, bounded settlement of an owned direct child. Termination is
 //! not clean-drain evidence, and does not prove descendant/provider quiescence.
 
+use super::OwnedNativeChild;
 use std::{io, process::ExitStatus, time::Duration};
 use tokio::{process::Child, time::timeout};
 
-const FORCE_STOP_LIMIT: Duration = Duration::from_secs(3);
-
-/// Never signal a numeric PID: the retained child handle is the authority.
-/// A reaped child needs no signal; a failed status read is not proof of exit.
-pub(crate) async fn terminate_owned_child(child: &mut Child) -> io::Result<ExitStatus> {
+/// Explicitly stop a borrowed, still-owned child. Linux also confirms
+/// the original process group before reaping the leader.
+pub(crate) async fn terminate_raw_child(child: &mut Child) -> io::Result<ExitStatus> {
     drop(child.stdin.take());
-    if let Some(status) = child.try_wait()? {
-        return Ok(status);
+    #[cfg(target_os = "linux")]
+    {
+        // A raw previously reaped leader cannot establish original group
+        // quiescence or safely address its old PGID.
+        super::group::terminate(child).await
     }
-    if let Err(error) = child.start_kill() {
-        // The child can exit naturally between try_wait and start_kill.
-        return child.try_wait()?.ok_or(error);
+    #[cfg(windows)]
+    {
+        const FORCE_STOP_LIMIT: Duration = Duration::from_secs(3);
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if let Err(error) = child.start_kill() {
+            return child.try_wait()?.ok_or(error);
+        }
+        timeout(FORCE_STOP_LIMIT, child.wait())
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "owned child reap timed out"))?
     }
-    timeout(FORCE_STOP_LIMIT, child.wait())
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "owned child reap timed out"))?
+}
+
+pub(crate) async fn terminate_owned_child(child: &mut OwnedNativeChild) -> io::Result<ExitStatus> {
+    child.terminate().await
 }
 
 /// Preserve the failure even if forced cleanup happens to observe exit code
 /// zero. Callers must not release a launch fence or author a clean receipt
 /// based on this fallback.
-pub(crate) async fn terminate_after_failure(child: &mut Child, reason: String) -> String {
+pub(crate) async fn terminate_after_failure(
+    child: &mut OwnedNativeChild,
+    reason: String,
+) -> String {
     match terminate_owned_child(child).await {
         Ok(_) => {
             format!("{reason}; owned process exit confirmed after failure; local fence retained")
@@ -40,7 +55,7 @@ pub(crate) async fn terminate_after_failure(child: &mut Child, reason: String) -
 /// The caller has already requested authorized EOF. A timeout or wait
 /// failure performs bounded forced cleanup but still returns an error.
 pub(crate) async fn confirm_clean_exit(
-    child: &mut Child,
+    child: &mut OwnedNativeChild,
     limit: Duration,
     context: &str,
 ) -> Result<(), String> {
@@ -49,9 +64,11 @@ pub(crate) async fn confirm_clean_exit(
         Ok(Ok(_)) => Err(format!(
             "{context} did not exit cleanly; local fence retained"
         )),
-        Ok(Err(_)) => {
-            Err(terminate_after_failure(child, format!("could not confirm {context} exit")).await)
-        }
+        Ok(Err(error)) => Err(terminate_after_failure(
+            child,
+            format!("could not confirm {context} exit: {error}"),
+        )
+        .await),
         Err(_) => Err(terminate_after_failure(
             child,
             format!("{context} exit exceeded its drain deadline"),
@@ -68,12 +85,14 @@ mod tests {
 
     #[tokio::test]
     async fn blocked_eof_is_forcibly_reaped_but_not_clean_evidence() {
-        let mut child = Command::new("/bin/sleep")
+        let child = Command::new("/bin/sleep")
+            .process_group(0)
             .arg("60")
             .stdin(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .unwrap();
+        let mut child = OwnedNativeChild::from_spawned(child).unwrap();
         drop(child.stdin.take());
         let error = confirm_clean_exit(&mut child, Duration::from_millis(20), "fixture")
             .await
@@ -87,11 +106,13 @@ mod tests {
     #[tokio::test]
     async fn clean_nonzero_and_previously_reaped_children_remain_distinct() {
         for code in [0, 7] {
-            let mut child = Command::new("/bin/sh")
+            let child = Command::new("/bin/sh")
+                .process_group(0)
                 .args(["-c", &format!("exit {code}")])
                 .kill_on_drop(true)
                 .spawn()
                 .unwrap();
+            let mut child = OwnedNativeChild::from_spawned(child).unwrap();
             let result = confirm_clean_exit(&mut child, Duration::from_secs(2), "fixture").await;
             assert_eq!(result.is_ok(), code == 0);
             assert_eq!(
@@ -99,5 +120,137 @@ mod tests {
                 Some(code)
             );
         }
+    }
+
+    struct Witness(std::path::PathBuf);
+
+    impl Witness {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(format!("rustok-native-group-{}", uuid::Uuid::new_v4())))
+        }
+    }
+
+    impl Drop for Witness {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_file(&self.0)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                tracing::warn!(kind = ?error.kind(), "could not remove native process fixture");
+            }
+        }
+    }
+
+    fn background(script: &str, witness: &Witness) -> OwnedNativeChild {
+        let child = Command::new("/bin/sh")
+            .process_group(0)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .args(["-c", script, "fixture"])
+            .arg(&witness.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        OwnedNativeChild::from_spawned(child).unwrap()
+    }
+
+    async fn witnessed_pid(witness: &Witness) -> u32 {
+        timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(raw) = tokio::fs::read_to_string(&witness.0).await
+                    && let Ok(pid) = raw.trim().parse::<u32>()
+                {
+                    return pid;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("owned descendant reached the fixture")
+    }
+
+    async fn assert_not_executing(pid: u32) {
+        timeout(Duration::from_secs(3), async {
+            loop {
+                match tokio::fs::read(format!("/proc/{pid}/stat")).await {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+                    Ok(stat)
+                        if stat.windows(2).rposition(|pair| pair == b") ").is_some_and(
+                            |index| matches!(stat.get(index + 2), Some(b'Z' | b'X' | b'x')),
+                        ) =>
+                    {
+                        return;
+                    }
+                    _ => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        })
+        .await
+        .expect("owned group member stopped executing")
+    }
+
+    #[tokio::test]
+    async fn successful_leader_with_residual_group_member_is_not_clean() {
+        let witness = Witness::new();
+        let mut child = background(r#"sleep 60 & echo $! > "$1"; exit 0"#, &witness);
+        let descendant = witnessed_pid(&witness).await;
+        let neighbor_witness = Witness::new();
+        let mut neighbor = background(r#"sleep 60 & echo $! > "$1"; wait"#, &neighbor_witness);
+        let neighbor_pid = witnessed_pid(&neighbor_witness).await;
+        let error = confirm_clean_exit(&mut child, Duration::from_secs(3), "fixture")
+            .await
+            .unwrap_err();
+        assert!(error.contains("executing process-group members"), "{error}");
+        assert!(error.contains("exit confirmed after failure"), "{error}");
+        assert!(child.id().is_none());
+        assert!(
+            child.wait().await.is_err(),
+            "forced group cleanup cannot become a clean wait"
+        );
+        assert_not_executing(descendant).await;
+        assert!(
+            neighbor.is_running().unwrap(),
+            "different owned group must not be signaled"
+        );
+        terminate_owned_child(&mut neighbor).await.unwrap();
+        assert_not_executing(neighbor_pid).await;
+    }
+
+    #[tokio::test]
+    async fn cancellation_signals_own_group_before_leader_reaping() {
+        let witness = Witness::new();
+        let child = background(r#"sleep 60 & echo $! > "$1"; wait"#, &witness);
+        let descendant = witnessed_pid(&witness).await;
+        drop(child);
+        assert_not_executing(descendant).await;
+    }
+
+    #[tokio::test]
+    async fn foreign_process_group_is_never_signaled() {
+        let mut child = Command::new("/bin/sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        assert!(super::super::validate_drain_child(&child).is_err());
+        assert!(super::super::group::signal_owned_group(&child).is_err());
+        assert!(child.try_wait().unwrap().is_none());
+        // Fixture-only cleanup via the exact direct child handle.
+        child.kill().await.unwrap();
+    }
+    #[tokio::test]
+    async fn raw_reaped_leader_does_not_claim_group_cleanup() {
+        let raw = Command::new("/bin/sh")
+            .process_group(0)
+            .args(["-c", "exit 0"])
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut child = OwnedNativeChild::from_spawned(raw).unwrap();
+        // Test-only simulate a misuse of the exposed raw observation handle.
+        assert!(Child::wait(&mut child).await.unwrap().success());
+        assert!(terminate_owned_child(&mut child).await.is_err());
     }
 }

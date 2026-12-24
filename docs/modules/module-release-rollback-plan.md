@@ -1907,16 +1907,28 @@ backend preflight.
   closes the owned control pipe. The original stop deadline is checked
   immediately before EOF; if it expired, no planned exit receipt is emitted.
   Failed startup, unclean drain or an unconfirmed ingress join triggers
-  bounded direct-child cleanup without clearing the launch fence. The
-  verified direct-child exit is not process-tree or external-effect proof.
+  bounded cleanup without clearing the launch fence. On Linux the
+  supervisor launches an isolated process group and retains the unreaped
+  leader until group settlement. Executing group members after leader exit
+  invalidate clean stop; forced group cleanup cannot create a receipt.
+  This is observational cooperative-group evidence, not complete process
+  tree or external-effect proof, and Windows still has direct-child control.
   First-install ingress now shares the same bounded local deadline mechanism
   as temporary successor/Recovery ingress. Its accepted owner heartbeat
   updates the independently timed forwarding window, and the exact
   Healthy-to-Active claim handoff is bounded by the incumbent local budget.
   Repeated owner expiry cannot extend authority and expired windows cannot
   reopen. This constrains local TCP admission/forwarding even while the
-  supervisor is awaiting owner IO; it does not certify termination of the
-  private backend or workers when the entire agent/runtime is stalled. Successor launch now has a separate
+  supervisor is awaiting owner IO. The first-install worker/traffic
+  control writer is now retained by a separately timed task before W and
+  tracks the accepted Prepared, Healthy and Active windows; the first
+  claim handoff cannot revive an expired control pipe. Watchdog EOF
+  closes host admission and requests ordinary shutdown, but only a
+  still-authorized explicit EOF acknowledgement followed by proved
+  clean exit can produce a planned stop receipt. No claim is made that
+  workers have ceased before that proof, on whole-runtime freeze, or
+  under the Update/Recovery worker-control sequences that still need
+  their independent deadline guard. Successor launch now has a separate
   operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only

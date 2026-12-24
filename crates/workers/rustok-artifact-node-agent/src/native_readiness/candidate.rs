@@ -4,14 +4,14 @@ use std::{collections::BTreeMap, path::Path, process::Stdio, time::Duration};
 
 use tokio::time::{sleep, timeout};
 
+use crate::native_process::OwnedNativeChild;
 use reqwest::{Client, StatusCode};
 use rustok_modules::ModuleStaticDistributionAssignmentWorkItem;
 use rustok_runtime::NativeRoleProbeSnapshot;
 use serde::Deserialize;
-use tokio::process::Child;
 use uuid::Uuid;
 
-use super::{NativeReadinessObserver, exact_listener, live_pid, loopback_reply};
+use super::{NativeReadinessObserver, exact_owned_listener, loopback_reply};
 use crate::native_lease::NativeAssignmentLease;
 
 const PREFLIGHT_LIMIT: Duration = Duration::from_secs(15);
@@ -72,7 +72,7 @@ impl NativeReadinessObserver {
 
         let mut lease = NativeAssignmentLease::new(work);
         lease.renew(&mut self.controller).await?;
-        let mut child = crate::native_process::command(snapshot)
+        let child = crate::native_process::command(snapshot)
             .map_err(|_| "could not initialize the native candidate process".to_string())?
             .arg("native-candidate")
             .arg(port.to_string())
@@ -82,6 +82,8 @@ impl NativeReadinessObserver {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| "could not start the verified native candidate".to_string())?;
+        let mut child = OwnedNativeChild::from_spawned(child)
+            .map_err(|_| "could not own the native candidate process group".to_string())?;
         let checked = timeout(
             PREFLIGHT_LIMIT,
             lease.watch(
@@ -92,7 +94,8 @@ impl NativeReadinessObserver {
         .await;
 
         // Even a revoked claim or a timed-out HTTP request must not leave an
-        // orphan child. On cancellation, kill_on_drop still owns the child.
+        // orphan group. On cancellation the owned wrapper signals its exact
+        // Linux group while the leader is still waitable.
         stop_child(&mut child).await?;
         let status =
             checked.map_err(|_| "native candidate preflight timed out".to_string())???;
@@ -130,19 +133,21 @@ pub(super) fn validate_environment(environment: &BTreeMap<String, String>) -> Re
 async fn observe_candidate(
     http: &Client,
     snapshot: &NativeRoleProbeSnapshot,
-    child: &mut Child,
+    child: &mut OwnedNativeChild,
     port: u16,
 ) -> Result<NativeCandidateStatus, String> {
     let listener = loop {
-        live_pid(child)?;
-        if let Ok(listener) = exact_listener(child, snapshot, port).await {
+        if !matches!(child.is_running(), Ok(true)) {
+            return Err("native candidate process or group is no longer live".into());
+        }
+        if let Ok(listener) = exact_owned_listener(child, snapshot, port).await {
             break listener;
         }
         sleep(POLL_INTERVAL).await;
     };
     let (code, body) = loopback_reply(http, port, "/health/candidate").await?;
     let status = decode_candidate_response(code, &body)?;
-    if exact_listener(child, snapshot, port).await? != listener {
+    if exact_owned_listener(child, snapshot, port).await? != listener {
         return Err("native candidate listener changed during preflight".into());
     }
     Ok(status)
@@ -161,7 +166,7 @@ fn decode_candidate_response(
     }
 }
 
-async fn stop_child(child: &mut Child) -> Result<(), String> {
+async fn stop_child(child: &mut OwnedNativeChild) -> Result<(), String> {
     crate::native_process::terminate_owned_child(child)
         .await
         .map(drop)

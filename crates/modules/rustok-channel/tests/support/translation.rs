@@ -21,7 +21,7 @@ pub async fn round_trip(
     db: &DatabaseConnection,
     tenant: Uuid,
     other_tenant: Uuid,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn Error + Send + Sync>> {
     prepare_owner_operation_receipt_schema(&SchemaManager::new(db)).await?;
     let owner = ChannelService::new(db.clone());
     let english = owner

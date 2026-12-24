@@ -1026,6 +1026,163 @@ omitted from security output. Full tests/xtask acceptance are deferred
 to maintainer. D07.5 still needs the remaining Iggy/Storage/connector/Auth
 owner cases and external evidence; no general confidentiality proof.
 
+### D07.5: more confidentiality owner boundaries — 2026-12-24
+
+Extended the same `P-DEBUG-CONFIG-SECRET-REDACTION` AST contract-review ID
+and security profile, rather than registering duplicate rules, to Iggy,
+its connector, Storage and Auth GraphQL/bootstrap/REST. Only the documented
+owner files/types and specific raw fields are selected, including string
+vectors/maps and the opaque acknowledgement enum's historical consumer ID
+and current delivery nonce. The shared single-expression formatter-chain
+scanner now handles the exact unguarded enum-match binding as well as raw
+struct fields. Conditional patterns, shadowed/multistatement builders,
+unknown wrappers, macros, aliases and indirect formatting remain outside
+the rule. Nested Iggy configurations are checked at the actual unsafe leaf,
+not duplicated on the outer wrapper. Rule title/observation text now covers
+credential DTOs as well as configurations.
+
+**History:** compared unchanged previous Doctor with the candidate on
+seven exact before/after pairs (the previous Doctor produced no matches for
+these newly selected owners). Corrected direct exposures:
+
+- `78878bee2` Iggy runtime: 2 leaf configurations (outer wrapper
+  duplicates are not counted).
+- `db1f47681` connector configuration: 2 (2 separate acknowledgement
+  defects remained until the next fix).
+- `f4a861a61` acknowledgement metadata/enum: 2.
+- `368768a9b` S3 endpoint/public URL formatter: 2.
+- `8e1b955f2` local storage base URL: 1 (also visible before the S3 fix;
+  counted only here).
+- `974e5fbe8` Auth credential inputs/bootstrap/browser authorization: 12.
+- `59bf52f9e` Auth recovery input and OAuth redirect formatter: 2 (the
+  two distinct observations that remained after the previous Auth fix).
+
+Total: 23 distinct repaired findings, not an estimate of live
+vulnerabilities. The final corrected owner versions are clean for this
+rule. Six deliberate edits to current source copies (Iggy environment,
+S3 endpoint, GraphQL recovery email, bootstrap password, OAuth redirect,
+and acknowledgement match-arm nonce forwarding) each produce one review.
+The ecosystem comparison from the preceding checkpoint still applies:
+this is an owner-level Debug exposure contract, not a replacement for
+CodeQL's source-to-log-sink analysis. No CodeQL run is claimed.
+
+**Verification:** two focused source tests, two focused CLI tests, three
+security CLI regressions, scoped Clippy and fmt pass. On nine actual owner
+files, ordinary inclusive and security JSON are byte-identical before and
+after (7 inclusive unrelated findings, zero security findings, zero parse
+failures). On 410 real server files, inclusive JSON remains byte-identical
+(129 findings, no parse failures). The ordinary catalog remains unchanged;
+34 executable security IDs, no new gate or CI trigger. Full package tests
+and xtask acceptance are left to the maintainer. D07.5 broader secret-flow,
+crypto/randomness and owner-review gaps remain open.
+
+### D07.5: credential-strength lifecycle and RNG failure — 2026-12-24
+
+Added the `cryptography` primary security family and two narrow
+nonblocking source contract reviews for the canonical Auth credentials
+owner, without adding a cryptographic analyzer:
+
+- Promoted existing `P-AUTH-PHC-REHASH-DIMENSIONS`. The recognized
+  classifier admits the bounded PHC parser, canonical algorithm/version
+  rejection, and exact OR-chain of cost, digest-length and salt-length
+  predicates. The rule distinguishes missing salt, digest or both.
+  Unknown alternative guard/control shapes abstain; a rehash decision
+  is not the same as rejecting an otherwise verifiable legacy hash.
+- Added `P-AUTH-REFRESH-RNG-FAILURE` for the historical direct
+  `rand_core::OsRng.fill_bytes` call on the recognized 32-byte refresh
+  buffer before hexadecimal encoding. It is a panic/failure-propagation
+  review, not a claim of weak OS randomness or a generally complete
+  entropy test. Other RNG APIs, aliases and control flow remain review.
+
+**Historical and independent evidence:** owner correction
+`7a0b75546b638fef50a9233161556a8597167aff` adds both missing rehash
+dimensions, and `f148fa6f62e4c82e94822c4d3b68d9a5877d5c09` replaces
+panic-capable RNG fill with typed failure propagation. The previous Doctor
+had no observations for these IDs; the candidate reports exactly one
+in each historical parent and zero in the corresponding corrected files.
+Four mutations of current owner source (remove salt, remove digest, remove
+both, restore direct infallible RNG fill) each yield one expected review.
+
+A standalone control used the actual workspace Argon2 0.6.0 and
+password-hash 0.6.1 parser/parameter types with the exact old and fixed
+classifier bodies. Five synthetic PHC length combinations demonstrate
+that three weaker admitted credentials were missed by the earlier
+classifier and correctly selected for upgrade by the fixed one, while
+two current/stronger combinations remain untouched. No password hashing
+or real credentials were involved. The same control compiled the exact
+historical RNG generator with rand_core 0.6.4; that release's OS RNG
+implementation panics when its fallible fill returns an error. Strict
+standard Clippy accepted both old implementations; no actual OS entropy
+failure was induced. CodeQL's
+[weak-sensitive-data-hashing query](https://codeql.github.com/codeql-query-help/rust/rust-weak-sensitive-data-hashing/)
+covers weak algorithms for sensitive data, whereas these checks concern
+Auth's established lifecycle and RNG failure contract. CodeQL was not
+run on owner source in this checkpoint; no alert count is asserted.
+
+**Verification:** focused library and CLI tests, four security CLI
+regressions, scoped Clippy/fmt, and standalone synthetic classifier test
+passed. Previous versus candidate inclusive hygiene reports remain
+byte-identical on the actual Auth source (87 Rust files / 33 findings)
+and server (410 Rust files / 129 findings), both without parse failures.
+Catalog changes are precisely the existing owner-review promotion and
+new RNG contract ID: 222 native / 12 compiler / 602 owner-review becomes
+224 / 12 / 601. Security coverage is 36 IDs across ten families, no
+new gate or CI trigger. Full package and xtask acceptance remain with
+the maintainer. D07.5 still has broader cryptography/secret-flow and
+owner-review gaps; neither a clean scan nor strong algorithm choice
+proves complete credential safety.
+
+### D07.6: mounted-secret containment and bounded descriptor reads — 2026-12-24
+
+Added the owner-scoped advisory `P-MOUNTED-SECRET-READ-BOUNDARY` source
+rule in the existing network/filesystem family. It recognizes only the
+canonical mounted-file resolver and its current read helper, the supported
+join/canonicalize/containment statements, and immediate path open or
+descriptor-read operations. A single diagnostic ID distinguishes the
+historical path reopen after containment, unbounded direct read of the
+recognized opened descriptor, and a cap equal to the accepted maximum
+(which cannot distinguish truncation from an exactly-at-limit value).
+The existing owner requires root-relative descriptor opens without
+substituted symlinks on Unix, regular-file validation, a maximum-plus-one
+bounded read and oversize rejection. This rule is not an exhaustive proof
+of those operations: unknown aliases, alternative control/data flow and
+the separate non-Unix open fallback remain owner review. It does not
+infer generic path injection or claim the current platform is safe.
+
+**Actual evidence:** `5f81e9abb35fcfbb70e79ce37dc8fd0d6799b3df` (“Bound
+mounted secret reads and fence filesystem replacement”) replaced the
+historical canonicalize / starts_with / unbounded read-by-path with the
+current checked descriptor owner. The previous Doctor returns zero
+findings on either historical file. The candidate reports one exact
+path reopen on the historical parent, zero on the fixed version.
+Three independent mutations of current source copies (restore
+read-by-path open, remove the reader's cap, change cap to exactly the
+accepted maximum) each yield one appropriate owner-review finding.
+
+**Independent control:** a standalone Linux synthetic-fixture test with
+the real standard filesystem APIs and libc demonstrated that containment
+of an observed pathname does not establish the identity of a subsequent
+open; a no-follow open rejects the replaced final component in this
+controlled case. A four-byte cap on a five-byte input appears to return
+four bytes, whereas maximum plus one followed by rejection distinguishes
+oversize and accepts the exactly-at-limit control. Strict standard Clippy
+accepted the old read and bounded alternatives; the fixture contained no
+real secrets and no external service. CodeQL's
+[path-injection query](https://codeql.github.com/codeql-query-help/rust/rust-path-injection/)
+addresses uncontrolled data reaching file paths; the owner rule concerns
+the later open and the specific secret-read boundary even after path
+containment. No CodeQL owner scan or alert count is claimed.
+
+**Verification:** focused source and CLI tests, four security CLI
+regressions, scoped Clippy and fmt passed. Previous versus candidate
+inclusive JSON is byte-identical on the real Secret resolver source
+(4 Rust files / 2 unrelated findings) and server (410 files / 129
+findings), both without parse failures. Security inventory now contains
+37 explicitly selected IDs; existing gate behavior remains unchanged.
+Full package and separately rebuilt xtask acceptance remain with the
+maintainer. D07.6 still needs network URL/redirect, other filesystem
+owners and platform-specific evidence; no general TOCTOU proof.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

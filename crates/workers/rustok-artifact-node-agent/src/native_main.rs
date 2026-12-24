@@ -913,7 +913,10 @@ mod tests {
         let log = std::fs::File::create(fixture.receipt.with_extension("log")).unwrap();
         // The predecessor's release and Active lease are fixture-owned.
         // This is a real Digital Case process, run in ordinary managed mode.
-        let mut child = tokio::process::Command::new(snap.executable())
+        let mut command = tokio::process::Command::new(snap.executable());
+        #[cfg(target_os = "linux")]
+        command.process_group(0);
+        let mut child = command
             .arg("native-managed")
             .current_dir(snap.working_directory())
             .env_clear()

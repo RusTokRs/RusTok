@@ -558,6 +558,27 @@ ordering, current governed host admission, and canonical fixture migrations;
 the historical manual/scheduled host runtime remains maintainer evidence.
 
 
+Exact [CAT-4 source run 51601291935](https://github.com/RusTokRs/RusTok/actions/runs/51601291935)
+and [Rust Formatting 51601291864](https://github.com/RusTokRs/RusTok/actions/runs/51601291864)
+passed on `e816959fcc98738e02d1d89a872d55fa746917c4`, as did all six
+[Test utilities jobs](https://github.com/RusTokRs/RusTok/actions/runs/51601291934)
+and both Product owner workflows. Nineteen of twenty workflows passed;
+Migration Compatibility passed preflight, append-only, fresh incremental,
+apply-all and preserved N-1 upgrade. Its latest rollback failed on unchanged
+registry migration 000351's intentional refusal to discard command receipt
+evidence. Resolving that mismatch requires an approved migration-harness
+contract change, not deleting receipts or changing published owner migrations.
+
+Channel adopts exclusive supervisor ownership for four lifecycle databases
+and its standalone Index identity database. Every spawned lock contender uses
+an abort-on-drop JoinSet; the service process is registered before readiness
+polling and reaped before database cleanup. Scope, historical migration
+boundary and business assertions are retained. The existing scoped CI now
+executes a synthetic task cancellation regression and three exact real
+PostgreSQL cases (historical rollback, consumer write fence, translation),
+plus the SQLite translation case and standalone compile-only check. Full
+combined lifecycle and live service evidence remain manual. Fresh CI pending.
+
 
 ## Verification
 

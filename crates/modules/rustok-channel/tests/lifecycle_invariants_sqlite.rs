@@ -1347,7 +1347,7 @@ mod translation;
 
 #[tokio::test]
 async fn channel_translation_provider_round_trip_on_sqlite()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let db = setup_channel_db().await;
     let tenant = Uuid::new_v4();
     let other = Uuid::new_v4();

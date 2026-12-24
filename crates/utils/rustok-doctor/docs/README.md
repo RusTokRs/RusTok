@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 33 source diagnostics and one optional compiler
+The current map contains 36 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -97,16 +97,41 @@ gate restrictions. A clean security review does not demonstrate absence
 of vulnerability. Neither security evidence level establishes exploitability,
 regardless of severity or confidence.
 
-The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks the documented host
-settings/database/JWT types and current Cache deployment settings owner
-(with the historical host Cache declaration retained for baseline scans).
-It detects a direct Debug derive on a recognized raw credential/configuration
-field or direct raw field forwarding in the canonical formatter builder
-chain. It is an advisory owner-contract check before any actual log sink,
-not a general diagnostic taint detector. Redacting wrappers, unrelated
-types, conditional declarations, aliases and other formatting flows
-remain outside this narrow source proof. See the canonical catalog
-for owner names, historical evidence and the remaining review surface.
+The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
+settings/database/JWT, Cache deployment settings, Iggy runtime and connector
+settings, Storage configuration, and Auth GraphQL/bootstrap/REST credential
+types (including historical owner shapes for baseline scans). It detects
+direct Debug derives on recognized raw fields and direct raw forwarding in
+the single-expression formatter builder chain. The connector's opaque
+acknowledgement enum also checks its historical consumer ID/current
+delivery nonce, including direct forwarding from a recognized match arm.
+This is an advisory owner-contract check before any actual log sink, not
+a general diagnostic taint detector. Nested redacting owners are checked
+independently rather than warning on an outer wrapper. Redacting wrappers,
+unrelated types, conditional declarations, aliases, shadowed/multi-statement
+builders and other formatter flows remain outside this narrow source review.
+See the canonical catalog for precise owner contracts and limitations.
+
+The cryptography family includes two advisory Auth owner contracts:
+`P-AUTH-PHC-REHASH-DIMENSIONS` detects the recognized password rehash
+classifier when its canonical cost predicate omits the salt or digest
+strength target. `P-AUTH-REFRESH-RNG-FAILURE` detects the historical
+panic-capable OS RNG operation in the canonical 32-byte refresh-token
+generator. Both recognize narrow supported owner shapes and abstain
+on alternate control/data flow. No general cryptographic safety,
+entropy or password strength proof is claimed; established ecosystem
+scanners continue to run separately.
+
+The filesystem family includes `P-MOUNTED-SECRET-READ-BOUNDARY`, a
+nonblocking review of the canonical mounted-secret owner. It recognizes
+a direct path reopen following the known canonicalization/containment
+sequence, or a direct owner descriptor read without its enforced
+maximum-plus-one boundary (including a cap exactly equal to the accepted
+maximum, which cannot distinguish truncation). It does not prove path
+containment, special-file safety or platform-specific descriptor behavior.
+Alternative flows and the separate non-Unix open fallback remain owner
+review. This complements independent generic path-injection and resource
+analysis.
 
 ## Selecting files
 

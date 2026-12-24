@@ -34,6 +34,7 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-channel/Cargo.toml",
   "crates/modules/rustok-events-module/Cargo.toml",
   "crates/modules/rustok-channel/admin/src/ui/leptos/channel_card.rs",
+  "crates/modules/rustok-channel/tests/index_identity_postgres.rs",
 ];
 
 function buildFixture(mutate = () => {}) {
@@ -423,4 +424,25 @@ test("fails when Channel admin reintroduces per-channel module management", () =
   expectFailure(({ write, original }) => {
     write(card, original(card) + "\ntransport::bind_module(token, tenant, id, &payload);");
   }, "Channel admin must not manage module availability");
+});
+
+const POSTGRES_FIXTURE = "crates/modules/rustok-channel/tests/lifecycle_invariants_postgres.rs";
+const STANDALONE_FIXTURE = "crates/modules/rustok-channel/tests/index_identity_postgres.rs";
+
+test("fails if a lifecycle scope bypasses database ownership", () => {
+  expectFailure(({ write, original }) => {
+    write(POSTGRES_FIXTURE, original(POSTGRES_FIXTURE).replace("with_postgres_database(&admin_url, &name,", "unowned_scope(&admin_url, &name,"));
+  }, "all four Channel PostgreSQL scopes must use exclusive fixture ownership");
+});
+
+test("fails if a lock contender can detach", () => {
+  expectFailure(({ write, original }) => {
+    write(POSTGRES_FIXTURE, original(POSTGRES_FIXTURE).replace("spawn_fixture_task(async move", "tokio::spawn(async move"));
+  }, "Channel PostgreSQL fixture bypass: tokio::spawn(");
+});
+
+test("fails if standalone Channel child is not registered", () => {
+  expectFailure(({ write, original }) => {
+    write(STANDALONE_FIXTURE, original(STANDALONE_FIXTURE).replace("fixture.spawn_child(&mut command)", "command.spawn()"));
+  }, "standalone Channel fixture bypass: .spawn()?");
 });

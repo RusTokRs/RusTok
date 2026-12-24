@@ -7396,3 +7396,291 @@ impl std::fmt::Debug for SmtpSettings {
     );
     assert!(selected(path, cache).is_empty());
 }
+
+#[test]
+fn secret_debug_extended_owner_review_checks_raw_collections_and_credentials() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .collect::<Vec<_>>()
+    };
+    let iggy = "crates/modules/rustok-iggy/src/config.rs";
+    let source = r#"#[derive(Debug)] struct BundledConfig { arguments: Vec<String>, environment: std::collections::BTreeMap<String, String> }
+struct ExternalConfig { addresses: std::vec::Vec<String>, password: String }
+impl std::fmt::Debug for ExternalConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalConfig")
+            .field("addresses_configured", &self.addresses)
+            .field("password_configured", &!self.password.is_empty())
+            .finish()
+    }
+}
+#[derive(Debug)] struct IggyConfig { bundled: BundledConfig, external: ExternalConfig }
+"#;
+    assert_eq!(
+        selected(iggy, source)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [1, 6]
+    );
+    assert!(selected("src/config.rs", source).is_empty());
+    let clean = r#"#[derive(Debug)] struct BundledConfig { arguments: Vec<SecretString>, environment: BTreeMap<String, SecretString> }
+#[derive(Debug)] struct ExternalConfig { addresses: Vec<RedactedAddress>, password: SecretString }
+"#;
+    assert!(selected(iggy, clean).is_empty());
+
+    let connector = "crates/modules/rustok-iggy-connector/src/lib.rs";
+    let source = r#"#[derive(Debug)] struct BundledConnectorConfig { environment: BTreeMap<String, String> }
+#[derive(Debug)] struct ExternalConnectorConfig { addresses: Vec<String> }
+#[derive(Debug)] struct SubscriberMessageMetadata { ack_token: Option<String> }
+#[derive(Debug)] enum ConnectorAckToken { IggySdk { consumer_id: String }, Simulated { stream: String } }
+"#;
+    assert_eq!(selected(connector, source).len(), 4);
+    let current = r#"enum ConnectorAckToken { IggySdk { delivery_nonce: uuid::Uuid }, Simulated { stream: String } }
+impl std::fmt::Debug for ConnectorAckToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IggySdk { delivery_nonce: nonce } => f.debug_struct("ConnectorAckToken::IggySdk")
+                .field("nonce_configured", nonce)
+                .finish(),
+            Self::Simulated { stream } => f.debug_struct("ConnectorAckToken::Simulated").field("stream", stream).finish(),
+        }
+    }
+}
+"#;
+    let hits = selected(connector, current);
+    assert_eq!(hits.iter().map(|f| f.line).collect::<Vec<_>>(), [6]);
+    assert!(selected("src/lib.rs", current).is_empty());
+    for clean in [
+        current.replace(".field(\"nonce_configured\", nonce)", ".field(\"nonce_configured\", &true)"),
+        current.replace("Self::IggySdk { delivery_nonce: nonce } =>", "Self::IggySdk { delivery_nonce: nonce } if condition =>"),
+        r#"#[derive(Debug)] enum ConnectorAckToken { IggySdk { delivery_nonce: Opaque }, Simulated { consumer_id: String } }"#.to_string(),
+    ] {
+        assert!(selected(connector, &clean).is_empty(), "{clean}");
+    }
+
+    let storage = "crates/utils/rustok-storage/src/runtime.rs";
+    let s3 = r#"struct S3StorageConfig { endpoint_url: Option<String>, public_base_url: Option<String>, bucket: String }
+impl fmt::Debug for S3StorageConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("S3StorageConfig").field("endpoint_url", &self.endpoint_url)
+            .field("public_base_url", &self.public_base_url)
+            .field("bucket", &self.bucket)
+            .finish()
+    }
+}"#;
+    assert_eq!(
+        selected(storage, s3)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [4, 5]
+    );
+
+    let graphql = "crates/modules/rustok-auth/src/graphql/auth_types.rs";
+    let credentials = r#"#[derive(Debug)] struct SignInInput { email: String, password: String }
+#[derive(Debug)] struct ForgotPasswordInput { email: String }
+#[derive(Debug)] struct UpdateProfileInput { name: Option<String> }
+#[derive(Debug)] struct SignUpInput { password: SecretString }
+"#;
+    assert_eq!(
+        selected(graphql, credentials)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        selected(
+            "crates/modules/rustok-auth/src/bootstrap.rs",
+            "#[derive(Debug)] struct AuthUserBootstrapRequest { email: String, password: String }"
+        )
+        .len(),
+        1
+    );
+    let rest = "crates/modules/rustok-auth/src/rest.rs";
+    let oauth = r#"struct TokenRequest { redirect_uri: Option<String>, client_secret: Option<String>, grant_type: String }
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenRequest").field("redirect_uri", &self.redirect_uri)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
+            .field("grant_type", &self.grant_type).finish()
+    }
+}
+#[derive(Debug)] struct AuthorizeRequest { code_challenge: String }
+"#;
+    assert_eq!(
+        selected(rest, oauth)
+            .iter()
+            .map(|f| f.line)
+            .collect::<Vec<_>>(),
+        [4, 9]
+    );
+    let shadowed = r#"struct TokenRequest { redirect_uri: Option<String> }
+impl std::fmt::Debug for TokenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let f = other_builder;
+        f.debug_struct("TokenRequest").field("redirect_uri", &self.redirect_uri).finish()
+    }
+}"#;
+    assert!(selected(rest, shadowed).is_empty());
+}
+
+#[test]
+fn auth_crypto_owner_review_targets_rehash_dimensions_and_rng_failure() {
+    let path = Path::new("crates/modules/rustok-auth/src/credentials.rs");
+    let old = r#"pub fn password_hash_needs_rehash(password_hash: &str) -> bool {
+    let Some((parsed, params)) = parse_bounded_password_hash(password_hash) else { return true; };
+    if parsed.algorithm.as_str() != "argon2id" { return true; }
+    if parsed.version != Some(0x13) { return true; }
+    params.m_cost() < Params::DEFAULT_M_COST
+        || params.t_cost() < Params::DEFAULT_T_COST
+        || params.p_cost() < Params::DEFAULT_P_COST
+}
+"#;
+    let digest =
+        "        || params.output_len().is_none_or(|len| len < Params::DEFAULT_OUTPUT_LEN)\n";
+    let salt = "        || parsed.salt.as_ref().is_none_or(|salt| salt.len() < Salt::RECOMMENDED_LENGTH)\n";
+    let check = |source: &str| {
+        rustok_doctor::scan_source(path, source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-PHC-REHASH-DIMENSIONS")
+            .collect::<Vec<_>>()
+    };
+    let with = |extra: &str| format!("{}{extra}}}\n", old.strip_suffix("}\n").unwrap());
+    let both = check(old);
+    assert_eq!(both.len(), 1);
+    assert!(both[0].rule_name.contains("Salt And Digest"));
+    let missing_salt = check(&with(digest));
+    assert_eq!(missing_salt.len(), 1);
+    assert!(missing_salt[0].rule_name.contains("Omits Salt"));
+    let missing_digest = check(&with(salt));
+    assert_eq!(missing_digest.len(), 1);
+    assert!(missing_digest[0].rule_name.contains("Omits Digest"));
+    assert!(check(&with(&format!("{digest}{salt}"))).is_empty());
+    assert!(check(&with("        || owner_checks(&parsed, &params)\n")).is_empty());
+    assert!(
+        check(&old.replace(
+            "    params.m_cost()",
+            "    if alternate_check() { return true; }\n    params.m_cost()"
+        ))
+        .is_empty()
+    );
+    assert!(check(&old.replace("return true; }", "return false; }")).is_empty());
+    assert!(
+        rustok_doctor::scan_source(Path::new("src/credentials.rs"), old)
+            .iter()
+            .all(|f| f.pattern_id != "P-AUTH-PHC-REHASH-DIMENSIONS")
+    );
+    assert!(
+        both.iter()
+            .chain(&missing_salt)
+            .chain(&missing_digest)
+            .all(|f| f.confidence == rustok_doctor::Confidence::Heuristic
+                && f.evidence == rustok_doctor::Evidence::Ast)
+    );
+
+    let rng = r#"use rand_core::{OsRng, RngCore};
+pub fn generate_refresh_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+"#;
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(path, source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-AUTH-REFRESH-RNG-FAILURE")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(rng).len(), 1);
+    assert_eq!(
+        selected(&rng.replace("OsRng.fill_bytes", "rand_core::OsRng.fill_bytes")).len(),
+        1
+    );
+    assert!(
+        selected(&rng.replace("rand_core::{OsRng, RngCore}", "other::{OsRng, RngCore}")).is_empty()
+    );
+    assert!(selected(&rng.replace("OsRng.fill_bytes(&mut bytes);", "OsRng.try_fill_bytes(&mut bytes).map_err(|_| AuthError::RefreshTokenGenerationFailed)?;")).is_empty());
+    assert!(selected(&rng.replace("generate_refresh_token", "test_rng")).is_empty());
+    assert!(selected(&rng.replace("[0u8; 32]", "[0u8; 16]")).is_empty());
+}
+
+#[test]
+fn mounted_secret_read_boundary_owner_review_checks_path_and_byte_limits() {
+    let path = "crates/utils/rustok-secrets/src/lib.rs";
+    let legacy = r#"impl SecretResolver for MountedFileResolver {
+    async fn resolve(&self, key: &str) -> Result<SecretString, SecretError> {
+        let path = self.root.join(key);
+        let root = self.root.canonicalize().map_err(error)?;
+        let path = path.canonicalize().map_err(error)?;
+        if !path.starts_with(&root) { return Err(error); }
+        let value = tokio::fs::read_to_string(path).await.map_err(error)?;
+        Ok(SecretString::from(value))
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-MOUNTED-SECRET-READ-BOUNDARY")
+            .collect::<Vec<_>>()
+    };
+    let hits = selected(path, legacy);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 7);
+    assert!(hits[0].rule_name.contains("Reopened By Path"));
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    assert!(selected("src/lib.rs", legacy).is_empty());
+    for clean in [
+        legacy.replace("MountedFileResolver", "OtherResolver"),
+        legacy.replace("return Err(error);", "record_error();"),
+        legacy.replace("let value =", "let path = different_path; let value ="),
+        legacy.replace("tokio::fs::read_to_string(path)", "owner_safe_read(path)"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+
+    let current = r#"fn read_mounted_secret(root: &Path, key: &str) -> Result<SecretString, SecretError> {
+    let path = root.join(key);
+    let root = root.canonicalize().map_err(error)?;
+    let path = path.canonicalize().map_err(error)?;
+    let relative = path.strip_prefix(&root).map_err(error)?;
+    let metadata = path.metadata().map_err(error)?;
+    if !metadata.is_file() || metadata.len() > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    let file = open_mounted_secret(&root, relative).map_err(error)?;
+    let metadata = file.metadata().map_err(error)?;
+    if !metadata.is_file() || metadata.len() > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    let mut value = String::new();
+    file.take(MAX_MOUNTED_SECRET_BYTES + 1).read_to_string(&mut value).map_err(error)?;
+    if value.len() as u64 > MAX_MOUNTED_SECRET_BYTES { return Err(error); }
+    Ok(SecretString::from(value))
+}
+"#;
+    assert!(selected(path, current).is_empty());
+    let reopened = current.replace(
+        "open_mounted_secret(&root, relative)",
+        "std::fs::File::open(path)",
+    );
+    let hits = selected(path, &reopened);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Reopened By Path"));
+    let unbounded = current.replace("file.take(MAX_MOUNTED_SECRET_BYTES + 1)", "file");
+    let hits = selected(path, &unbounded);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Without Byte Budget"));
+    let truncating = current.replace("MAX_MOUNTED_SECRET_BYTES + 1", "MAX_MOUNTED_SECRET_BYTES");
+    let hits = selected(path, &truncating);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].rule_name.contains("Cannot Detect Oversize"));
+    let other_file = unbounded.replace(
+        "let mut value",
+        "let file = independent_reader; let mut value",
+    );
+    assert!(selected(path, &other_file).is_empty());
+    let unknown_bound = current.replace("MAX_MOUNTED_SECRET_BYTES + 1", "owner_read_budget");
+    assert!(selected(path, &unknown_bound).is_empty());
+}
