@@ -8173,6 +8173,83 @@ fn owner_http_stored_response_review_reuses_the_whole_body_rule() {
 }
 
 #[test]
+fn owner_http_captcha_response_reuses_whole_body_rule() {
+    let path = "crates/modules/rustok-security/src/adapters/captcha.rs";
+    let source = r#"#[cfg(feature = "captcha-http")]
+pub mod http_adapters {
+    struct TurnstileVerifier { client: reqwest::Client }
+    impl CaptchaVerifierPort for TurnstileVerifier {
+        async fn verify(&self, token: &str) -> Result<bool> {
+            let response = self.client.post("https://provider.invalid/verify").form(&token).send().await.map_err(error)?;
+            let body: VerificationApiResponse = response.json().await.map_err(error)?;
+            Ok(body.success)
+        }
+    }
+}"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-FULL-BODY-BUFFER")
+            .collect::<Vec<_>>()
+    };
+    for owner in ["TurnstileVerifier", "RecaptchaVerifier"] {
+        let provider = source.replace("TurnstileVerifier", owner);
+        let findings = selected(path, &provider);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 7);
+        assert!(findings[0].rule_name.contains("CAPTCHA"));
+        assert_eq!(findings[0].evidence, rustok_doctor::Evidence::Ast);
+        let header_only = provider.replace(
+            "let body: VerificationApiResponse",
+            "if response.content_length().is_some_and(|len| len > limit) { return Err(error()); }\n            let body: VerificationApiResponse",
+        );
+        assert_eq!(selected(path, &header_only).len(), 1);
+        let status = provider.replace(
+            "let body: VerificationApiResponse",
+            "if !response.status().is_success() { return Err(error()); }\n            let body: VerificationApiResponse",
+        );
+        assert_eq!(selected(path, &status).len(), 1);
+        assert!(selected("src/captcha.rs", &provider).is_empty());
+        for clean in [
+            provider.replace(
+                "response.json().await.map_err(error)?",
+                "bounded_json(response).await?",
+            ),
+            provider.replace(
+                "response.json().await.map_err(error)?",
+                "response.chunk().await.map_err(error)?",
+            ),
+            provider.replace("client: reqwest::Client", "client: BoundedClient"),
+            provider.replace("self.client.post", "other.post"),
+            provider.replace(
+                "https://provider.invalid/verify",
+                "http://provider.invalid/verify",
+            ),
+            provider.replace(".form(&token)", ""),
+            provider.replace(
+                "let body: VerificationApiResponse",
+                "let response = bounded(response);\n            let body: VerificationApiResponse",
+            ),
+            provider.replace(
+                "let body: VerificationApiResponse",
+                "inspect(&response);\n            let body: VerificationApiResponse",
+            ),
+            provider.replace("CaptchaVerifierPort", "OtherVerifierPort"),
+            provider.replace("fn verify", "fn other"),
+            provider.replace("http_adapters", "unrelated"),
+            provider.replace("#[cfg(feature = \"captcha-http\")]", "#[cfg(test)]"),
+            provider.replace(
+                "pub mod http_adapters {",
+                "pub mod http_adapters { use other as reqwest;",
+            ),
+            format!("mod reqwest {{}}\n{provider}"),
+        ] {
+            assert!(selected(path, &clean).is_empty(), "{clean}");
+        }
+    }
+}
+
+#[test]
 fn auth_credential_work_admission_owner_review_checks_dispatch_and_permit_lifetime() {
     let host = "apps/server/src/auth.rs";
     let owner = "crates/modules/rustok-auth/src/credentials.rs";

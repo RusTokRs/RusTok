@@ -2544,6 +2544,58 @@ gate, complete tenant fallback and unscoped row candidate controls
 remain intact. No owner runtime behavior, dependency, CI trigger or
 general analyzer changed. Full suites remain with the maintainer.
 
+### D07.7: bound CAPTCHA verification response materialization — 2026-12-24
+
+Input main `ee0c2de43f2c48294da6c734c09a3fe43ee9c626`. The
+Security HTTP adapters reviewed for credential redirect policy also
+have a separate resource bound: Turnstile and reCAPTCHA both POST a
+form using their typed reqwest client and decode the entire stored
+response using `response.json().await` at
+`crates/modules/rustok-security/src/adapters/captcha.rs:140,198`.
+The default captcha-http feature enables these adapters. The configured
+five-second timeout does not impose a response-byte limit, and the
+owner response DTO itself is not a bound on raw body bytes. The previous
+Doctor reported neither materialization. No actual provider response,
+host memory usage, deployed key or exploit was assessed.
+
+Extended the existing `P-RUST-HTTP-FULL-BODY-BUFFER` native producer and
+preserved its CodeQuality / ResourceSafety / PotentialVulnerability
+profile (no duplicate rule or new gate). The new branch requires the
+exact Security owner file, canonical inline http_adapters module
+(ordinary or captcha-http cfg), both recognized named verifier types
+with an explicit file-local reqwest Client field, the
+CaptchaVerifierPort::verify async method, fixed HTTPS self.client
+POST/form/send, and the directly awaited whole-body consumption of the
+same stored response. The established bounded response-use visitor
+is reused; length/status/header observations do not constitute a
+running byte cap. Unknown/competing module or client declarations,
+unrecognized form/request shapes, response transfer/shadow, bounded
+decoder and chunked read controls do not match. This is not a generic
+network taint or protocol model. The existing Stripe, artifact HTTP,
+Automation and typed header-preflight selectors remain unchanged.
+
+**Independent evidence:** pinned reqwest 0.13.5 source implements
+`Response::json` by awaiting full bytes before Serde deserialization.
+Two isolated loopback HTTP fixture tests with Tokio 1.54.1 and
+synthetic chunked bodies lacking Content-Length passed: whole JSON read
+accepted a 16 KiB body despite the comparison's synthetic 8 KiB cap;
+streaming rejects before appending excess bytes and accepts an exactly
+8 KiB body. The cap describes retained application bytes, not the
+library's chunk buffers or process RSS. Strict Clippy also passed.
+No external destination or real provider credentials were accessed.
+The 8 KiB cap is fixture-only, not a new owner production policy.
+
+**Verification:** 2 focused source tests, 26 security CLI tests, 2
+independent loopback tests (30 distinct tests). Pinned Clippy and fmt
+passed. Inclusive before/after comparison of 36 scopes (preceding 35
+plus Automation): 4,531 Rust files, all 1,648 complete existing
+finding records retained, precisely two new Security candidates,
+zero AST failures. Security coverage JSON byte-identical, 56 executable
+security IDs unchanged. No owner source, dependency pins, external
+scanner settings or workflow triggers modified; full package and
+runtime tests remain with the maintainer. D08 remains conditional
+on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

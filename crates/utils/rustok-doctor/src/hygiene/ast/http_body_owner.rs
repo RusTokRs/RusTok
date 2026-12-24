@@ -1,4 +1,4 @@
-//! Direct, historical stored-response reads at the platform's documented HTTP
+//! Direct stored-response reads at the platform's documented HTTP
 //! byte-budget owners. Reuse the existing whole-body diagnostic; this is not
 //! general reqwest type resolution or interprocedural resource analysis.
 use std::path::Path;
@@ -16,6 +16,7 @@ enum Owner {
     Stripe,
     Artifact,
     Workflow,
+    Captcha,
 }
 
 impl Owner {
@@ -26,23 +27,30 @@ impl Owner {
             Some(Self::Artifact)
         } else if path.ends_with("crates/modules/rustok-automation/src/steps/http.rs") {
             Some(Self::Workflow)
+        } else if path.ends_with("crates/modules/rustok-security/src/adapters/captcha.rs") {
+            Some(Self::Captcha)
         } else {
             None
         }
     }
 
     fn matches(self, implementation: &syn::ItemImpl, method: &syn::ImplItemFn) -> bool {
-        let (owner, trait_name, function) = match self {
-            Self::Stripe => ("StripePaymentProvider", None, "post_form"),
+        let (owners, trait_name, function): (&[&str], _, _) = match self {
+            Self::Stripe => (&["StripePaymentProvider"], None, "post_form"),
             Self::Artifact => (
-                "ArtifactHttpCapabilityBroker",
+                &["ArtifactHttpCapabilityBroker"],
                 Some("CapabilityBroker"),
                 "invoke",
             ),
-            Self::Workflow => ("HttpStep", Some("WorkflowStep"), "execute"),
+            Self::Workflow => (&["HttpStep"], Some("WorkflowStep"), "execute"),
+            Self::Captcha => (
+                &["TurnstileVerifier", "RecaptchaVerifier"],
+                Some("CaptchaVerifierPort"),
+                "verify",
+            ),
         };
         matches!(implementation.self_ty.as_ref(), syn::Type::Path(ty)
-            if ty.qself.is_none() && ty.path.is_ident(owner))
+            if ty.qself.is_none() && owners.iter().any(|owner| ty.path.is_ident(owner)))
             && match (&implementation.trait_, trait_name) {
                 (None, None) => true,
                 (Some((path, _)), Some(name)) => path.is_ident(name),
@@ -57,6 +65,7 @@ impl Owner {
             Self::Stripe => name == "request",
             Self::Artifact => name == "request_builder",
             Self::Workflow => name == "req" || name == "request",
+            Self::Captcha => false,
         }
     }
 }
@@ -239,6 +248,32 @@ fn returns_ok_binding(expr: &Expr, name: &syn::Ident) -> bool {
             && simple_ident(&arm.body) == Some(name)))
 }
 
+// The two CAPTCHA owners use their own typed client directly, not a local
+// request-builder binding. Require the exact POST/form chain to a fixed HTTPS
+// origin; do not guess the receiver type from the method name.
+fn captcha_request(expr: &Expr) -> bool {
+    let Expr::MethodCall(form) = expr else {
+        return false;
+    };
+    let Expr::MethodCall(post) = form.receiver.as_ref() else {
+        return false;
+    };
+    form.method == "form"
+        && form.args.len() == 1
+        && form.turbofish.is_none()
+        && !conditional_attributes(&form.attrs)
+        && post.method == "post"
+        && post.args.len() == 1
+        && post.turbofish.is_none()
+        && !conditional_attributes(&post.attrs)
+        && matches!(post.args.first(), Some(Expr::Lit(literal)) if
+            matches!(&literal.lit, syn::Lit::Str(url) if url.value().starts_with("https://")))
+        && matches!(post.receiver.as_ref(), Expr::Field(field) if
+            matches!(&field.member, syn::Member::Named(name) if name == "client")
+                && simple_ident(&field.base).is_some_and(|name| name == "self")
+                && !conditional_attributes(&field.attrs))
+}
+
 // Owner method and canonical local names are deliberately part of the proof
 // boundary; no generic interpretation of a method named send is made.
 fn sent_response<'a>(
@@ -253,8 +288,12 @@ fn sent_response<'a>(
     let call = awaited_call(match_value(init))?;
     let direct_send = call.method == "send"
         && call.args.is_empty()
-        && simple_ident(&call.receiver).is_some_and(|request| {
-            owner.request_name(request) && request_origin(owner, preceding, request)
+        && (if matches!(owner, Owner::Captcha) {
+            captcha_request(&call.receiver)
+        } else {
+            simple_ident(&call.receiver).is_some_and(|request| {
+                owner.request_name(request) && request_origin(owner, preceding, request)
+            })
         })
         && !matches!(init, Expr::Match(_));
     let artifact_execute = matches!(owner, Owner::Artifact)
@@ -347,10 +386,22 @@ fn scan_method(owner: Owner, block: &syn::Block) -> Option<AstFinding> {
             return Some(AstFinding {
                 line,
                 pattern_id: RUST_HTTP_FULL_BODY_BUFFER,
-                rule_name: "HTTP Owner Response Materialized Before Enforcing Byte Budget",
+                rule_name: if matches!(owner, Owner::Captcha) {
+                    "CAPTCHA Provider Response Materialized Without Visible Byte Limit"
+                } else {
+                    "HTTP Owner Response Materialized Before Enforcing Byte Budget"
+                },
                 severity: Severity::Medium,
-                message: "The recognized HTTP owner consumes its stored response through a whole-body read. Header length and post-read checks do not enforce the byte budget during materialization.".to_owned(),
-                suggested_fix: "Use the owner's streaming chunk loop and enforce the configured byte budget before appending each chunk, preserving status and remote outcome/error semantics.".to_owned(),
+                message: if matches!(owner, Owner::Captcha) {
+                    "The recognized CAPTCHA provider consumes its stored reqwest response through a whole-body read. A fixed endpoint or request timeout does not impose a response-byte limit."
+                } else {
+                    "The recognized HTTP owner consumes its stored response through a whole-body read. Header length and post-read checks do not enforce the byte budget during materialization."
+                }.to_owned(),
+                suggested_fix: if matches!(owner, Owner::Captcha) {
+                    "Define a small owner-approved response-byte budget and enforce it before appending each chunk, then decode the bounded JSON while preserving status, verification and error semantics."
+                } else {
+                    "Use the owner's streaming chunk loop and enforce the configured byte budget before appending each chunk, preserving status and remote outcome/error semantics."
+                }.to_owned(),
             });
         }
         let mut other = OtherUse {
@@ -365,16 +416,100 @@ fn scan_method(owner: Owner, block: &syn::Block) -> Option<AstFinding> {
     None
 }
 
+fn binds_reqwest(tree: &syn::UseTree, parent: Option<&syn::Ident>) -> bool {
+    match tree {
+        syn::UseTree::Path(path) => binds_reqwest(&path.tree, Some(&path.ident)),
+        syn::UseTree::Group(group) => group.items.iter().any(|tree| binds_reqwest(tree, parent)),
+        syn::UseTree::Name(name) if name.ident == "self" => {
+            parent.is_some_and(|id| id == "reqwest")
+        }
+        syn::UseTree::Name(name) => name.ident == "reqwest",
+        syn::UseTree::Rename(rename) => rename.rename == "reqwest",
+        syn::UseTree::Glob(_) => false,
+    }
+}
+
+fn reqwest_shadow(items: &[Item]) -> bool {
+    items.iter().any(|item| {
+        matches!(item, Item::Mod(module) if module.ident == "reqwest")
+            || matches!(item, Item::Use(item) if binds_reqwest(&item.tree, None))
+            || matches!(item, Item::Type(item) if item.ident == "reqwest")
+    })
+}
+
+fn captcha_scope(file: &syn::File) -> Option<&[Item]> {
+    let mut modules = file.items.iter().filter_map(|item| match item {
+        Item::Mod(module) if module.ident == "http_adapters" => Some(module),
+        _ => None,
+    });
+    let module = modules.next()?;
+    if modules.next().is_some() || reqwest_shadow(&file.items) {
+        return None;
+    }
+    // Admit only this owner's ordinary declaration or its canonical feature
+    // gate, not unknown alternatives or test-only copies.
+    if module.attrs.iter().any(|attr| {
+        if attr.path().is_ident("cfg") {
+            !matches!(attr.parse_args::<syn::Meta>(), Ok(syn::Meta::NameValue(value))
+                if value.path.is_ident("feature")
+                    && matches!(&value.value, Expr::Lit(literal) if
+                        matches!(&literal.lit, syn::Lit::Str(feature) if feature.value() == "captcha-http")))
+        } else {
+            attr.path().is_ident("cfg_attr")
+        }
+    }) {
+        return None;
+    }
+    let (_, items) = module.content.as_ref()?;
+    (!reqwest_shadow(items)).then_some(items)
+}
+
+fn typed_captcha_owner(items: &[Item], implementation: &syn::ItemImpl) -> bool {
+    let syn::Type::Path(ty) = implementation.self_ty.as_ref() else {
+        return false;
+    };
+    let Some(owner) = ty.path.get_ident() else {
+        return false;
+    };
+    let mut declarations = items.iter().filter_map(|item| match item {
+        Item::Struct(item) if &item.ident == owner => Some(item),
+        _ => None,
+    });
+    let Some(declaration) = declarations.next() else {
+        return false;
+    };
+    declarations.next().is_none()
+        && !conditional_attributes(&declaration.attrs)
+        && declaration.generics.params.is_empty()
+        && matches!(&declaration.fields, syn::Fields::Named(fields) if
+            fields.named.iter().any(|field| field.ident.as_ref().is_some_and(|name| name == "client")
+                && !conditional_attributes(&field.attrs)
+                && matches!(&field.ty, syn::Type::Path(ty) if
+                    ty.qself.is_none() && ty.path.segments.len() == 2
+                        && ty.path.segments.first().is_some_and(|part| part.ident == "reqwest" && part.arguments.is_empty())
+                        && ty.path.segments.last().is_some_and(|part| part.ident == "Client" && part.arguments.is_empty()))))
+}
+
 pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding> {
     let Some(owner) = Owner::path(path) else {
         return Vec::new();
     };
+    let scope = if matches!(owner, Owner::Captcha) {
+        let Some(scope) = captcha_scope(file) else {
+            return Vec::new();
+        };
+        scope
+    } else {
+        &file.items
+    };
     let mut findings = Vec::new();
-    for item in &file.items {
+    for item in scope {
         let Item::Impl(implementation) = item else {
             continue;
         };
-        if conditional_attributes(&implementation.attrs) {
+        if conditional_attributes(&implementation.attrs)
+            || (matches!(owner, Owner::Captcha) && !typed_captcha_owner(scope, implementation))
+        {
             continue;
         }
         for item in &implementation.items {

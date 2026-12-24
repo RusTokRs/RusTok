@@ -8105,6 +8105,45 @@ fn http_owner_whole_body_security_projection_uses_existing_rule() {
 }
 
 #[test]
+fn captcha_http_owner_security_projection_uses_existing_body_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-security/src/adapters/captcha.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"#[cfg(feature = "captcha-http")]
+pub mod http_adapters {
+    struct RecaptchaVerifier { client: reqwest::Client }
+    impl CaptchaVerifierPort for RecaptchaVerifier {
+        async fn verify(&self, token: &str) -> Result<bool> {
+            let response = self.client.post("https://provider.invalid/verify").form(&token).send().await?;
+            let body: VerificationApiResponse = response.json().await.map_err(SYNTHETIC_CAPTCHA_BODY_SENTINEL)?;
+            Ok(body.success)
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_CAPTCHA_BODY_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_CAPTCHA_BODY_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-FULL-BODY-BUFFER";
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "resource_safety");
+    assert_eq!(
+        report["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
+}
+
+#[test]
 fn permit_owner_security_projection_is_advisory_and_redacted() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
