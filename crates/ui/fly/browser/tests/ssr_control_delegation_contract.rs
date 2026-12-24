@@ -9,7 +9,7 @@ fn nested_component_selection_uses_one_nearest_canvas_target() {
     assert!(contains(
         "event.target.closest(\"[data-fly-canvas] [data-fly-component-id]\")"
     ));
-    assert!(contains("this.select(componentId, \"ssr-control\")"));
+    assert!(contains("this.select(componentId, \"ssr-control\", componentElement)"));
     assert!(contains("event.preventDefault()"));
     assert!(!contains(
         "element.addEventListener(\"click\", () => this.select(componentId, \"ssr-control\")"
@@ -47,13 +47,23 @@ fn hydrated_workspace_actions_and_selection_have_one_transport_owner() {
     assert!(contains(
         "componentElement.closest(\"[data-fly-wasm-hydrated='true']\")"
     ));
+    // Only the source island can own this selection, not an unrelated
+    // hydrated island elsewhere in the workspace.
     assert!(contains(
+        "source === \"ssr-control\" && sourceElement instanceof Element && sourceElement.closest(\"[data-fly-wasm-hydrated='true']\") !== null"
+    ));
+    assert!(contains("!wasmOwnsSelection && source !== \"server\""));
+    assert!(!contains(
         "source === \"ssr-control\" && this.root.querySelector(\"[data-fly-wasm-hydrated='true']\")"
     ));
 }
 
 #[test]
 fn selection_intents_do_not_reapply_the_selected_component_hint() {
-    assert!(contains("intent !== \"select\""));
-    assert!(contains("intent !== \"focus_requested\""));
+    assert!(contains(
+        "const SELECTION_HINT_FREE_INTENTS = new Set([\"select\", \"focus_requested\","
+    ));
+    assert!(contains(
+        "if (SELECTION_HINT_FREE_INTENTS.has(intent)) { delete payload.selected_component_id;"
+    ));
 }

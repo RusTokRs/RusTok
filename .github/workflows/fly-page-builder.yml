@@ -160,6 +160,14 @@ jobs:
       - name: Reject stale browser selections outside the active page
         if: ${{ !cancelled() }}
         run: cargo test --locked -p rustok-page-builder-admin --lib stale_selection_hints_are_optional_only_for_non_component_intents
+      - name: Verify empty history preserves the in-flight preview
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-page-builder-admin --lib no_op_undo_preserves_an_in_flight_preview
+      - name: Verify draft token locks and network status accessibility
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p rustok-page-builder-admin --lib token_lock_
+          cargo test --locked -p rustok-page-builder-admin --lib editor_ssr_renders_localized_network_status_alongside_document_status
       - name: Verify Pages SSR endpoint follows the opened page
         if: ${{ !cancelled() }}
         run: cargo test --locked -p rustok-pages-admin --lib open_page_follows_the_page_a_form_opens_or_creates

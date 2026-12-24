@@ -537,6 +537,12 @@ impl AdminCanvasController {
                 Ok(())
             }
             UiEffect::Undo => {
+                // The UI already checked the History capability. Empty history
+                // is a harmless shortcut, not a document mutation.
+                if !self.editor.history().can_undo() {
+                    self.synchronize_revision();
+                    return Ok(());
+                }
                 let active_root = self.active_root_id();
                 self.editor.undo()?;
                 self.preserve_renamed_active_page(active_root.as_deref());
@@ -545,6 +551,12 @@ impl AdminCanvasController {
                 Ok(())
             }
             UiEffect::Redo => {
+                // The UI already checked the History capability. Empty history
+                // is a harmless shortcut, not a document mutation.
+                if !self.editor.history().can_redo() {
+                    self.synchronize_revision();
+                    return Ok(());
+                }
                 let active_root = self.active_root_id();
                 self.editor.redo()?;
                 self.preserve_renamed_active_page(active_root.as_deref());

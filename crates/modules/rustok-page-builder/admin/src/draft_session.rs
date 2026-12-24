@@ -7189,10 +7189,14 @@ mod tests {
         // A directory at the token lock path cannot be opened as a regular
         // lock file, so the operation fails closed instead of running unlocked.
         let dir = temp_store_dir();
-        let lock = dir.join("tokSTALE01.lock");
-        fs::create_dir_all(&lock).expect("lock path directory");
+        let _store = file_store(&dir);
+        let lock_dir = dir.join(LOCKS_DIR);
+        let lock = lock_dir.join("tokSTALE01.lock");
+        fs::create_dir(&lock).expect("lock path directory");
 
-        let outcome = with_token_lock(&dir, "tokSTALE01", || Ok(()));
+        let outcome: Result<(), SsrDraftSessionError> = with_token_lock(&lock_dir, "tokSTALE01", || {
+            panic!("an invalid token lock must not run the action")
+        });
         assert!(matches!(outcome, Err(SsrDraftSessionError::Io(_))));
         fs::remove_dir_all(&dir).expect("cleanup");
     }
@@ -7200,7 +7204,8 @@ mod tests {
     #[test]
     fn token_lock_is_released_when_its_file_handle_is_dropped() {
         let dir = temp_store_dir();
-        let path = dir.join("tokDROP01.lock");
+        let _store = file_store(&dir);
+        let path = dir.join(LOCKS_DIR).join("tokDROP01.lock");
         let holder = open_lock_file(&path).expect("holder");
         holder.lock().expect("acquire holder lock");
         let contender = open_lock_file(&path).expect("contender");
@@ -7257,9 +7262,11 @@ mod tests {
     #[test]
     fn token_lock_is_released_when_an_operation_unwinds() {
         let dir = temp_store_dir();
+        let _store = file_store(&dir);
+        let lock_dir = dir.join(LOCKS_DIR);
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             with_token_lock(
-                &dir,
+                &lock_dir,
                 "tokPANIC01",
                 || -> Result<(), SsrDraftSessionError> {
                     panic!("simulate a process-local panic while the token lock is held");
@@ -7268,7 +7275,7 @@ mod tests {
         }));
         assert!(outcome.is_err());
 
-        with_token_lock(&dir, "tokPANIC01", || Ok(()))
+        with_token_lock(&lock_dir, "tokPANIC01", || Ok(()))
             .expect("unwinding drops the lock descriptor");
         drop(fs::remove_dir_all(&dir));
     }

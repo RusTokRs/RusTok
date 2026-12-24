@@ -1642,8 +1642,7 @@ mod tests {
                 exclude: BTreeSet::new(),
                 version_pins: Default::default(),
             };
-            let preview =
-                ManifestManager::preview_initial_presets(&template, &selection).unwrap();
+            let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
             assert_eq!(
                 preview.modules.keys().cloned().collect::<BTreeSet<_>>(),
                 expected
@@ -1654,7 +1653,11 @@ mod tests {
                 preview.build_blocker
             );
             assert!(
-                preview.candidate_manifest.settings.default_enabled.is_empty()
+                preview
+                    .candidate_manifest
+                    .settings
+                    .default_enabled
+                    .is_empty()
             );
             let exported = toml::to_string_pretty(&preview.candidate_manifest).unwrap();
             let exported: rustok_manifest::ModulesManifest = toml::from_str(&exported).unwrap();
