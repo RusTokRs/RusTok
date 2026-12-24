@@ -15,7 +15,6 @@ use crate::middleware::rate_limit::{
 use crate::modules;
 use crate::modules::{DeploymentSurfaceContract, ManifestManager};
 use crate::services::cache_runtime::ensure_cache_service;
-use crate::services::event_bus::transactional_event_bus_from_context;
 use crate::services::event_transport_factory::{build_event_runtime, registry_event_transport};
 use crate::services::graphql_schema::init_graphql_schema;
 use crate::services::host_runtime::{
@@ -322,7 +321,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
         runtime_ctx.shared_insert(
             rustok_content_orchestration::build_content_orchestration_service(
                 runtime_ctx.db_clone(),
-                transactional_event_bus_from_context(&runtime_ctx),
+                crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
             ),
         );
         #[cfg(all(

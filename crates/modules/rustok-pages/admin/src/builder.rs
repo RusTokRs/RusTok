@@ -214,6 +214,7 @@ async fn pages_page_builder_capability(
 ///
 /// The intent endpoint and the host preview route both reach the same render through this, so a
 /// preview they answer cannot differ in policy, rollout gating or authorization.
+#[cfg(feature = "ssr")]
 pub(crate) async fn execute_preview_capability(
     snapshot: PagesBuilderSaveSnapshot,
     input: PreviewPageBuilderInput,

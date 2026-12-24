@@ -30,6 +30,11 @@ on:
       - "crates/modules/rustok-distribution/src/static_settings.rs"
       - "crates/modules/rustok-distribution/src/lib.rs"
       - "apps/server/src/graphql/starter.rs"
+      - "apps/server/src/services/app_runtime.rs"
+      - "apps/server/src/services/flex_attached_values.rs"
+      - "apps/server/src/services/module_event_dispatcher.rs"
+      - "apps/server/src/services/registry_governance/**"
+      - "crates/modules/rustok-pages/admin/src/**"
       - ".github/workflows/starter-demo.yml"
   pull_request:
     paths:
@@ -59,6 +64,11 @@ on:
       - "crates/modules/rustok-distribution/src/static_settings.rs"
       - "crates/modules/rustok-distribution/src/lib.rs"
       - "apps/server/src/graphql/starter.rs"
+      - "apps/server/src/services/app_runtime.rs"
+      - "apps/server/src/services/flex_attached_values.rs"
+      - "apps/server/src/services/module_event_dispatcher.rs"
+      - "apps/server/src/services/registry_governance/**"
+      - "crates/modules/rustok-pages/admin/src/**"
       - ".github/workflows/starter-demo.yml"
   workflow_dispatch:
 
@@ -101,6 +111,7 @@ jobs:
     timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: "1.100.1"
+      RUSTFLAGS: "-Dwarnings"
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -134,6 +145,7 @@ jobs:
     timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: "1.100.1"
+      RUSTFLAGS: "-Dwarnings"
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:

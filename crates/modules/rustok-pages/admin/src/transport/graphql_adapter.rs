@@ -8,9 +8,10 @@ use rustok_page_builder_admin::{load_publish_scenario_selection, resolve_publish
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::model::RollbackPageReceipt;
 use crate::model::{
-    CreatePageDraft, PageDetail, PageList, PageMetadataPatch, PageMutationResult,
-    PublishPageReceipt, RollbackPageReceipt,
+    CreatePageDraft, PageDetail, PageList, PageMetadataPatch, PageMutationResult, PublishPageReceipt,
 };
 
 use rustok_graphql::{GraphqlOperationError, execute_with_metadata};
@@ -26,6 +27,7 @@ const SAVED_PAGE_PREVIEW_QUERY: &str = "query SavedPagePreview($id: UUID!, $loca
 const PAGE_BUILDER_SCENARIO_BASELINE_QUERY: &str = "query PageBuilderScenarioBaseline($pageId: UUID!) { pageBuilderScenarioBaseline(pageId: $pageId) { baseline } }";
 // Exactly the save response projection, so the recovered result cannot
 // silently omit fields the Page Builder needs to acknowledge a save.
+#[cfg(feature = "ssr")]
 const PAGE_DOCUMENT_SAVE_RECEIPT_QUERY: &str = "query PageDocumentSaveReceipt($id: UUID!, $idempotencyKey: String!) { pageDocumentSaveReceipt(id: $id, idempotencyKey: $idempotencyKey) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug } body { locale content format contentJson updatedAt state } documentReadable } }";
 const PAGE_BODY_REVISIONS_QUERY: &str = "query PageBodyRevisions($id: UUID!, $locale: String!) { pageBodyRevisions(id: $id, locale: $locale) { id locale source bodyRevision createdAt createdBy } }";
 const CREATE_PAGE_MUTATION: &str = "mutation CreatePage($input: CreateGqlPageInput!) { createPage(input: $input) { id version status updatedAt translation { locale title slug } } }";
@@ -42,6 +44,7 @@ const PAGE_STARTERS_QUERY: &str = "query PageStarters { pageStarters { key name 
 const PREVIEW_PAGE_STARTER_QUERY: &str = "query PreviewPageStarter($key: String!, $expectedRevision: UUID, $locale: String!, $layoutKey: String!) { previewPageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale, layoutKey: $layoutKey) { html missingSectionKeys } }";
 const INSTANTIATE_PAGE_STARTER_MUTATION: &str = "mutation InstantiatePageStarter($key: String!, $expectedRevision: UUID, $locale: String!) { instantiatePageStarter(key: $key, expectedRevision: $expectedRevision, locale: $locale) }";
 const PATCH_PAGE_METADATA_MUTATION: &str = "mutation PatchPageMetadata($id: UUID!, $input: PatchGqlPageMetadataInput!) { patchPageMetadata(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug metaTitle metaDescription } body { locale content format contentJson updatedAt state } documentReadable } }";
+#[cfg(feature = "ssr")]
 const SAVE_PAGE_DOCUMENT_MUTATION: &str = "mutation SavePageDocument($id: UUID!, $input: SaveGqlPageDocumentInput!) { savePageDocument(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug } body { locale content format contentJson updatedAt state } documentReadable } }";
 const RESTORE_PAGE_BODY_REVISION_MUTATION: &str = "mutation RestorePageBodyRevision($id: UUID!, $input: RestoreGqlPageBodyRevisionInput!) { restorePageBodyRevision(id: $id, input: $input) { id version status template updatedAt availableLocales channelSlugs translation { locale title slug } body { locale content format contentJson updatedAt state } documentReadable } }";
 const DUPLICATE_PAGE_MUTATION: &str = "mutation DuplicatePage($id: UUID!) { duplicatePage(id: $id) { id version status updatedAt translation { locale title slug } } }";
@@ -49,6 +52,7 @@ const PAGE_PUBLISH_SCHEDULE_QUERY: &str = "query PagePublishSchedule($id: UUID!)
 const SCHEDULE_PAGE_PUBLISH_MUTATION: &str = "mutation SchedulePagePublish($id: UUID!, $input: PublishGqlPageInput!, $publishAt: String!) { schedulePagePublish(id: $id, input: $input, publishAt: $publishAt) { id pageId publishAt state attempts lastErrorCode lastErrorMessage publishOperationId createdBy createdAt updatedAt } }";
 const CANCEL_PAGE_PUBLISH_MUTATION: &str = "mutation CancelPagePublish($id: UUID!) { cancelPagePublish(id: $id) { id pageId publishAt state attempts lastErrorCode lastErrorMessage publishOperationId createdBy createdAt updatedAt } }";
 const PUBLISH_PAGE_MUTATION: &str = "mutation PublishPage($id: UUID!, $input: PublishGqlPageInput!) { publishPage(id: $id, input: $input) { operationId pageId version idempotencyKey reviewHash sanitizedSetHash artifactSetHash replayed publishedAt } }";
+#[cfg(not(target_arch = "wasm32"))]
 const ROLLBACK_PAGE_MUTATION: &str = "mutation RollbackPage($id: UUID!, $input: RollbackGqlPageInput!) { rollbackPage(id: $id, input: $input) { operationId pageId version idempotencyKey targetPublishOperationId sourceArtifactSetHash targetArtifactSetHash replayed rolledBackAt } }";
 const UNPUBLISH_PAGE_MUTATION: &str = "mutation UnpublishPage($id: UUID!) { unpublishPage(id: $id) { id version status updatedAt translation { locale title slug } } }";
 const DELETE_PAGE_MUTATION: &str = "mutation DeletePage($id: UUID!) { deletePage(id: $id) }";
@@ -66,6 +70,7 @@ const DELETE_PAGE_TEMPLATE_MUTATION: &str = "mutation DeletePageTemplate($key: S
 const SAVE_SITE_SYMBOL_MUTATION: &str = "mutation SaveSiteSymbol($input: SaveGqlSiteSymbolInput!) { saveSiteSymbol(input: $input) { symbolId locale name contentJson createdAt updatedAt revision } }";
 const DELETE_SITE_SYMBOL_MUTATION: &str = "mutation DeleteSiteSymbol($symbolId: String!, $locale: String!, $expectedRevision: String!) { deleteSiteSymbol(symbolId: $symbolId, locale: $locale, expectedRevision: $expectedRevision) }";
 const PUBLISH_IDEMPOTENCY_FORMAT: &str = "pages_admin_publish_v1";
+#[cfg(not(target_arch = "wasm32"))]
 const ROLLBACK_IDEMPOTENCY_FORMAT: &str = "pages_admin_rollback_v1";
 
 #[derive(Debug, Deserialize)]
@@ -176,12 +181,14 @@ struct PatchPageMetadataResponse {
     patch_page_metadata: PageDetail,
 }
 
+#[cfg(feature = "ssr")]
 #[derive(Debug, Deserialize)]
 struct SavePageDocumentResponse {
     #[serde(rename = "savePageDocument")]
     save_page_document: PageDetail,
 }
 
+#[cfg(feature = "ssr")]
 #[derive(Debug, Deserialize)]
 struct PageDocumentSaveReceiptResponse {
     #[serde(rename = "pageDocumentSaveReceipt")]
@@ -226,6 +233,7 @@ struct PublishPageResponse {
     publish_page: PublishPageReceipt,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Deserialize)]
 struct RollbackPageResponse {
     #[serde(rename = "rollbackPage")]
@@ -369,6 +377,7 @@ struct PatchPageMetadataInput {
     channel_slugs: Option<Vec<String>>,
 }
 
+#[cfg(feature = "ssr")]
 #[derive(Debug, Serialize)]
 struct SavePageDocumentInput {
     #[serde(rename = "expectedRevision")]
@@ -389,6 +398,7 @@ struct PublishPageInput {
     runtime: ReviewedPagePublishRuntimeInput,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Serialize)]
 struct RollbackPageInput {
     #[serde(rename = "expectedVersion")]
@@ -1091,6 +1101,7 @@ pub async fn patch_page_metadata(patch: PageMetadataPatch) -> Result<PageDetail,
 }
 
 /// Submit the Pages-owned save, retaining any stable retry identity.
+#[cfg(feature = "ssr")]
 pub async fn save_page_document_with_key(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -1122,6 +1133,7 @@ pub async fn save_page_document_with_key(
 
 /// Read a committed document save receipt. None is an unknown outcome, not
 /// proof that an in-flight mutation will never commit.
+#[cfg(feature = "ssr")]
 pub async fn fetch_page_document_save_receipt(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -1313,6 +1325,7 @@ pub async fn publish_page(
     Ok(response.publish_page)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn rollback_page(
     token: Option<String>,
     tenant_slug: Option<String>,
@@ -1404,6 +1417,7 @@ fn publish_idempotency_key(
     ))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn rollback_idempotency_key(page: &PageDetail) -> Result<String, ApiError> {
     let bytes = serde_json::to_vec(&(ROLLBACK_IDEMPOTENCY_FORMAT, page.id.as_str(), page.version))
         .map_err(|error| {
