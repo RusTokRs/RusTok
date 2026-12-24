@@ -7,9 +7,9 @@ use std::{
 };
 
 use crate::NativeRoleProbeSnapshot;
-use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod group;
 #[cfg(target_os = "linux")]
 mod parent_death;
@@ -18,8 +18,8 @@ mod abandon;
 mod stop_guard;
 pub use stop_guard::{NativeEofEscalation, NativeStopHandle};
 
-/// Stock native child ownership always includes a distinct Linux process
-/// group. The raw child never escapes: pipe extraction, observation and
+/// Stock native child ownership always includes a distinct Unix process
+/// group (Windows retains the exact direct process handle). The raw child never escapes: pipe extraction, observation and
 /// settlement are distinct operations, so an independent watchdog cannot
 /// race a raw reaper or accidentally signal a reused numeric group.
 pub struct OwnedNativeChild {
@@ -29,6 +29,7 @@ pub struct OwnedNativeChild {
     status: Option<ExitStatus>,
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
     stop: NativeStopHandle,
     settlement: Settlement,
 }
@@ -53,7 +54,14 @@ enum Settlement {
 
 impl OwnedNativeChild {
     pub async fn spawn(command: &mut Command) -> Result<Self, NativeSpawnError> {
-        Self::spawn_with_registration(command, Self::register_pipes).await
+        Self::spawn_with_registration(command, |child| child.register_pipes(false)).await
+    }
+
+    /// Authoring commands explicitly opt in to a separately captured stderr
+    /// pipe. The default path refuses an unexpected stderr pipe, preserving
+    /// the narrower native-role and private-storage output contracts.
+    pub async fn spawn_with_stderr(command: &mut Command) -> Result<Self, NativeSpawnError> {
+        Self::spawn_with_registration(command, |child| child.register_pipes(true)).await
     }
 
     async fn spawn_with_registration(
@@ -64,8 +72,8 @@ impl OwnedNativeChild {
         // async pipes/reaper. Keep the std child from the OS creation boundary
         // and establish its signal owner before attempting any async adapter.
         abandon::ensure_reaper().map_err(NativeSpawnError::Start)?;
-        #[cfg(target_os = "linux")]
-        isolate_linux_command(command);
+        #[cfg(unix)]
+        isolate_unix_command(command);
         let child = command.spawn().map_err(NativeSpawnError::Start)?;
         let stop = match NativeStopHandle::new(&child) {
             Ok(stop) => stop,
@@ -79,6 +87,7 @@ impl OwnedNativeChild {
             status: None,
             stdin: None,
             stdout: None,
+            stderr: None,
             stop,
             settlement: Settlement::Pending,
         };
@@ -97,16 +106,17 @@ impl OwnedNativeChild {
         Ok(owned)
     }
 
-    fn register_pipes(&mut self) -> io::Result<()> {
+    fn register_pipes(&mut self, capture_stderr: bool) -> io::Result<()> {
         let child = self
             .child
             .as_mut()
             .ok_or_else(|| io::Error::other("native child missing during pipe setup"))?;
-        if child.stderr.is_some() {
+        if !capture_stderr && child.stderr.is_some() {
             return Err(io::Error::other("native child stderr pipe is unsupported"));
         }
         self.stdin = child.stdin.take().map(ChildStdin::from_std).transpose()?;
         self.stdout = child.stdout.take().map(ChildStdout::from_std).transpose()?;
+        self.stderr = child.stderr.take().map(ChildStderr::from_std).transpose()?;
         Ok(())
     }
 
@@ -122,6 +132,10 @@ impl OwnedNativeChild {
         self.stdout.take()
     }
 
+    pub fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.stderr.take()
+    }
+
     pub fn stop_handle(&self) -> NativeStopHandle {
         self.stop.clone()
     }
@@ -130,7 +144,7 @@ impl OwnedNativeChild {
         if !self.stop.permits_observation()? || self.child.is_none() {
             return Ok(false);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
             let pid = group::exact_group_pid(group::child_pid(self.id())?)?;
             if group::exited_without_reaping(pid)? {
@@ -179,17 +193,48 @@ impl OwnedNativeChild {
         }
     }
 
-    async fn wait_owned_clean(&mut self) -> io::Result<ExitStatus> {
-        #[cfg(target_os = "linux")]
-        {
-            group::observe_clean(group::child_pid(self.id())?).await?;
-            self.try_reap(true)?
-                .ok_or_else(|| io::Error::other("observed native leader exit missing"))
+    /// Observe exit while retaining the original waitable child. A caller
+    /// can concurrently drain bounded pipes and still force the original
+    /// process group if EOF never arrives. Linux additionally rejects live
+    /// residual members; other Unix and Windows do not prove tree emptiness.
+    pub async fn observe_exit(&mut self) -> io::Result<()> {
+        if matches!(self.settlement, Settlement::Failed | Settlement::Forced) {
+            return Err(io::Error::other(
+                "native process stop is not clean-drain evidence",
+            ));
         }
+        if self.child.is_none() && self.status.is_some() {
+            return Ok(());
+        }
+        let result = self.observe_owned_exit().await;
+        if result.is_err() {
+            self.settlement = Settlement::Failed;
+        }
+        result
+    }
+
+    async fn observe_owned_exit(&mut self) -> io::Result<()> {
+        if !self.stop.permits_observation()? {
+            return Err(io::Error::other("native process forced or detached"));
+        }
+        #[cfg(unix)]
+        group::observe_clean(group::child_pid(self.id())?).await?;
         #[cfg(windows)]
         {
-            self.wait_owned_windows(true).await
+            while !self.stop.exited_without_reaping()? {
+                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+            }
         }
+        if !self.stop.permits_observation()? {
+            return Err(io::Error::other("native process forced or detached"));
+        }
+        Ok(())
+    }
+
+    async fn wait_owned_clean(&mut self) -> io::Result<ExitStatus> {
+        self.observe_exit().await?;
+        self.try_reap(true)?
+            .ok_or_else(|| io::Error::other("observed native leader exit missing"))
     }
 
     #[cfg(windows)]
@@ -212,7 +257,7 @@ impl OwnedNativeChild {
         if let Some(child) = self.child.as_mut() {
             drop(child.stdin.take());
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let status = {
             group::observe_forced(group::child_pid(self.id())?, || self.stop.force_owned()).await?;
             self.try_reap(false)?
@@ -242,6 +287,7 @@ impl Drop for OwnedNativeChild {
     fn drop(&mut self) {
         drop(self.stdin.take());
         drop(self.stdout.take());
+        drop(self.stderr.take());
         let Some(child) = self.child.take() else {
             return;
         };
@@ -257,7 +303,7 @@ impl Drop for OwnedNativeChild {
 }
 
 pub fn child_running(child: &mut Child) -> io::Result<bool> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         group::running(child)
     }
@@ -269,7 +315,7 @@ pub fn child_running(child: &mut Child) -> io::Result<bool> {
 
 /// The public borrowed drain must also prove the isolated group on Linux.
 pub fn validate_drain_child(child: &Child) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         group::validate(child)
     }
@@ -284,7 +330,7 @@ pub fn validate_drain_child(child: &Child) -> io::Result<()> {
 }
 
 pub async fn wait_clean_child(child: &mut Child) -> io::Result<std::process::ExitStatus> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         group::wait_clean(child).await
     }
@@ -298,7 +344,7 @@ pub fn signal_abandoned_child(child: &mut Child) {
     if child.id().is_none() {
         return;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let result = group::signal_owned_group(child);
     #[cfg(windows)]
     let result = child.start_kill();
@@ -311,7 +357,7 @@ pub fn signal_abandoned_child(child: &mut Child) {
 /// the original process group before reaping the leader.
 pub async fn terminate_raw_child(child: &mut Child) -> io::Result<ExitStatus> {
     drop(child.stdin.take());
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         // A raw previously reaped leader cannot establish original group
         // quiescence or safely address its old PGID.
@@ -332,13 +378,14 @@ pub async fn terminate_raw_child(child: &mut Child) -> io::Result<ExitStatus> {
     }
 }
 
-/// Configure a Linux command before raw spawn. Owned launches do this at
+/// Configure a Unix command before raw spawn. Owned launches do this at
 /// their OS creation boundary; externally borrowed children remain their
 /// caller's spawn responsibility.
-#[cfg(target_os = "linux")]
-pub fn isolate_linux_command(command: &mut Command) {
+#[cfg(unix)]
+pub fn isolate_unix_command(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     command.process_group(0);
+    #[cfg(target_os = "linux")]
     parent_death::configure(command);
 }
 

@@ -10,8 +10,10 @@ adapters for standalone module components.
 - Expose `module init`, `module validate`, `module test`, `module build`,
   `module package`, `module publish`, and `module inspect` through
   `rustok-cli-core`.
-- Create projects with create-new filesystem semantics and remove an incomplete
-  newly created root when initialization fails.
+- Create projects with create-new filesystem semantics. The source
+  materializer owns cleanup of its partial write; after successful
+  materialization, retain an incomplete project on Cargo/validation failure
+  rather than recursively deleting a path that may have changed owners.
 - Generate `Cargo.lock` through the pinned project toolchain.
 - Validate source identity, descriptor declaration, toolchain, SDK/template
   provenance, dependency policy, lock graph, and forbidden final descriptor
@@ -21,7 +23,11 @@ adapters for standalone module components.
 - Inspect either a source project or a standalone archive through the same
   validation/parser contracts used by packaging and workers.
 - Build with a sanitized, bounded, offline Cargo profile and execute the real
-  Component through the neutral local sandbox scenario contract.
+  Component through the neutral local sandbox scenario contract. Use the
+  shared native child owner and one monotonic deadline for spawn,
+  non-reaping exit observation, both output streams and final settlement.
+  Timeout, cancellation, read failure and shared output overflow cannot
+  authorize success.
 - Queue production builds through the owner control, which republishes the
   deterministic archive into source CAS and commits the immutable queue/outbox
   state without invoking a worker in the CLI process.
@@ -59,3 +65,17 @@ with every caller and is not retained as a fallback.
 
 The selected distribution registers this provider through
 `crates/modules/rustok-modules/rustok-module.toml`.
+
+
+## Known Limitations / Pending Implementation
+
+Local authoring uses cooperative Unix group signaling and the actual
+standard child before pipe adaptation. Linux rejects observed executing
+residual members; other Unix hosts have direct-leader observation and
+pinned group failure cleanup without a full membership scan. Windows
+controls the direct process only, not a Job Object tree, and its blocking
+pipe adapter may outlive a cancelled read if an escaped process holds the
+pipe. Synchronous OS creation cannot be preempted by a Tokio deadline;
+late completion cannot authorize success and bounded cleanup is separate.
+This is local developer feedback, not production build admission or
+process-tree containment evidence.

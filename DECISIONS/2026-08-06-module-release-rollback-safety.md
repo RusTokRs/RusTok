@@ -267,7 +267,13 @@ reaping and abandonment, so an old numeric PGID cannot be targeted after
 leader settlement. The stock child owner does not expose raw mutable child
 access. This exact host process lifecycle is owned by `rustok-runtime`
 and shared with the pinned AWS/Python maintenance transport; Modules and
-the deployment agent retain their own admission and response contracts. Force intent is sticky before signaling and invalidates clean
+the deployment agent retain their own admission and response contracts.
+Local Cargo authoring uses the same process owner with explicitly adapted
+stderr and a non-reaping exit observation joined to both bounded output
+streams under the original stage deadline. This is developer feedback, not
+trusted release or worker-drain evidence. Unix failure signaling keeps the
+original leader pinned; Linux additionally checks cooperative membership.
+Other Unix and Windows do not establish full tree quiescence. Force intent is sticky before signaling and invalidates clean
 evidence even if the original leader returned zero. The watchdog never
 reaps, publishes an exit receipt, or clears a fence; only the exact owner
 can settle. This is an in-agent task, not independent kernel/host failure

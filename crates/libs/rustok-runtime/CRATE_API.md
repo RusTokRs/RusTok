@@ -7,7 +7,7 @@ Host runtime foundation helpers providing neutral composition of database handle
 - `deployment`: Node-local static role materialization and restart receipts.
 - `layout`: Portable instance layout resolution, path containment, and placement bindings.
 - `module_cache`: Content-addressed module payload cache and artifact preparation.
-- `native_process` (Linux/Windows): shared original-child ownership, exact
+- `native_process` (Unix/Windows): shared original-child ownership, exact
   stop capability and asynchronous pipe adaptation for trusted host commands.
 
 On Windows, `bind_exclusive_listener` uses Winsock's exclusive address option
@@ -34,9 +34,14 @@ command, not an owner admission. On Linux it configures a private process
 group and parent-thread-death SIGKILL before exec. It owns the standard
 child before async pipe conversion. `NativeSpawnError` distinguishes OS
 launch failure, confirmed forced settlement after setup failure and unknown
-settlement. `wait` observes the original exit without reaping early and
-rejects executing Linux residual members; `terminate` is failure cleanup,
-not clean evidence. A prestarted independent reaper owns abandoned
+settlement. `spawn_with_stderr` explicitly enables a second output pipe
+for local authoring without weakening the default role/maintenance contract.
+`observe_exit` observes without reaping so a caller can join both bounded
+output streams under its original deadline and still force the pinned
+group. `wait` rechecks evidence before final reap and rejects executing
+Linux residual members. Other Unix hosts have group signaling and
+direct-leader observation, not Linux's group-membership proof. `terminate`
+is failure cleanup, not clean evidence. A prestarted independent reaper owns abandoned
 unreaped handles after signal detachment without blocking Tokio workers.
 Windows uses the duplicated exact direct-process handle. Borrowed Tokio
 children remain their caller's spawn responsibility. No process result

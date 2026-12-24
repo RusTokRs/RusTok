@@ -51,8 +51,11 @@ adapters away from framework-specific runtime contexts.
 - `RoleMaterializationRequest`, `materialize_role`, and
   `RoleMaterializationReceipt` for the narrow deployment-agent filesystem
   boundary.
-- `native_process::OwnedNativeChild` (Linux/Windows): original-child
-  ownership, asynchronous pipe adaptation and bounded force settlement.
+- `native_process::OwnedNativeChild` (Unix/Windows): original-child
+  ownership, asynchronous pipe adaptation, non-reaping exit observation
+  and bounded force settlement. Local Cargo authoring explicitly opts into
+  stderr capture and retains the original child until both output streams
+  complete.
 - `db_clone`
 - `require_shared`
 - `RuntimeHandleError`
@@ -75,7 +78,10 @@ See [docs](docs/README.md).
 Native process ownership is local evidence only. Linux parent-thread-death
 SIGKILL stops the direct process, not forked descendants; group inspection
 requires trusted cooperating processes and visible proc entries. The
-dedicated reaper cannot supply clean drain evidence. Windows direct-child
-control does not establish Job Object tree containment. Host freeze,
+dedicated reaper cannot supply clean drain evidence. Other Unix hosts use
+the pinned process group for failure signaling and direct leader
+observation, without Linux's membership inspection. Windows direct-child
+control does not establish Job Object tree containment; an escaped pipe
+holder can also outlive a cancelled blocking pipe adapter. Host freeze,
 escaped processes, credential revocation and provider effects remain
 separate deployment responsibilities.

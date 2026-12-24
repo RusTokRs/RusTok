@@ -59,7 +59,7 @@ mod tests {
     fn native_role(executable: &str) -> Command {
         let mut command =
             super::super::command_for_paths(Path::new(executable), Path::new("/")).unwrap();
-        super::super::isolate_linux_command(&mut command);
+        super::super::isolate_unix_command(&mut command);
         command
     }
 

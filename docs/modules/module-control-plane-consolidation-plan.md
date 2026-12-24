@@ -213,8 +213,12 @@ below wherever they differ.
   slice: descriptor validation is cached by canonical descriptor digest in
   `ArtifactRuntime` (the policy-token threading remains open; production
   dispatch is fenced by the lifecycle executor re-check). R3-46 closed: CLI
-  Cargo runs in its own Unix process group and timeout/overflow kills the
-  group. The R3-24 PostgreSQL caveat is resolved by inspection:
+  Cargo uses the shared host process owner, with exact Unix group signaling
+  (Linux cooperative membership observation) or Windows direct-child
+  control. One stage deadline covers non-reaping exit observation, both
+  output streams and final reap; timeout or overflow causes bounded failure
+  settlement, not a new execution window. Escaped descendants and Windows
+  blocking pipe teardown are separate host containment work. The R3-24 PostgreSQL caveat is resolved by inspection:
   `module_transition_checkpoints` has no RLS by design (documented in the
   crate operations docs), so the fence is sound on both backends. Deliberately
   deferred with rationale: executor-readiness evaluation stays unwired
@@ -2586,7 +2590,9 @@ The terminal result contains:
   `rustok-modules-cli` now implements the canonical init/validate/test/build/
   package/publish/inspect command set:
   create-new project writes, pinned Cargo lock generation with bounded timeout,
-  rollback of only the newly created root on failure, and read-only validation
+  create-new materialization with owner-local partial-write cleanup and
+  retained incomplete projects on subsequent Cargo/validation failure,
+  and read-only validation
   of source manifest, SDK/template/toolchain provenance, native target,
   fail-closed dependency policy, and checksummed lock graph. Package creates a
   deterministic file-only USTAR source archive outside the project through the

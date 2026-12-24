@@ -70,7 +70,7 @@ fn reap_loop(receive: mpsc::Receiver<Child>) {
                     tracing::warn!(kind = ?error.kind(), "native abandoned child reap unconfirmed");
                     entry.warned = true;
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(unix)]
                 if error.raw_os_error() == Some(libc::ECHILD) {
                     // The kernel no longer recognizes this child; never
                     // recover it by numeric PID or report clean evidence.
@@ -86,7 +86,7 @@ fn reap_loop(receive: mpsc::Receiver<Child>) {
 /// and its signal failed. Never signal a possibly reaped numeric PID.
 pub(super) fn stop_and_reap(mut child: Child) {
     drop(child.stdin.take());
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let result = super::group::child_pid(Some(child.id())).and_then(|pid| {
         match super::group::signal_group(pid) {
             Ok(()) => Ok(()),

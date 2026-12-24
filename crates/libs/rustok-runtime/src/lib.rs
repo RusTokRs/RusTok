@@ -24,7 +24,7 @@ use tokio::sync::RwLock;
 mod deployment;
 mod layout;
 mod module_cache;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(unix, windows))]
 pub mod native_process;
 mod update_control;
 mod worker_stop;
