@@ -629,6 +629,83 @@ Next review actual scheduled Rust extraction/results, then prioritize
 tenant/RBAC contract comparisons instead of indefinitely expanding a
 generic reference analyzer. D07.3 remains open.
 
+### D07.4: first native host RBAC authority contract — 2026-12-24
+
+Input main: `0b657bdfffbc0dbf39856fc7090169451639b1b5`.
+Start with the real security contract, not a generic search for
+authorization method names. The historical Channel REST fix
+[3e3c012](https://github.com/RusTokRs/RusTok/commit/3e3c0121fa9d817ca4c1001dcbcdde8684af1632)
+replaced unscoped persisted permission resolution with a token-effective
+gate. Current `apps/server/src/middleware/auth_context.rs` lines 222–244
+and 284 now create and install an authenticated request scope around the
+handler; `RbacService` validates the matching scope before resolving
+persisted authority. The old detection proposal for
+`P-TOKEN-CEILING` based on mere method use would therefore be inaccurate.
+The hygiene catalog now explicitly distinguishes scope-aware calls from
+unscoped re-resolution. Do not automate this older pattern by name.
+
+**Evidence-backed distinct contract.** The accepted
+[invalidated RBAC request-snapshot ADR](../../../../DECISIONS/2026-11-02-invalidated-rbac-request-scope.md)
+distinguishes missing scope (`Ok(None)`) from invalid matching scope
+(`Err`). The canonical host scope module exposes a checked lookup and
+a legacy Option-returning lookup. The latter can be legitimate when
+missing/invalid both deny; it is not a sound absent-scope sentinel
+before the owner grants fallback. The relevant historical change
+[580428f](https://github.com/RusTokRs/RusTok/commit/580428f69cc7c07cab2c4a30749a28f56aed00c5)
+changes all three permission gates to the fallible lookup. On the exact
+historical parent `f60aecb596ceeeff159b4f3c449000c6bbf83203`, the
+same host service has a direct Option read followed immediately by
+persisted authorization in `has_permission`, `has_any_permission`,
+and `has_all_permissions`. This is an already-fixed source witness;
+do not call the current platform vulnerable.
+
+**Ecosystem comparison.** The pinned Rust 1.100.1 Clippy strict
+(`-D warnings`) run on an independently authored minimal typed fixture
+with the same Option-returning and fallible scope APIs plus the same
+two alternative gate shapes passed without a diagnostic. This is
+Rust-valid code; its safety depends on the owner-defined absence versus
+invalidity contract. The previously resolved CodeQL Rust query inventory
+does not contain this RusToK authority-state contract. No CodeQL or
+Clippy run against the complete historical BSL server workspace is
+claimed; no new generic data-flow engine or external requirement is
+needed. Existing host lifecycle and authority source verifiers were
+searched: none checks this exact lossy-lookup/adjacent-fallback shape.
+They remain independent.
+
+Added `P-RBAC-SCOPE-INVALIDITY-FALLBACK` as a **ContractReview**
+native rule, High severity / heuristic confidence, using the existing
+AST scanner and report pipeline only. Scope is the canonical host
+`apps/server/src/services/rbac_service.rs` file and three permission
+gate entrypoints. The lookup must resolve syntactically through an
+explicit canonical import (including aliases) or qualified path; its
+successful direct Option branch returns `Ok` and the immediately
+following awaited, error-propagating persisted authorization call uses the same bare selector
+arguments. Skip conditional/ambiguous local item shapes, name shadows,
+unrelated imports, different selectors, checked lookup and nonadjacent
+fallback. No claim is made about other functions, dynamic call
+resolution, actual feasibility, or all possible authorization bypasses.
+The rule remains opt-in; no strict default or CI trigger changes.
+
+**Verified comparison:** shipped baseline (input main) on both exact
+historical service snapshots returned zero findings, no AST failures.
+Candidate reports three heuristic findings at lines 76, 140 and 205 on
+the parent; zero on the fixed snapshot. All other finding objects
+remain identical. Both versions on current `apps/server/src` scan 410
+Rust files, 129 inclusive findings, zero parse failures, byte-identical
+reports. The two focused Doctor tests passed (owner/alias/qualified paths,
+all three gates, negative mismatched selector, conditional test,
+shadowing, checked lookup, preceding guard, deny-only, unrelated file
+and CLI scope behavior). Scoped Doctor Clippy, formatter,
+documentation verification, remediation gate and strict new-finding
+check (six changed Rust files, zero findings) passed. Catalog coverage:
+834 = 219 native + 12 compiler + 603 owner review, including 71 native
+contract-review IDs (148 ordinary source IDs).
+
+The new diagnostic guards one historically demonstrated, current owner
+contract; D07.4 remains open for additional tenant/identity and authority
+boundaries. No full workspace tests, server/runtime authorization tests,
+CodeQL workflow dispatch, or production owner source changes occurred.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

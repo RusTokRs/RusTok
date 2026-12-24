@@ -84,6 +84,7 @@ pub(crate) mod rule {
         ORPHAN_SPAWN = "P-ORPHAN-SPAWN" => Source, CodeQuality,
         OUTBOX_DETACHED = "P-OUTBOX-DETACHED" => Source, ContractReview,
         PTR_ARG = "P-PTR-ARG" => Source, CodeQuality,
+        RBAC_SCOPE_INVALIDITY_FALLBACK = "P-RBAC-SCOPE-INVALIDITY-FALLBACK" => Source, ContractReview,
         RAW_SQL_INTERP = "P-RAW-SQL-INTERP" => Source, CodeQuality,
         RELEASE_SECURITY_MODE_DRIFT = "P-RELEASE-SECURITY-MODE-DRIFT" => Source, ContractReview,
         RUST_ALLOCATING_SORT_KEY = "P-RUST-ALLOCATING-SORT-KEY" => Source, CodeQuality,

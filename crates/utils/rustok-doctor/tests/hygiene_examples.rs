@@ -7052,3 +7052,79 @@ fn test_skip_requires_unconditional_log_and_success_shaped_return() {
         .collect();
     assert_eq!(lines, [18]);
 }
+
+#[test]
+fn rbac_scope_invalidity_fallback_matches_only_the_host_owner_gate() {
+    const OWNER: &str = "apps/server/src/services/rbac_service.rs";
+    const RULE: &str = "P-RBAC-SCOPE-INVALIDITY-FALLBACK";
+    let source = r#"use super::rbac_request_scope::{permissions_for as scoped_permissions_for, checked_permissions_for};
+use super::rbac_runtime::authorize_request as authorize_rbac_request;
+impl RbacService {
+    pub async fn has_permission(db: &Db, tenant: &Id, actor: &Id) -> Result<bool> {
+        ensure_scope_authority(Some(db), tenant, actor).await?;
+        if let Some(permissions) = scoped_permissions_for(tenant, actor) {
+            return Ok(permissions);
+        }
+        let outcome = authorize_rbac_request(db, tenant, actor, Check::Single).await?;
+        Ok(outcome)
+    }
+}
+"#;
+    let findings = |path: &str, text: &str| {
+        rustok_doctor::scan_source(Path::new(path), text)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == RULE)
+            .map(|finding| finding.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(findings(OWNER, source), [6]);
+    assert_eq!(
+        findings(
+            OWNER,
+            &source
+                .replace(
+                    "scoped_permissions_for(tenant, actor)",
+                    "crate::services::rbac_request_scope::permissions_for(tenant, actor)"
+                )
+                .replace(
+                    "authorize_rbac_request(db, tenant, actor,",
+                    "super::rbac_runtime::authorize_request(db, tenant, actor,"
+                ),
+        ),
+        [6]
+    );
+    for method in ["has_any_permission", "has_all_permissions"] {
+        assert_eq!(
+            findings(
+                OWNER,
+                &source.replace("has_permission(", &format!("{method}("))
+            ),
+            [6]
+        );
+    }
+    let negative = [
+        source.replace("scoped_permissions_for(tenant, actor)", "checked_permissions_for(tenant, actor)?"),
+        source.replace("authorize_rbac_request(db, tenant, actor,", "authorize_rbac_request(db, tenant, other_actor,"),
+        source.replace("let outcome = authorize_rbac_request", "ensure_scope_not_invalidated(tenant, actor)?; let outcome = authorize_rbac_request"),
+        source.replace("return Ok(permissions);", "process(permissions);"),
+        source.replace("Check::Single).await?", "Check::Single)"),
+        source.replace("pub async fn has_permission", "pub fn has_permission"),
+        source.replace("use super::rbac_request_scope::", "use unrelated::rbac_request_scope::"),
+        source.replace("use super::rbac_runtime::", "use unrelated::rbac_runtime::"),
+        source.replace("if let Some(permissions)", "let scoped_permissions_for = unrelated_lookup; if let Some(permissions)"),
+        source.replace("if let Some(permissions)", "let authorize_rbac_request = unrelated_lookup; if let Some(permissions)"),
+        source.replace("pub async fn has_permission", "#[cfg(test)] pub async fn has_permission"),
+        source.replace("impl RbacService", "impl OtherService"),
+        source.replace("impl RbacService", "impl OtherTrait for RbacService"),
+        source.replace("has_permission(", "diagnostics("),
+        source.replace("let outcome = authorize_rbac_request(db, tenant, actor, Check::Single).await?;\n        Ok(outcome)", "Err(Denied)"),
+    ];
+    for case in negative {
+        assert!(
+            findings(OWNER, &case).is_empty(),
+            "unexpected match:\n{case}"
+        );
+    }
+    assert!(findings("src/rbac_service.rs", source).is_empty());
+    assert!(findings("tests/apps/server/src/services/rbac_service.rs", source).is_empty());
+}
