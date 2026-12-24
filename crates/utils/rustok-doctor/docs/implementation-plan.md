@@ -3501,6 +3501,61 @@ unchanged. Full package/runtime tests remain with maintainer.
 D07.8 remains open for evidenced gaps; D08 is conditional on
 managed Rust CodeQL evidence.
 
+### D07.8: Pages authoring service error-message boundaries — 2026-12-25
+
+Input main `a561fe2e801610e933a0d3c6665b45d9aeddd02c`.
+The Pages authoring resolvers authorize tenant-scoped read/update
+or manage operations, but the following direct projections bypass
+a bounded public error message: scenario-baseline query/mutation
+lines 192,215,236,243,284,308; site-symbol query lines 90,106;
+layout-template query lines 141,179,195,323. Each reviewed method
+returns PagesResult and performs actual database operations,
+including baseline revision reads/writes, exact-locale symbol
+and template reads and preview snapshot admission. PagesError::Database
+retains DbErr in Display (with the separately handled publish
+manifest DB error prefix). A success-value Result::map does not
+redact the error. Navigation's two classified adapters are already
+reported, and Pages' existing map_pages_error/starter_error adapters
+already have their own source finding; do not duplicate those.
+Unrelated JSON serialization or client validation messages and
+other raw-looking owner projections are not classified merely by
+name. No live backend error or exposure has been exercised.
+
+Reuse P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE at the exact three
+Pages GraphQL files and the verified four authoring root names.
+Require explicit service/context/database imports and a known
+constructor from the typed GraphQL DatabaseConnection. For the
+scenario owner require the immutable db binding and, for local
+service calls, an immutable constructor binding before the
+consumption. Admit the reviewed PagesResult methods and arities;
+one direct success-only Result::map is permitted. Reject competing
+imports, local shadows, deferred bodies, unknown constructors,
+alternate db origins and transformed/static error messages.
+Existing generic and owner-specific findings share the same source
+rule and deduplicate by line. No general service/type resolution
+or arbitrary receiver inference.
+
+**Independent evidence:** representative thiserror 2.0.21 PagesError
+fixture under Rust 1.100.1 demonstrates that Result::map followed by
+raw Display preserves a synthetic backing database marker, while
+variant-specific bounded public mapping removes it and preserves
+success and validation behavior. Fixture and strict Clippy pass;
+the fixture does not use a live SeaORM database. Prior actual
+async-graphql 7.2.1 message-sink evidence remains applicable.
+No real page contents, database diagnostic, credentials or
+GraphQL endpoint were accessed.
+
+**Verification:** ten GraphQL-focused hygiene tests, 43 security
+CLI tests and one independent fixture (54 distinct tests) pass.
+Strict Clippy/formatter pass. Across 43 selected owner scopes,
+4,801 Rust files, all 1,822 previous complete findings preserved
+and exactly 12 new Pages authoring candidates, no AST parse
+failures. Security coverage JSON unchanged (56 executable IDs).
+Documentation and strict new-hygiene delta pass. No owner runtime
+changes, dependency or gate changes. Full tests remain with the
+maintainer. D07.8 remains open for demonstrated remaining owner
+gaps; D08 remains conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

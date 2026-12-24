@@ -9586,3 +9586,43 @@ impl NewsletterMutation {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn pages_authoring_service_security_projection_preserves_error_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-pages/src/graphql/templates.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use crate::PageTemplateService;
+#[Object]
+impl PageTemplateQuery {
+    async fn list(&self, ctx: &Context<'_>) -> Result<Vec<Template>> {
+        PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .list(tenant, security, locale).await.map(|rows| rows.into_iter().map(Into::into).collect())
+            .map_err(|SYNTHETIC_PAGES_AUTHORING| async_graphql::Error::new(SYNTHETIC_PAGES_AUTHORING.to_string()))
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_PAGES_AUTHORING"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PAGES_AUTHORING"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(data["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

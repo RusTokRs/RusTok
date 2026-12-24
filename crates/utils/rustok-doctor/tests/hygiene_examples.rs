@@ -11045,3 +11045,132 @@ impl NewsletterMutation {
     let raw_confirmation = confirmation.replace("match error {\n            crate::NewsletterError::InvalidConfirmation => Error::new(error.to_string()),\n            _ => Error::new(\"temporarily unavailable\")\n        }", "Error::new(error.to_string())");
     assert_eq!(selected(mutation, &raw_confirmation), [9]);
 }
+
+#[test]
+fn graphql_pages_authoring_errors_require_selected_typed_services() {
+    let scenario_path = "crates/modules/rustok-pages/src/graphql/scenario_baseline.rs";
+    let template_path = "crates/modules/rustok-pages/src/graphql/templates.rs";
+    let symbol_path = "crates/modules/rustok-pages/src/graphql/symbols.rs";
+    let direct = r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use crate::PageTemplateService;
+#[Object]
+impl PageTemplateQuery {
+    async fn preview(&self, ctx: &Context<'_>) -> Result<String> {
+        let project = PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .preview_document(tenant, security, key, locale, document).await
+            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+        serde_json::to_string(&project).map_err(|err| async_graphql::Error::new(err.to_string()))
+    }
+    async fn list(&self, ctx: &Context<'_>) -> Result<Vec<Template>> {
+        PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .list(tenant, security, locale).await.map(|rows| rows.into_iter().map(Into::into).collect())
+            .map_err(|err| async_graphql::Error::new(err.to_string()))
+    }
+    async fn safe(&self, ctx: &Context<'_>) -> Result<Vec<Template>> {
+        PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .list(tenant, security, locale).await.map_err(|_| async_graphql::Error::new("unavailable"))
+    }
+}
+"#;
+    let scenario = r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use crate::PageBuilderScenarioBaselineService;
+#[Object]
+impl PageBuilderScenarioBaselineQuery {
+    async fn status(&self, ctx: &Context<'_>) -> Result<Status> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let service = PageBuilderScenarioBaselineService::new(db.clone());
+        let record = service.get_record(tenant, security, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        if record.is_none() { return Ok(empty()); }
+        let evaluation = service.evaluate_publish(tenant, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(status(evaluation, record))
+    }
+    async fn delete(&self, ctx: &Context<'_>) -> Result<bool> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        PageBuilderScenarioBaselineService::new(db.clone()).delete_if_current(tenant, security, page, hash).await
+            .map_err(|err| async_graphql::Error::new(err.to_string()))
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(template_path, direct), [9, 15]);
+    let symbol = direct
+        .replace("PageTemplateService", "SiteSymbolService")
+        .replace("PageTemplateQuery", "SiteSymbolQuery");
+    assert_eq!(selected(symbol_path, &symbol), [15]);
+    assert_eq!(selected(scenario_path, scenario), [9, 11, 17]);
+    assert_eq!(
+        selected(
+            scenario_path,
+            &scenario.replace(
+                "PageBuilderScenarioBaselineQuery",
+                "PageBuilderScenarioBaselineMutation"
+            )
+        ),
+        [9, 11, 17]
+    );
+    assert!(selected("src/graphql/templates.rs", direct).is_empty());
+    for clean in [
+        direct.replace("impl PageTemplateQuery", "impl OtherQuery"),
+        direct.replace(
+            "use crate::PageTemplateService",
+            "use other::PageTemplateService",
+        ),
+        direct.replace(
+            "use sea_orm::DatabaseConnection",
+            "use other::DatabaseConnection",
+        ),
+        direct.replace(
+            "ctx.data::<DatabaseConnection>()?",
+            "ctx.data::<OtherConnection>()?",
+        ),
+        direct.replace(
+            "ctx.data::<DatabaseConnection>()?",
+            "other.data::<DatabaseConnection>()?",
+        ),
+        direct.replace("ctx: &Context<'_>", "ctx: &OtherContext<'_>"),
+        direct
+            .replace(
+                ".preview_document(tenant, security, key, locale, document)",
+                ".preview_document(tenant, key, locale, document)",
+            )
+            .replace(".list(tenant, security, locale)", ".list(tenant, locale)"),
+        direct
+            .replace(".preview_document", ".unknown")
+            .replace(".list(", ".unknown("),
+        direct.replace("err.to_string()", "\"safe\""),
+        direct.replace("err.to_string()", "redact(err)"),
+        format!("use other::*;\n{direct}"),
+        format!("mod async_graphql {{}}\n{direct}"),
+    ] {
+        assert!(selected(template_path, &clean).is_empty(), "{clean}");
+    }
+    assert!(
+        selected(
+            scenario_path,
+            &scenario.replace(
+                "let db = ctx.data::<DatabaseConnection>()?",
+                "let db = unknown()"
+            )
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        selected(
+            scenario_path,
+            &scenario.replace(
+                "let evaluation =",
+                "let service = other(); let evaluation ="
+            )
+        ),
+        [17]
+    );
+    assert_eq!(selected(scenario_path, &scenario.replace("let evaluation = service.evaluate_publish(tenant, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;", "let evaluation = async { service.evaluate_publish(tenant, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))? }.await;")), [9, 17]);
+}

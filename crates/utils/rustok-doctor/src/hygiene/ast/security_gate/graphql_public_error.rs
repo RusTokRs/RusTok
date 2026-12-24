@@ -4,6 +4,7 @@ mod ai_assignments;
 mod alloy;
 mod messenger;
 mod newsletter;
+mod pages_authoring;
 use super::public_error_common::error_arm;
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
 use crate::catalog::rule::RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE;
@@ -774,12 +775,13 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             _ => {}
         }
     }
-    let newsletter_lines = newsletter::scan(path, file, &symbols);
-    if !newsletter_lines.is_empty() {
+    let mut owner_lines = newsletter::scan(path, file, &symbols);
+    owner_lines.extend(pages_authoring::scan(path, file, &symbols));
+    if !owner_lines.is_empty() {
         let mut seen: std::collections::BTreeSet<_> =
             findings.iter().map(|finding| finding.line).collect();
         findings.extend(
-            newsletter_lines
+            owner_lines
                 .into_iter()
                 .filter(|line| seen.insert(*line))
                 .map(raw_finding),
