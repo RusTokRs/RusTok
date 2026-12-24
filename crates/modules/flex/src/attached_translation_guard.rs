@@ -1,14 +1,11 @@
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, Statement,
-};
+use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement};
 use uuid::Uuid;
 
 use rustok_core::field_schema::{CustomFieldsSchema, FlexError};
 
 use crate::{
     attached_definitions, cache_generation::FIELD_DEFINITION_CACHE_GENERATION_TABLE,
-    field_definition_from_source, is_valid_flex_entity_type,
+    is_valid_flex_entity_type,
 };
 
 const FIELD_DEFINITION_CACHE_GENERATION_ID: i32 = 1;
@@ -36,28 +33,7 @@ pub async fn load_attached_translation_schema_in<C>(
 where
     C: ConnectionTrait,
 {
-    if !is_valid_flex_entity_type(entity_type) {
-        return Err(FlexError::UnknownEntityType(entity_type.to_string()));
-    }
-    let rows = attached_definitions::Entity::find()
-        .filter(attached_definitions::Column::TenantId.eq(tenant_id))
-        .filter(attached_definitions::Column::EntityType.eq(entity_type))
-        .filter(attached_definitions::Column::IsActive.eq(true))
-        .order_by_asc(attached_definitions::Column::Position)
-        .order_by_asc(attached_definitions::Column::FieldKey)
-        .all(connection)
-        .await
-        .map_err(database_error)?;
-    let definitions = rows
-        .iter()
-        .map(field_definition_from_source)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| {
-            FlexError::Database(format!(
-                "invalid persisted attached field definition: {error}"
-            ))
-        })?;
-    Ok(CustomFieldsSchema::new(definitions))
+    attached_definitions::load_generic_attached_schema(connection, tenant_id, entity_type).await
 }
 
 /// Serialize an attached Translation apply against every field-definition mutation and
@@ -77,6 +53,22 @@ pub async fn lock_attached_translation_schema_in_tx(
         return Err(FlexError::UnknownEntityType(entity_type.to_string()));
     }
 
+    let observed_generation = lock_field_definition_generation_in_tx(txn).await?;
+
+    let schema = load_attached_translation_schema_in(txn, tenant_id, entity_type).await?;
+    Ok(FlexAttachedTranslationSchemaLease {
+        observed_generation,
+        schema,
+    })
+}
+
+/// Shared native serialization fence for every historical and generic attached
+/// definition mutation. Acquire after governed tenant/module admission and
+/// before locking individual definition rows; triggers bump the same singleton.
+/// This is a cache generation, not an aggregate or translation revision.
+pub async fn lock_field_definition_generation_in_tx(
+    txn: &DatabaseTransaction,
+) -> Result<i64, FlexError> {
     let backend = txn.get_database_backend();
     if backend == DatabaseBackend::Sqlite {
         txn.execute_raw(Statement::from_string(
@@ -120,11 +112,7 @@ pub async fn lock_attached_translation_schema_in_tx(
         ));
     }
 
-    let schema = load_attached_translation_schema_in(txn, tenant_id, entity_type).await?;
-    Ok(FlexAttachedTranslationSchemaLease {
-        observed_generation,
-        schema,
-    })
+    Ok(observed_generation)
 }
 
 fn database_error(error: sea_orm::DbErr) -> FlexError {

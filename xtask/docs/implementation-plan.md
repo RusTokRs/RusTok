@@ -147,6 +147,21 @@ verify the shared helpers, extend the current scaffold and integration profile.
 
 ## Current implementation and review findings
 
+### Flex donor profile (opt-in, conformity gate)
+
+The generated owner integration guide now points to the
+[uniform attached donor standard](../../crates/modules/flex/docs/README.md#uniform-attached-donor-standard).
+Do not generate Flex dependency, registration, permissions or an endpoint for a
+module without an actual extension entity. A future explicit Flex profile must
+reuse generic definition CRUD, selected portable schema/value bindings and
+owner-native transaction/lifecycle operations, not a copied historical table.
+Before supporting a generator switch, prove a generated namespaced donor can
+register, create/read/edit exact localized and shared values, reject absent or
+foreign providers, roll back owner writes, clean up on delete, and drive
+GraphQL only as an FFA adapter. Verify generated source in the normal
+`target/` and reference it in the owner's plan. Until then, the guide is an
+authoring rule, not an executable generated Flex profile.
+
 ### Public contract migration
 
 **Open.** This section owns the generator work for the

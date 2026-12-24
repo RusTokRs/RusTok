@@ -208,6 +208,21 @@ mod tests {
             Ok(self.rows.clone())
         }
 
+        async fn list_active(
+            &self,
+            _db: &DatabaseConnection,
+            _tenant_id: Uuid,
+        ) -> Result<Vec<FieldDefinitionView>, FlexError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self
+                .rows
+                .iter()
+                .filter(|row| row.is_active)
+                .take(flex_ports::MAX_FLEX_ATTACHED_FIELDS + 1)
+                .cloned()
+                .collect())
+        }
+
         async fn find_by_id(
             &self,
             _db: &DatabaseConnection,

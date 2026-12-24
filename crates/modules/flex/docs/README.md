@@ -5,7 +5,7 @@ and the shared generation DDL in `src/cache_generation.rs`, compiled as part of
 `flex`. The global migrator uses `FlexModule`; donor migration identities,
 ordering, safety metadata and shared generation-table prerequisites remain intact.
 
-> **Attached mode status:** Phases 0–4 implemented. Phase 4.5 (extraction to `crates/modules/flex`) — in progress.
+> **Attached mode status:** Flex is the single capability owner, with six explicit donors and published FBA schema/policy/native value contracts. Selected donor integrations and uniform lifecycle evidence remain in progress; see the [conformity queue](./implementation-plan.md#uniform-donor-conformity-queue).
 > **Standalone mode status:** Phase 5 — in active implementation (transport-agnostic contracts, persistence/service layer, GraphQL and REST surfaces already live; rollout/governance contract already fixed, full integration verification remains as separate verification debt).
 > **Module-system wiring status:** Phase 4.6 is now live: `flex` is registered in `modules.toml` as a `capability_only` ghost module with `rustok-module.toml` and runtime `FlexModule`; GraphQL roots/runtime/DTO and REST contract DTO belong to `crates/modules/flex`, while `apps/server` remains the HTTP/persistence/composition adapter.
 > Not implemented → [`implementation-plan.md`](./implementation-plan.md)
@@ -91,9 +91,7 @@ Attached mode is considered a working production contract. Standalone mode alrea
 
 ## 1. What is Flex
 
-**Flex is a katana, not a warehouse of swords.**
-
-Flex is a library module: a set of types, validators and migration helpers inside `rustok-core` that allows **any module** to add runtime-defined custom fields with minimal code.
+Flex is the opt-in platform capability for runtime-defined custom fields. It reuses the pure types and validators in `rustok-core` while owning extension schema and policy semantics.
 
 Flex exists **alongside** standard modules, not **instead of** them. It is an "emergency exit" for edge-cases:
 - Standard domain modules (content, commerce, blog) are insufficient
@@ -118,23 +116,45 @@ Flex exists **alongside** standard modules, not **instead of** them. It is an "e
 
 ## 2. Architecture Laws (HARD LAWS)
 
-| # | Rule | Rationale |
-|---|------|-----------|
-| 1 | **Standard modules NEVER depend on Flex** | Flex is an option, not a dependency |
-| 2 | **Flex depends only on `rustok-core`** | Modules depend only on core |
-| 3 | **Removal-safe** | Remove `field_schema.rs` — platform works (loses custom fields) |
-| 4 | **Data stays in the module** | Tables and metadata JSONB in the consumer module |
-| 5 | **Schema-first** | All data is validated against schema on write |
-| 6 | **Tenant isolation** | Field definitions per-tenant |
-| 7 | **No Flex in critical domains** | Orders/payments/inventory — normalized fields |
+The [Taxonomy/Flex ownership ADR](../../../../DECISIONS/2026-08-22-taxonomy-category-flex-ownership.md)
+and [FBA owner ports ADR](../../../../DECISIONS/2026-11-11-canonical-fba-owner-ports.md)
+govern this contract.
 
-```text
-rustok-core  ←  all depend on it
-    ↑
-field_schema.rs (type library)
+| Rule | Required behavior |
+|---|---|
+| One capability owner | Flex owns definition, validation, localization, policy, and reusable attached-value semantics. Donors do not implement a second custom-field engine. |
+| Backend FBA | Consume the portable selected `flex-ports` contracts; no donor runtime dependency on Flex's implementation, direct foreign storage, or backend GraphQL. Only a composition root selects native implementations. Approved historical DDL imports are not runtime dependencies. |
+| Opt-in | No implicit registration for a JSON/metadata column; no automatic Flex requirement for every module. A missing required selected provider fails closed, not by switching to a local implementation. |
+| Domain ownership | The donor owns aggregate identity, tenant/actor admission, invariants, values and lifecycle. Flex supplies shared semantics/storage participants, never a replacement for normalized critical data. |
+| Atomicity | Native donor updates and dependent Flex values and required effects commit or roll back together; a remote port never claims to share a local transaction. |
+| Schema-first | Validate against exact active definitions; malformed active persisted schemas fail closed. Missing locale values are not write-time fallback. |
+| Tenant isolation | Validate tenant, entity type, entity ID and locale at both admission and selected-provider proof. |
 
-rustok-commerce ←✗→ flex  (NO dependency on flex!)
-```
+### Uniform attached donor standard
+
+Use this checklist for every existing and new attached integration. The
+standard is the behavior and public interface, not identical physical tables.
+Order/Topic's native localized storage proof is a useful implemented reference;
+generic Category definitions and Product/Accounting owner-local values are
+different storage profiles, not separate custom-field engines.
+
+| Area | Canonical requirement |
+|---|---|
+| Registration | An explicit stable entity identity with a canonical owner and module lifecycle mapping; new donors use namespaced identities. Register only real consumers, through the selected native host or explicitly selected remote profile. The reusable extension point must carry the owner identity rather than require a new handwritten branch in shared code for each donor. Existing historical aliases remain until a separately admitted migration. |
+| Module files | In a new native donor put the binding in `src/integrations/flex.rs` (if needed), register in `src/module.rs`, and keep owner use cases in `src/services/`. Dependency is `flex-ports` and existing core utilities, not `flex` serving runtime. |
+| Definition control plane | Reuse Flex's generic definition storage and common create/update/deactivate/reorder commands, field limit, scope, stable position/key ordering, bounded active reads and cache generation; historical User/Product/Order/Topic tables use one compatibility adapter. Never create a new per-donor definitions table/CRUD stack simply to onboard an entity. |
+| Schema and policy | Consume selected, scoped schema and policy providers; verify tenant, donor and definition bounds. Active schema reads query at most the limit plus one overflow row; overflow fails closed rather than returning a truncated schema. The schema generation fence precedes definition row locks, and counts are checked under the fence for both create and inactive-to-active update. Never interpret a generation as an aggregate revision. |
+| Read | Use owner-authorized entity IDs and a coherent snapshot. Read exact locale for editing; explicit presentation fallback only on read. Bound and deduplicate batch queries and verify response identity/scope. |
+| Write | Lock/admit the aggregate using its documented owner ordering; use common pure validation/default/split/merge helpers, preserve unrelated reserved metadata, and replace exact localized fields through selected native participant or owner-local adapter. Validate evidence before commit. Required provider absent/invalid is a typed error, never silent success. |
+| Lifecycle | Donor hard deletion, required value cleanup, translation tombstone and dependent outbox effects must be atomic where co-located. Soft-delete/restore retained values follow donor policy. Disabled Flex is not permission to bypass required cleanup. |
+| Transport | Backend uses typed FBA ports; GraphQL/REST/native SSR are adapters of admitted owner operations, not alternate business logic or backend transports. Remote service boundaries require deadline, verified response, revision and replay evidence, not implicit second transactions. |
+| Verification | Prove tenant/donor/locale isolation, mandatory-provider absence, malformed or foreign proof rejection, exact-locale vs fallback, bounded list, create/update rollback, definition race, field capacity, lifecycle cleanup, and selected native/remote profile as applicable. Include both owner and Flex checks. |
+
+This is the accepted target, not a certificate that every existing donor is
+already compliant. The [migration and conformity matrix](./implementation-plan.md#uniform-donor-conformity-queue)
+tracks each distinct gap. The [native scaffolding guide](../../../../docs/backend/module-backend-implementation.md#connecting-platform-capabilities)
+points generated owners to this checklist; a generator may enable Flex only
+when it emits real selected bindings and executable integration evidence.
 
 ---
 
@@ -568,7 +588,7 @@ At the current stage, for standalone mode already live:
 - `CreateFlexEntryCommand`, `UpdateFlexEntryCommand`
 - `FieldDefinitionViewSource` + `FieldDefinitionView::from_source()` for owner-owned mapping from persisted field-definition rows to Flex view
 - `FieldDefinitionSource` + `field_definition_from_source()` + `impl_field_definition_source!` for owner-owned mapping from persisted field-definition rows to core `FieldDefinition`
-- `impl_field_definition_command_conversions!` for owner-owned mapping from Flex field-definition commands to adapter input structs
+- Canonical `CreateFieldDefinitionCommand` and `UpdateFieldDefinitionCommand`; historical adapter input names are aliases, not duplicate DTOs.
 - `field_definition_label_json()`, `field_definition_description_json()` and `field_definition_validation_json()` for owner-owned persisted JSON shape label/description/validation
 - `field_definition_cache_invalidation_target()` for owner-owned selection of events that invalidate attached field-definition cache
 - `validate_field_definition_create()`, `field_definition_position_or_next()`, `field_definition_type_name()` and `field_definition_*_event()` for owner-owned lifecycle policy attached field definitions; server persistence adapters only perform SeaORM lookup/count/write and call these helpers

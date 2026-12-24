@@ -765,10 +765,24 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
     let repo = repo_root();
     let owner_registry = std::fs::read_to_string(repo.join("crates/modules/flex/src/registry.rs"))
         .expect("owner Flex registry source should read");
+    let portable_definitions =
+        std::fs::read_to_string(repo.join("crates/modules/flex/ports/src/definitions.rs"))
+            .expect("portable Flex definition contract should read");
     for owner_owned_symbol in [
         "pub trait FieldDefinitionViewSource",
         "impl FieldDefinitionView",
         "pub fn from_source",
+    ] {
+        assert!(
+            portable_definitions.contains(owner_owned_symbol),
+            "missing portable Flex definition mapping: {owner_owned_symbol}"
+        );
+    }
+    for owner_owned_symbol in [
+        "pub struct CreateFieldDefinitionCommand",
+        "pub struct UpdateFieldDefinitionCommand",
+        "pub fn validate_field_definition_capacity",
+        "pub async fn persist_field_definition_event",
         "macro_rules! impl_field_definition_command_conversions",
         "impl From<$crate::CreateFieldDefinitionCommand>",
         "impl From<$crate::UpdateFieldDefinitionCommand>",
@@ -795,7 +809,7 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
     .expect("server field-definition registry bootstrap source should read");
     assert!(server_bootstrap.contains("impl_field_definition_view_source!"));
     assert!(server_bootstrap.contains("impl_field_definition_service_adapter!"));
-    assert!(server_bootstrap.contains("flex::impl_field_definition_command_conversions!"));
+    assert!(!server_bootstrap.contains("flex::impl_field_definition_command_conversions!"));
     assert!(server_bootstrap.contains("FieldDefinitionView::from_source"));
     assert!(!server_bootstrap.contains("UserFieldService::list_all"));
     assert!(!server_bootstrap.contains("OrderFieldService::list_all"));
@@ -819,18 +833,52 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
         );
     }
 
-    for service_path in [
-        "apps/server/src/services/user_field_service.rs",
-        "apps/server/src/services/order_field_service.rs",
-        "apps/server/src/services/product_field_service.rs",
-        "apps/server/src/services/topic_field_service.rs",
+    for (donor, service_name) in [
+        ("user", "UserFieldService"),
+        ("order", "OrderFieldService"),
+        ("product", "ProductFieldService"),
+        ("topic", "TopicFieldService"),
     ] {
+        let wrapper = std::fs::read_to_string(
+            repo.join(format!("apps/server/src/services/{donor}_field_service.rs")),
+        )
+        .expect("historical adapter wrapper should read");
+        let production = wrapper.split("#[cfg(test)]").next().unwrap();
+        assert!(production.contains("define_historical_field_service!("));
+        assert!(production.contains(service_name));
+        assert!(production.contains(&format!("{donor}_field_definitions")));
+        assert!(production.contains(&format!("\"{donor}\"")));
+        assert!(!production.contains("impl ") && !production.contains("async fn "));
+        let model = std::fs::read_to_string(repo.join(format!(
+            "apps/server/src/models/{donor}_field_definitions.rs"
+        )))
+        .expect("historical definition model should read");
+        assert!(model.contains("CreateFieldDefinitionCommand as CreateFieldDefinitionInput"));
+        assert!(model.contains("UpdateFieldDefinitionCommand as UpdateFieldDefinitionInput"));
+        assert!(model.contains("flex_ports::MAX_FLEX_ATTACHED_FIELDS"));
+        assert!(model.contains(".limit((MAX_FIELDS_PER_TENANT + 1) as u64)"));
+    }
+    let schema_read =
+        std::fs::read_to_string(repo.join("crates/modules/flex/src/attached_field_read.rs"))
+            .expect("Flex schema reader should read");
+    assert!(schema_read.contains(".list_active("));
+    assert!(!schema_read.contains("list_field_definitions("));
+    let generic_definitions =
+        std::fs::read_to_string(repo.join("crates/modules/flex/src/attached_definitions.rs"))
+            .expect("generic attached definition adapter should read");
+    assert!(
+        generic_definitions.contains(".limit((MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT + 1) as u64)")
+    );
+
+    for service_path in ["apps/server/src/services/historical_field_service.rs"] {
         let service = std::fs::read_to_string(repo.join(service_path))
             .expect("server field-definition service source should read");
         let production = service.split("#[cfg(test)]").next().unwrap_or(&service);
 
         for required in [
             "flex::validate_field_definition_create",
+            "flex::registry::validate_field_definition_capacity",
+            "flex::lock_field_definition_generation_in_tx",
             "flex::validate_field_definition_key",
             "flex::validate_field_definition_reorder_request",
             "flex::validate_field_definition_reorder_coverage",

@@ -60,6 +60,21 @@ in Flex.
 Flex remains opt-in. A `metadata`/JSON column does not automatically make an entity a donor.
 Built-in business invariants remain normalized owner fields.
 
+**Uniform donor integration (maintainer clarification, 2026-12-24).** All attached
+donors follow the same backend contract, irrespective of domain, physical data
+placement or UI client. The normative implementation checklist is the
+[Flex donor standard](../crates/modules/flex/docs/README.md#uniform-attached-donor-standard).
+New entities opt in through a registered namespaced identity, a selected Flex
+schema/policy provider and a bounded owner values adapter; no new per-entity
+definition-service stack. The native aggregate owner retains its identity,
+authorization, transaction and lifecycle; GraphQL is an FFA adapter and must
+never be required for backend-to-backend operations. The historical donor
+definition tables and their migration identities may remain under MP-05, but
+share the same semantics and must not justify duplicated runtime logic. The
+schema generation fence precedes definition row locks; the active-field
+capacity applies equally to creation and reactivation.
+
+
 ### 3. Taxonomy Category opts in to Flex
 
 After the Category owner exists, register `taxonomy.category` as an attached Flex consumer for

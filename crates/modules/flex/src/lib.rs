@@ -154,7 +154,7 @@ pub use attached_translation_changes::{
 #[cfg(feature = "attached")]
 pub use attached_translation_guard::{
     FlexAttachedTranslationSchemaLease, load_attached_translation_schema_in,
-    lock_attached_translation_schema_in_tx,
+    lock_attached_translation_schema_in_tx, lock_field_definition_generation_in_tx,
 };
 #[cfg(feature = "attached")]
 pub use attached_translation_policy_target::FlexAttachedTranslationPolicyTargetProvider;

@@ -574,7 +574,7 @@ Every domain module in RusToK MUST reuse the canonical platform libraries, core 
 
 #### Layer 2: Attached Platform Capabilities (`crates/modules/*` — Extensions)
 - **`flex`**: Dynamic EAV attributes and custom schema-driven entity fields.
-  *Invariants:* MUST NOT use unconstrained `metadata: jsonb` or `extra: jsonb` columns for business attributes; attach via `flex`.
+  *Invariants:* MUST NOT use unconstrained `metadata: jsonb` or `extra: jsonb` columns for business attributes; attach via `flex`. Every actual opt-in donor MUST follow the [uniform attached donor standard](crates/modules/flex/docs/README.md#uniform-attached-donor-standard): selected backend contracts, common schema/validation/locale semantics, owner-atomic values and lifecycle, bounded verified reads. MUST NOT create per-donor definition CRUD, an implicit local Flex provider, or call GraphQL for backend-to-backend access. New donors reuse the generic definition control plane; historical DDL is not a serving exception.
 - **`rustok-media`**: Binary asset delivery, image transformations, storage/CDN.
   *Invariants:* MUST NOT store raw file paths or `image_url: String` columns; attach media assets via `rustok-media`.
 - **`rustok-taxonomy`**: Taxons, hierarchies, categories, tags, vocabularies.

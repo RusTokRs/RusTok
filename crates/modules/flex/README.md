@@ -156,7 +156,7 @@ permissive AI-export fallback while that evidence gate is open.
 - `flex::FieldDefRegistry` (fallible registration; one validated adapter per donor)
 - `flex::FieldDefinitionService`
 - `flex::{CreateFieldDefinitionCommand, UpdateFieldDefinitionCommand, FieldDefinitionView, FieldDefinitionViewSource}`
-- `flex::impl_field_definition_command_conversions!`
+- Canonical Flex create/update definition command DTOs (historical adapters use aliases).
 - `flex::graphql::{FlexQuery, FlexMutation, FlexGraphqlRuntime}`
 - `flex::graphql::{FieldDefinitionObject, CreateFieldDefinitionInput, UpdateFieldDefinitionInput, DeleteFieldDefinitionPayload}`
 - `flex::graphql::{AttachedFieldPolicyObject, AttachedFieldDataClassification, SetAttachedFieldPolicyInput, ResetAttachedFieldPolicyInput}`

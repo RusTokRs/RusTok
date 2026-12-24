@@ -304,7 +304,11 @@ Start in the owner command or query. When it needs a platform capability:
 
 1. Use the [platform integration guide](../../../../docs/backend/module-backend-implementation.md#connecting-platform-capabilities)
    to select the canonical library, owner contract and file. It covers cache,
-   RBAC, relational Index, Search, Media, outbox, i18n and Page Builder / Fly.
+   RBAC, relational Index, Search, Media, outbox, i18n, Flex and Page Builder / Fly.
+   For optional custom fields follow the [uniform Flex donor standard](../../flex/docs/README.md#uniform-attached-donor-standard).
+   Do not create per-module definition CRUD or register an entity that has no
+   actual custom-field consumer; backend access is through selected Flex FBA
+   contracts, never GraphQL.
 2. Keep pure invariants in `src/domain/` and the use case in `src/services/`.
    Put any required provider adapter in `src/integrations/<provider>.rs` and its
    module-local registration in `src/module.rs`. Update `Cargo.toml`,
@@ -1055,6 +1059,15 @@ mod tests {
         let parsed: toml::Value = toml::from_str(&cargo.1).unwrap();
         assert!(parsed["dependencies"].get("sea-orm").is_none());
         assert!(parsed["dependencies"].get("rustok-outbox").is_none());
+        assert!(parsed["dependencies"].get("flex").is_none());
+        assert!(parsed["dependencies"].get("flex-ports").is_none());
+        let docs = files
+            .iter()
+            .find(|(path, _)| path.to_str() == Some("docs/README.md"))
+            .unwrap();
+        assert!(docs.1.contains("uniform Flex donor standard"));
+        assert!(docs.1.contains("never GraphQL"));
+        assert!(docs.1.contains("Do not create per-module definition CRUD"));
     }
 
     #[test]

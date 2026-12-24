@@ -1,15 +1,14 @@
 //! High-level model helpers for `order_field_definitions`.
 
 use sea_orm::{ConnectionTrait, prelude::*};
-use std::collections::HashMap;
 
-use rustok_core::field_schema::{FieldDefinition, FieldType, ValidationRule};
+use rustok_core::field_schema::FieldDefinition;
 
 pub use super::_entities::order_field_definitions::{ActiveModel, Column, Entity, Model, Relation};
 
 // Maximum number of field definitions per entity type per tenant.
 // Enforced in `OrderFieldService::create`.
-pub const MAX_FIELDS_PER_TENANT: usize = 50;
+pub const MAX_FIELDS_PER_TENANT: usize = flex_ports::MAX_FLEX_ATTACHED_FIELDS;
 
 impl Entity {
     /// Load all active definitions for a tenant, ordered by position.
@@ -17,12 +16,14 @@ impl Entity {
     where
         C: ConnectionTrait,
     {
-        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
         Self::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::IsActive.eq(true))
             .order_by_asc(Column::Position)
+            .order_by_asc(Column::FieldKey)
+            .limit((MAX_FIELDS_PER_TENANT + 1) as u64)
             .all(db)
             .await
     }
@@ -37,29 +38,8 @@ impl Model {
     }
 }
 
-/// Input for creating a new field definition.
-#[derive(Debug, Clone)]
-pub struct CreateFieldDefinitionInput {
-    pub field_key: String,
-    pub field_type: FieldType,
-    pub label: HashMap<String, String>,
-    pub description: Option<HashMap<String, String>>,
-    pub is_localized: bool,
-    pub is_required: bool,
-    pub default_value: Option<serde_json::Value>,
-    pub validation: Option<ValidationRule>,
-    pub position: Option<i32>,
-}
-
-/// Input for updating an existing field definition.
-#[derive(Debug, Clone, Default)]
-pub struct UpdateFieldDefinitionInput {
-    pub label: Option<HashMap<String, String>>,
-    pub description: Option<HashMap<String, String>>,
-    pub is_localized: Option<bool>,
-    pub is_required: Option<bool>,
-    pub default_value: Option<serde_json::Value>,
-    pub validation: Option<ValidationRule>,
-    pub position: Option<i32>,
-    pub is_active: Option<bool>,
-}
+/// The historical adapter uses the canonical Flex command DTOs unchanged.
+pub use flex::{
+    CreateFieldDefinitionCommand as CreateFieldDefinitionInput,
+    UpdateFieldDefinitionCommand as UpdateFieldDefinitionInput,
+};

@@ -10,22 +10,10 @@ use uuid::Uuid;
 use rustok_core::field_schema::FlexError;
 use rustok_events::EventEnvelope;
 
-use crate::models::order_field_definitions::{
-    CreateFieldDefinitionInput as OrderCreateInput, Model as OrderModel,
-    UpdateFieldDefinitionInput as OrderUpdateInput,
-};
-use crate::models::product_field_definitions::{
-    CreateFieldDefinitionInput as ProductCreateInput, Model as ProductModel,
-    UpdateFieldDefinitionInput as ProductUpdateInput,
-};
-use crate::models::topic_field_definitions::{
-    CreateFieldDefinitionInput as TopicCreateInput, Model as TopicModel,
-    UpdateFieldDefinitionInput as TopicUpdateInput,
-};
-use crate::models::user_field_definitions::{
-    CreateFieldDefinitionInput as UserCreateInput, Model as UserModel,
-    UpdateFieldDefinitionInput as UserUpdateInput,
-};
+use crate::models::order_field_definitions::Model as OrderModel;
+use crate::models::product_field_definitions::Model as ProductModel;
+use crate::models::topic_field_definitions::Model as TopicModel;
+use crate::models::user_field_definitions::Model as UserModel;
 use crate::services::order_field_service::OrderFieldService;
 use crate::services::product_field_service::ProductFieldService;
 use crate::services::topic_field_service::TopicFieldService;
@@ -138,11 +126,6 @@ impl_field_definition_view_source!(OrderModel);
 impl_field_definition_view_source!(ProductModel);
 impl_field_definition_view_source!(TopicModel);
 
-flex::impl_field_definition_command_conversions!(UserCreateInput, UserUpdateInput);
-flex::impl_field_definition_command_conversions!(OrderCreateInput, OrderUpdateInput);
-flex::impl_field_definition_command_conversions!(ProductCreateInput, ProductUpdateInput);
-flex::impl_field_definition_command_conversions!(TopicCreateInput, TopicUpdateInput);
-
 fn field_definition_model_to_view<T: FieldDefinitionViewSource>(model: T) -> FieldDefinitionView {
     FieldDefinitionView::from_source(&model)
 }
@@ -161,6 +144,18 @@ macro_rules! impl_field_definition_service_adapter {
                 tenant_id: Uuid,
             ) -> Result<Vec<FieldDefinitionView>, FlexError> {
                 let rows = <$service>::list_all(db, tenant_id).await?;
+                Ok(rows
+                    .into_iter()
+                    .map(field_definition_model_to_view)
+                    .collect())
+            }
+
+            async fn list_active(
+                &self,
+                db: &DatabaseConnection,
+                tenant_id: Uuid,
+            ) -> Result<Vec<FieldDefinitionView>, FlexError> {
+                let rows = <$service>::list_active(db, tenant_id).await?;
                 Ok(rows
                     .into_iter()
                     .map(field_definition_model_to_view)
@@ -203,7 +198,7 @@ macro_rules! impl_field_definition_service_adapter {
                     &self.0,
                     tenant_id,
                     actor_id,
-                    input.into(),
+                    input,
                     self.1.as_ref(),
                 )
                 .await?;
@@ -224,7 +219,7 @@ macro_rules! impl_field_definition_service_adapter {
                     tenant_id,
                     actor_id,
                     id,
-                    input.into(),
+                    input,
                     self.1.as_ref(),
                 )
                 .await?;
