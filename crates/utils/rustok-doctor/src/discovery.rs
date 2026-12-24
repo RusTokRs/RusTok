@@ -624,11 +624,70 @@ fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
 // retained path payloads even when every eventual source is tiny or empty.
 const MAX_PATH_SELECTION_BYTES: usize = 32 * 1024 * 1024;
 
-pub(crate) struct PathSelection {
-    paths: BTreeSet<PathBuf>,
+struct SelectionBudget {
     kind: &'static str,
     limit: usize,
     remaining: usize,
+}
+
+impl SelectionBudget {
+    fn new(limit: usize, kind: &'static str) -> Self {
+        Self {
+            kind,
+            limit,
+            remaining: limit,
+        }
+    }
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), String> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| format!("{} selection exceeds {} byte budget", self.kind, self.limit))?;
+        Ok(())
+    }
+
+    fn release(&mut self, bytes: usize) {
+        self.remaining += bytes;
+    }
+
+    // A manifest map retains both its path key and the target path, as well
+    // as the owned blob identity and the record slots. Charge before cloning.
+    fn reserve_target_entry(&mut self, path: &Path, blob: &str) -> Result<(), String> {
+        let bytes = std::mem::size_of::<(PathBuf, Target)>()
+            .saturating_add(path.as_os_str().len().saturating_mul(2))
+            .saturating_add(blob.len());
+        self.reserve(bytes)
+    }
+
+    fn reserve_staged_target(&mut self, path: &Path, blob_bytes: usize) -> Result<(), String> {
+        // Charge the final Target slot even while a single-path map is live.
+        let bytes = std::mem::size_of::<Target>()
+            .saturating_add(path.as_os_str().len())
+            .saturating_add(blob_bytes);
+        self.reserve(bytes)
+    }
+
+    fn reserve_retained_target(&mut self, target: &Target) -> Result<(), String> {
+        self.reserve_staged_target(&target.path, target.blob.as_ref().map_or(0, String::len))
+    }
+
+    fn insert_path(&mut self, paths: &mut BTreeSet<PathBuf>, path: &Path) -> Result<(), String> {
+        if !paths.contains(path) {
+            self.reserve(Self::path_bytes(path))?;
+            paths.insert(path.to_path_buf());
+        }
+        Ok(())
+    }
+
+    fn path_bytes(path: &Path) -> usize {
+        std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len())
+    }
+}
+
+pub(crate) struct PathSelection {
+    paths: BTreeSet<PathBuf>,
+    budget: SelectionBudget,
 }
 
 impl Default for PathSelection {
@@ -641,9 +700,7 @@ impl PathSelection {
     fn new(limit: usize, kind: &'static str) -> Self {
         Self {
             paths: BTreeSet::new(),
-            kind,
-            limit,
-            remaining: limit,
+            budget: SelectionBudget::new(limit, kind),
         }
     }
 
@@ -652,11 +709,7 @@ impl PathSelection {
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), String> {
-        self.remaining = self
-            .remaining
-            .checked_sub(bytes)
-            .ok_or_else(|| format!("{} selection exceeds {} byte budget", self.kind, self.limit))?;
-        Ok(())
+        self.budget.reserve(bytes)
     }
 
     fn insert(&mut self, path: &Path) -> Result<bool, String> {
@@ -680,11 +733,7 @@ impl PathSelection {
         paths: &mut BTreeSet<PathBuf>,
         path: &Path,
     ) -> Result<(), String> {
-        if !paths.contains(path) {
-            self.reserve(Self::pending_bytes(path))?;
-            paths.insert(path.to_path_buf());
-        }
-        Ok(())
+        self.budget.insert_path(paths, path)
     }
 
     // Initial baseline pairs own both paths in addition to the selected
@@ -694,7 +743,7 @@ impl PathSelection {
     }
 
     fn pending_bytes(path: &Path) -> usize {
-        std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len())
+        SelectionBudget::path_bytes(path)
     }
 
     pub(crate) fn into_targets(self) -> Vec<Target> {
@@ -739,7 +788,9 @@ pub(crate) fn walk(root: &Path, path: &Path, selection: &mut PathSelection) -> R
         }
         // The current directory is still retained while its children are
         // enumerated; release its reservation only after enumeration ends.
-        selection.remaining += PathSelection::pending_bytes(&directory);
+        selection
+            .budget
+            .release(PathSelection::pending_bytes(&directory));
     }
     Ok(())
 }
@@ -1189,7 +1240,7 @@ mod tests {
         selection
             .insert_metadata_path(&mut manifests, manifest)
             .unwrap();
-        assert_eq!(selection.remaining, 0);
+        assert_eq!(selection.budget.remaining, 0);
         assert!(
             selection
                 .insert(other)
@@ -1208,9 +1259,9 @@ mod tests {
         let directory_bytes = PathSelection::pending_bytes(root);
         let mut exact = PathSelection::new(target_bytes + directory_bytes, "filesystem");
         walk(root, root, &mut exact).unwrap();
-        assert_eq!(exact.remaining, directory_bytes);
+        assert_eq!(exact.budget.remaining, directory_bytes);
         walk(root, &file, &mut exact).unwrap();
-        assert_eq!(exact.remaining, directory_bytes);
+        assert_eq!(exact.budget.remaining, directory_bytes);
         assert_eq!(exact.into_targets()[0].path, Path::new("a.rs"));
 
         let mut insufficient = PathSelection::new(target_bytes + directory_bytes - 1, "filesystem");

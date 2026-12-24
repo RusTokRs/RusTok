@@ -2417,6 +2417,64 @@ remains blocked by the unrelated manifests. No new rule, dependency,
 owner/Product scan/change or manual full CI. D09 remains open for
 expanded baseline/staged metadata and high-worker allocation.
 
+### D09: bound staged index selection and manifest expansion — 2026-12-24
+
+Input main `afb32556ccd1513ed0903ff11bc146c0dcbf5f03`. The earlier
+per-command Git capture cap and working-tree selection budgets did not
+bound staged target retention. The staged raw diff materialized a record
+vector, then retained each source path twice as a sorted map key and target.
+Manifest expansion further retained candidates before learning which nested
+manifest boundaries shielded them. Reproduce with 8,000 index-only Rust
+files below a 2,213-byte shared prefix. The raw staged diff is 18,616,000
+bytes, and the index listing is 18,224,000 bytes: both individual streams
+fit the established 32 MiB capture cap.
+
+Refactor the selection budget accounting into a shared payload/slot
+budget. Staged map keys become the final target paths; positional metadata
+is consumed without a record vector, and the raw diff is dropped before
+index expansion. Charge unique current target slots/paths/blob IDs,
+affected directories and actual manifest boundaries before retaining
+them. Read the staged index once, enumerate manifest boundaries before
+source admission and admit only unshielded targets in the second pass.
+Charge staged manifest lookup's live target vector, borrowed sort slots
+and map key/target/blob records independently. Keep the 32 MiB selection
+limit, distinct operational failure messages, Git blob/metadata limits,
+existing mode/stage rejection, ordering and staged versus working-tree
+ownership. UTF-8 metadata errors retain Git index context.
+
+Same-input locked Debug hotspots replay; virtual address-space caps:
+
+| Cap | Baseline exit / observed peak KiB | Candidate exit / observed peak KiB |
+| --- | ---: | ---: |
+| 64 MiB | abort / 57,472 | abort / 57,472 |
+| 72 MiB | abort / 57,472 | 0 / 57,472 |
+| 80 MiB | abort / 57,472 | 0 / 57,472 |
+| 96 MiB | 0 / 63,404 | 0 / 57,472 |
+| 128 MiB | 0 / 63,380 | 0 / 57,472 |
+| 384 MiB | 0 / 63,780 | 0 / 57,472 |
+
+Successful reports are byte-identical (2,452 JSON bytes); observed peak
+RSS has a common measurement floor, not a universal allocation claim.
+The 64 MiB cap still aborts and is not a supported process-memory limit.
+A Linux CLI fixture also expands to 14,600 indexed Rust files under a
+nested manifest. The shielded root-manifest change scans zero sources;
+removing the nested manifest rejects the expanded selection with exit 2
+before report writes, leaving the existing CSV unchanged. Manifest-only
+hotspots still selects zero Rust files. Exact-slot unit tests prove
+pre-insertion failure, deduplicated boundaries and manifest-map charging.
+
+The two new focused tests, seven staged/working Git selector controls
+and two shared-path budget controls passed, as did locked warnings-denied
+Doctor Clippy. The final candidate replay at 72 and 96 MiB retained exact
+JSON. Formatting, documentation governance, remediation/architecture
+checks (Cargo verified separately) and strict delta against input main
+passed: three Rust files, three matching baseline findings, zero new
+findings/AST failures, byte-identical requested 1/4-worker JSON.
+No new rule, external tool, owner/Product scan, dependency
+or full package/workspace test execution. This slice does not yet bound
+expanded comparison-tree maps or high-worker aggregate active memory.
+Continue D09 with that specific residual, not general-purpose analysis.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

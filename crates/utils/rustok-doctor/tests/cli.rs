@@ -2490,6 +2490,142 @@ fn working_git_selection_budget_is_shared_by_tracked_untracked_and_baseline_path
 
 #[cfg(target_os = "linux")]
 #[test]
+fn staged_selection_budget_covers_index_targets_and_manifest_expansion() {
+    use std::io::{BufWriter, Write};
+    use std::process::Stdio;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "core.preloadindex", "false"]);
+    git(root, &["config", "index.threads", "1"]);
+    let commit = |message| {
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Doctor",
+                "-c",
+                "user.email=doctor@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                message,
+            ],
+        );
+    };
+    commit("baseline");
+    fs::write(root.join("blob"), "fn clean() {}\n").unwrap();
+    let oid = command(root, "git", &["hash-object", "-w", "blob"]);
+    assert!(oid.status.success(), "{oid:?}");
+    let oid = std::str::from_utf8(&oid.stdout).unwrap().trim();
+    let prefix = vec!["d".repeat(245); 9].join("/");
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    // An individual raw response fits under the Git capture cap. A
+    // single-path selection admits these sources without twice owning paths.
+    for i in 0..8000 {
+        write!(input, "100644 {oid}\t{prefix}/file_{i:05}.rs\0").unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let assert_rejected = |args: &[&str]| {
+        let result = doctor(root, args);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(result.stdout.is_empty(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("Git staged selection exceeds 33554432 byte budget"),
+            "{result:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("report.csv")).unwrap(),
+            "previous report\n"
+        );
+        assert!(!root.join("report.md").exists());
+    };
+    let direct = doctor(root, &["hotspots", "--staged", "--top", "1", "--json"]);
+    assert!(direct.status.success(), "{direct:?}");
+    let report: Value = serde_json::from_slice(&direct.stdout).unwrap();
+    assert_eq!(report["selected_files"], 8000);
+
+    // Grow the index so the ls-files response fits the per-command cap
+    // but eventual Target record slots and blobs exceed the selection cap.
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    for i in 8000..14600 {
+        write!(input, "100644 {oid}\t{prefix}/file_{i:05}.rs\0").unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+
+    // Commit the indexed sources below a nested Cargo.toml; the root
+    // manifest change must not collect the shielded sources at all.
+    let nested_manifest = format!("{prefix}/Cargo.toml");
+    fs::write(
+        root.join("manifest"),
+        "[package]\nname='nested'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let manifest_oid = command(root, "git", &["hash-object", "-w", "manifest"]);
+    assert!(manifest_oid.status.success(), "{manifest_oid:?}");
+    let manifest_oid = std::str::from_utf8(&manifest_oid.stdout).unwrap().trim();
+    git(
+        root,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "100644",
+            manifest_oid,
+            &nested_manifest,
+        ],
+    );
+    commit("nested indexed sources");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\ntempfile='3'\n",
+    )
+    .unwrap();
+    git(root, &["add", "Cargo.toml"]);
+    let shielded = doctor(root, &["--staged", "--json"]);
+    assert!(shielded.status.success(), "{shielded:?}");
+    let report: Value = serde_json::from_slice(&shielded.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 0);
+
+    // Removing the shielding manifest expands the selection to all
+    // sources; staged hotspots still ignores manifest-only changes.
+    git(root, &["update-index", "--force-remove", &nested_manifest]);
+    let hotspots = doctor(root, &["hotspots", "--staged", "--json"]);
+    assert!(hotspots.status.success(), "{hotspots:?}");
+    let report: Value = serde_json::from_slice(&hotspots.stdout).unwrap();
+    assert_eq!(report["selected_files"], 0);
+    assert_rejected(&[
+        "--staged",
+        "--summary-only",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+    ]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn staged_git_metadata_budget_rejects_large_index_output_before_report_writes() {
     use std::io::{BufWriter, Write};
     use std::process::Stdio;

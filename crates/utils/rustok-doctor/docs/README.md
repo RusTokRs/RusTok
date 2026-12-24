@@ -98,7 +98,20 @@ the initial pair charges remain through baseline mapping. Both working
 selectors release the first raw response before requesting untracked
 paths; no concatenated Git output is retained. Exhaustion returns exit 2
 before source scanning or report writes. This budget does not yet account
-for every expanded baseline tree/map or staged index structure.
+for every expanded baseline tree/map. Staged selection uses the same 32 MiB
+accounting limit for unique final target slots, paths, blob identities,
+affected directories and actual manifest boundaries. It retains each source
+path only once while sorting and deduplicating; the path key becomes the
+final target. Raw staged diff records are consumed without an intermediate
+record vector and released before independent index enumeration. For staged
+manifest expansion, enumerate the actual boundaries first and admit only
+unshielded source targets during a second pass over the same captured index.
+There is no retained vector of shielded source candidates. The staged
+manifest-context lookup separately accounts the live target vector, borrowed
+sort slots and retained manifest-key/target records. Exhaustion is an
+operational error (exit 2) before source scanning or report writes, not a
+partial selection. These limits account payload and record sizes rather than
+all allocator overhead, Git subprocess or process RSS.
 All Git selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.

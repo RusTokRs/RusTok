@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::{
-    SourceReader, Target, git, is_rust_file, manifest_context, nul_records, path_from_bytes,
-    reject_unmerged,
+    MAX_PATH_SELECTION_BYTES, SelectionBudget, SourceReader, Target, git, is_rust_file,
+    manifest_context, nul_records, path_from_bytes, reject_unmerged,
 };
 
 pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<Target>, String> {
@@ -23,108 +23,136 @@ pub(crate) fn staged(root: &Path, include_manifest_context: bool) -> Result<Vec<
             "--",
         ],
     )?;
-    let records: Vec<_> = data
-        .split(|byte| *byte == 0)
-        .filter(|item| !item.is_empty())
-        .collect();
-    if records.len() % 2 != 0 {
-        return Err("invalid Git index diff".to_owned());
-    }
+    let mut budget = SelectionBudget::new(MAX_PATH_SELECTION_BYTES, "Git staged");
     let mut targets = BTreeMap::new();
     let mut affected = BTreeSet::new();
     let mut reader = SourceReader::new(root);
-    for pair in records.as_chunks::<2>().0 {
-        let path = path_from_bytes(pair[1])?;
-        let manifest = include_manifest_context && path.ends_with("Cargo.toml");
-        if !manifest && !is_rust_file(&path) {
-            continue;
-        }
-        let metadata = std::str::from_utf8(pair[0]).map_err(|error| error.to_string())?;
-        let fields: Vec<_> = metadata.split_whitespace().collect();
-        if fields.len() != 5 {
-            return Err("invalid Git index diff metadata".to_owned());
-        }
-        if fields[4] == "U" {
-            return Err(format!(
-                "Unmerged Rust file in Git index: {}",
-                path.display()
-            ));
-        }
-        if manifest {
-            let regular = |mode| matches!(mode, "100644" | "100755");
-            let old_regular = regular(fields[0].trim_start_matches(':'));
-            let new_regular = regular(fields[1]);
-            let changed = if old_regular && new_regular {
-                let target = |blob: &str| Target {
-                    path: path.clone(),
-                    blob: Some(blob.to_owned()),
-                };
-                let old = manifest_context(&mut reader, &target(fields[2]))?;
-                let new = manifest_context(&mut reader, &target(fields[3]))?;
-                // Invalid TOML or UTF-8 cannot establish unchanged coverage.
-                // The current manifest is validated when selected sources are read.
-                old.is_none() || old != new
-            } else {
-                old_regular != new_regular
-            };
-            if changed && let Some(dir) = path.parent() {
-                affected.insert(dir.to_path_buf());
+    {
+        let mut records = nul_records(&data);
+        while let Some(record) = records.next() {
+            let path = path_from_bytes(records.next().ok_or("invalid Git index diff")?)?;
+            let manifest = include_manifest_context && path.ends_with("Cargo.toml");
+            if !manifest && !is_rust_file(&path) {
+                continue;
             }
-            continue;
-        }
-        if matches!(fields[1], "100644" | "100755") {
-            targets.insert(
-                path.clone(),
-                Target {
-                    path,
-                    blob: Some(fields[3].to_owned()),
-                },
-            );
+            let metadata = index_metadata(record)?;
+            let mut fields = metadata.split_ascii_whitespace();
+            let (
+                Some(old_mode),
+                Some(new_mode),
+                Some(old_blob),
+                Some(new_blob),
+                Some(status),
+                None,
+            ) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            )
+            else {
+                return Err("invalid Git index diff metadata".to_owned());
+            };
+            if status == "U" {
+                return Err(format!(
+                    "Unmerged Rust file in Git index: {}",
+                    path.display()
+                ));
+            }
+            if manifest {
+                let regular = |mode| matches!(mode, "100644" | "100755");
+                let old_regular = regular(old_mode.trim_start_matches(':'));
+                let new_regular = regular(new_mode);
+                let changed = if old_regular && new_regular {
+                    let target = |blob: &str| Target {
+                        path: path.clone(),
+                        blob: Some(blob.to_owned()),
+                    };
+                    let old = manifest_context(&mut reader, &target(old_blob))?;
+                    let new = manifest_context(&mut reader, &target(new_blob))?;
+                    // Invalid TOML or UTF-8 cannot establish unchanged coverage.
+                    // The current manifest is validated when selected sources are read.
+                    old.is_none() || old != new
+                } else {
+                    old_regular != new_regular
+                };
+                if changed && let Some(dir) = path.parent() {
+                    budget.insert_path(&mut affected, dir)?;
+                }
+                continue;
+            }
+            if matches!(new_mode, "100644" | "100755") {
+                insert_target(&mut budget, &mut targets, path, new_blob)?;
+            }
         }
     }
+    // Release the raw diff before the independent index enumeration.
+    drop(data);
     reader.finish()?;
     if !affected.is_empty() {
-        expand_staged_manifest_targets(root, &affected, &mut targets)?;
+        expand_staged_manifest_targets(root, &affected, &mut targets, &mut budget)?;
     }
-    Ok(targets.into_values().collect())
+    Ok(targets
+        .into_iter()
+        .map(|(path, blob)| Target {
+            path,
+            blob: Some(blob),
+        })
+        .collect())
+}
+
+fn insert_target(
+    budget: &mut SelectionBudget,
+    targets: &mut BTreeMap<PathBuf, String>,
+    path: PathBuf,
+    blob: &str,
+) -> Result<(), String> {
+    // The map key becomes the final Target path. Do not retain a second
+    // copy of long shared prefixes merely to sort/deduplicate the selection.
+    budget.reserve_staged_target(&path, blob.len())?;
+    targets.insert(path, blob.to_owned());
+    Ok(())
+}
+
+fn index_metadata(bytes: &[u8]) -> Result<&str, String> {
+    std::str::from_utf8(bytes)
+        .map_err(|error| format!("invalid UTF-8 in Git index metadata: {error}"))
+}
+
+fn index_record(record: &[u8]) -> Result<(&[u8], PathBuf), String> {
+    let separator = record
+        .iter()
+        .position(|byte| *byte == b'\t')
+        .ok_or("invalid Git index record")?;
+    let path = path_from_bytes(&record[separator + 1..])?;
+    Ok((&record[..separator], path))
 }
 
 fn expand_staged_manifest_targets(
     root: &Path,
     affected: &BTreeSet<PathBuf>,
-    targets: &mut BTreeMap<PathBuf, Target>,
+    targets: &mut BTreeMap<PathBuf, String>,
+    budget: &mut SelectionBudget,
 ) -> Result<(), String> {
-    // The index (not the working tree) owns both source bytes and the nearest
-    // manifest boundary. Explicit source changes remain selected independently.
+    // The index owns both source bytes and nearest manifest boundaries.
+    // Enumerate actual boundaries first, then admit only unshielded targets.
+    // No heap vector of potentially shielded source candidates is needed.
     let entries = git(root, &["ls-files", "--stage", "-z", "--"])?;
     let mut boundaries = BTreeSet::new();
-    let mut candidates = Vec::new();
+    let under_affected = |path: &Path| path.ancestors().skip(1).any(|dir| affected.contains(dir));
     for record in nul_records(&entries) {
-        let separator = record
-            .iter()
-            .position(|byte| *byte == b'\t')
-            .ok_or("invalid Git index record")?;
-        let path = path_from_bytes(&record[separator + 1..])?;
-        let manifest = path.ends_with("Cargo.toml");
-        if (!manifest && !is_rust_file(&path))
-            || !path.ancestors().skip(1).any(|dir| affected.contains(dir))
-        {
+        let (metadata_bytes, path) = index_record(record)?;
+        if !path.ends_with("Cargo.toml") || !under_affected(&path) {
             continue;
         }
-        let metadata =
-            std::str::from_utf8(&record[..separator]).map_err(|error| error.to_string())?;
+        let metadata = index_metadata(metadata_bytes)?;
         let mut fields = metadata.split_ascii_whitespace();
         match (fields.next(), fields.next(), fields.next(), fields.next()) {
-            (Some("100644" | "100755"), Some(blob), Some("0"), None) => {
-                if manifest {
-                    if let Some(dir) = path.parent() {
-                        boundaries.insert(dir.to_path_buf());
-                    }
-                } else if !targets.contains_key(&path) {
-                    candidates.push(Target {
-                        path,
-                        blob: Some(blob.to_owned()),
-                    });
+            (Some("100644" | "100755"), Some(_), Some("0"), None) => {
+                if let Some(dir) = path.parent() {
+                    budget.insert_path(&mut boundaries, dir)?;
                 }
             }
             (Some(_), Some(_), Some("0"), None) => {}
@@ -136,15 +164,32 @@ fn expand_staged_manifest_targets(
             }
         }
     }
-    for target in candidates {
-        if target
-            .path
-            .ancestors()
-            .skip(1)
-            .find(|dir| affected.contains(*dir) || boundaries.contains(*dir))
-            .is_some_and(|dir| affected.contains(dir))
-        {
-            targets.insert(target.path.clone(), target);
+    for record in nul_records(&entries) {
+        let (metadata_bytes, path) = index_record(record)?;
+        if !is_rust_file(&path) || !under_affected(&path) {
+            continue;
+        }
+        let metadata = index_metadata(metadata_bytes)?;
+        let mut fields = metadata.split_ascii_whitespace();
+        match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some("100644" | "100755"), Some(blob), Some("0"), None) => {
+                if !targets.contains_key(&path)
+                    && path
+                        .ancestors()
+                        .skip(1)
+                        .find(|dir| affected.contains(*dir) || boundaries.contains(*dir))
+                        .is_some_and(|dir| affected.contains(dir))
+                {
+                    insert_target(budget, targets, path, blob)?;
+                }
+            }
+            (Some(_), Some(_), Some("0"), None) => {}
+            _ => {
+                return Err(format!(
+                    "unexpected Git index record for {}",
+                    path.display()
+                ));
+            }
         }
     }
     Ok(())
@@ -168,6 +213,13 @@ pub(crate) fn staged_manifests(
     if targets.is_empty() {
         return Ok(BTreeMap::new());
     }
+    // The targets vector remains live while manifest entries are retained.
+    // Account its actual payload and the borrowed sort slots as well.
+    let mut budget = SelectionBudget::new(MAX_PATH_SELECTION_BYTES, "Git staged manifest");
+    for target in targets {
+        budget.reserve_retained_target(target)?;
+        budget.reserve(std::mem::size_of::<&Path>())?;
+    }
     let mut selected: Vec<&Path> = targets.iter().map(|target| target.path.as_path()).collect();
     selected.sort_unstable();
     let entries = git(
@@ -176,22 +228,18 @@ pub(crate) fn staged_manifests(
     )?;
     let mut manifests = BTreeMap::new();
     for record in nul_records(&entries) {
-        let separator = record
-            .iter()
-            .position(|byte| *byte == b'\t')
-            .ok_or("invalid Git index record")?;
-        let path = path_from_bytes(&record[separator + 1..])?;
+        let (metadata_bytes, path) = index_record(record)?;
         if !path
             .parent()
             .is_some_and(|directory| has_selected_descendant(&selected, directory))
         {
             continue;
         }
-        let metadata =
-            std::str::from_utf8(&record[..separator]).map_err(|error| error.to_string())?;
+        let metadata = index_metadata(metadata_bytes)?;
         let mut fields = metadata.split_ascii_whitespace();
         match (fields.next(), fields.next(), fields.next(), fields.next()) {
             (Some("100644" | "100755"), Some(blob), Some("0"), None) => {
+                budget.reserve_target_entry(&path, blob)?;
                 manifests.insert(
                     path.clone(),
                     Target {
@@ -216,6 +264,37 @@ pub(crate) fn staged_manifests(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_budget_charges_owned_record_and_unique_boundaries_before_insertion() {
+        let path = Path::new("nested/source.rs");
+        let dir = Path::new("nested");
+        let blob = "0123456789abcdef";
+        let entry_bytes = std::mem::size_of::<Target>() + path.as_os_str().len() + blob.len();
+        let directory_bytes = SelectionBudget::path_bytes(dir);
+        let mut budget = SelectionBudget::new(entry_bytes + directory_bytes, "Git staged");
+        let mut directories = BTreeSet::new();
+        let mut targets = BTreeMap::new();
+        budget.insert_path(&mut directories, dir).unwrap();
+        budget.insert_path(&mut directories, dir).unwrap();
+        insert_target(&mut budget, &mut targets, path.to_path_buf(), blob).unwrap();
+        assert_eq!(budget.remaining, 0);
+        assert_eq!(targets[path], blob);
+        let error =
+            insert_target(&mut budget, &mut targets, PathBuf::from("other.rs"), blob).unwrap_err();
+        assert!(error.contains("Git staged selection exceeds"));
+        assert_eq!(targets.len(), 1);
+
+        let mut small = SelectionBudget::new(entry_bytes - 1, "Git staged");
+        let mut empty = BTreeMap::new();
+        assert!(insert_target(&mut small, &mut empty, path.to_path_buf(), blob).is_err());
+        assert!(empty.is_empty());
+        let manifest_bytes =
+            std::mem::size_of::<(PathBuf, Target)>() + 2 * path.as_os_str().len() + blob.len();
+        let mut manifest_budget = SelectionBudget::new(manifest_bytes, "Git staged manifest");
+        manifest_budget.reserve_target_entry(path, blob).unwrap();
+        assert_eq!(manifest_budget.remaining, 0);
+    }
 
     #[test]
     fn selected_descendant_lookup_preserves_component_boundaries() {
