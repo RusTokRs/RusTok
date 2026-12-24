@@ -1183,6 +1183,48 @@ Full package and separately rebuilt xtask acceptance remain with the
 maintainer. D07.6 still needs network URL/redirect, other filesystem
 owners and platform-specific evidence; no general TOCTOU proof.
 
+### D07.6: direct artifact HTTP destination policy — 2026-12-24
+
+Added owner-scoped advisory `P-ARTIFACT-HTTP-DIRECT-CLIENT` in the existing
+network/filesystem family. The Modules `platform.http` owner requires direct,
+DNS-pinned requests with both process/system proxies and redirects disabled.
+A successful URL/address check does not imply either transport property.
+The source rule recognizes the canonical `restricted_http_client_builder`
+tail and direct builder chains at the shared constructor and pinned invoke
+arm, including explicit overrides on the helper result. The last recognized
+proxy/redirect policy wins. Unknown custom policies, aliases, alternate
+control flow and the independent DNS/address/deadline checks remain owner
+review; this is not general SSRF dataflow or proof of a safe URL.
+
+**Actual evidence:** `b897f0ab36df1a5ecffa6a384425ecd39345267e` corrected the
+previous shared and pinned client construction by applying a single restricted
+builder. Previous Doctor reported zero security findings on both historical
+versions; candidate finds the two missing no-proxy boundaries on the parent
+(lines 52 and 251), zero on the fixed version and current source. Four
+independent copies of current source (remove no-proxy, remove no-redirect,
+remove both, explicitly add a proxy to the pinned caller) each generate one
+appropriate advisory. Explicit custom redirect policies and a zero redirect
+limit are not inferred to follow redirects.
+
+**Independent control:** an isolated synthetic test using reqwest 0.13.5
+with its system-proxy feature, three local loopback HTTP fixtures and a
+synthetic hostname pinned to the origin demonstrated that the historical
+builder reached the configured proxy rather than the pinned origin. Adding
+no-proxy returned the origin's 302 without a follow-up; removing the
+no-redirect policy instead caused a second request to the local redirect
+target. All three variants passed strict standard Clippy. No external HTTP
+destination, real credential or standalone CodeQL owner scan was exercised.
+
+**Verification:** focused source and CLI regression tests, four existing
+security CLI tests, scoped Clippy and fmt passed. Before/after inclusive
+reports byte-match on Modules (410 files / 118 findings) and server (410
+files / 129 findings), without AST parse failures. Security coverage now
+lists 38 explicitly selected IDs (37 source and one compiler); the default
+gate remains unchanged. Full package, xtask and owner-runtime integration
+tests remain with the maintainer. Continue D07.6 against other concrete URL
+owners (credential-bearing endpoints, callback policy) before broadening
+filesystem or resource/concurrency review. No new generic URL analyzer.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

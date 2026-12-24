@@ -7791,3 +7791,48 @@ fn mounted_secret_read_boundary_owner_review_is_advisory_and_redacted() {
         "network_filesystem"
     );
 }
+
+#[test]
+fn artifact_http_direct_client_owner_review_is_advisory_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-modules/src/capability_http.rs";
+    fs::create_dir_all(root.join("crates/modules/rustok-modules/src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use reqwest::Client;
+fn restricted_http_client_builder(timeout: Duration) -> reqwest::ClientBuilder {
+    Client::builder().timeout(SYNTHETIC_PROXY_SENTINEL).redirect(reqwest::redirect::Policy::none())
+}
+"#,
+    )
+    .unwrap();
+    let normal = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(normal.status.success(), "{normal:?}");
+    let report: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(report["total_findings"], 0);
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_PROXY_SENTINEL"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PROXY_SENTINEL"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-ARTIFACT-HTTP-DIRECT-CLIENT";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(report["security_rules"][id]["family"], "network_filesystem");
+    assert_eq!(
+        report["security_rules"][id]["evidence_level"],
+        "potential_vulnerability"
+    );
+}
