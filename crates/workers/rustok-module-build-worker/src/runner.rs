@@ -2850,6 +2850,7 @@ printf '%s' '{stdout}'
     #[tokio::test]
     async fn dependency_source_and_final_build_source_are_independently_materialized() {
         use rustok_build_source::{ArchiveLimits, CasArchivePublisher, SourceArchiveBuilder};
+        use std::time::Duration;
         let root =
             env::temp_dir().join(format!("rustok-build-source-partition-{}", Uuid::new_v4()));
         fs::create_dir(&root).unwrap();

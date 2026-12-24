@@ -324,7 +324,10 @@ Each job checks out the exact run SHA and uses Rust 1.100.1.
 - Dynamic build worker regressions, the real pinned Cargo sparse-cache
   corpus and local launcher fixture, source/publication/dispatcher/transport
   library tests, strict worker Clippy and eight architecture guards. Exact
-  authenticated-source tree and local drift regressions must execute.
+  authenticated-source tree and local drift regressions must execute. The separate
+  preparation/final source partition regression must also execute. Shared
+  library evidence and strict worker Clippy still run after a worker
+  regression failure when architecture setup passed, without hiding the failure.
 - Owner library tests including normally ignored PostgreSQL tests, serially
   against a disposable PostgreSQL 17 service with schema/role/database
   fixture privileges. The workflow requires specific fence, governance and

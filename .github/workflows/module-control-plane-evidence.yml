@@ -70,6 +70,7 @@ jobs:
           node-version: 22
 
       - name: Verify module build and worker architecture
+        id: dynamic_architecture
         shell: bash
         run: |
           set -euo pipefail
@@ -94,6 +95,7 @@ jobs:
             -- --test-threads=4 | tee "$RUNNER_TEMP/module-build-worker.log"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/module-build-worker.log"
           grep -Eq 'test .*::exact_source_tree_rejects_content_identity_and_path_drift \.\.\. ok$' "$RUNNER_TEMP/module-build-worker.log"
+          grep -Eq 'test .*::dependency_source_and_final_build_source_are_independently_materialized \.\.\. ok$' "$RUNNER_TEMP/module-build-worker.log"
 
       - name: Real pinned Cargo and local launcher boundary
         shell: bash
@@ -121,7 +123,10 @@ jobs:
             echo "Real Cargo and local launcher fixture only; not gVisor/Kata or remote process-settlement proof."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Shared crates and lint are independent evidence. Keep collecting it
+      # on a worker regression failure, but not after cancellation or setup failure.
       - name: Shared source, publication, dispatcher and transport regressions
+        if: ${{ !cancelled() && steps.dynamic_architecture.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -134,6 +139,7 @@ jobs:
           grep -Eq 'test .*::materialized_tree_is_derived_from_authenticated_payloads \.\.\. ok$' "$RUNNER_TEMP/module-build-shared.log"
 
       - name: Strict dynamic build worker Clippy
+        if: ${{ !cancelled() && steps.dynamic_architecture.outcome == 'success' }}
         run: cargo clippy --locked -p rustok-module-build-worker --tests --no-deps -- -D warnings
 
   modules-owner:
