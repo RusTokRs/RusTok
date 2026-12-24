@@ -209,7 +209,7 @@ async fn graphql_list(
 
 async fn seed_owner(db: &DatabaseConnection, tenant: Uuid, chosen: Uuid) -> TestResult<()> {
     // No Index migration: the actual owner database has no materialized storefront.
-    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE oauth_apps (id UUID PRIMARY KEY);").await?;
+    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY); CREATE TABLE oauth_apps (id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, UNIQUE (tenant_id, id));").await?;
     let manager = SchemaManager::new(db);
     for migration in rustok_taxonomy::migrations::migrations()
         .into_iter()

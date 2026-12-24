@@ -182,7 +182,7 @@ ordered(testBody, [
 ordered(gate, [
   "handler.handles(&envelope.event)",
   "handler.handle(&envelope).await?",
-  "self.ensure_listener_ready().await?",
+  "self.ensure_listener_ready(&ctx).await?",
   "self.inner.publish(envelope).await"
 ], "production delivery gate ordering");
 ordered(port, [

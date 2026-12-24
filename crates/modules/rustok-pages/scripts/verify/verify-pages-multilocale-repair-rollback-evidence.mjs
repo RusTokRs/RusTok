@@ -149,8 +149,8 @@ for (const marker of [
 
 for (const marker of [
   "find_previous_publish_target_in_tx",
-  "operation.artifact_set_hash == current_artifact_set_hash",
-  "load_publish_manifest_in_tx(txn, &operation).await?",
+  "operation.artifact_set_hash != current_artifact_set_hash",
+  "load_publish_manifest_in_tx(txn, &target).await?",
 ]) {
   need(sources.rollback, marker, "historical target boundary");
 }

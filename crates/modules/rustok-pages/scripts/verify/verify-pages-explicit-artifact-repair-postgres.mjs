@@ -14,7 +14,7 @@ const files = {
   activationOwner: "crates/modules/rustok-pages/src/services/page/artifact_binding_replacement.rs",
   rebuildMigration: "crates/modules/rustok-pages/src/migrations/m20260806_000014_add_explicit_artifact_rebuild.rs",
   activationMigration: "crates/modules/rustok-pages/src/migrations/m20260807_000015_create_page_artifact_binding_replacements.rs",
-  transactionalBus: "crates/libs/rustok-outbox-storage/src/transactional.rs",
+  transactionalBus: "crates/libs/rustok-core/src/events/transactional.rs",
 };
 const absolute = (relative) => path.join(repoRoot, relative);
 const read = (relative) => fs.readFileSync(absolute(relative), "utf8");
@@ -262,7 +262,7 @@ const rebuildOwner = sliceBetween(
 requireOrder(
   rebuildOwner,
   [
-    "let txn = self.db.begin().await?;",
+    "let txn = self.begin_page_write_transaction().await?;",
     "PageBuilderArtifactService::append_rebuilt_in_tx(",
     "page_artifact_rebuild_operation::ActiveModel",
     ".insert(&txn)",
@@ -280,7 +280,7 @@ const activationOwner = sliceBetween(
 requireOrder(
   activationOwner,
   [
-    "let txn = self.db.begin().await?;",
+    "let txn = self.begin_page_write_transaction().await?;",
     "PageBuilderArtifactService::bind_existing_body_in_tx(",
     "active.update(&txn).await?;",
     "DomainEvent::NodeUpdated",
@@ -294,7 +294,7 @@ requireOrder(
 
 for (const marker of [
   "pub async fn publish_in_tx_with_envelope_id",
-  "outbox.write_to_outbox(txn, envelope).await?;",
+  "transport.write_root_in_transaction(txn, envelope).await?;",
   "Ok(envelope_id)",
 ]) need(sources.transactionalBus, marker, "transactional event bus");
 

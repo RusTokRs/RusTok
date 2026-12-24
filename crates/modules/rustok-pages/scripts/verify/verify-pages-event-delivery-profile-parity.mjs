@@ -12,6 +12,7 @@ const evidence = JSON.parse(read(
 ));
 const harness = read("apps/server/tests/pages_event_delivery_profiles_sqlite.rs");
 const factory = read("apps/server/src/services/event_transport_factory.rs");
+const eventsPreparation = read("crates/modules/rustok-events-module/src/runtime_preparation.rs");
 const gate = read("apps/server/src/services/tenant_generation_delivery_gate.rs");
 const port = read("apps/server/src/services/pages_cache_invalidation.rs");
 const relay = read("crates/modules/rustok-outbox/src/relay.rs");
@@ -146,20 +147,28 @@ ordered(outboxTest, [
   "SysEventStatus::Dispatched"
 ], "outbox profile ordering");
 
-ordered(factory, [
+ordered(eventsPreparation, [
   "EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {",
-  "let outbox_transport = shared_event_transport(ctx)",
-  "EventDeliveryProfile::Outbox,",
-  'OutboxRelay::new(ctx.db_clone(), target).with_delivery_route("server-local")',
-  "EventDeliveryProfile::OutboxIggy,",
-  "transport: outbox_transport",
-], "outbox relay target ordering");
-need(factory, "if _profile == EventDeliveryProfile::OutboxIggy", "legacy Pages cache drain");
+  "prepare_sql(&request, stop, prepare_effects).await?",
+  "let transport = cancellable(stop, crate::outbox_database_transport(request.db)).await??;",
+  "let legacy = request.profile == EventDeliveryProfile::OutboxIggy;",
+  "historical_local_drain: legacy",
+  "crate::legacy_iggy_relay(",
+  "crate::local_outbox_relay(request.db, target)",
+  "transport,",
+], "Events-owned outbox relay target ordering");
+const localRelay = read("crates/modules/rustok-events-module/src/outbox_relay_worker.rs");
+need(localRelay, 'OutboxRelay::new(db.clone(), target).with_delivery_route("server-local")', "stable local delivery route");
+ordered(factory, [
+  "TenantGenerationDeliveryGate::with_runtime_link",
+  "if _historical_local_drain",
+  "gate.with_pages_drain()",
+], "legacy Pages cache drain");
 
 ordered(gate, [
   "handler.handles(&envelope.event)",
   "handler.handle(&envelope).await?",
-  "self.ensure_listener_ready().await?",
+  "self.ensure_listener_ready(&ctx).await?",
   "self.inner.publish(envelope).await"
 ], "production Pages gate ordering");
 ordered(port, [
