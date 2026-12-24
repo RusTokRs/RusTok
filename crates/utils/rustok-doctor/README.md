@@ -67,12 +67,15 @@ macros, or follow interprocedural data flow. The CLI reports incomplete AST
 coverage when parsing fails; strict and threshold gates fail closed in that
 case, while lexical findings remain available. Before recursive Rust parsing,
 the syntax view (with literals and comments masked) bounds physical delimiter
-nesting and active recursive punctuation to 128 each, including long
-operator/method chains and nested angle-bracket candidates. The punctuation
-budget resets at independent statement/operand boundaries; unmatched angle
-candidates are retained across commas because generic arguments may nest.
+nesting, active recursive punctuation, and active recursive expression tokens
+to 128 each. These cover long operator/method chains, nested angle-bracket
+candidates, plain assignments and recursive `if`, `return`, `break`, `yield`
+and `as` forms. Expression budgets reset at independent statement/operand
+boundaries; unmatched angle candidates are retained across commas because
+generic arguments may nest. Whole keywords are distinguished from raw
+identifiers, and compound assignment punctuation is already budgeted.
 Attached macro token-tree contents retain the physical-group limit without
-counting their flat punctuation as Rust expression chains.
+counting their flat punctuation or keywords as Rust expression chains.
 Over-limit inputs report incomplete AST coverage instead of running the
 recursive parser. These are conservative lexical limits, not a general
 recursion, type-resolution or Rust-validity guarantee. Full-source hygiene

@@ -101,6 +101,10 @@ independently of embedded or standalone Leptos results.
   tenant lifecycle commands. Platform commands still require confirmed
   composition and an idle build; unsuccessful build/history reads are
   displayed as unavailable rather than confirmed empty results.
+  Leptos likewise clears failed host build/history reads, loads lifecycle
+  recovery plans at entry and refuses commands based on failed recovery reads.
+  Its paired registry/tenant-settings refresh must reach acknowledged
+  lifecycle revisions before admitting another write.
   Digital Keys also uses existing
   owner HTTP operations. Its Leptos journal still needs native parity
   before [dual-path acceptance](../UI/module-package-architecture.md).

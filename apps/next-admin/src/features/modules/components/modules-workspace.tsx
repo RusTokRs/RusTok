@@ -19,7 +19,8 @@ import { ModulesList } from '@/features/modules/components/modules-list';
 import {
   moduleOrchestrationAvailability,
   moduleOrchestrationErrors,
-  readModuleOrchestration
+  readModuleOrchestration,
+  requireAcknowledgedModuleRevisions
 } from './module-refresh';
 import type { GqlOpts } from '@/shared/api/graphql';
 import {
@@ -82,7 +83,20 @@ async function loadModules(opts: GqlOpts) {
     getModuleDeployment(opts).catch(() => null)
   ]);
 
-  const { build, history, modules: composition } = orchestration;
+  const { build, history } = orchestration;
+  let composition = orchestration.modules;
+  if (composition.status === 'fulfilled') {
+    try {
+      requireAcknowledgedModuleRevisions(
+        composition.value[0].modules,
+        composition.value[1],
+        new Map()
+      );
+    } catch (reason) {
+      composition = { status: 'rejected', reason };
+    }
+  }
+  const observation = { build, history, modules: composition };
   return {
     modules:
       composition.status === 'fulfilled' ? composition.value[0].modules : [],
@@ -91,11 +105,11 @@ async function loadModules(opts: GqlOpts) {
     installedModules:
       composition.status === 'fulfilled' ? composition.value[1] : [],
     activeBuild: build.status === 'fulfilled' ? build.value : null,
-    ...moduleOrchestrationAvailability(orchestration),
+    ...moduleOrchestrationAvailability(observation),
     buildHistory: history.status === 'fulfilled' ? history.value : [],
     deployment,
     loadErrors,
-    orchestrationErrors: moduleOrchestrationErrors(orchestration)
+    orchestrationErrors: moduleOrchestrationErrors(observation)
   };
 }
 

@@ -1723,6 +1723,67 @@ workers 1/4 (small selection is serial). No new diagnostic IDs, owner or
 Product modifications/scans, nor full test or manual CI dispatch.
 Broader D09 remains open.
 
+### D09: flat recursive expression-token admission — 2026-12-24
+
+Input main `1324891f6f3939b02a3592490b4c5e99a8ff73c7` retains #4928,
+the bounded hotspots reader and relocated Git metadata protection. The
+integrated #4928 automatic CI run `51515543600` was subsequently canceled;
+retain the earlier exact-head 644-test Doctor evidence separately.
+
+The common parser guard bounded physical groups and punctuation, but seven
+balanced source fixtures still aborted the scanner worker with stack
+overflow on the locked Debug baseline (Rust 1.100.1, no core dump):
+
+- 1,024 chained `return` keywords;
+- 512 chained `break` keywords;
+- 1,024 chained `yield` keywords;
+- 1,024 right-associative plain assignments;
+- 1,024 nested `if` conditions without enclosing groups;
+- 8,192 flat `else if` clauses;
+- 8,192 chained `as` casts.
+
+These are reproduced analyzer failures, not owner-code defects or claims
+that the fixtures type-check. Each contains an independent lexical include
+observation; the process previously aborted instead of returning a report.
+The ordinary baseline completed shallower controls (128 for all witnessed
+shapes). Deep boolean/method/angle chains remain covered by the existing
+punctuation guard.
+
+Add a third independent active-expression token budget of 128 to the same
+masked, fixed-frame lexical preflight. It recognizes plain `=` and exact
+`if`, `return`, `break`, `yield` and `as` keywords, not substrings of names,
+raw identifiers, equality, match arrows or compound assignment punctuation
+already covered by the existing guard. Child frames contribute to the
+active total; closing groups, independent statement/brace boundaries and
+sibling commas retire the corresponding costs. `else` and `as` after a
+brace keep the outer chain active. Attached opaque macro token trees,
+comments and literals remain outside the flat token counts. The original
+physical/punctuation budgets and diagnostics are unchanged. This remains a
+conservative syntax admission envelope, not type checking or a guarantee
+against every possible parser/visitor recursion shape.
+
+Hygiene reports the new token-limit error at its original line with lexical
+findings intact; strict gates exit 2. Both selected pagination inputs and
+the optional Cargo highlighted-statement parser reuse the same admission.
+A selected abusive highlight fails before capture acceptance; unselected
+fragments do not consume parser work. No rule, dependency, producer,
+source mutation, or report schema change.
+
+Focused tests on pinned locked Rust: three source guard tests, three
+filtered CLI recursion tests (including 27-file serial/parallel regression
+with all seven formerly fatal sources), and the Cargo highlight regression
+passed. Both source and DTO reject the new shape in pagination review.
+The separate 128-token exact boundary, independent guard statements,
+raw identifier/marker/opaque macro controls, match arrows, and accumulated
+nested-frame cost are covered. Strict package Clippy, formatting, diff
+remediation and architecture checks passed. The strict changed-only-new gate (three Rust files) returned 0, no new/matching
+findings or parse failures; JSON equal at requested workers 1/4 (small
+selection remains serial). The same 1,172 real Rust files across Modules,
+Page Builder, Pages, Blog, Sandbox, Installer and Docs retain 319 total
+findings, seven byte-identical worker-4 reports and zero AST failures.
+No Product scan, owner edit, package-wide test or manual full CI dispatch;
+D09 remains open.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

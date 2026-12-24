@@ -108,13 +108,31 @@ export function reconcileModuleRegistry<
   });
 }
 
-/** A write receipt confirms intent/revision, not effective policy. Do not
- * publish a present registry row that predates an acknowledged write. */
+/** A write receipt confirms intent/revision, not effective policy. Its floor
+ * stays for the mounted scope; a missing row requires confirmed removal. */
 export function requireAcknowledgedModuleRevisions<
   T extends { moduleSlug: string; lifecycleRevision: number }
->(modules: T[], acknowledged: ReadonlyMap<string, number>): T[] {
-  for (const row of modules) {
-    if (row.lifecycleRevision < (acknowledged.get(row.moduleSlug) ?? 0)) {
+>(
+  modules: T[],
+  installed: readonly { slug: string }[],
+  acknowledged: ReadonlyMap<string, number>
+): T[] {
+  if (
+    modules.some(
+      (row) =>
+        !Number.isSafeInteger(row.lifecycleRevision) ||
+        row.lifecycleRevision < 0
+    )
+  ) {
+    throw new Error('Module registry has an invalid lifecycle revision');
+  }
+  const revisions = new Map(
+    modules.map((row) => [row.moduleSlug, row.lifecycleRevision])
+  );
+  const installedSlugs = new Set(installed.map((row) => row.slug));
+  for (const [slug, floor] of acknowledged) {
+    const revision = revisions.get(slug);
+    if (revision === undefined ? installedSlugs.has(slug) : revision < floor) {
       throw new Error('Module registry is behind an acknowledged write');
     }
   }
