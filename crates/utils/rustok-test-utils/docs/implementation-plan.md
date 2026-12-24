@@ -53,19 +53,20 @@ checkout and record test results there. The checkboxes below are open.
    tests through the crate's public imports. Preserve existing consumers.
    Cover [response failures](#acceptance-cases), identity, database
    isolation, event recording and time. Keep optional features isolated.
-2. [ ] **Prove the helpers in two consumers.** Follow the [adoption order](#adoption-order).
+2. [x] **Prove the helpers in two consumers.** Follow the [adoption order](#adoption-order).
    Keep the same business assertions and run the existing tests before
    and after migration. Demonstrate a failure the original check missed.
    **Post-migration proof passed in both owners;** the maintainer explicitly
    deferred pre-migration runs, so historical baseline execution is not
    claimed. Before/after behavior is compared from source and the negative
    controls in the shared suite.
-3. [ ] **Publish the tested recipe.** Synchronize [CRATE_API.md](../CRATE_API.md),
+3. [x] **Publish the tested recipe.** Synchronize [CRATE_API.md](../CRATE_API.md),
    examples and owner evidence. Inventory actual server fixture callers
    before proposing replacements. Remove duplication only after equivalent
    coverage passes. The tested recipe and handoff link have been published;
-   the remaining owner-specific server fixture migrations are a separate
-   verification boundary.
+   the original 25 direct pre-drop server sites were subsequently migrated.
+   Remaining specialized fixtures and unexecuted owner gates are separate
+   verification boundaries.
 
 ## Fixture safeguards
 
@@ -79,7 +80,7 @@ checkout and record test results there. The checkboxes below are open.
   within 63 bytes and treat successful exclusive creation as ownership.
   A collision must fail or retry with a new name. Never drop a database
   to make room for a test.
-- [ ] Trace existing drop-before-create callers, including [product images](../../../../apps/server/tests/product_image_translation_target_postgres.rs)
+- [x] Trace existing drop-before-create callers, including [product images](../../../../apps/server/tests/product_image_translation_target_postgres.rs)
   and [static settings](../../../../apps/server/tests/static_settings_translation_target_postgres.rs).
   Coordinate their migration with the owners. Test duplicate names, common
   long prefixes, invalid identifiers and URL query preservation locally.
@@ -926,6 +927,46 @@ The real stock binaries, TLS/controller, predecessor version mismatch and
 Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not
 treat the synthetic group cases or compilation alone as proof of those flows.
 
+
+### Integrated native ownership and Content boundary (2026-12-25)
+
+[#4944](https://github.com/RusTokRs/RusTok/pull/4944) was merged by the
+maintainer as `d314dc03be1438320d83fc975e0b5faa6500231e`. The exact
+[scoped Test utilities run 51654314665](https://github.com/RusTokRs/RusTok/actions/runs/51654314665)
+on `d3282d3` passed 8/8 jobs, including all three exact Modules cases
+(Content selector, 1/2/3 store group, database-only drain) and both new shared
+stdin/PID/reap regressions. On exact `d52a9cd`, [Test utilities 51661930564](https://github.com/RusTokRs/RusTok/actions/runs/51661930564)
+and [Starter Demo 51661930545](https://github.com/RusTokRs/RusTok/actions/runs/51661930545)
+both passed. Exact merged main [Starter Demo 51662921013](https://github.com/RusTokRs/RusTok/actions/runs/51662921013)
+confirmed both Content owner dependency graphs and the actual independent
+Moderation migration and optional Profiles enrichment tests (5/5 jobs).
+No linked stock Content/Recovery/TLS runtime execution is implied. The
+maintainer closed the Content dependency work; return to fixture adoption.
+
+### Moderation owner PostgreSQL follow-up
+
+A refreshed source inventory on `524d43b` finds no direct pre-drop use of
+the raw database helper outside the supervisor and intentional confirmed
+retention cleanup. The specialized Migration role/template fixtures and
+independent Outbox relay remain distinct owner boundaries. Schema-only
+fixture lifecycle is not covered by that raw database-helper scan.
+
+Six Moderation PostgreSQL contract entrypoints previously created and dropped
+schemas manually, with implicit fallback to the generic database environment.
+Migrate these to a common owner-local wrapper of the shared
+`with_postgres_databases_from_template0` supervisor. Owner migration DDL and
+all of the original claim/deduplication, revision CAS, dispatcher routing,
+recovery, scheduler and migration-upgrade business assertions remain intact.
+Each test requires an explicit disposable PostgreSQL admin URL and is ignored
+by default; there is no silent success on missing configuration. Registered
+one-session pools retain application labels; clean/upgrade cases acquire two
+independent databases together and recheck the clean store after upgrade.
+No detached task is introduced. Six focused source verifiers now inspect the
+shared ownership path while retaining all business markers; the scheduler
+stop marker belongs to the existing shared Runtime scheduler, not its
+domain adapter. Targeted CI compiles only Moderation and its dependencies
+and requires six real PostgreSQL cases plus two SQLite migration cases and
+one admission negative. Fresh Rust/real PostgreSQL CI remains pending.
 
 ## Verification
 

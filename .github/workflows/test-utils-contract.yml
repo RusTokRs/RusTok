@@ -11,6 +11,11 @@ on:
       - "crates/modules/rustok-blog/src/services/post/tests/admin_list_filters.rs"
       - "crates/modules/rustok-blog/src/services/scheduler/scheduled_publish_worker_tests.rs"
       - "crates/modules/rustok-blog/Cargo.toml"
+      - "crates/modules/rustok-moderation/Cargo.toml"
+      - "crates/modules/rustok-moderation/tests/**"
+      - "crates/modules/rustok-moderation/src/migrations/**"
+      - "scripts/verify/verify-moderation-postgres-*-contract.mjs"
+      - "scripts/verify/verify-moderation-application-operation-migration-contract.mjs"
       - "crates/modules/rustok-digital-key/src/controllers/tests.rs"
       - "crates/modules/rustok-digital-key/src/controllers/tests/**"
       - "crates/modules/rustok-digital-key/Cargo.toml"
@@ -463,3 +468,70 @@ jobs:
           cargo test --locked -p rustok-blog --features runtime --lib services::scheduler::scheduled_publish_worker_tests::postgres_cursor_cas_between_worker_connections -- --ignored --exact | tee blog-scheduler-lib.log
           grep -Eq '^running 1 test$' blog-scheduler-lib.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-scheduler-lib.log
+
+
+  moderation-postgres:
+    name: Moderation owner PostgreSQL contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_MODERATION_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-moderation-postgres
+      - name: Verify independent owner sources and strict fixture graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          for guard in postgres-application-operation postgres-dispatch postgres-owner postgres-recovery postgres-scheduler application-operation-migration; do
+            node "scripts/verify/verify-moderation-$guard-contract.mjs"
+          done
+          cargo tree --locked -p rustok-moderation -e features -i rustok-core > moderation-core-features.txt
+          if grep -F 'feature "test-transport-fallback"' moderation-core-features.txt; then
+            echo "::error::Moderation owner evidence must not enable the test transport fallback"
+            exit 1
+          fi
+      - name: Execute all six PostgreSQL owner contracts and three local controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-moderation \
+            --test application_operation_migration_contract \
+            --test postgres_application_operation_contract \
+            --test postgres_dispatch_contract \
+            --test postgres_owner_contract \
+            --test postgres_recovery_contract \
+            --test postgres_scheduler_contract -- --include-ignored --test-threads=1 | tee moderation-owner.log
+          test "$(grep -cE 'test result: ok\. 1 passed; 0 failed; 0 ignored' moderation-owner.log)" -eq 5
+          test "$(grep -cE 'test result: ok\. 4 passed; 0 failed; 0 ignored' moderation-owner.log)" -eq 1
+          for contract in \
+            postgres_clean_and_upgrade_application_operation_migration_contract \
+            postgres_application_operation_contract_preserves_due_claim_and_lease_fences \
+            postgres_dispatch_contract_preserves_exact_routing_cas_and_fail_closed_outcomes \
+            postgres_owner_contract_preserves_dedup_effect_enqueue_and_revision_cas \
+            postgres_recovery_contract_preserves_requeue_denial_and_legacy_reconciliation \
+            postgres_scheduler_contract_preserves_multi_host_stop_and_crash_recovery; do
+            grep -F "test $contract ... ok" moderation-owner.log
+          done

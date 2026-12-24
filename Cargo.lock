@@ -16080,6 +16080,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-runtime",
+ "rustok-test-utils",
  "sea-orm",
  "sea-orm-migration",
  "serde",
