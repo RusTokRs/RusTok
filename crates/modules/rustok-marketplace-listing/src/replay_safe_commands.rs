@@ -1,6 +1,6 @@
 use chrono::Utc;
 use rustok_core::generate_id;
-use rustok_marketplace_seller::{MarketplaceSellerStatus, ReadMarketplaceSellerRequest};
+use rustok_marketplace_seller_ports::{MarketplaceSellerStatus, ReadMarketplaceSellerRequest};
 use rustok_product_ports::{
     ProductVariantIdentitiesRequest, ProductVariantIdentityReadPort,
     validate_variant_identities_response,

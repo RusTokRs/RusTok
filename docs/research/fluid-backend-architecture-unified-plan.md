@@ -554,9 +554,9 @@ Never regenerate over an existing owner to bring its code up to date.
 
 **Inventory on 2026-12-24, including Commerce, Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts, selected native UI Product readers and Product Taxonomy / Category Image, selected Product command/schema/Media and checkout public contracts.**
 The full inventory counts 70 native owners (including separately maintained
-Automation and Workflow), 32 nested ports packages, 68 import pairs targeting
-ports and 51 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 31 ports packages, 67 public and 50 runtime import pairs.
+Automation and Workflow), 33 nested ports packages, 70 import pairs targeting
+ports and 49 targeting owner roots. The reviewed slice excludes those two
+owners: 68 owners, 32 ports packages, 69 public and 48 runtime import pairs.
 Tenant publishes its existing admission and locale-policy contracts in portable
 ports; Commerce no longer imports Tenant runtime. Legacy Shop routing selects
 the already-published module-control-plane settings reader.
@@ -581,9 +581,9 @@ a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.
 
-The latest strict layout inventory passes for 24 of 31 packages in the reviewed
-slice; seven have a first blocker. The full inventory includes 38 owners
-without a nested package.
+The profile-aware strict layout inventory passes for 25 of 32 packages in
+the reviewed slice; seven have a first blocker. Seller is the 25th passing
+owner. The full inventory includes 37 owners without a nested package.
 A missing package can be appropriate when no actual external consumer exists;
 classify its operations before adding one. Cart, Blog, Profiles, Inventory and Pricing have zero
 direct foreign owner-runtime imports. A layout pass is NOT completion of all
@@ -601,9 +601,9 @@ It does not change delivery order, module selection or FBA readiness.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 8 | 0 | 2 | 6 |
 | Stock Optional | 47 | 24 | 44 | 63 | 32 |
-| Additional profile owners | 9 | 0 | 17 | 2 | 12 |
+| Additional profile owners | 9 | 1 | 17 | 4 | 10 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **32** | **63** | **68** | **51** |
+| **Total** | **70** | **33** | **63** | **70** | **49** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -749,9 +749,9 @@ counting and paging. Include a missing eligible row in the comparison.
 
 | Module and plan | Example boundary | Requires | Imports | Layout | Review status | Next check |
 | --- | --- | --- | --- | --- | --- | --- |
-| [`marketplace`](../../crates/modules/rustok-marketplace/docs/implementation-plan.md) | [`MarketplaceFinancialCommandPort`](../../crates/modules/rustok-marketplace/src/financial_orchestration.rs) | marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller | **R** marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller | No package | Review | Trace orchestration to each financial owner and recover a partial failure. |
-| [`marketplace_seller`](../../crates/modules/rustok-marketplace-seller/docs/implementation-plan.md) | [`MarketplaceSellerReadPort`](../../crates/modules/rustok-marketplace-seller/src/ports.rs) | events | — | No package | Review | Recheck seller eligibility after suspension and membership changes. |
-| [`marketplace_listing`](../../crates/modules/rustok-marketplace-listing/docs/implementation-plan.md) | [Buyer offer source](../../crates/modules/rustok-marketplace-listing/src/buyer_offer_source.rs) | marketplace_seller, product | **P** product / **R** marketplace_seller | No package | Partial | [Listing → Index](#marketplace-listing--index) verified for explicit publication and two-store shadow comparisons. Serving and other Listing capabilities remain separate. [Product CodeGraph inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): selected exact SKU identity covers draft creation; separate selected publication observation covers fresh activation and administrative eligibility. Product withdrawal/deletion makes retained offers ineligible on fresh reads without modifying seller approval or historical receipts. No Product runtime dependency, remote lock or new buyer serving route. Actual PostgreSQL 16.13 Product withdrawal/deletion, Listing receipt replay and competing owner row lock, Marketplace/Index comparison and buyer scope passed; 555 Rust cases, 207 source checks, Listing opt-in server/SSR compiled. External publication provider/gRPC transport and Seller runtime migration remain separate. |
+| [`marketplace`](../../crates/modules/rustok-marketplace/docs/implementation-plan.md) | [`MarketplaceFinancialCommandPort`](../../crates/modules/rustok-marketplace/src/financial_orchestration.rs) | marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout, marketplace_seller | **P** marketplace_seller / **R** marketplace_allocation, marketplace_balance, marketplace_commission, marketplace_listing, marketplace_payout | No package | Review | Seller directory consumes the pure selected contract; trace remaining financial/Listing owner dependencies and partial failure recovery. |
+| [`marketplace_seller`](../../crates/modules/rustok-marketplace-seller/docs/implementation-plan.md) [ports](../../crates/modules/rustok-marketplace-seller/ports/Cargo.toml) | [`MarketplaceSellerReadPort`](../../crates/modules/rustok-marketplace-seller/ports/src/ports.rs) | events | — | Pass | Partial | Seller DTO/read/command/operational/native revision contracts published. Listing, Marketplace root and SSR select portable bindings. Native proof stays within the caller transaction; 149 regular Rust + 3 PostgreSQL cases, 5 tool tests, 225 source cases and 5 Rust source guards; full opt-in Marketplace server/SSR compile. No remote transaction or buyer serving cutover. |
+| [`marketplace_listing`](../../crates/modules/rustok-marketplace-listing/docs/implementation-plan.md) | [Buyer offer source](../../crates/modules/rustok-marketplace-listing/src/buyer_offer_source.rs) | marketplace_seller, product | **P** marketplace_seller, product | No package | Partial | [Listing → Index](#marketplace-listing--index) verified for explicit publication and two-store shadow comparisons. Serving and other Listing capabilities remain separate. [Product CodeGraph inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): selected exact SKU identity covers draft creation; separate selected publication observation covers fresh activation and administrative eligibility. Product withdrawal/deletion makes retained offers ineligible on fresh reads without modifying seller approval or historical receipts. No Product runtime dependency, remote lock or new buyer serving route. Actual PostgreSQL 16.13 Product withdrawal/deletion, Listing receipt replay and competing owner row lock, Marketplace/Index comparison and buyer scope passed; 555 Rust cases, 207 source checks, Listing opt-in server/SSR compiled. External publication provider/gRPC transport remains separate. Seller runtime import removed; selected native Seller revision proof is explicitly passed to Listing/Index composition. Missing/substituted/overflow proof rejected on the real two-store regression; no Seller runtime in Listing normal/build graph. |
 | [`marketplace_allocation`](../../crates/modules/rustok-marketplace-allocation/docs/implementation-plan.md) | [`MarketplaceAllocationCommandPort`](../../crates/modules/rustok-marketplace-allocation/src/ports.rs) | marketplace_listing, marketplace_seller, order | — | No package | Review | Repeat order-line allocation without changing seller or terms. |
 | [`marketplace_commission`](../../crates/modules/rustok-marketplace-commission/docs/implementation-plan.md) | [`MarketplaceCommissionCommandPort`](../../crates/modules/rustok-marketplace-commission/src/ports.rs) | marketplace_allocation | **R** marketplace_allocation | No package | Review | Replay assessment using the original rule revision and amount. |
 | [`marketplace_balance`](../../crates/modules/rustok-marketplace-balance/docs/implementation-plan.md) | [`MarketplaceLedgerCommandPort`](../../crates/modules/rustok-marketplace-balance/src/ports.rs) | accounting, marketplace_commission | **R** accounting, marketplace_allocation, marketplace_commission | No package | Review | Reconcile holds and Accounting entries after an uncertain commit. |
@@ -765,18 +765,19 @@ counting and paging. Include a missing eligible row in the comparison.
 
 #### Contract package layout checks
 
-After Product → Brand admission, Relations/Bundles publication and merged Auth ports, `target/debug/xtask module lint <slug> --fba`
-passed for 23 of 30 reviewed owners with ports packages. Seven reviewed failures
-report only their first blocker; Workflow remains separately maintained, not
-rerun in this slice. Recheck after each repair.
+After Seller contract publication, the rebuilt profile-aware FBA layout lint
+passed for 25 of 32 reviewed owners with ports packages. Seven reviewed
+failures report only their first blocker; Automation/Workflow remain
+separately maintained, not rerun in this slice. No deployment profile was
+selected or changed by the lint. Recheck after each repair.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (23) | accounting, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, media, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
+| Pass (25) | accounting, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, marketplace_seller, media, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy, tenant | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
 | Foreign runtime (5) | Auth → Flex; Channel → Events; Order → Flex; Product → Flex; Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
 | Storage in ports manifest (1) | Search | Separate embedded storage adapters from portable contract packages. |
-| Runtime API feature in ports (2) | Newsletter, Workflow | Separate embedded registration and factory dependencies from portable contracts. Check Workflow's SeaORM dependency as well. |
-| No package (39) | See module rows | Check actual consumers before publishing; no empty contract packages. |
+| Runtime API feature in ports (1) | Newsletter | Separate embedded registration and factory dependencies from portable contracts. Workflow remains outside the reviewed slice. |
+| No package (36 reviewed) | See module rows | Check actual consumers before publishing; no empty contract packages. |
 
 
 At `d122cbaf6b`, a fresh `xtask module lint <slug> --fba` run passed for

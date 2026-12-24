@@ -140,7 +140,7 @@ payment-stripe = ["mod-payment", "rustok-payment/stripe"]
 mod-fulfillment = ["dep:rustok-fulfillment", "rustok-distribution/mod-fulfillment", "checkout-schema"]
 mod-commerce  = ["dep:rustok-commerce", "dep:rustok-customer-ports", "dep:rustok-fulfillment-ports", "mod-cart", "mod-product", "mod-region", "mod-pricing", "mod-inventory", "mod-order", "mod-payment", "mod-fulfillment", "rustok-distribution/mod-commerce", "rustok-admin?/ui-commerce", "rustok-storefront?/ui-commerce", "product-relations-schema"]
 commerce-marketplace-financial = ["mod-commerce", "mod-marketplace_allocation", "mod-marketplace_commission", "mod-marketplace_balance", "rustok-commerce/marketplace-financial", "rustok-distribution/commerce-marketplace-financial", "marketplace-payout-schema"]
-mod-marketplace_seller = ["dep:rustok-marketplace-seller", "rustok-marketplace-seller/graphql", "rustok-distribution/mod-marketplace_seller", "rustok-migrations/marketplace-seller-schema"]
+mod-marketplace_seller = ["dep:rustok-marketplace-seller", "dep:rustok-marketplace-seller-ports", "rustok-marketplace-seller/graphql", "rustok-distribution/mod-marketplace_seller", "rustok-migrations/marketplace-seller-schema"]
 mod-marketplace_listing = ["dep:rustok-marketplace-listing", "rustok-marketplace-listing/graphql", "mod-marketplace_seller", "mod-product", "rustok-distribution/mod-marketplace_listing", "rustok-migrations/marketplace-listing-schema"]
 mod-marketplace_allocation = ["dep:rustok-marketplace-allocation", "mod-order", "mod-marketplace_seller", "mod-marketplace_listing", "rustok-distribution/mod-marketplace_allocation", "marketplace-allocation-schema"]
 mod-marketplace_commission = ["dep:rustok-marketplace-commission", "mod-marketplace_allocation", "rustok-distribution/mod-marketplace_commission", "marketplace-commission-schema"]
@@ -248,6 +248,7 @@ rustok-fulfillment = { workspace = true, optional = true }
 rustok-fulfillment-ports = { workspace = true, optional = true }
 rustok-commerce = { workspace = true, optional = true, default-features = false, features = ["server"] }
 rustok-marketplace-seller = { workspace = true, optional = true }
+rustok-marketplace-seller-ports = { workspace = true, optional = true }
 rustok-marketplace-listing = { workspace = true, optional = true }
 rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }

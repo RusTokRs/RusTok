@@ -55,7 +55,9 @@ pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;
 #[cfg(feature = "server")]
-pub use buyer_revision::lock_buyer_seller_revision;
+pub use buyer_revision::{
+    NativeMarketplaceSellerBuyerRevisionPort, in_process_marketplace_seller_buyer_revision_port,
+};
 #[cfg(feature = "server")]
 mod operational_read;
 #[cfg(feature = "server")]

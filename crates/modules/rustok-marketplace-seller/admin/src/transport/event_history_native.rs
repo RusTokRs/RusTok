@@ -42,7 +42,7 @@ async fn marketplace_seller_event_history_native(
         use rustok_api::{
             AuthContext, HostRuntimeContext, Permission, TenantContext, request::RequestContext,
         };
-        use rustok_marketplace_seller::{
+        use rustok_marketplace_seller_ports::{
             ListMarketplaceSellerEventsRequest, MarketplaceSellerReadPort,
         };
 

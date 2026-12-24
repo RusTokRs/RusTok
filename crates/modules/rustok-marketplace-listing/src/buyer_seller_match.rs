@@ -3,7 +3,9 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErrorKind};
-use rustok_marketplace_seller::{MarketplaceSellerOperationalReadPort, MarketplaceSellerStatus};
+use rustok_marketplace_seller_ports::{
+    MarketplaceSellerOperationalReadPort, MarketplaceSellerStatus,
+};
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, FromQueryResult, JoinType,
     QueryFilter, QuerySelect, RelationTrait,

@@ -7,6 +7,7 @@ fn marketplace_family_names_and_ownership_stay_explicit() {
     let seller_manifest =
         include_str!("../../../crates/modules/rustok-marketplace-seller/rustok-module.toml");
     let modules_manifest = include_str!("../../../modules.toml");
+    let marketplace_profile = include_str!("../../../modules.marketplace.toml");
     let workspace = include_str!("../../../Cargo.toml");
     let root_source = include_str!("../../../crates/modules/rustok-marketplace/src/lib.rs");
     let root_consumer =
@@ -19,10 +20,13 @@ fn marketplace_family_names_and_ownership_stay_explicit() {
         "marketplace_seller",
     ] {
         assert!(
-            workspace.contains(marker) || modules_manifest.contains(marker),
+            workspace.contains(marker) || marketplace_profile.contains(marker),
             "marketplace family registration is missing {marker}"
         );
     }
+    assert!(marketplace_profile.contains("marketplace_seller ="));
+    assert!(!modules_manifest.contains("marketplace_seller ="));
+    assert!(!modules_manifest.contains("marketplace ="));
     assert!(root_manifest.contains("slug = \"marketplace\""));
     assert!(seller_manifest.contains("slug = \"marketplace_seller\""));
     assert!(seller_manifest.contains("leptos_crate = \"rustok-marketplace-seller-admin\""));
@@ -39,7 +43,9 @@ fn marketplace_family_names_and_ownership_stay_explicit() {
         "crates/modules/rustok-payout",
     ] {
         assert!(
-            !workspace.contains(forbidden) && !modules_manifest.contains(forbidden),
+            !workspace.contains(forbidden)
+                && !modules_manifest.contains(forbidden)
+                && !marketplace_profile.contains(forbidden),
             "marketplace capability must preserve family prefix: {forbidden}"
         );
     }
@@ -77,8 +83,11 @@ fn marketplace_seller_owner_and_ports_preserve_contracts() {
     let localized =
         include_str!("../../../crates/modules/rustok-marketplace-seller/src/localized_sellers.rs");
     let service = include_str!("../../../crates/modules/rustok-marketplace-seller/src/service.rs");
-    let dto = include_str!("../../../crates/modules/rustok-marketplace-seller/src/dto.rs");
-    let ports = include_str!("../../../crates/modules/rustok-marketplace-seller/src/ports.rs");
+    let dto = include_str!("../../../crates/modules/rustok-marketplace-seller/ports/src/dto.rs");
+    let ports = concat!(
+        include_str!("../../../crates/modules/rustok-marketplace-seller/ports/src/ports.rs"),
+        include_str!("../../../crates/modules/rustok-marketplace-seller/src/ports.rs")
+    );
     let receipt_entity = include_str!(
         "../../../crates/modules/rustok-marketplace-seller/src/entities/seller_command_receipt.rs"
     );

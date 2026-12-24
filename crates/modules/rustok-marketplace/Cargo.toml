@@ -22,7 +22,7 @@ rustok-marketplace-commission = { workspace = true, features = ["server"] }
 rustok-marketplace-balance = { workspace = true, features = ["server"] }
 rustok-marketplace-listing = { path = "../rustok-marketplace-listing" }
 rustok-marketplace-payout = { workspace = true, features = ["server"] }
-rustok-marketplace-seller.workspace = true
+rustok-marketplace-seller-ports.workspace = true
 serde.workspace = true
 sea-orm-migration.workspace = true
 thiserror.workspace = true

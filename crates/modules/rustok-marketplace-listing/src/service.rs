@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use rustok_api::{PortContext, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
-use rustok_marketplace_seller::{
+use rustok_marketplace_seller_ports::{
     MarketplaceSellerReadPort, MarketplaceSellerStatus, ReadMarketplaceSellerRequest,
 };
 use rustok_product_ports::{

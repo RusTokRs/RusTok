@@ -554,40 +554,42 @@ impl rustok_marketplace_payout::MarketplacePayoutReadPort for DummyPayoutReader 
 
 struct DummySellerReader;
 #[async_trait]
-impl rustok_marketplace_seller::MarketplaceSellerReadPort for DummySellerReader {
+impl rustok_marketplace_seller_ports::MarketplaceSellerReadPort for DummySellerReader {
     async fn read_seller(
         &self,
         _: PortContext,
-        _: rustok_marketplace_seller::ReadMarketplaceSellerRequest,
-    ) -> Result<rustok_marketplace_seller::MarketplaceSellerResponse, PortError> {
+        _: rustok_marketplace_seller_ports::ReadMarketplaceSellerRequest,
+    ) -> Result<rustok_marketplace_seller_ports::MarketplaceSellerResponse, PortError> {
         unreachable!()
     }
     async fn list_sellers(
         &self,
         _: PortContext,
-        _: rustok_marketplace_seller::ListMarketplaceSellersInput,
-    ) -> Result<rustok_marketplace_seller::MarketplaceSellerListResponse, PortError> {
+        _: rustok_marketplace_seller_ports::ListMarketplaceSellersInput,
+    ) -> Result<rustok_marketplace_seller_ports::MarketplaceSellerListResponse, PortError> {
         unreachable!()
     }
     async fn read_membership(
         &self,
         _: PortContext,
-        _: rustok_marketplace_seller::ReadMarketplaceSellerMembershipRequest,
-    ) -> Result<rustok_marketplace_seller::MarketplaceSellerMemberResponse, PortError> {
+        _: rustok_marketplace_seller_ports::ReadMarketplaceSellerMembershipRequest,
+    ) -> Result<rustok_marketplace_seller_ports::MarketplaceSellerMemberResponse, PortError> {
         unreachable!()
     }
     async fn list_members(
         &self,
         _: PortContext,
-        _: rustok_marketplace_seller::ListMarketplaceSellerMembersRequest,
-    ) -> Result<Vec<rustok_marketplace_seller::MarketplaceSellerMemberResponse>, PortError> {
+        _: rustok_marketplace_seller_ports::ListMarketplaceSellerMembersRequest,
+    ) -> Result<Vec<rustok_marketplace_seller_ports::MarketplaceSellerMemberResponse>, PortError>
+    {
         unreachable!()
     }
     async fn list_seller_events(
         &self,
         _: PortContext,
-        _: rustok_marketplace_seller::ListMarketplaceSellerEventsRequest,
-    ) -> Result<Vec<rustok_marketplace_seller::MarketplaceSellerEventResponse>, PortError> {
+        _: rustok_marketplace_seller_ports::ListMarketplaceSellerEventsRequest,
+    ) -> Result<Vec<rustok_marketplace_seller_ports::MarketplaceSellerEventResponse>, PortError>
+    {
         unreachable!()
     }
 }

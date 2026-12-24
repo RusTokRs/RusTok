@@ -70,7 +70,9 @@ export function verifyListingProductBoundary(s) {
     need(key,s[key],"find_listing_for_update(&receipt.transaction");
     forbid(key,s[key],"find_listing(&receipt.transaction");
   }
-  const host = s.host.slice(s.host.indexOf("let runtime =\n            match server.shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>"),s.host.indexOf("feature = \"commerce-marketplace-financial\", feature = \"mod-payment\""));
+  const start = s.host.indexOf("let runtime = match host",s.host.indexOf('feature = "mod-marketplace_listing",',s.host.indexOf("pub fn attach_commerce_provider_registries")));
+  const end = s.host.indexOf('feature = "commerce-marketplace-financial", feature = "mod-payment"',start);
+  const host = start >= 0 && end > start ? s.host.slice(start,end) : "";
   need("host",host,".is_some_and(|registry| !registry.contains(\"product\"))");
   need("host",host,".and_then(|runtime| runtime.variant_publication_read_port())");
   need("host",host,".with_product_publication_reader(product_publication_reader)");

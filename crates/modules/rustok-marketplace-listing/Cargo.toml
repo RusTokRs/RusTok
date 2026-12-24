@@ -20,7 +20,7 @@ hex = { workspace = true, optional = true }
 rustok-api = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-events = { workspace = true, optional = true }
-rustok-marketplace-seller = { workspace = true, optional = true }
+rustok-marketplace-seller-ports = { workspace = true, optional = true }
 rustok-product-ports = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
@@ -42,7 +42,7 @@ server = [
     "dep:hex",
     "dep:rustok-api",
     "dep:rustok-events",
-    "dep:rustok-marketplace-seller",
+    "dep:rustok-marketplace-seller-ports",
     "dep:rustok-product-ports",
     "dep:serde",
     "dep:sha2",
@@ -55,6 +55,7 @@ server = [
 graphql = ["server", "dep:async-graphql", "rustok-api/server"]
 
 [dev-dependencies]
+rustok-marketplace-seller.workspace = true
 rustok-outbox.workspace = true
 
 [lints]

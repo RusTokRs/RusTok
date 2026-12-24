@@ -11,7 +11,7 @@ fn marketplace_listing_admin_ffa_is_module_owned_and_transport_explicit() {
     let seller_graphql =
         include_str!("../../../crates/modules/rustok-marketplace-seller/src/graphql.rs");
     let seller_ports =
-        include_str!("../../../crates/modules/rustok-marketplace-seller/src/ports.rs");
+        include_str!("../../../crates/modules/rustok-marketplace-seller/ports/src/ports.rs");
     let seller_manifest =
         include_str!("../../../crates/modules/rustok-marketplace-seller/rustok-module.toml");
     let api_runtime = include_str!("../../../crates/libs/rustok-api/src/runtime.rs");

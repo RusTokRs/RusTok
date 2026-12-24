@@ -1,5 +1,5 @@
 //! Explicit Marketplace publication and verified shadow reads on separate PostgreSQL databases.
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use rustok_api::{PortContext, PortError};
@@ -12,7 +12,8 @@ use rustok_index::{
 use rustok_marketplace_listing::{
     BuyerSellerMatchRequest, BuyerSellerOfferMatch, MarketplaceBuyerSellerMatchPort,
     buyer_offer_source::{
-        BuyerOfferObservation, BuyerOfferScope, lock_buyer_offer_candidates, lock_buyer_offers,
+        BuyerOfferObservation, BuyerOfferScope, NativeMarketplaceSellerBuyerRevisionPort,
+        lock_buyer_offer_candidates, lock_buyer_offers,
     },
 };
 use sea_orm::{
@@ -82,9 +83,11 @@ pub fn buyer_offer_index_schema() -> Result<IndexSchema, DomainError> {
 pub async fn publish_buyer_offers_to_separate_store(
     owner: &DatabaseConnection,
     index: &DatabaseConnection,
+    seller_revision: Option<&NativeMarketplaceSellerBuyerRevisionPort>,
     request: BuyerOfferPublish,
 ) -> Result<Vec<MutationApplyOutcome>, BuyerOfferPublishError> {
     use BuyerOfferPublishError as E;
+    let seller_revision = seller_revision.ok_or_else(seller_revision_unavailable)?;
     let budget = request
         .context
         .deadline_ms
@@ -111,7 +114,8 @@ pub async fn publish_buyer_offers_to_separate_store(
             .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .await?;
         cap_statement_timeout(&source, budget as i64).await?;
-        let observations = lock_buyer_offers(&source, &request.context, &request.scope).await?;
+        let observations =
+            lock_buyer_offers(&source, seller_revision, &request.context, &request.scope).await?;
         let schema = buyer_offer_index_schema().map_err(|_| E::Index)?;
         let mut registry = SchemaRegistry::new();
         registry
@@ -173,6 +177,7 @@ pub struct SeparateIndexBuyerSellerMatcher {
     owner: DatabaseConnection,
     index: DatabaseConnection,
     index_storage_id: Uuid,
+    seller_revision: Option<Arc<NativeMarketplaceSellerBuyerRevisionPort>>,
 }
 
 impl SeparateIndexBuyerSellerMatcher {
@@ -180,11 +185,13 @@ impl SeparateIndexBuyerSellerMatcher {
         owner: DatabaseConnection,
         index: DatabaseConnection,
         index_storage_id: Uuid,
+        seller_revision: Option<Arc<NativeMarketplaceSellerBuyerRevisionPort>>,
     ) -> Self {
         Self {
             owner,
             index,
             index_storage_id,
+            seller_revision,
         }
     }
 }
@@ -196,6 +203,10 @@ impl MarketplaceBuyerSellerMatchPort for SeparateIndexBuyerSellerMatcher {
         context: PortContext,
         request: BuyerSellerMatchRequest,
     ) -> Result<Vec<BuyerSellerOfferMatch>, PortError> {
+        let seller_revision = self
+            .seller_revision
+            .as_deref()
+            .ok_or_else(seller_revision_unavailable)?;
         let invalid = || {
             PortError::validation(
                 "marketplace_listing.buyer_offer_index_scope_invalid",
@@ -238,7 +249,8 @@ impl MarketplaceBuyerSellerMatchPort for SeparateIndexBuyerSellerMatcher {
             cap_statement_timeout(&source, budget as i64)
                 .await
                 .map_err(|_| unreadable_offer_index())?;
-            let observations = lock_buyer_offer_candidates(&source, &context, &request).await?;
+            let observations =
+                lock_buyer_offer_candidates(&source, seller_revision, &context, &request).await?;
             let target = self
                 .index
                 .begin()
@@ -292,10 +304,13 @@ pub(crate) async fn verify_buyer_offers_in_index_snapshot(
     owner: &DatabaseTransaction,
     index: &DatabaseTransaction,
     expected_storage: Uuid,
+    seller_revision: Option<&NativeMarketplaceSellerBuyerRevisionPort>,
     context: &PortContext,
     request: &BuyerSellerMatchRequest,
 ) -> Result<Vec<BuyerSellerOfferMatch>, PortError> {
-    let observations = lock_buyer_offer_candidates(owner, context, request).await?;
+    let seller_revision = seller_revision.ok_or_else(seller_revision_unavailable)?;
+    let observations =
+        lock_buyer_offer_candidates(owner, seller_revision, context, request).await?;
     let tenant = context
         .tenant_id
         .parse()
@@ -452,4 +467,11 @@ async fn cap_statement_timeout(
         ))
         .await?;
     Ok(())
+}
+
+fn seller_revision_unavailable() -> PortError {
+    PortError::unavailable(
+        "marketplace_listing.seller_revision_capability_unavailable",
+        "Selected Seller transaction authority is unavailable",
+    )
 }

@@ -2,7 +2,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
-use rustok_marketplace_seller::{MarketplaceSellerStatus, lock_buyer_seller_revision};
+use rustok_marketplace_seller_ports::{
+    MarketplaceSellerBuyerRevisionPort, MarketplaceSellerStatus, validate_buyer_seller_revision,
+};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -11,6 +13,10 @@ use crate::{
     MarketplaceListingApprovalStatus, MarketplaceListingStatus,
     buyer_seller_match::{has_buyer_terms, valid_slug},
 };
+
+/// Native Seller participant uses the same caller-owned transaction.
+pub type NativeMarketplaceSellerBuyerRevisionPort =
+    dyn MarketplaceSellerBuyerRevisionPort<DatabaseTransaction>;
 
 pub const BUYER_OFFER_PUBLISH_CLAIM: &str = "marketplace.listing.buyer-offer-publish";
 
@@ -35,6 +41,7 @@ pub struct BuyerOfferObservation {
 /// retained identities are required even when an offer is no longer eligible.
 pub async fn lock_buyer_offers(
     transaction: &DatabaseTransaction,
+    seller_revision: &NativeMarketplaceSellerBuyerRevisionPort,
     context: &PortContext,
     scope: &BuyerOfferScope,
 ) -> Result<Vec<BuyerOfferObservation>, PortError> {
@@ -63,6 +70,7 @@ pub async fn lock_buyer_offers(
     }
     let rows = lock_scope(
         transaction,
+        seller_revision,
         tenant_id,
         scope.seller_id,
         &scope.market_slug,
@@ -83,6 +91,7 @@ pub async fn lock_buyer_offers(
 /// are not. Inactive retained listings still require Index tombstones.
 pub async fn lock_buyer_offer_candidates(
     transaction: &DatabaseTransaction,
+    seller_revision: &NativeMarketplaceSellerBuyerRevisionPort,
     context: &PortContext,
     request: &BuyerSellerMatchRequest,
 ) -> Result<Vec<BuyerOfferObservation>, PortError> {
@@ -138,6 +147,7 @@ pub async fn lock_buyer_offer_candidates(
     let ids = candidates.keys().copied().collect();
     let rows = lock_scope(
         transaction,
+        seller_revision,
         tenant,
         request.seller_id,
         &request.market_slug,
@@ -157,6 +167,7 @@ pub async fn lock_buyer_offer_candidates(
 
 async fn lock_scope(
     transaction: &DatabaseTransaction,
+    seller_revision: &NativeMarketplaceSellerBuyerRevisionPort,
     tenant_id: Uuid,
     seller_id: Uuid,
     market: &str,
@@ -189,8 +200,12 @@ async fn lock_scope(
     {
         return Err(unverified());
     }
-    let (seller_revision, seller_status) =
-        lock_buyer_seller_revision(transaction, tenant_id, seller_id).await?;
+    let seller_proof = seller_revision
+        .lock_buyer_seller_revision(transaction, tenant_id, seller_id)
+        .await?;
+    validate_buyer_seller_revision(tenant_id, seller_id, &seller_proof)?;
+    let seller_revision = seller_proof.revision;
+    let seller_status = seller_proof.status;
     let key = if by_listing {
         "id"
     } else {
@@ -257,7 +272,9 @@ async fn lock_scope(
             // Both counters are positive PostgreSQL bigints and independently
             // monotonic under the locks above. Either change advances this sum;
             // unrelated sellers never advance or invalidate this listing.
-            let source_version = revision as u64 + seller_revision;
+            let source_version = (revision as u64)
+                .checked_add(seller_revision)
+                .ok_or_else(unverified)?;
             Ok(BuyerOfferObservation {
                 listing_id,
                 product_id,

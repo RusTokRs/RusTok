@@ -1,4 +1,8 @@
 use super::*;
+use crate::registry_publish_lifecycle::{
+    verify_registry_artifact_upload_receipt, verify_registry_attachment_status,
+};
+use crate::registry_types::RegistryArtifactUploadHttpResponse;
 use crate::validation_plans::build_module_validation_stage_run_preview;
 
 #[test]

@@ -72,4 +72,4 @@ and presentation. No Product runtime in Listing normal/build graph. The
 external Product deployment must explicitly provide the new publication
 port: no gRPC operation for that capability is added here, so fresh activation
 fails closed until selected. No cross-database atomicity or new serving
-cutover is claimed. Seller runtime still needs its separate portable package.
+cutover is claimed. Seller now has its separate portable package; Listing uses selected public read/operational and borrowed native buyer revision ports. No Seller runtime remains in Listing normal/build graphs. PostgreSQL two-store evidence includes absent and malformed Seller proof rejection and retained source locks.

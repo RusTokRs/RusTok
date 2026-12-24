@@ -5,6 +5,7 @@
   "role": "provider",
   "status": "in_progress",
   "contract_version": "marketplace.seller.v1",
+  "public_contract_package": "rustok-marketplace-seller-ports",
   "ports": [
     {
       "name": "MarketplaceSellerReadPort",
@@ -20,6 +21,17 @@
       "error": "rustok_api::ports::PortError",
       "idempotency_required": false,
       "deadline_required": true
+    },
+    {
+      "name": "MarketplaceSellerOperationalReadPort",
+      "owner": "marketplace_seller",
+      "operations": ["read_seller_operational_state"],
+      "context": "rustok_api::ports::PortContext",
+      "error": "rustok_api::ports::PortError",
+      "idempotency_required": false,
+      "deadline_required": true,
+      "admitted_service_actor_required": true,
+      "administrative_copy_loaded": false
     },
     {
       "name": "MarketplaceSellerCommandPort",
@@ -55,6 +67,18 @@
         "atomic_with_owner_write": true,
         "conflicting_payload": "marketplace_seller.idempotency_conflict"
       }
+    }
+  ],
+  "native_transaction_contracts": [
+    {
+      "port": "MarketplaceSellerBuyerRevisionPort",
+      "operation": "lock_buyer_seller_revision",
+      "scope": ["tenant_id", "seller_id"],
+      "revision": "positive_postgresql_bigint",
+      "caller_owns_transaction": true,
+      "owner_row_lock": "FOR SHARE NOWAIT",
+      "missing_or_malformed_proof_fails_closed": true,
+      "remote_transaction": false
     }
   ],
   "event_storage": {
@@ -130,6 +154,12 @@
     ]
   },
   "consumers": [
+    {
+      "module": "marketplace_listing",
+      "profile": "marketplace_listing_seller_eligibility",
+      "degraded_modes": ["seller_unavailable", "seller_revision_capability_unavailable"],
+      "fallback_profiles": ["embedded_native"]
+    },
     {
       "module": "marketplace",
       "profile": "marketplace_seller_directory",

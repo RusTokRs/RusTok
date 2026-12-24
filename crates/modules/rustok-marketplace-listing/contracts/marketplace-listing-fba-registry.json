@@ -77,6 +77,20 @@
       "foreign_entities_imported": false
     },
     {
+      "module": "marketplace_seller",
+      "port": "MarketplaceSellerOperationalReadPort",
+      "usage": ["match_admitted_buyer_candidates"],
+      "foreign_entities_imported": false
+    },
+    {
+      "module": "marketplace_seller",
+      "port": "MarketplaceSellerBuyerRevisionPort",
+      "usage": ["lock_selected_seller_in_native_offer_publication", "verify_selected_revision_in_index_snapshot"],
+      "foreign_entities_imported": false,
+      "caller_owns_transaction": true,
+      "capability_required": true
+    },
+    {
       "module": "product",
       "port": "ProductVariantIdentityReadPort",
       "usage": [

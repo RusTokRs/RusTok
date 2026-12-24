@@ -18,6 +18,9 @@ use rustok_marketplace_listing::{
     buyer_offer_source::{BUYER_OFFER_PUBLISH_CLAIM, BuyerOfferScope, lock_buyer_offer_candidates},
 };
 use rustok_marketplace_seller::MarketplaceSellerService;
+use rustok_marketplace_seller_ports::{
+    MarketplaceSellerBuyerRevision, MarketplaceSellerBuyerRevisionPort, MarketplaceSellerStatus,
+};
 use rustok_outbox::{OutboxTransport, SysEventsMigration};
 use sea_orm::TransactionTrait;
 
@@ -67,7 +70,37 @@ pub(super) async fn exercise_offer_publication(
         },
         index_storage_id: storage,
     };
-    let publish = |request| publish_buyer_offers_to_separate_store(owner, &index.mutation, request);
+    // Compose the actual selected Seller owner at the comparison root.
+    let seller_revision =
+        rustok_marketplace_seller::in_process_marketplace_seller_buyer_revision_port();
+    let publish = |request| {
+        publish_buyer_offers_to_separate_store(
+            owner,
+            &index.mutation,
+            Some(seller_revision.as_ref()),
+            request,
+        )
+    };
+    let absent =
+        publish_buyer_offers_to_separate_store(owner, &index.mutation, None, request.clone()).await;
+    assert!(
+        matches!(absent, Err(BuyerOfferPublishError::Owner(error)) if error.code == "marketplace_listing.seller_revision_capability_unavailable")
+    );
+    for bad in [
+        SubstitutedSellerRevision::ForeignSeller,
+        SubstitutedSellerRevision::Overflow,
+    ] {
+        let refused = publish_buyer_offers_to_separate_store(
+            owner,
+            &index.mutation,
+            Some(&bad),
+            request.clone(),
+        )
+        .await;
+        assert!(
+            matches!(refused, Err(BuyerOfferPublishError::Owner(error)) if error.code == "marketplace_seller.buyer_revision_unverified")
+        );
+    }
     let mut buyer_only = request.clone();
     buyer_only.context = context.clone();
     assert!(matches!(
@@ -169,7 +202,12 @@ pub(super) async fn exercise_offer_publication(
         )),
     );
     let (port, query, prices) = commerce;
-    let indexed = SeparateIndexBuyerSellerMatcher::new(owner.clone(), index.query.clone(), storage);
+    let indexed = SeparateIndexBuyerSellerMatcher::new(
+        owner.clone(),
+        index.query.clone(),
+        storage,
+        Some(seller_revision.clone()),
+    );
     let selection = BuyerSellerMatchRequest {
         seller_id: SELLER,
         market_slug: MARKET.into(),
@@ -189,6 +227,30 @@ pub(super) async fn exercise_offer_publication(
             },
         ],
     };
+    let absent_reader =
+        SeparateIndexBuyerSellerMatcher::new(owner.clone(), index.query.clone(), storage, None);
+    assert_eq!(
+        absent_reader
+            .match_buyer_seller_offers(context.clone(), selection.clone())
+            .await
+            .unwrap_err()
+            .code,
+        "marketplace_listing.seller_revision_capability_unavailable"
+    );
+    let wrong_reader = SeparateIndexBuyerSellerMatcher::new(
+        owner.clone(),
+        index.query.clone(),
+        storage,
+        Some(Arc::new(SubstitutedSellerRevision::ForeignSeller)),
+    );
+    assert_eq!(
+        wrong_reader
+            .match_buyer_seller_offers(context.clone(), selection.clone())
+            .await
+            .unwrap_err()
+            .code,
+        "marketplace_seller.buyer_revision_unverified"
+    );
     for settings in [
         "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
@@ -196,10 +258,15 @@ pub(super) async fn exercise_offer_publication(
         let unsuitable = owner.begin().await?;
         unsuitable.execute_unprepared(settings).await?;
         assert_eq!(
-            lock_buyer_offer_candidates(&unsuitable, &context, &selection)
-                .await
-                .expect_err("owner contract must refuse a nonrepeatable or nonlockable snapshot")
-                .code,
+            lock_buyer_offer_candidates(
+                &unsuitable,
+                seller_revision.as_ref(),
+                &context,
+                &selection
+            )
+            .await
+            .expect_err("owner contract must refuse a nonrepeatable or nonlockable snapshot")
+            .code,
             "marketplace_listing.buyer_offer_snapshot_required"
         );
         unsuitable.rollback().await?;
@@ -215,8 +282,12 @@ pub(super) async fn exercise_offer_publication(
         );
     };
     assert_unverified().await;
-    let wrong_index =
-        SeparateIndexBuyerSellerMatcher::new(owner.clone(), index.query.clone(), Uuid::new_v4());
+    let wrong_index = SeparateIndexBuyerSellerMatcher::new(
+        owner.clone(),
+        index.query.clone(),
+        Uuid::new_v4(),
+        Some(seller_revision.clone()),
+    );
     assert!(
         wrong_index
             .match_buyer_seller_offers(context.clone(), selection.clone())
@@ -342,6 +413,7 @@ pub(super) async fn exercise_offer_publication(
             let stock = stock_request.clone();
             let buyer = selection.clone();
             let buyer_context = context.clone();
+            let seller_revision = seller_revision.clone();
             let result = port.execute_query_from_snapshot(deadline, move |target| {
                 Box::pin(async move {
                     let eligible = verify_commerce_in_index_snapshot(
@@ -352,6 +424,7 @@ pub(super) async fn exercise_offer_publication(
                             stock: &stock,
                             buyer: &buyer,
                             buyer_context: &buyer_context,
+                            seller_revision: Some(seller_revision.as_ref()),
                         },
                     ).await.map_err(|error| DbErr::Custom(error.to_string()))?;
                     if let Some((admitted, resume)) = pause {
@@ -878,4 +951,34 @@ async fn read_offers(index: &TestDatabase) -> TestResult<Vec<(Uuid, i64, Option<
         assert_eq!(terms.is_none(), deleted);
         Ok((row.try_get("", "entity_id")?, row.try_get("", "version")?, terms))
     }).collect()
+}
+
+enum SubstitutedSellerRevision {
+    ForeignSeller,
+    Overflow,
+}
+
+#[async_trait::async_trait]
+impl MarketplaceSellerBuyerRevisionPort<sea_orm::DatabaseTransaction>
+    for SubstitutedSellerRevision
+{
+    async fn lock_buyer_seller_revision(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        seller_id: Uuid,
+    ) -> Result<MarketplaceSellerBuyerRevision, rustok_api::PortError> {
+        Ok(MarketplaceSellerBuyerRevision {
+            tenant_id,
+            seller_id: match self {
+                Self::ForeignSeller => Uuid::new_v4(),
+                Self::Overflow => seller_id,
+            },
+            revision: match self {
+                Self::ForeignSeller => 1,
+                Self::Overflow => u64::MAX,
+            },
+            status: MarketplaceSellerStatus::Active,
+        })
+    }
 }

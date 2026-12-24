@@ -13,7 +13,7 @@ const files = {
   ownerPorts: "crates/modules/rustok-marketplace-listing/src/ports.rs",
   ownerGraphql: "crates/modules/rustok-marketplace-listing/src/graphql.rs",
   sellerGraphql: "crates/modules/rustok-marketplace-seller/src/graphql.rs",
-  sellerPorts: "crates/modules/rustok-marketplace-seller/src/ports.rs",
+  sellerPorts: "crates/modules/rustok-marketplace-seller/ports/src/ports.rs",
   sellerManifest: "crates/modules/rustok-marketplace-seller/rustok-module.toml",
   apiRuntime: "crates/libs/rustok-api/src/runtime.rs",
   manifest: "crates/modules/rustok-marketplace-listing/rustok-module.toml",

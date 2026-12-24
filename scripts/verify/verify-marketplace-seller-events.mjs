@@ -4,7 +4,7 @@ import process from "node:process";
 
 const root = process.cwd();
 const files = {
-  dto: "crates/modules/rustok-marketplace-seller/src/dto.rs",
+  dto: "crates/modules/rustok-marketplace-seller/ports/src/dto.rs",
   entity: "crates/modules/rustok-marketplace-seller/src/entities/seller_event.rs",
   entities: "crates/modules/rustok-marketplace-seller/src/entities/mod.rs",
   migration: "crates/modules/rustok-marketplace-seller/src/migrations/m20260718_000003_create_marketplace_seller_events.rs",

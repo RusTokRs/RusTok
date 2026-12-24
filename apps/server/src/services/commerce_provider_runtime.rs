@@ -469,25 +469,35 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(feature = "mod-marketplace_seller")]
-    let host = {
+    let host = if host
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+        .is_some_and(|registry| !registry.contains("marketplace_seller"))
+    {
+        host
+    } else {
         let runtime = host
-            .shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>()
-            .or_else(|| server.shared_get::<rustok_marketplace_seller::MarketplaceSellerRuntime>())
+            .shared_get::<rustok_marketplace_seller_ports::MarketplaceSellerRuntime>()
+            .or_else(|| {
+                server.shared_get::<rustok_marketplace_seller_ports::MarketplaceSellerRuntime>()
+            })
             .unwrap_or_else(|| {
                 let events = super::event_bus::transactional_event_bus_from_context(server);
                 let service = Arc::new(rustok_marketplace_seller::MarketplaceSellerService::new(
                     server.db_clone(),
                     events,
                 ));
-                let read_port: Arc<dyn rustok_marketplace_seller::MarketplaceSellerReadPort> =
+                let read_port: Arc<dyn rustok_marketplace_seller_ports::MarketplaceSellerReadPort> =
                     service.clone();
-                let command_port: Arc<dyn rustok_marketplace_seller::MarketplaceSellerCommandPort> =
-                    service;
-                let runtime = rustok_marketplace_seller::MarketplaceSellerRuntime::new(
+                let command_port: Arc<
+                    dyn rustok_marketplace_seller_ports::MarketplaceSellerCommandPort,
+                > = service.clone();
+                let runtime = rustok_marketplace_seller_ports::MarketplaceSellerRuntime::new(
                     read_port,
                     command_port,
-                );
-                server.shared_insert(runtime.clone());
+                )
+                .with_operational_read_port(service);
+                // Only the selected host owns this synthesized native binding.
                 runtime
             });
         host.with_shared_value(runtime)
@@ -1264,52 +1274,65 @@ pub fn attach_commerce_provider_registries(
         feature = "mod-marketplace_seller",
         feature = "mod-product"
     ))]
-    let host = {
-        let runtime =
-            match server.shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>() {
-                Some(runtime) => runtime,
-                None => {
-                    let event_bus = require_shared::<rustok_core::events::TransactionalEventBus>(
-                        server,
-                        "TransactionalEventBus",
-                        "MarketplaceListingRuntime",
-                    )?;
-                    let seller_reader =
-                        require_shared::<rustok_marketplace_seller::MarketplaceSellerRuntime>(
-                            server,
-                            "MarketplaceSellerRuntime",
-                            "MarketplaceListingRuntime",
-                        )?
-                        .shared_read_port();
-                    let product_runtime = if host
-                        .shared_get::<rustok_core::ModuleRegistry>()
-                        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
-                        .is_some_and(|registry| !registry.contains("product"))
-                    {
-                        None
-                    } else {
-                        host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
-                    };
-                    let product_reader = product_runtime
-                        .as_ref()
-                        .and_then(|runtime| runtime.variant_identity_read_port());
-                    let product_publication_reader = product_runtime
-                        .as_ref()
-                        .and_then(|runtime| runtime.variant_publication_read_port());
-                    let ports = Arc::new(
-                        rustok_marketplace_listing::MarketplaceListingService::new(
-                            server.db_clone(),
-                            event_bus,
-                            seller_reader,
-                            product_reader,
-                        )
-                        .with_product_publication_reader(product_publication_reader),
-                    );
-                    // The synthesized adapter captures selected owner capabilities;
-                    // do not cache it as an explicit server-wide owner override.
-                    rustok_marketplace_listing::MarketplaceListingRuntime::new(ports)
-                }
-            };
+    let host = if host
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+        .is_some_and(|registry| !registry.contains("marketplace_listing"))
+    {
+        host
+    } else {
+        let runtime = match host
+            .shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()
+            .or_else(|| {
+                server.shared_get::<rustok_marketplace_listing::MarketplaceListingRuntime>()
+            }) {
+            Some(runtime) => runtime,
+            None => {
+                let event_bus = require_shared::<rustok_core::events::TransactionalEventBus>(
+                    server,
+                    "TransactionalEventBus",
+                    "MarketplaceListingRuntime",
+                )?;
+                // Listing receives exactly the Seller authority composed for this host,
+                // not a second server-cached provider.
+                let seller_enabled = host
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                    .is_none_or(|registry| registry.contains("marketplace_seller"));
+                let seller_reader = seller_enabled.then(|| {
+                    host.shared_get::<rustok_marketplace_seller_ports::MarketplaceSellerRuntime>()
+                }).flatten().ok_or_else(|| composition_unavailable(
+                    "MarketplaceSellerRuntime", "MarketplaceListingRuntime",
+                ))?.shared_read_port();
+                let product_runtime = if host
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+                    .is_some_and(|registry| !registry.contains("product"))
+                {
+                    None
+                } else {
+                    host.shared_get::<rustok_product::ProductCatalogReadRuntime>()
+                };
+                let product_reader = product_runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.variant_identity_read_port());
+                let product_publication_reader = product_runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.variant_publication_read_port());
+                let ports = Arc::new(
+                    rustok_marketplace_listing::MarketplaceListingService::new(
+                        server.db_clone(),
+                        event_bus,
+                        seller_reader,
+                        product_reader,
+                    )
+                    .with_product_publication_reader(product_publication_reader),
+                );
+                // The synthesized adapter captures selected owner capabilities;
+                // do not cache it as an explicit server-wide owner override.
+                rustok_marketplace_listing::MarketplaceListingRuntime::new(ports)
+            }
+        };
         host.with_shared_value(runtime)
     };
 

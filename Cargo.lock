@@ -14550,6 +14550,7 @@ dependencies = [
  "rustok-marketplace-listing",
  "rustok-marketplace-payout",
  "rustok-marketplace-seller",
+ "rustok-marketplace-seller-ports",
  "rustok-media",
  "rustok-media-ports",
  "rustok-messenger",
@@ -15472,7 +15473,7 @@ dependencies = [
  "rustok-marketplace-commission",
  "rustok-marketplace-listing",
  "rustok-marketplace-payout",
- "rustok-marketplace-seller",
+ "rustok-marketplace-seller-ports",
  "sea-orm-migration",
  "serde",
  "serde_json",
@@ -15558,6 +15559,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-marketplace-seller",
+ "rustok-marketplace-seller-ports",
  "rustok-outbox",
  "rustok-product-ports",
  "sea-orm",
@@ -15623,6 +15625,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
+ "rustok-marketplace-seller-ports",
  "rustok-outbox-storage",
  "rustok-translation-targets",
  "sea-orm",
@@ -15633,7 +15636,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "utoipa",
  "uuid",
  "validator",
 ]
@@ -15645,15 +15647,28 @@ dependencies = [
  "leptos",
  "leptos_axum",
  "rustok-api",
- "rustok-core",
  "rustok-graphql",
- "rustok-marketplace-seller",
+ "rustok-marketplace-seller-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-transport",
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "rustok-marketplace-seller-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "rustok-api",
+ "serde",
+ "serde_json",
+ "utoipa",
+ "uuid",
+ "validator",
 ]
 
 [[package]]
@@ -17875,6 +17890,7 @@ dependencies = [
  "rustok-marketplace-listing",
  "rustok-marketplace-payout",
  "rustok-marketplace-seller",
+ "rustok-marketplace-seller-ports",
  "rustok-mcp",
  "rustok-media",
  "rustok-media-ports",

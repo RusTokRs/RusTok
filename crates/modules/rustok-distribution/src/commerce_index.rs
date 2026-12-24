@@ -2,7 +2,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{PortContext, PortError};
-use rustok_marketplace_listing::BuyerSellerMatchRequest;
+use rustok_marketplace_listing::{
+    BuyerSellerMatchRequest, buyer_offer_source::NativeMarketplaceSellerBuyerRevisionPort,
+};
 use rustok_pricing::StorefrontVariantBasePriceSnapshot;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
 use thiserror::Error;
@@ -26,6 +28,7 @@ pub struct CommerceIndexScope<'a> {
     pub stock: &'a ChannelStockRefresh,
     pub buyer: &'a BuyerSellerMatchRequest,
     pub buyer_context: &'a PortContext,
+    pub seller_revision: Option<&'a NativeMarketplaceSellerBuyerRevisionPort>,
 }
 
 #[derive(Debug, Error)]
@@ -62,6 +65,7 @@ pub async fn verify_commerce_in_index_snapshot(
         stock,
         buyer,
         buyer_context,
+        seller_revision,
     } = scope;
     let channel = Some(prices.channel_slug());
     let tenant = |context: &PortContext| context.tenant_id.parse::<Uuid>().ok();
@@ -127,6 +131,7 @@ pub async fn verify_commerce_in_index_snapshot(
         owner,
         index,
         stock.index_storage_id,
+        seller_revision,
         buyer_context,
         buyer,
     )
