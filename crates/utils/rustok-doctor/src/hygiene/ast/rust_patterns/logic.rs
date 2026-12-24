@@ -2467,6 +2467,24 @@ impl RustPatternVisitor<'_> {
         }
         // Only reciprocal field mappings from the same simple source.
         // A single intentionally renamed field is not enough evidence.
+        // Index the last eligible occurrence of each directed mapping:
+        // a finding belongs to the earlier field only, exactly as in
+        // the suffix search. Borrow identifier keys and never iterate
+        // the hash map when producing findings.
+        let mut mappings = std::collections::HashMap::new();
+        for (index, field) in item.fields.iter().enumerate() {
+            if !field.attrs.is_empty() {
+                continue;
+            }
+            let syn::Member::Named(destination) = &field.member else {
+                continue;
+            };
+            if let Some((source, source_field)) = field_name(&field.expr)
+                && destination != source_field
+            {
+                mappings.insert((source, destination, source_field), index);
+            }
+        }
         for (index, field) in item.fields.iter().enumerate() {
             let syn::Member::Named(destination) = &field.member else {
                 continue;
@@ -2516,11 +2534,10 @@ impl RustPatternVisitor<'_> {
                     "Verify the mapping from canonical tenant authority. Different identity roles may deliberately share values, but must not be substituted without a contract.",
                 );
             }
-            if item.fields.iter().skip(index + 1).any(|other| {
-                other.attrs.is_empty()
-                    && matches!(&other.member, syn::Member::Named(member) if member == source_field)
-                    && field_name(&other.expr) == Some((source, destination))
-            }) {
+            if mappings
+                .get(&(source, source_field, destination))
+                .is_some_and(|&last| last > index)
+            {
                 self.add(
                     field.span().start().line, RUST_RECIPROCAL_FIELD_MAPPING, "Reciprocal Field Mapping", super::Severity::Medium,
                     "Two destination fields receive each other's correspondingly named fields from the same source object.",

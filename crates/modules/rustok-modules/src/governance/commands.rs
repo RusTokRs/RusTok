@@ -349,6 +349,7 @@ impl ModuleValidationJobResultCommand {
                 || !automated_check_keys.insert(key.to_ascii_lowercase())
         });
         if self.validation_job_id.trim().is_empty()
+            || self.claim_token.trim().is_empty()
             || !(1..i64::MAX).contains(&self.expected_request_revision)
             || !self.actor_principal.is_object()
             || invalid_automated_checks
@@ -378,8 +379,14 @@ impl ModuleValidationJobResultCommand {
 impl ModuleValidationJobRetryCommand {
     pub fn validate(&self) -> Result<(), ModuleGovernanceError> {
         if self.validation_job_id.trim().is_empty()
+            || self.claim_token.trim().is_empty()
             || !self.actor_principal.is_object()
+            || !(1..i64::MAX).contains(&self.expected_request_revision)
             || self.attempt == 0
+            || self.attempt == u32::MAX
+            || self.retry_after_seconds.is_some_and(|seconds| {
+                seconds == 0 || seconds >= VALIDATION_JOB_STALE_AFTER_SECONDS
+            })
             || self.error.trim().is_empty()
         {
             return Err(ModuleGovernanceError::InvalidValidationJobRetryCommand);

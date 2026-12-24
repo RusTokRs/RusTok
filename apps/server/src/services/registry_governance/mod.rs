@@ -165,7 +165,6 @@ pub struct RegistryRemoteValidationClaim {
     pub suggested_pass_reason_code: Option<String>,
     pub suggested_failure_reason_code: Option<String>,
     pub suggested_blocked_reason_code: Option<String>,
-    pub artifact_download_url: String,
     pub artifact_checksum_sha256: String,
     pub crate_name: String,
 }

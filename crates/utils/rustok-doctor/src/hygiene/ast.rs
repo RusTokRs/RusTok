@@ -48,6 +48,7 @@ pub(super) fn scan_observed(
     scan_production: bool,
     scan_build_io: bool,
     query_rules: bool,
+    observe_occurrences: bool,
 ) -> (
     Vec<AstFinding>,
     Vec<(usize, &'static str, Option<rust_patterns::EvidenceSpans>)>,
@@ -58,11 +59,13 @@ pub(super) fn scan_observed(
         let mut visitor = AstVisitor::default();
         visitor.visit_file(file);
         findings.extend(visitor.findings);
-        let (patterns, occurrences) = rust_patterns::scan_observed(file, lines, query_rules);
+        let (patterns, occurrences) =
+            rust_patterns::scan_observed(file, lines, query_rules, observe_occurrences);
         findings.extend(patterns);
         observations = occurrences;
     } else if scan_build_io {
-        let (patterns, occurrences) = rust_patterns::scan_build_io(file, lines);
+        let (patterns, occurrences) =
+            rust_patterns::scan_build_io(file, lines, observe_occurrences);
         findings.extend(patterns);
         observations = occurrences;
     }

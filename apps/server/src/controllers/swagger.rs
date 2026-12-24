@@ -837,14 +837,11 @@ mod tests {
                 HttpMethod::Get,
             )
             .and_then(|operation| operation.security.as_ref())
-            .expect("artifact download must expose bearer-or-runner authentication");
+            .expect("artifact download must expose direct user bearer authentication");
 
         assert_eq!(
             serde_json::to_value(download_security).expect("security serializes"),
-            serde_json::json!([
-                { "bearer_auth": [] },
-                { "runner_token": [] }
-            ])
+            serde_json::json!([{ "bearer_auth": [] }])
         );
 
         let download = openapi
@@ -854,7 +851,7 @@ mod tests {
                 HttpMethod::Get,
             )
             .expect("artifact download operation must exist");
-        for status in ["200", "307", "400", "401", "403", "404"] {
+        for status in ["200", "400", "401", "403", "404", "409"] {
             assert!(
                 download.responses.responses.contains_key(status),
                 "artifact download must document HTTP {status}"

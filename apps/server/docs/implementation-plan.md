@@ -3347,26 +3347,24 @@ Not run at the user's request. Verify with `cargo fmt --all -- --check`,
 `cargo test -p rustok-server --lib middleware::rate_limit_base::diagnostic_tests::redis_rate_limit_script_repairs_counters_without_expiry`.
 
 
-## P34 — Preserve verified runner access across artifact download dispatch (2026-11-21)
+## P34 — Registry artifact download authority (updated 2026-12-24)
 
-The composed router validates the host-only runner token in
-`registry_artifact_access` and strips the secret header before controllers run.
-The artifact-download controller then attempted to validate the removed header
-again, so a correctly authenticated remote runner received 401 instead of the
-private artifact.
+The earlier verified-runner marker solved a stripped-header problem but
+incorrectly turned a shared worker credential into access to any request's
+private bundle. The current origin policy admits no generic remote stage.
+Runner authentication is retained only for its control routes, without any
+download fallback or URL hint. The direct handler and composed middleware
+both refuse a runner-only request. Authenticated user delivery samples the
+owner binding and committed attachment receipt together, verifies the bounded
+storage bytes, revalidates the original credential/RBAC scope and repeats
+the exact owner read before disclosure. Same-byte reuploads and owner changes
+cannot reuse a stale delivery witness. The response is an octet-stream
+attachment with no-store and nosniff, even with a configured object signer.
+The generic storage signing API remains available for other owner contracts.
 
-- Added an internal `VerifiedRegistryRunnerAccess` request extension only for
-  artifact downloads whose runner token passed constant-time validation.
-- The controller trusts that marker, while retaining its user-authority check
-  and direct-handler fallback. The shared secret remains absent from controller
-  headers and downstream request processing.
-- Added an Axum middleware regression test proving that the verified marker
-  reaches the download handler while the token header does not.
-
-Not run at the user's request. Verify with `cargo fmt --all -- --check`,
-`cargo check -p rustok-server --lib`, and
-`cargo test -p rustok-server --lib middleware::registry_artifact_access::tests::artifact_download_passes_verified_runner_context_without_forwarding_secret`.
-
+Authored regressions cover middleware GET/HEAD, direct-handler bypass,
+unbound user context, private response headers, and owner receipt/authority
+drift. Mounted runtime and PostgreSQL checks remain pending.
 
 ## Server audit continuation — Comments retry shortcuts and stop-time bootstrap (2026-11-23)
 

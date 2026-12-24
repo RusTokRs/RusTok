@@ -150,12 +150,15 @@ Resolving the file content alone is not sufficient; the index must be resolved.
 Before recursive Rust parsing, a common input guard caps physical
 delimiter nesting, active recursive punctuation and active recursive
 expression tokens at 128 each outside masked comments and literals. The
-second budget covers visible nested angle candidates, operator and method
-chains; it conservatively counts ambiguous angle tokens without resolving
-Rust types. The third covers plain `=` assignments and exact `if`, `return`,
-`break`, `yield` and `as` keywords, including flat else-if and cast chains.
-Compound assignments are already accounted for by punctuation; equality,
-match arrows and raw identifiers are not plain assignment/keyword tokens.
+second budget covers visible nested angle candidates, operator/method
+chains, recursive function-pointer return types (one count per `->`) and
+nested binding patterns (`@`); it conservatively counts ambiguous angle
+tokens without resolving Rust types. The third covers plain `=` assignments
+and exact `if`, `return`, `break`, `yield`, `as`, `become` and `box`
+keywords, including flat else-if, cast, tail-call and box-pattern chains.
+Parser-supported unstable syntax is not a validity claim. Compound assignments
+are already accounted for by punctuation; equality, match arrows (`=>`)
+and raw identifiers are not plain assignment/keyword tokens.
 Independent statement and operand boundaries reset their respective
 counters, while unmatched angles persist across commas. Attached identifier!
 macro token trees remain subject to the physical depth limit, not the flat
@@ -203,7 +206,10 @@ The shipped native lexical and AST producers independently admit at most
 record slots plus path, full content, message and fix lengths before
 materializing the source evidence, prior to any report or baseline filters.
 This prevents one long source line with many occurrences from multiplying
-its allocation without a bound. If a record does not fit, the entire native
+its allocation without a bound. The ordinary native AST scan does not
+retain the pre-deduplication occurrence buffer used by explicit migration
+parity comparisons; public finding order and per-rule/line identity are
+unchanged. If a record does not fit, the entire native
 finding set for that version is rejected; the CLI returns operational exit 2
 with the target, current/baseline phase and offending line, before writing
 stdout or any requested report. There is no truncated content or silently

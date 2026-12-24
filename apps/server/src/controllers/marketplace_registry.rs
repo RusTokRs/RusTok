@@ -10,7 +10,6 @@ use axum::{
     response::IntoResponse,
     routing::{get, post, put},
 };
-use object_store::ObjectStoreExt;
 
 /// Maximum allowed size for a registry publish-bundle upload (2 MiB).
 ///
@@ -904,44 +903,26 @@ fn external_prebuilt_source_evidence(
     get,
     path = "/v2/catalog/publish/{request_id}/artifact/download",
     tag = "marketplace",
-    security(
-        ("bearer_auth" = []),
-        ("runner_token" = [])
-    ),
+    security(("bearer_auth" = [])),
     params(
         ("request_id" = String, Path, description = "Registry publish request identifier")
     ),
     responses(
         (
             status = 200,
-            description = "Registry artifact bytes returned directly",
-            content_type = "application/octet-stream"
-        ),
-        (
-            status = 307,
-            description = "Temporary redirect to a short-lived private artifact download URL",
+            description = "Verified registry artifact bytes returned as a private attachment",
+            content_type = "application/octet-stream",
             headers(
-                ("location" = String, description = "Short-lived private artifact URL"),
                 ("cache-control" = String, description = "Private, non-cacheable response policy"),
-                ("referrer-policy" = String, description = "Referrer suppression for the private artifact URL")
+                ("content-disposition" = String, description = "Force attachment download"),
+                ("x-content-type-options" = String, description = "Disable content sniffing")
             )
         ),
-        (
-            status = 400,
-            description = "Registry artifact download request failed local validation"
-        ),
-        (
-            status = 401,
-            description = "Bearer authentication or remote runner credential is required"
-        ),
-        (
-            status = 403,
-            description = "Bearer-authenticated registry user is not authorized to download this artifact"
-        ),
-        (
-            status = 404,
-            description = "Registry artifact or enabled remote executor was not found"
-        )
+        (status = 400, description = "Registry artifact download request failed local validation"),
+        (status = 401, description = "Direct user bearer authentication is required"),
+        (status = 403, description = "Registry user is not authorized to download this artifact"),
+        (status = 404, description = "Registry artifact is unavailable"),
+        (status = 409, description = "Attachment changed while the download was being verified")
     )
 )]
 async fn download_publish_artifact(
@@ -949,32 +930,16 @@ async fn download_publish_artifact(
     Path(request_id): Path<String>,
     headers: HeaderMap,
     auth_ext: Option<axum::Extension<AuthContextExtension>>,
-    verified_runner: Option<Extension<VerifiedRegistryRunnerAccess>>,
 ) -> Result<Response<Body>, Error> {
-    tracing::debug!(%request_id, "Handling marketplace registry artifact download request");
     let auth = auth_ext.as_ref().map(|axum::Extension(a)| a);
+    let authority = authority_from_auth(&headers, auth, "Registry artifact download")?;
+    let auth = auth.ok_or_else(|| {
+        Error::Unauthorized("Registry artifact download requires authentication".to_string())
+    })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
-    if verified_runner.is_some() {
-        // The registry middleware already validated the host-only runner secret
-        // and removed it from the request before controller dispatch.
-    } else if let Some(authority) = optional_authority_from_auth(&headers, auth)? {
-        governance
-            .authorized_publish_request_status_snapshot(
-                &request_id,
-                &authority,
-                RegistryPublishRequestPermission::Manage,
-                "download an artifact for",
-            )
-            .await
-            .map_err(map_registry_governance_error)?;
-    } else {
-        // Preserve direct-handler compatibility when this controller is used
-        // without the composed registry middleware.
-        require_remote_executor_access(&ctx, &headers, None)?;
-    }
-
+    require_registry_download_scope(&ctx, auth).await?;
     let artifact = governance
-        .publish_artifact_download_snapshot(&request_id)
+        .publish_artifact_download_snapshot(&request_id, &authority)
         .await
         .map_err(map_registry_governance_error)?
         .ok_or(Error::NotFound)?;
@@ -982,41 +947,8 @@ async fn download_publish_artifact(
         .shared_get::<rustok_storage::StorageRuntime>()
         .ok_or_else(|| Error::Message("StorageRuntime not initialized".to_string()))?;
 
-    if artifact.size_bytes > REGISTRY_ARTIFACT_MAX_BYTES as u64 {
-        tracing::error!("Registry artifact exceeds owner bundle limit");
-        return Err(Error::InternalServerError);
-    }
-    let path = object_store::path::Path::from(artifact.storage_key.as_str());
-    if storage.signer.is_some() {
-        // Signed delivery cannot attest bytes: verify the metadata size,
-        // and leave checksum verification to the claimed validation reader.
-        let meta = storage.objects.head(&path).await.map_err(|_| {
-            tracing::error!("Failed to inspect registry artifact before signing");
-            Error::InternalServerError
-        })?;
-        if meta.size != artifact.size_bytes {
-            tracing::error!("Registry artifact size differs from owner metadata");
-            return Err(Error::InternalServerError);
-        }
-    }
-    if let Some(download_url) = storage
-        .signed_download_url(&path, std::time::Duration::from_secs(300))
-        .await
-        .map_err(|_| {
-            tracing::error!("Failed to create private registry artifact download URL");
-            Error::InternalServerError
-        })?
-    {
-        let mut response = axum::response::Redirect::temporary(&download_url).into_response();
-        response
-            .headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-        response
-            .headers_mut()
-            .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-        return Ok(response);
-    }
-
+    // Publish bundles are bounded at 2 MiB. Do not mint a transferable
+    // storage bearer URL for private source material, or trust a size-only HEAD.
     let bytes = rustok_modules::read_verified_publish_artifact(
         &storage,
         &artifact.storage_key,
@@ -1028,10 +960,82 @@ async fn download_publish_artifact(
         tracing::error!("Registry artifact failed bounded read or integrity validation");
         Error::InternalServerError
     })?;
+    // Storage IO may outlive a credential, owner binding or exact attachment.
+    // Reauthorize and compare the same owner delivery witness before disclosure.
+    require_registry_download_scope(&ctx, auth).await?;
+    let current = governance
+        .publish_artifact_download_snapshot(&request_id, &authority)
+        .await
+        .map_err(map_registry_governance_error)?
+        .ok_or(Error::NotFound)?;
+    if current != artifact {
+        return Err(map_registry_governance_error(anyhow::Error::new(
+            rustok_modules::ModuleGovernanceError::PublishRequestArtifactDownloadChanged,
+        )));
+    }
+    if crate::services::rbac_request_scope::current_direct_user_identity()
+        != Some((auth.0.tenant_id, auth.0.user_id))
+    {
+        return Err(http_error(HttpError::forbidden(
+            "forbidden",
+            "Registry artifact download requires live direct user authority",
+        )));
+    }
+    verified_registry_artifact_response(bytes)
+}
+
+async fn require_registry_download_scope(
+    ctx: &ServerRuntimeContext,
+    auth: &AuthContextExtension,
+) -> Result<(), Error> {
+    use crate::services::rbac_request_scope::{
+        checked_permissions_for, credential_for, current_direct_user_identity,
+        ensure_scope_authority,
+    };
+    let (tenant, user) = (auth.0.tenant_id, auth.0.user_id);
+    let credential_matches = credential_for(&tenant, &user)
+        .flatten()
+        .is_some_and(|credential| {
+            credential.principal_kind == rustok_api::AuthPrincipalKind::DirectUser
+                && credential.session_id == auth.0.session_id
+                && credential.typed().is_some()
+        });
+    let within_permission_ceiling = checked_permissions_for(&tenant, &user)
+        .ok()
+        .flatten()
+        .is_some_and(|permissions| {
+            auth.0
+                .permissions
+                .iter()
+                .all(|permission| rustok_api::has_effective_permission(&permissions, permission))
+        });
+    if !credential_matches
+        || !within_permission_ceiling
+        || current_direct_user_identity() != Some((tenant, user))
+        || ensure_scope_authority(Some(&ctx.db_clone()), &tenant, &user)
+            .await
+            .is_err()
+        || current_direct_user_identity() != Some((tenant, user))
+    {
+        return Err(http_error(HttpError::forbidden(
+            "forbidden",
+            "Registry artifact download requires live direct user authority",
+        )));
+    }
+    Ok(())
+}
+
+fn verified_registry_artifact_response(bytes: Vec<u8>) -> Result<Response<Body>, Error> {
     Response::builder()
         .status(StatusCode::OK)
-        .header(axum::http::header::CONTENT_TYPE, artifact.content_type)
+        .header(CONTENT_TYPE, "application/octet-stream")
+        .header(
+            axum::http::header::CONTENT_DISPOSITION,
+            "attachment; filename=registry-artifact.bin",
+        )
         .header(CACHE_CONTROL, "private, no-store")
+        .header("x-content-type-options", "nosniff")
+        .header("referrer-policy", "no-referrer")
         .body(Body::from(bytes))
         .map_err(|_| {
             tracing::error!("Failed to build registry artifact download response");
@@ -3488,7 +3492,6 @@ fn runner_claim_payload(
         suggested_pass_reason_code: claim.suggested_pass_reason_code,
         suggested_failure_reason_code: claim.suggested_failure_reason_code,
         suggested_blocked_reason_code: claim.suggested_blocked_reason_code,
-        artifact_download_url: claim.artifact_download_url,
         artifact_checksum_sha256: claim.artifact_checksum_sha256,
         crate_name: claim.crate_name,
     }
@@ -3703,6 +3706,80 @@ mod marketplace_registry_tests {
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header::IF_NONE_MATCH};
     use rustok_modules::{ModuleGovernanceError, ModuleGovernanceErrorCategory};
+
+    #[tokio::test]
+    async fn registry_artifact_response_is_never_inline_or_redirected() {
+        let response =
+            super::verified_registry_artifact_response(b"<html>private</html>".to_vec()).unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/octet-stream"
+        );
+        assert_eq!(
+            response.headers()["content-disposition"],
+            "attachment; filename=registry-artifact.bin"
+        );
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(!response.headers().contains_key("location"));
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(body.as_ref(), b"<html>private</html>");
+    }
+
+    #[tokio::test]
+    async fn direct_artifact_handler_does_not_fall_back_to_runner_token() {
+        let mut settings = crate::common::settings::RustokSettings::default();
+        settings.registry.remote_executor.enabled = true;
+        settings.registry.remote_executor.shared_token = Some("runner-secret".to_string());
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            settings,
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-rustok-runner-token",
+            HeaderValue::from_static("runner-secret"),
+        );
+        let result = super::download_publish_artifact(
+            axum::extract::State(ctx),
+            axum::extract::Path("rpr_1".to_string()),
+            headers,
+            None,
+        )
+        .await;
+        assert!(matches!(result, Err(crate::error::Error::Unauthorized(_))));
+    }
+
+    #[tokio::test]
+    async fn artifact_download_rejects_unbound_direct_user_context() {
+        use axum::response::IntoResponse;
+        use rustok_api::context::{AuthContext, AuthContextExtension};
+        let auth = AuthContextExtension(AuthContext {
+            tenant_id: uuid::Uuid::new_v4(),
+            user_id: uuid::Uuid::new_v4(),
+            session_id: uuid::Uuid::new_v4(),
+            client_id: None,
+            permissions: vec![rustok_api::Permission::MODULES_MANAGE],
+            scopes: Vec::new(),
+            grant_type: "direct".to_string(),
+        });
+        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let result = super::download_publish_artifact(
+            axum::extract::State(ctx),
+            axum::extract::Path("rpr_1".to_string()),
+            HeaderMap::new(),
+            Some(axum::Extension(auth)),
+        )
+        .await;
+        assert_eq!(
+            result.unwrap_err().into_response().status(),
+            StatusCode::FORBIDDEN
+        );
+    }
 
     #[test]
     fn platform_stage_live_request_requires_reviewed_revision() {

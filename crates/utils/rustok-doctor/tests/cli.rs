@@ -5710,6 +5710,138 @@ fn recursive_expression_token_failure_preserves_lexical_findings_and_parallel_re
 }
 
 #[test]
+fn flat_recursive_types_and_patterns_fail_closed_in_every_snapshot() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let cases = [
+        (
+            "arrow.rs",
+            format!("type Deep = {}u8;", "fn() -> ".repeat(1024)),
+            "punctuation exceeds",
+        ),
+        (
+            "binding.rs",
+            format!(
+                "fn inspect(x: u8) {{ match x {{ {}_ => (), }} }}",
+                "binding @ ".repeat(4096)
+            ),
+            "punctuation exceeds",
+        ),
+        (
+            "box.rs",
+            format!(
+                "fn inspect(x: u8) {{ match x {{ {}_ => (), }} }}",
+                "box ".repeat(4096)
+            ),
+            "expression tokens exceed",
+        ),
+        (
+            "become.rs",
+            format!("fn f() {{ {}0; }}", "become ".repeat(1024)),
+            "expression tokens exceed",
+        ),
+    ];
+    for (name, source, _) in &cases {
+        fs::write(
+            root.join(name),
+            format!("include!(\"local.rs\");\n{source}\n"),
+        )
+        .unwrap();
+    }
+    for index in 0..24 {
+        fs::write(root.join(format!("clean_{index:02}.rs")), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "--all"]);
+    let verify = |output: &Output, baseline| {
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let failures = report["ast_parse_failures"].as_array().unwrap();
+        assert_eq!(failures.len(), cases.len());
+        for (name, _, kind) in &cases {
+            let failure = failures
+                .iter()
+                .find(|value| value["file"] == *name)
+                .unwrap();
+            assert_eq!(failure["baseline"], baseline);
+            assert!(failure["lexical_skipped"].is_null());
+            assert_eq!(
+                failure["message"],
+                format!("line 2: AST recursive {kind} safety limit 128")
+            );
+        }
+        assert_eq!(
+            report["total_findings"],
+            if baseline { 0 } else { cases.len() }
+        );
+        assert_eq!(report["scanned_files"], 28);
+        if !baseline {
+            assert!(
+                report["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|finding| finding["pattern_id"] == "P-ZERO-INCLUDE")
+            );
+        }
+    };
+    let staged = doctor(root, &["--staged", "--strict", "--json", "--threads", "1"]);
+    let parallel = doctor(root, &["--staged", "--strict", "--json", "--threads", "4"]);
+    verify(&staged, false);
+    verify(&parallel, false);
+    assert_eq!(staged.stdout, parallel.stdout);
+    let working = doctor(
+        root,
+        &["--path", ".", "--strict", "--json", "--threads", "4"],
+    );
+    verify(&working, false);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for (name, _, _) in &cases {
+        fs::write(root.join(name), "fn clean() {}\n").unwrap();
+    }
+    // Include enough changed clean files to exercise the parallel baseline
+    // path as well as the serial one.
+    for index in 0..24 {
+        fs::write(
+            root.join(format!("clean_{index:02}.rs")),
+            "fn clean() {}\n\n",
+        )
+        .unwrap();
+    }
+    let mut previous = None;
+    for workers in ["1", "4"] {
+        let delta = doctor(
+            root,
+            &[
+                "--diff",
+                "HEAD",
+                "--only-new",
+                "--strict",
+                "--json",
+                "--threads",
+                workers,
+            ],
+        );
+        verify(&delta, true);
+        if let Some(expected) = previous {
+            assert_eq!(delta.stdout, expected);
+        }
+        previous = Some(delta.stdout);
+    }
+}
+
+#[test]
 fn pagination_review_rejects_flat_recursive_source_and_dto() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

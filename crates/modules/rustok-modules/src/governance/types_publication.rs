@@ -344,6 +344,8 @@ pub struct ModulePublishedRhaiWorkspace {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleBuildServiceAttestationCommand {
     pub request_id: String,
+    /// Present for work dispatched by a validation job; independent owner evidence has no claim.
+    pub validation_claim: Option<ModuleValidationJobClaimIdentity>,
     pub expected_revision: i64,
     /// Exact committed stage consumed by this worker, including on replay.
     pub stage_revision: i64,
@@ -359,6 +361,8 @@ pub struct ModuleBuildServiceAttestationCommand {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModulePlatformAdmissionCommand {
     pub request_id: String,
+    /// Present for work dispatched by a validation job; independent owner evidence has no claim.
+    pub validation_claim: Option<ModuleValidationJobClaimIdentity>,
     pub expected_revision: i64,
     pub stage_revision: i64,
     pub registry_id: String,

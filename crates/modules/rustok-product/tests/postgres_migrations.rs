@@ -1138,19 +1138,19 @@ VALUES (
     }
 
     // A reused hard-delete identity must seed its business revision above the retained
-    // predecessor as well as seeding the Index watermark above the tombstone.
-    db.execute_unprepared(
-        r#"
-INSERT INTO product_variants (id, product_id, tenant_id, position)
-VALUES (
-    '00000000-0000-0000-0000-000000000122',
-    '00000000-0000-0000-0000-000000000101',
-    '00000000-0000-0000-0000-000000000001',
-    1
-)
-"#,
-    )
+    // predecessor as well as seeding the Index watermark above the tombstone. An owner
+    // with no axes must retain exactly one default Variant, so exercise the committed
+    // deletion/recreation on a separate configured Product instead.
+    const REVISION_TENANT: &str = "00000000-0000-0000-0000-000000000001";
+    const REVISION_PRODUCT: &str = "00000000-0000-0000-0000-000000000102";
+    const REVISION_VARIANT: &str = "00000000-0000-0000-0000-000000000122";
+    db.execute_unprepared(&format!(
+        "INSERT INTO products (id, tenant_id) VALUES ('{REVISION_PRODUCT}', '{REVISION_TENANT}')"
+    ))
     .await?;
+    let axis = RevisionAxisFixture::seed(db, REVISION_TENANT, &[REVISION_PRODUCT]).await?;
+    axis.insert_variant(db, REVISION_PRODUCT, REVISION_VARIANT)
+        .await?;
     db.execute_unprepared(
         "UPDATE product_variants SET inventory_quantity = inventory_quantity + 1 \
          WHERE id = '00000000-0000-0000-0000-000000000122'",
@@ -1160,18 +1160,8 @@ VALUES (
         "DELETE FROM product_variants WHERE id = '00000000-0000-0000-0000-000000000122'",
     )
     .await?;
-    db.execute_unprepared(
-        r#"
-INSERT INTO product_variants (id, product_id, tenant_id, position)
-VALUES (
-    '00000000-0000-0000-0000-000000000122',
-    '00000000-0000-0000-0000-000000000101',
-    '00000000-0000-0000-0000-000000000001',
-    1
-)
-"#,
-    )
-    .await?;
+    axis.insert_variant(db, REVISION_PRODUCT, REVISION_VARIANT)
+        .await?;
     let recreated_revision_row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -1334,6 +1324,82 @@ COMMIT;
     Ok(())
 }
 
+/// A real single-axis schema shared by Products that may exchange a Variant.
+/// Empty configured Products are valid; no-axis Products cannot lose their last default.
+struct RevisionAxisFixture {
+    tenant_id: Uuid,
+    attribute_id: Uuid,
+    option_id: Uuid,
+}
+
+impl RevisionAxisFixture {
+    async fn seed(
+        db: &DatabaseConnection,
+        tenant_id: &str,
+        product_ids: &[&str],
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let tenant_id = Uuid::parse_str(tenant_id)?;
+        let attribute_id = Uuid::new_v4();
+        let option_id = Uuid::new_v4();
+        let tx = db.begin().await?;
+        tx.execute_unprepared(&format!(
+            "INSERT INTO product_attributes (id, tenant_id, code, value_type, scope)
+             VALUES ('{attribute_id}', '{tenant_id}', 'revision-{attribute_id}', 'select', 'variant');
+             INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code)
+             VALUES ('{option_id}', '{tenant_id}', '{attribute_id}', 'revision-option')"
+        ))
+        .await?;
+        for product_id in product_ids {
+            let product_id = Uuid::parse_str(product_id)?;
+            let axis_id = Uuid::new_v4();
+            let allowed_id = Uuid::new_v4();
+            tx.execute_unprepared(&format!(
+                "INSERT INTO product_variant_axes (id, tenant_id, product_id, attribute_id, position)
+                 VALUES ('{axis_id}', '{tenant_id}', '{product_id}', '{attribute_id}', 0);
+                 INSERT INTO product_variant_axis_values (id, tenant_id, axis_id, option_id, position)
+                 VALUES ('{allowed_id}', '{tenant_id}', '{axis_id}', '{option_id}', 0)"
+            ))
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(Self {
+            tenant_id,
+            attribute_id,
+            option_id,
+        })
+    }
+
+    async fn insert_variant(
+        &self,
+        db: &DatabaseConnection,
+        product_id: &str,
+        variant_id: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let product_id = Uuid::parse_str(product_id)?;
+        let variant_id = Uuid::parse_str(variant_id)?;
+        let value_id = Uuid::new_v4();
+        let Self {
+            tenant_id,
+            attribute_id,
+            option_id,
+        } = self;
+        // Persist the exact derived identity with its supporting assignment in one
+        // transaction, so the deferred validation never needs a spurious revision bump.
+        let tx = db.begin().await?;
+        tx.execute_unprepared(&format!(
+            "INSERT INTO product_variants (id, product_id, tenant_id, position, combination_identity)
+             VALUES ('{variant_id}', '{product_id}', '{tenant_id}', 0, '{attribute_id}:{option_id}');
+             INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id)
+             VALUES ('{value_id}', '{tenant_id}', '{variant_id}', '{attribute_id}');
+             INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id)
+             VALUES ('{tenant_id}', '{value_id}', '{option_id}')"
+        ))
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
 async fn product_revision_pair(
     db: &DatabaseConnection,
     product_id: &str,
@@ -1390,11 +1456,12 @@ async fn assert_variant_membership_revision_contract(
         return Err("new Products must start with business and Index revisions at 1".into());
     }
 
-    db.execute_unprepared(&format!(
-        "INSERT INTO product_variants (id, product_id, tenant_id, position)
-         VALUES ('{VARIANT_ID}', '{PRODUCT_A}', '{TENANT_ID}', 0)"
-    ))
-    .await?;
+    // Both owners admit this configured SKU. In particular, Product A can have zero
+    // variants after deletion or transfer without breaking the single-default contract.
+    let membership_axis = RevisionAxisFixture::seed(db, TENANT_ID, &[PRODUCT_A, PRODUCT_B]).await?;
+    membership_axis
+        .insert_variant(db, PRODUCT_A, VARIANT_ID)
+        .await?;
     if product_revision_pair(db, PRODUCT_A).await? != (2, 2) {
         return Err(
             "variant insertion must advance the parent Product business and Index revisions once"
@@ -1489,11 +1556,9 @@ COMMIT;
     }
 
     // Reusing a tombstoned Variant identity is a new membership event too.
-    db.execute_unprepared(&format!(
-        "INSERT INTO product_variants (id, product_id, tenant_id, position)
-         VALUES ('{VARIANT_ID}', '{PRODUCT_A}', '{TENANT_ID}', 0)"
-    ))
-    .await?;
+    membership_axis
+        .insert_variant(db, PRODUCT_A, VARIANT_ID)
+        .await?;
     if product_revision_pair(db, PRODUCT_A).await? != (4, 4) {
         return Err("recreated Variant membership must advance the parent Product revision".into());
     }

@@ -6,7 +6,8 @@ use rustok_build_publication::{
     RegistryCredentialBroker, RegistryCredentialError, RegistryCredentialLease,
 };
 use rustok_modules::{
-    ModulePublicationArtifactOrigin, OciArtifactPublicationTarget, OciArtifactReference,
+    ModulePublicationArtifactOrigin, ModuleValidationJobClaimIdentity,
+    OciArtifactPublicationTarget, OciArtifactReference,
 };
 use serde_json::json;
 
@@ -58,10 +59,15 @@ fn publication_policy_command_validation() {
     let policy = sample_policy();
     let actor = json!({"kind":"service","id":"worker-1"});
 
+    let claim = ModuleValidationJobClaimIdentity {
+        validation_job_id: "job-1".to_string(),
+        claim_token: "claim-1".to_string(),
+    };
     let cmd = policy
-        .command("req-1".to_string(), 3, actor.clone())
+        .command("req-1".to_string(), 3, Some(claim.clone()), actor.clone())
         .expect("valid command");
     assert_eq!(cmd.request_id, "req-1");
+    assert_eq!(cmd.validation_claim.as_ref(), Some(&claim));
     assert_eq!(cmd.registry_id, "default-registry");
     assert_eq!(cmd.trust_policy_revision, 1);
     assert_eq!(cmd.capability_policy_revision, 2);
@@ -73,16 +79,17 @@ fn publication_policy_command_validation() {
             .to_string(),
     };
     let alloy_cmd = policy
-        .alloy_command("req-2".to_string(), 3, artifact, actor)
+        .alloy_command("req-2".to_string(), 3, claim.clone(), artifact, actor)
         .expect("valid alloy command");
     assert_eq!(alloy_cmd.request_id, "req-2");
+    assert_eq!(alloy_cmd.validation_claim, Some(claim));
     assert_eq!(alloy_cmd.registry_id, "default-registry");
 
     let mut invalid_policy = sample_policy();
     invalid_policy.registry_id = "".to_string();
     assert!(
         invalid_policy
-            .command("req-3".to_string(), 3, json!({"kind":"service"}))
+            .command("req-3".to_string(), 3, None, json!({"kind":"service"}))
             .is_err()
     );
 }

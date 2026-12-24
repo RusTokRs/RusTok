@@ -1,14 +1,160 @@
 //! Validation job results application and retry recording.
 
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, Statement, Value};
 
 use super::helpers::*;
 use super::mapping::*;
-use super::receipts::{current_publication_stage_sql, require_publication_stage_witness};
+use super::receipts::{
+    current_build_attestation_sql, current_platform_admission_sql, current_publication_stage_sql,
+    require_publication_stage_witness,
+};
 use super::staging_alloy::*;
 use super::staging_external::*;
 use super::validation_evidence::*;
 use super::*;
+
+/// A claim has one fixed deadline, derived from the DB-wall-clock start.
+/// NULL/legacy claims and malformed SQLite timestamps fail closed.
+pub(crate) fn validation_job_lease_live_sql(backend: SupportedBackend, prefix: &str) -> String {
+    let deadline = match backend {
+        SupportedBackend::Postgres => format!(
+            "{prefix}started_at + INTERVAL '{} seconds' > clock_timestamp()",
+            VALIDATION_JOB_STALE_AFTER_SECONDS
+        ),
+        SupportedBackend::Sqlite => format!(
+            "julianday({prefix}started_at, '+{} seconds') > julianday('now')",
+            VALIDATION_JOB_STALE_AFTER_SECONDS
+        ),
+    };
+    format!(
+        "{prefix}claim_token IS NOT NULL AND {prefix}claim_actor IS NOT NULL AND {prefix}claim_request_revision > 0 AND ({deadline})"
+    )
+}
+
+pub(crate) async fn require_live_validation_job_lease(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    job_id: &str,
+) -> Result<(), ModuleGovernanceError> {
+    let live = validation_job_lease_live_sql(backend, "");
+    if tx
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT 1 FROM registry_validation_jobs WHERE id = {} AND ({live})",
+                backend.placeholder(1)
+            ),
+            vec![job_id.to_string().into()],
+        ))
+        .await
+        .map_err(store_error)?
+        .is_none()
+    {
+        return Err(ModuleGovernanceError::ValidationJobNotRunning(
+            "claim expired or unproven".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_validation_job_claim(
+    job: &QueryResult,
+    claim_token: &str,
+    actor: &serde_json::Value,
+) -> Result<i64, ModuleGovernanceError> {
+    let token: Option<String> = job.try_get("", "claim_token").map_err(store_error)?;
+    let revision: Option<i64> = job
+        .try_get("", "claim_request_revision")
+        .map_err(store_error)?;
+    if token.as_deref() != Some(claim_token)
+        || optional_json_text(job, "claim_actor")?.as_ref() != Some(actor)
+    {
+        return Err(ModuleGovernanceError::ValidationJobNotRunning(
+            "claim identity mismatch".to_string(),
+        ));
+    }
+    revision.filter(|revision| *revision > 0).ok_or_else(|| {
+        ModuleGovernanceError::ValidationJobNotRunning("unproven claim revision".to_string())
+    })
+}
+
+/// Only contiguous, same-principal, currently valid owner evidence successors
+/// can move the reviewed revision forward. In particular a different stage or
+/// attachment has its own successor newer than the claimed revision.
+pub(crate) struct ClaimedEvidenceRevision<'a> {
+    pub(crate) request_id: &'a str,
+    pub(crate) origin: ModulePublicationArtifactOrigin,
+    pub(crate) claimed: i64,
+    pub(crate) expected: i64,
+    pub(crate) job_id: &'a str,
+    pub(crate) actor: &'a serde_json::Value,
+}
+
+pub(crate) async fn require_claimed_result_revision(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    review: ClaimedEvidenceRevision<'_>,
+) -> Result<(), ModuleGovernanceError> {
+    let ClaimedEvidenceRevision {
+        request_id,
+        origin,
+        claimed,
+        expected,
+        job_id,
+        actor,
+    } = review;
+    if expected == claimed {
+        return Ok(());
+    }
+    let conflict = || {
+        ModuleGovernanceError::ValidationJobNotRunning(
+            "result revision is not a claimed evidence successor".to_string(),
+        )
+    };
+    let max_advance = match origin {
+        ModulePublicationArtifactOrigin::PlatformBuilt => 2,
+        ModulePublicationArtifactOrigin::AlloyAuthored => 1,
+        ModulePublicationArtifactOrigin::ExternalPrebuilt => 0,
+    };
+    if expected < claimed || expected - claimed > max_advance {
+        return Err(conflict());
+    }
+    let admission = current_platform_admission_sql(origin, "e", "r");
+    let valid = if origin == ModulePublicationArtifactOrigin::PlatformBuilt {
+        format!(
+            "({admission}) OR ({})",
+            current_build_attestation_sql("e", "r")
+        )
+    } else {
+        admission
+    };
+    let rows = tx.query_all_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT e.recorded_request_revision, e.authority, CAST(e.recorded_by_principal AS TEXT) AS recorded_by_principal FROM registry_publication_evidence e JOIN registry_publish_requests r ON r.id=e.request_id WHERE r.id={} AND e.recorded_request_revision > {} AND e.recorded_request_revision <= {} AND e.attachment_revision <= {} AND e.stage_revision <= {} AND e.validation_job_id = {} AND ({valid}) ORDER BY e.recorded_request_revision ASC LIMIT 3",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4), backend.placeholder(5), backend.placeholder(6)),
+        vec![request_id.to_string().into(), claimed.into(), expected.into(), claimed.into(), claimed.into(), job_id.to_string().into()],
+    )).await.map_err(store_error)?;
+    if i64::try_from(rows.len()).map_err(store_error)? != expected - claimed {
+        return Err(conflict());
+    }
+    for (index, row) in rows.iter().enumerate() {
+        let revision: i64 = required_column(row, "recorded_request_revision")?;
+        let authority: String = required_column(row, "authority")?;
+        if revision != claimed + index as i64 + 1
+            || &required_json_text(row, "recorded_by_principal")? != actor
+            || (rows.len() == 2
+                && authority
+                    != if index == 0 {
+                        "build_service_attestation"
+                    } else {
+                        "platform_admission"
+                    })
+        {
+            return Err(conflict());
+        }
+    }
+    Ok(())
+}
 
 impl SeaOrmModuleGovernanceService {
     /// Applies an automated validation result atomically. A host worker may
@@ -20,9 +166,7 @@ impl SeaOrmModuleGovernanceService {
     ) -> Result<String, ModuleGovernanceError> {
         command.validate()?;
         let automated_checks = normalize_governance_automated_checks(&command.automated_checks);
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         crate::backend::set_platform_scope(&tx)
@@ -31,10 +175,19 @@ impl SeaOrmModuleGovernanceService {
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
+        let fenced_request = lock_validation_request(
+            &tx,
+            backend,
+            ValidationRequestLocator::JobId,
+            &command.validation_job_id,
+        )
+        .await?
+        .ok_or(ModuleGovernanceError::ValidationJobNotFound)?;
+        let child_lock = validation_child_lock(backend, ValidationRequestLocator::JobId);
         let job = tx.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("SELECT j.status AS job_status, j.request_id, j.attempt_number, j.queue_reason, r.slug, r.version, r.artifact_origin, r.status AS request_status, r.revision AS request_revision FROM registry_validation_jobs j JOIN registry_publish_requests r ON r.id = j.request_id WHERE j.id = {}", mark(1)),
-            vec![command.validation_job_id.clone().into()],
+            format!("SELECT j.claim_token, j.claim_actor, j.claim_request_revision, j.result_receipt, j.status AS job_status, j.request_id, j.attempt_number, j.queue_reason, r.slug, r.version, r.artifact_origin, r.status AS request_status, r.revision AS request_revision FROM registry_validation_jobs j JOIN registry_publish_requests r ON r.id = j.request_id WHERE j.id = {} AND r.id = {}{child_lock}", mark(1), mark(2)),
+            vec![command.validation_job_id.clone().into(), fenced_request.into()],
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?.ok_or(ModuleGovernanceError::ValidationJobNotFound)?;
         let job_status: String = job
             .try_get("", "job_status")
@@ -71,8 +224,21 @@ impl SeaOrmModuleGovernanceService {
                     ("failed", "validation_job_failed", "rejected")
                 }
             };
+        let claimed_revision =
+            require_validation_job_claim(&job, &command.claim_token, &command.actor_principal)?;
+        let warnings = dedupe_validation_messages(command.warnings.clone());
+        let errors = dedupe_validation_messages(command.errors.clone());
+        let result_receipt = serde_json::json!({
+            "expected_request_revision": command.expected_request_revision,
+            "outcome": command.outcome,
+            "warnings": warnings,
+            "errors": errors,
+            "automated_checks": automated_checks,
+        });
         if job_status != "running" {
-            if job_status == terminal_job_status && request_status == terminal_request_status {
+            if job_status == terminal_job_status
+                && optional_json_text(&job, "result_receipt")?.as_ref() == Some(&result_receipt)
+            {
                 tx.commit()
                     .await
                     .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -95,8 +261,21 @@ impl SeaOrmModuleGovernanceService {
             });
         }
 
-        let warnings = dedupe_validation_messages(command.warnings);
-        let errors = dedupe_validation_messages(command.errors);
+        require_live_validation_job_lease(&tx, backend, &command.validation_job_id).await?;
+        require_claimed_result_revision(
+            &tx,
+            backend,
+            ClaimedEvidenceRevision {
+                request_id: &request_id,
+                origin: artifact_origin,
+                claimed: claimed_revision,
+                expected: command.expected_request_revision,
+                job_id: &command.validation_job_id,
+                actor: &command.actor_principal,
+            },
+        )
+        .await?;
+        let live_lease = validation_job_lease_live_sql(backend, "");
         let last_error = errors.first().cloned();
         let actor = validation_stage_actor_label(&command.actor_principal)?;
         let request_updated = match command.outcome {
@@ -122,8 +301,8 @@ impl SeaOrmModuleGovernanceService {
         }
         let job_updated = tx.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("UPDATE registry_validation_jobs SET status = {}, finished_at = {now}, last_error = {}, updated_at = {now} WHERE id = {} AND status = 'running'", mark(1), mark(2), mark(3)),
-            vec![terminal_job_status.into(), last_error.clone().into(), command.validation_job_id.clone().into()],
+            format!("UPDATE registry_validation_jobs SET status = {}, finished_at = {now}, last_error = {}, updated_at = {now}, result_receipt = {} WHERE id = {} AND status = 'running' AND ({live_lease})", mark(1), mark(2), mark(3), mark(4)),
+            vec![terminal_job_status.into(), last_error.clone().into(), result_receipt.to_string().into(), command.validation_job_id.clone().into()],
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         if job_updated.rows_affected() != 1 {
             return Err(ModuleGovernanceError::ValidationJobNotRunning(
@@ -316,6 +495,7 @@ impl SeaOrmModuleGovernanceService {
                 vec![self.infrastructure.prefixed_id("rge").into(), slug.clone().into(), request_id.clone().into(), event_type.into(), Value::Json(Some(Box::new(command.actor_principal.clone()))), Value::Json(Some(Box::new(details)))],
             )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         }
+        require_live_validation_job_lease(&tx, backend, &command.validation_job_id).await?;
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -329,9 +509,7 @@ impl SeaOrmModuleGovernanceService {
         command: ModuleValidationJobRetryCommand,
     ) -> Result<(), ModuleGovernanceError> {
         command.validate()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         crate::backend::set_platform_scope(&tx)
@@ -340,10 +518,19 @@ impl SeaOrmModuleGovernanceService {
         let backend = SupportedBackend::new(tx.get_database_backend()).map_err(store_error)?;
         let mark = |n| backend.placeholder(n);
         let now = backend.now_sql();
+        let fenced_request = lock_validation_request(
+            &tx,
+            backend,
+            ValidationRequestLocator::JobId,
+            &command.validation_job_id,
+        )
+        .await?
+        .ok_or(ModuleGovernanceError::ValidationJobNotFound)?;
+        let child_lock = validation_child_lock(backend, ValidationRequestLocator::JobId);
         let job = tx.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("SELECT j.status, j.attempt_number, r.id AS request_id, r.slug, r.version, r.status AS request_status FROM registry_validation_jobs j JOIN registry_publish_requests r ON r.id = j.request_id WHERE j.id = {}", mark(1)),
-            vec![command.validation_job_id.clone().into()],
+            format!("SELECT j.claim_token, j.claim_actor, j.claim_request_revision, j.retry_attempt, j.retry_after_seconds, j.status, j.attempt_number, r.id AS request_id, r.slug, r.version, r.status AS request_status, r.revision AS request_revision FROM registry_validation_jobs j JOIN registry_publish_requests r ON r.id = j.request_id WHERE j.id = {} AND r.id = {}{child_lock}", mark(1), mark(2)),
+            vec![command.validation_job_id.clone().into(), fenced_request.into()],
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?.ok_or(ModuleGovernanceError::ValidationJobNotFound)?;
         let status: String = job
             .try_get("", "status")
@@ -363,6 +550,46 @@ impl SeaOrmModuleGovernanceService {
         let request_status: String = job
             .try_get("", "request_status")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        let claim_revision =
+            require_validation_job_claim(&job, &command.claim_token, &command.actor_principal)?;
+        let current_revision: i64 = required_column(&job, "request_revision")?;
+        if request_status != "validating"
+            || current_revision != claim_revision
+            || command.expected_request_revision != claim_revision
+        {
+            return Err(ModuleGovernanceError::ValidationJobRequestStateMismatch(
+                request_status,
+            ));
+        }
+        require_live_validation_job_lease(&tx, backend, &command.validation_job_id).await?;
+        let prior_attempt: i64 = required_column(&job, "retry_attempt")?;
+        let prior_delay: Option<i64> = job
+            .try_get("", "retry_after_seconds")
+            .map_err(store_error)?;
+        let attempt = i64::from(command.attempt);
+        let delay = command
+            .retry_after_seconds
+            .map(i64::try_from)
+            .transpose()
+            .map_err(store_error)?;
+        if prior_attempt == attempt && prior_delay == delay {
+            tx.commit().await.map_err(store_error)?;
+            return Ok(());
+        }
+        if attempt != prior_attempt + 1 || (prior_attempt != 0 && prior_delay.is_none()) {
+            return Err(ModuleGovernanceError::InvalidValidationJobRetryCommand);
+        }
+        let live = validation_job_lease_live_sql(backend, "");
+        let updated = tx.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("UPDATE registry_validation_jobs SET retry_attempt={}, retry_after_seconds={} WHERE id={} AND status='running' AND ({live}) AND retry_attempt={}", mark(1), mark(2), mark(3), mark(4)),
+            vec![attempt.into(), delay.into(), command.validation_job_id.clone().into(), prior_attempt.into()],
+        )).await.map_err(store_error)?;
+        if updated.rows_affected() != 1 {
+            return Err(ModuleGovernanceError::ValidationJobNotRunning(
+                "retry claim lost".to_string(),
+            ));
+        }
         let job_attempt: i32 = job
             .try_get("", "attempt_number")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
@@ -390,6 +617,7 @@ impl SeaOrmModuleGovernanceService {
             format!("INSERT INTO registry_governance_events (id, slug, request_id, release_id, event_type, actor_principal, publisher_principal, details, created_at) VALUES ({}, {}, {}, NULL, {}, {}, NULL, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6)),
             vec![self.infrastructure.prefixed_id("rge").into(), slug.into(), request_id.into(), event_type.into(), Value::Json(Some(Box::new(command.actor_principal))), Value::Json(Some(Box::new(details)))],
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        require_live_validation_job_lease(&tx, backend, &command.validation_job_id).await?;
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;

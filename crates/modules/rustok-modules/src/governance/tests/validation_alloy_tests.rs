@@ -44,6 +44,7 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
                 approved_by_principal JSON NULL, approved_at TEXT NULL, published_at TEXT NULL, updated_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_validation_jobs (\
+                claim_token TEXT, claim_actor TEXT, claim_request_revision INTEGER, result_receipt TEXT, retry_attempt INTEGER NOT NULL DEFAULT 0, retry_after_seconds INTEGER,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, status TEXT NOT NULL, attempt_number INTEGER NOT NULL, \
                 queue_reason TEXT NOT NULL, started_at TEXT NULL, finished_at TEXT NULL, last_error TEXT NULL, \
                 updated_at TEXT NOT NULL\
@@ -82,10 +83,11 @@ async fn alloy_validation_claim_carries_the_exact_receipted_descriptor() {
                  ) VALUES (\
                     'request-alloy-validation', 'sample_module', '1.0.0', 3, 'sample_module', 'first_party', \
                     'sandboxed', 'MIT', NULL, 'alloy_authored', '{}', '{\"admin\":null,\"storefront\":null}', '[]', \
-                    'validating', 'registry-publish-artifact/sha256/a', ?, 128, ?, 'en-US', datetime('now'), '[]', datetime('now')\
+                    'validating', ?, ?, 128, ?, 'en-US', datetime('now'), '[]', datetime('now')\
                  )"
                     .to_string(),
                 vec![
+                    super::super::helpers::registry_publish_artifact_storage_key(&"a".repeat(64)).unwrap().into(),
                     "a".repeat(64).into(),
                     rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE.into(),
                 ],
@@ -212,6 +214,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                 descriptor JSON NULL, lineage JSON NULL, created_at TEXT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                validation_job_id TEXT,\
                 attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL, subject_digest_sha256 TEXT NOT NULL,\
                 evidence_reference TEXT NOT NULL, signature_digest_sha256 TEXT NULL, evidence_digest_sha256 TEXT NOT NULL, created_at TEXT NOT NULL\

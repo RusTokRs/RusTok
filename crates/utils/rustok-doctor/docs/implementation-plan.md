@@ -2902,6 +2902,175 @@ D09.1/D09.3/D09.5 remain open for the final stress/inventory
 reconciliation, concrete in-scope defects and the maintainer's
 release decision.
 
+### D09: stress reconciliation — flat return types and patterns — 2026-12-24
+
+Input main `061fbc19e52fdf2725cc09ee5ea303c17c1f0cff` records the
+green 685-test package run. Reconciliation of the parser's actual
+recursive call sites exposed four further balanced-source crashes
+on the pinned locked Release binary (Git snapshot/working hygiene
+share the same guard). Syn's function-pointer output calls type
+parsing recursively, binding subpatterns and box patterns call
+`Pat::parse_single`, and `become` recursively parses its expression.
+The original guard ignored return arrows and binding `@`, and did
+not count the two parser-supported keywords.
+
+| Flat shape | Repeated tokens | Before (strict) | After (strict) |
+| --- | ---: | --- | --- |
+| Function pointer return type `fn() -> ...` | 1,024 | SIGABRT, stack overflow, no JSON | 2, line 2 punctuation limit |
+| Binding subpattern `name @ ...` | 4,096 | SIGABRT, stack overflow, no JSON | 2, line 2 punctuation limit |
+| Box pattern `box ...` | 4,096 | SIGABRT, stack overflow, no JSON | 2, line 2 token limit |
+| Tail-call expression `become ...` | 1,024 | SIGABRT, stack overflow, no JSON | 2, line 2 token limit |
+
+These are parser/visitor robustness witnesses, not claims that the
+inputs type-check. Reuse the existing 128-unit active punctuation
+and token budgets. Count `->` exactly once (the `-` token), retain
+the uncharged `=>` match arrow, count `@` binding punctuation, and
+extend whole-keyword recognition to `box` and `become` with the same
+raw-identifier exclusions. The existing diagnostic text, masks,
+sibling comma and statement boundaries, and opaque macro behavior
+remain stable. All four 128-unit controls remain admitted, with
+their independent lexical include finding; 1,024/4,096/20,000-unit
+candidate cases reject before parsing with exit 2 and the same
+lexical observation. Source-level tests exercise exact 128/129
+boundaries, separate callback types and match arms, strings, macro
+tokens and raw identifiers. The 28-file CLI fixture exercises
+working-tree, staged and previous-version reads at one/four workers,
+preserving identical reports and lexical findings where applicable.
+The shared pagination and Cargo highlight guards retain their prior
+failure behavior. No native rule or dependency change.
+
+Remaining D09.3 stress checklist was reconciled against actual
+fixtures, with a new default-limit graph stress rather than another
+tiny artificial limit. Examples of coverage (the full earlier CI
+run remains exact-revision evidence):
+
+| Stress dimension | Executable coverage |
+| --- | --- |
+| Large function/long source and report amplification | `reactive_boundaries_keep_all_discarded_reads_in_a_large_component`; `native_evidence_budget_rejects_overflow_before_any_partial_report`, `aggregate_report_budget_is_deterministic_and_preserves_earliest_source_error` |
+| Deep/malformed groups and flat recursive syntax | `delimiter_depth_failure_distinguishes_git_baseline_and_staged_source`, both prior recursive-chain CLI cases, new `flat_recursive_types_and_patterns_fail_closed_in_every_snapshot` |
+| Dense CFG, loops and branches | new `large_branch_and_loop_graphs_obey_production_limits`: 128 cfg-conditional branch/loop regions with reachable after/exit, 128 backedges, >1,000 nodes; 1,024 regions fail at the real node ceiling with no partial graph. `root_limits_return_errors_not_partial_proofs`, `worklist_order_agrees_for_branches_loops_and_alias_widening` |
+| UTF-8/CRLF/BOM and generated/vendor scope | `maps_unicode_bom_shebang_and_crlf_to_original_bytes`, `patch_preserves_crlf_and_missing_final_newline`, `hotspots_rank_selected_files_and_exclude_generated_and_vendored`, `vendored_paths_only_suppress_unfinished_markers` |
+| Mixed feature/test cfg | `cfg_has_enabled_and_bypass_edges_and_excludes_test_only_code`, `cfg_optional_assignment_is_not_an_unconditional_transfer`, existing CFG and reaching-facts controls |
+| Many files/findings, admission and cleanup | staged/baseline/working selection budgets, compiler span/expanded evidence budgets, source read/worker/retention and Git cleanup tests recorded in the earlier D09 slices |
+
+The nine real non-Product source selections (the prior seven owners,
+plus libraries and Doctor itself) preserve all **1,469** scanned files,
+**377** findings, zero AST failures and byte-identical JSON before/after
+at four requested workers. Eighteen distinct focused tests, locked
+warnings-denied Doctor Clippy (all targets, no dependencies), Rustfmt,
+remediation/architecture and documentation checks pass. Strict delta
+of three Rust files matches at requested 1/4 workers: zero findings
+and zero AST failures. Manual caller/reference review covers all
+three shared parser admission consumers; graph index unavailable.
+This is measured coverage on the selected inputs, not proof against
+arbitrary recursive Rust constructs. Refreshed main
+`45b7b4f70fe02fa0c7b6cfea2b3175248b5f6e92` changes Page Builder/Pages
+owner inputs but no Doctor files or root manifest/lock. Replayed both
+changed owner selections: 383 files, 162 findings, zero AST failures,
+identical JSON; refreshed strict delta still has zero findings.
+D09.3 is now recorded for the shipped quality scope; broader not-yet-shipped
+redesign/security workloads remain conditioned by the ecosystem scope
+decision. D09.1/D09.5 final reconciliation and fresh package evidence
+for this change remain distinct from the earlier green run.
+
+### D09: index repeated native lookup and avoid unused parity records — 2026-12-24
+
+Input main `e6e9f70096e9f9999d6fec8bfae33559bceb3248`. Final
+call-site reconciliation of the shipped quality scanner found two
+quadratic loops even when no finding is produced:
+
+- `check_logic_struct` searched every remaining field for the inverse
+  of each explicitly renamed mapping. Index the last eligible
+  position by borrowed (source identifier, destination, source field)
+  identity. An inverse is a match only if its last position is later
+  than the current field; report in original forward order. Do not
+  iterate the hash table or conflate different source objects,
+  attributes, same-name mappings or raw identifier identity.
+- `visit_generics` rescanned all declared parameters for each simple
+  where-clause type predicate. Index the already inspected type names
+  once (only when a where clause exists); keep the existing bound
+  comparison, exclusions, occurrence ordering and messages.
+
+Also avoid collecting the auxiliary, pre-deduplication AST occurrence
+vector on the ordinary finding-only path. Only the explicit parity
+consumer requests it together with AST byte-position mapping. The
+normal finding set, line deduplication, witness messages and preview
+multiplicity/anchors remain unchanged. This removes avoidable storage
+and work, not an external API or diagnostic ID.
+
+Paired same-machine locked Release fixtures containing 2,000 through
+32,000 independent renamed fields without reciprocal partners, and
+2,000 through 32,000 declared generic types with one unique where
+bound each. Both fit the existing source limits and report zero
+findings/parse failures. Every old/new inclusive report matches
+byte-for-byte. Initial index-only 32,000-case timings were 5.485 →
+0.306 s (fields) and 7.348 → 0.419 s (generics), about 18x in those
+observations. Final candidate replay below includes removal of unused
+occurrence records; single paired observations, no concurrent build.
+
+| Fixture | Count | Old / new wall s | Old / new peak KiB |
+| --- | ---: | ---: | ---: |
+| Fields | 2,000 | 0.097 / 0.041 | 13,436 / 13,796 |
+| Fields | 4,000 | 0.153 / 0.064 | 15,644 / 15,980 |
+| Fields | 8,000 | 0.305 / 0.094 | 19,620 / 20,692 |
+| Fields | 16,000 | 1.031 / 0.156 | 29,568 / 29,556 |
+| Fields | 32,000 | 4.699 / 0.735 | 54,252 / 54,536 |
+| Generics | 2,000 | 0.088 / 0.044 | 15,128 / 15,612 |
+| Generics | 4,000 | 0.132 / 0.070 | 19,172 / 19,836 |
+| Generics | 8,000 | 0.359 / 0.078 | 27,284 / 28,236 |
+| Generics | 16,000 | 1.096 / 0.560 | 43,388 / 44,952 |
+| Generics | 32,000 | 5.944 / 0.451 | 75,592 / 78,528 |
+
+The measured index allocation modestly increases generic peak RSS
+at the largest count; the final largest paired wall reductions are
+about 6.4x and 13.2x, rather than claiming the earlier 18x result
+is universal. No timing threshold or new rejection is introduced.
+Separate 8,000/32,000/64,000 repeated boolean-call occurrences on
+one line retain one identical finding per source; final 64,000
+peak RSS 193,568 → 193,596 KiB and wall 0.773 → 1.243 s. The
+ordinary scan no longer retains that extra occurrence vector, but
+there is **no measured total RSS gain** on the largest fixture and
+the timing sample is worse. Retain the simple no-consumer storage
+elimination because it is an exact ownership correction, not on a
+claim of reduced whole-process RSS. Explicit observation retains
+both pre-dedup records for a two-occurrence unit control.
+
+The prior D09 slices cover the other concrete shipped resource
+paths: borrowed lexical windows and shared regex compilation,
+bounded recursive groups/flat operators/keywords, source/line and
+manifest admission, report/expanded compiler evidence, compact
+baseline matching, staged/working/tree selection, descriptor and
+Git command cleanup, worker/source-buffer admission and Git delta
+cache. CFG traversal, reachability and local facts retain their
+separate explicit work/entry/nesting limits and fail-closed
+incomplete states; final stress fixtures exercised those limits.
+This is targeted inspection and remediation of the executable
+quality path, not proof of arbitrary parser recursion or every
+possible quadratic semantic query in future preview redesigns.
+Do not raise the measured worker ceiling or add generic analyzer
+machinery on this basis.
+
+Nine focused tests (the two wide lookup controls, prior mapping and
+generic-bound controls, ordinary/observed AST parity and two migration
+parity fixtures) passed. All nine real source selections at four workers
+return byte-identical old/new quality and inclusive JSON: **1,470**
+files, 377 quality and 434 inclusive findings, zero AST failures.
+Strict delta of six Rust files matches at requested 1/4 workers:
+four existing observations, zero new and zero AST failures. Catalog:
+833 total, 218 source (70 contract review), 12 compiler, 603 owner
+review. Locked scoped Clippy, Rustfmt, remediation/architecture and
+documentation checks passed. Manual source and caller review used
+because graph index unavailable. Refreshed main
+`660b2b9a992c0bcff1c37fd5c2492c6c5fd5ab27` contains unrelated owner
+changes, no Doctor/root manifest/lock changes. The three changed
+owner selections replay at 675 files, 195 quality and 214 inclusive
+findings, zero AST failures, all report bytes identical. Refreshed
+strict delta still has zero new findings. No new rule, dependency
+or owner change. D09.1 is accepted for current quality scope; D09.5 must still
+reconcile the fresh full Doctor CI suite on this revision before the
+maintainer's release decision. The earlier green run certifies only
+its tested SHA.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -3711,7 +3880,7 @@ Product scans or manually dispatched full CI.
 | D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
 | D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
 | D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
-| D09 | D09.2 and D09.4 quality scope accepted; full package and corpus passed at `b6dd566`. Final D09.1/D09.3/D09.5 inventory/stress reconciliation and release decision remain. Broader future-redesign stress/security checks are distinct. |
+| D09 | D09.1–D09.4 quality scope accepted; full package and corpus passed at `b6dd566`. Four parser failures and two quadratic searches were fixed after that run. D09.5 fresh package evidence and maintainer release decision remain. Broader future-redesign stress/security checks are distinct. |
 
 ### Next actions, in order
 
@@ -7843,19 +8012,22 @@ auditable evidence, negative fixtures, and no whole-program proof claims.
 
 ### D09 — Performance, robustness and release stabilization
 
-- [ ] D09.1 — Audit actual call sites for repeated AST walks, quadratic suffix
+- [x] D09.1 — Audit actual call sites for repeated AST walks, quadratic suffix
   scans, duplicate source/graph buffers, excessive fact clones, pathological
   regular expressions, unbounded recursion and resource exhaustion. Fix
   concrete defects; preserve precision when removing redundant work.
+  [Final quality-scope reconciliation](#d09-index-repeated-native-lookup-and-avoid-unused-parity-records--2026-12-24)
+  records the actual paths and measured controls.
 - [x] D09.2 — Measure synthetic and real-repository release workloads against
   D00 with the same inputs, build profile and machine. Record one/two/four
   workers (and meaningful additional counts), throughput, wall time and peak
   RSS. The [original D00 replay](#d09-replay-original-d00-and-close-delegated-clippy-profile-gap--2026-12-24)
   records this for the quality scope; no regression threshold is approved.
-- [ ] D09.3 — Add stress fixtures for large functions, deeply nested/malformed
+- [x] D09.3 — Add stress fixtures for large functions, deeply nested/malformed
   source, dense CFGs, loops and branching, Unicode, generated/vendor exclusions,
   mixed feature cfg, and many findings. Check bounded failure/unknown handling
-  and no panics on supported inputs.
+  and no panics on supported inputs. The [stress reconciliation](#d09-stress-reconciliation--flat-return-types-and-patterns--2026-12-24)
+  records shipped quality-scope coverage; not a universal parser guarantee.
 - [x] D09.4 — Re-run CLI/library/xtask parity, all report and baseline formats,
   security-only results only if a Doctor security mode is actually shipped,
   inclusive hygiene results, all Git selectors and deterministic output

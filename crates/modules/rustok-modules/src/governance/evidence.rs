@@ -9,6 +9,10 @@ use super::receipts::*;
 use super::receipts_reviews::lock_publish_request;
 use super::staging_alloy::*;
 use super::staging_external::*;
+use super::validation_results::{
+    ClaimedEvidenceRevision, require_claimed_result_revision, require_live_validation_job_lease,
+    require_validation_job_claim,
+};
 use super::validation_work_items::*;
 use super::*;
 
@@ -127,6 +131,41 @@ impl SeaOrmModuleGovernanceService {
         let artifact_origin: String = request
             .try_get("", "artifact_origin")
             .map_err(store_error)?;
+        let validation_claim = build_attestation
+            .and_then(|build| build.validation_claim.as_ref())
+            .or_else(|| {
+                platform_admission.and_then(|admission| admission.validation_claim.as_ref())
+            });
+        if let Some(claim) = validation_claim {
+            let job_lock = validation_child_lock(backend, ValidationRequestLocator::JobId);
+            let job = tx.query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("SELECT j.claim_token, j.claim_actor, j.claim_request_revision FROM registry_validation_jobs j WHERE j.id={} AND j.request_id={} AND j.status='running'{job_lock}",mark(1),mark(2)),
+                vec![claim.validation_job_id.clone().into(),command.request_id.clone().into()],
+            )).await.map_err(store_error)?.ok_or(ModuleGovernanceError::ValidationJobNotFound)?;
+            let claimed =
+                require_validation_job_claim(&job, &claim.claim_token, &command.actor_principal)?;
+            if status != "validating" || command.expected_revision != request_revision {
+                return Err(ModuleGovernanceError::ValidationJobRequestStateMismatch(
+                    status,
+                ));
+            }
+            require_live_validation_job_lease(&tx, backend, &claim.validation_job_id).await?;
+            require_claimed_result_revision(
+                &tx,
+                backend,
+                ClaimedEvidenceRevision {
+                    request_id: &command.request_id,
+                    origin: ModulePublicationArtifactOrigin::parse(&artifact_origin)
+                        .ok_or(ModuleGovernanceError::PublishRequestArtifactOriginUnclassified)?,
+                    claimed,
+                    expected: request_revision,
+                    job_id: &claim.validation_job_id,
+                    actor: &command.actor_principal,
+                },
+            )
+            .await?;
+        }
         if let Some(author_signature) = author_signature {
             let requested_by_principal = required_json_text(&request, "requested_by_principal")?;
             let publisher_principal = optional_json_text(&request, "publisher_principal")?;
@@ -350,8 +389,8 @@ impl SeaOrmModuleGovernanceService {
                     "INSERT INTO registry_publication_evidence \
                  (id, request_id, authority, subject_digest_sha256, evidence_reference, \
                   issuer_identity, policy_revision, signature_digest_sha256, evidence_digest_sha256, \
-                  recorded_by_principal, attachment_revision, stage_revision, recorded_request_revision, created_at) \
-                 VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now}) \
+                  recorded_by_principal, attachment_revision, stage_revision, recorded_request_revision, validation_job_id, created_at) \
+                 VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {now}) \
                  ON CONFLICT (request_id, evidence_digest_sha256) DO NOTHING",
                     mark(1),
                     mark(2),
@@ -362,7 +401,7 @@ impl SeaOrmModuleGovernanceService {
                     mark(7),
                     mark(8),
                     mark(9),
-                    mark(10), mark(11), mark(12), mark(13),
+                    mark(10), mark(11), mark(12), mark(13), mark(14),
                 ),
                 vec![
                     evidence_id.clone().into(),
@@ -378,6 +417,7 @@ impl SeaOrmModuleGovernanceService {
                     attachment_revision.into(),
                     stage_revision.into(),
                     stage_revision.map(|_| command.expected_revision + 1).into(),
+                    validation_claim.map(|claim| claim.validation_job_id.clone()).into(),
                 ],
             ))
             .await
@@ -479,6 +519,9 @@ impl SeaOrmModuleGovernanceService {
                 )
                 .await?;
             }
+            if let Some(claim) = validation_claim {
+                require_live_validation_job_lease(&tx, backend, &claim.validation_job_id).await?;
+            }
             tx.commit().await.map_err(store_error)?;
             return Ok(result);
         }
@@ -575,6 +618,9 @@ impl SeaOrmModuleGovernanceService {
                 &result,
             )
             .await?;
+        }
+        if let Some(claim) = validation_claim {
+            require_live_validation_job_lease(&tx, backend, &claim.validation_job_id).await?;
         }
         tx.commit().await.map_err(store_error)?;
         Ok(result)

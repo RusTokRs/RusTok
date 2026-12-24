@@ -40,6 +40,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
              )",
         "CREATE TABLE registry_publish_build_staging (id TEXT PRIMARY KEY, request_id TEXT, expected_revision INTEGER, artifact_manifest_digest TEXT, signature_manifest_digest TEXT, component_digest TEXT)",
         "CREATE TABLE registry_publication_evidence (\
+                validation_job_id TEXT,\
                 attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, evidence_reference TEXT NOT NULL,\
@@ -223,6 +224,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
     };
     let build_command = ModuleBuildServiceAttestationCommand {
         request_id: "request-1".to_string(),
+        validation_claim: None,
         expected_revision: first.request_revision,
         stage_revision: 3,
         receipt: ModuleBuildPublicationReceipt {
@@ -240,6 +242,7 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
         .expect("record build evidence");
     let platform_admission = ModulePlatformAdmissionCommand {
         request_id: "request-1".to_string(),
+        validation_claim: None,
         expected_revision: build.request_revision,
         stage_revision: 3,
         registry_id: "local".to_string(),
@@ -411,9 +414,31 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
             .await,
         Err(ModuleGovernanceError::InvalidPlatformAdmissionCommand)
     );
+    database.execute_unprepared("CREATE TABLE registry_validation_jobs (id TEXT PRIMARY KEY, request_id TEXT, status TEXT, claim_token TEXT, claim_actor TEXT, claim_request_revision INTEGER, started_at TEXT); UPDATE registry_publish_requests SET status='validating' WHERE id='request-1'").await.unwrap();
+    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        "INSERT INTO registry_validation_jobs VALUES ('job-1','request-1','running','claim',?,7,datetime('now','-16 minutes'))",
+        vec![build_command.actor_principal.to_string().into()],
+    )).await.unwrap();
+    let claim = ModuleValidationJobClaimIdentity {
+        validation_job_id: "job-1".to_string(),
+        claim_token: "claim".to_string(),
+    };
     let mut build_next = build_command;
     build_next.expected_revision = 7;
     build_next.stage_revision = 7;
+    build_next.validation_claim = Some(claim.clone());
+    assert!(
+        service
+            .record_build_service_attestation(build_next.clone())
+            .await
+            .is_err()
+    );
+    database
+        .execute_unprepared(
+            "UPDATE registry_validation_jobs SET started_at=datetime('now') WHERE id='job-1'",
+        )
+        .await
+        .unwrap();
     let renewed_build = service
         .record_build_service_attestation(build_next)
         .await
@@ -423,11 +448,30 @@ async fn publication_evidence_is_authority_scoped_and_idempotent() {
     let mut admission_next = platform_admission;
     admission_next.expected_revision = renewed_build.request_revision;
     admission_next.stage_revision = 7;
+    admission_next.validation_claim = Some(claim);
+    assert!(
+        service
+            .record_platform_admission(admission_next.clone())
+            .await
+            .is_err()
+    );
+    admission_next.actor_principal = serde_json::json!({ "kind": "service", "id": "build-worker" });
     let renewed_admission = service
         .record_platform_admission(admission_next)
         .await
         .unwrap();
     assert!(renewed_admission.recorded);
+    assert_eq!(
+        database
+            .query_all_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "SELECT id FROM registry_publication_evidence WHERE validation_job_id='job-1'"
+            ))
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
     assert_ne!(renewed_admission.evidence_id, admission.evidence_id);
     assert_eq!(database.query_all_raw(Statement::from_string(DbBackend::Sqlite,"SELECT admission_digest FROM registry_publish_platform_admissions WHERE request_id='request-1'")).await.unwrap().len(), 2);
     seed_attachment_generation_fixture(&database, "request-1", 10, 10).await;

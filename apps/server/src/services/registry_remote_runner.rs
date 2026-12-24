@@ -31,10 +31,6 @@ pub async fn claim_remote_validation_stage_atomic(
 
 fn adapt_claim(claim: ModuleRemoteValidationClaim) -> RegistryRemoteValidationClaim {
     RegistryRemoteValidationClaim {
-        artifact_download_url: format!(
-            "/v2/catalog/publish/{}/artifact/download",
-            claim.request_id
-        ),
         claim_id: claim.claim_id,
         request_id: claim.request_id,
         request_revision: claim.request_revision,

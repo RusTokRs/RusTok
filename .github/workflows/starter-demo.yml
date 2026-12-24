@@ -115,6 +115,9 @@ jobs:
         run: |
           cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation named_install_profiles_follow_checked_in_build_inputs
           cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation initial_preset_preview_resolves_combined_roots_and_dependencies
+      - name: Verify moved Forum Taxonomy provider error contract
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-distribution --no-default-features --features mod-forum --lib provider_failures_keep_classification_and_redaction
 
   installer-browser-contract:
     name: Leptos installer client type check
