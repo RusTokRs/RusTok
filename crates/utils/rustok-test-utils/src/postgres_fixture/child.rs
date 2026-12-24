@@ -30,6 +30,25 @@ pub struct PostgresChild {
 }
 
 impl PostgresChild {
+    /// Return the registered direct child's current OS process ID, if any.
+    /// This is a diagnostic/protocol observation, not an authority to signal
+    /// an unrelated process. Reaping remains owned by this registry.
+    pub async fn id(&self) -> Option<u32> {
+        self.child.lock().await.id()
+    }
+
+    /// Take only the configured control stdin. Stdout and stderr remain
+    /// available to bounded output collection, including when stdout is
+    /// redirected to an owner log. Taking stdin never transfers ownership.
+    pub async fn take_stdin(&self) -> io::Result<ChildStdin> {
+        self.child
+            .lock()
+            .await
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("fixture child stdin unavailable"))
+    }
+
     /// Take the interactive stdin/stdout pipes without transferring process
     /// ownership. Both must be configured up front. A dropped pipe or client
     /// does not unregister the child; the supervisor still reaps it.
@@ -405,6 +424,71 @@ mod tests {
         drop(child);
         assert!(registry.reap_all().await.is_empty());
         assert!(process.lock().await.id().is_none());
+    }
+
+    #[tokio::test]
+    async fn control_only_stdin_preserves_output_pid_and_reaping() {
+        use tokio::io::AsyncWriteExt;
+        let registry = ChildRegistry::default();
+        let child = registry
+            .spawn(
+                Command::new("sh")
+                    .args([
+                        "-c",
+                        r#"read line; printf '%s' "$line"; printf settled >&2"#,
+                    ])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped()),
+            )
+            .unwrap();
+        let pid = child.id().await.unwrap();
+        let mut input = child.take_stdin().await.unwrap();
+        assert!(child.take_stdin().await.is_err());
+        assert!(child.take_piped_io().await.is_err());
+        assert_eq!(child.id().await, Some(pid));
+        input.write_all(b"fixture\n").await.unwrap();
+        drop(input);
+        let output = tokio::time::timeout(REAP_TIMEOUT, child.wait_with_output_bounded(64))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"fixture");
+        assert_eq!(output.stderr, b"settled");
+        assert!(child.id().await.is_none());
+        assert!(registry.reap_all().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn control_only_stdin_works_with_redirected_stdout_and_cancelled_wait() {
+        let registry = ChildRegistry::default();
+        let child = registry
+            .spawn(
+                Command::new("sh")
+                    .args(["-c", "read line || :; printf settled >&2"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped()),
+            )
+            .unwrap();
+        let input = child.take_stdin().await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), child.wait())
+                .await
+                .is_err()
+        );
+        assert!(child.id().await.is_some());
+        drop(input);
+        let output = tokio::time::timeout(REAP_TIMEOUT, child.wait_with_output_bounded(64))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, b"settled");
+        assert!(child.id().await.is_none());
+        assert!(registry.reap_all().await.is_empty());
     }
 
     #[tokio::test]

@@ -897,6 +897,16 @@ resolver was run with `modules.content.toml` and `--plan-only`: it resolved
 30 selected owners, one `content` CLI feature, 19 server features, Linux
 release and no embedded browser packages. No Content server was linked or
 executed by this planning check.
+Direct native fixture processes now register before any wait: keyring,
+baseline, wrong database denial, managed successor with its exact PID and
+worker/traffic pipes, migration rehearsal, and restart of the retained
+artifact. EOF-only processes take stdin without taking the output handles;
+only one take is permitted and bounded output capture remains intact.
+Synthetic regressions cover the single-pipe contract, redirected stdout,
+cancellation of a wait and actual reap. Stock agent/bridge owner settlement
+remains an explicit opaque obligation; direct registration does not imply
+unknown descendants have exited.
+
 The real stock binaries, TLS/controller, predecessor version mismatch and
 Recovery/SMTP runtime remain maintainer-owned acceptance evidence. Do not
 treat the synthetic group cases or compilation alone as proof of those flows.

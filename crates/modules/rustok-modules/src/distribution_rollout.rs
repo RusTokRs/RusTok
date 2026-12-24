@@ -8413,12 +8413,22 @@ mod tests {
             } else {
                 self.binary.clone()
             };
-            let output = std::process::Command::new("python3")
+            let mut keyring = tokio::process::Command::new("python3");
+            keyring
                 .arg(root.join("scripts/dev/provision-jwt-keyring.py"))
                 .arg("--output")
                 .arg(self.config.path().join("jwt.json"))
-                .output()
-                .unwrap();
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            let keyring = self.database.spawn_child(&mut keyring).unwrap();
+            let output = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                keyring.wait_with_output_bounded(1024 * 1024),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert!(
                 output.status.success(),
                 "fixture keyring: {}",
@@ -8429,20 +8439,21 @@ mod tests {
             // host/migration path, not a special successor startup flag.
             let baseline_log =
                 std::fs::File::create(self.config.path().join("baseline.log")).unwrap();
-            let mut child = self
-                .runtime_command_for(&baseline)
+            let mut command = self.runtime_command_for(&baseline);
+            command
                 .arg("native-managed")
                 .env("DATABASE_AUTO_MIGRATE", "true")
-                .stdout(std::process::Stdio::from(baseline_log))
-                .spawn()
-                .unwrap();
-            self.wait_for_application_ready(&mut child).await;
-            drop(child.stdin.take().unwrap());
-            let outcome =
-                tokio::time::timeout(std::time::Duration::from_secs(15), child.wait_with_output())
-                    .await
-                    .unwrap()
-                    .unwrap();
+                .stdout(std::process::Stdio::from(baseline_log));
+            let child = self.database.spawn_child(&mut command).unwrap();
+            self.wait_for_application_ready(&child).await;
+            drop(child.take_stdin().await.unwrap());
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                child.wait_with_output_bounded(4 * 1024 * 1024),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert!(
                 outcome.status.success(),
                 "fixture baseline shutdown: {}",
@@ -8450,8 +8461,10 @@ mod tests {
             );
         }
 
-        async fn wait_for_application_ready(&self, child: &mut tokio::process::Child) {
-            use tokio::io::AsyncReadExt;
+        async fn wait_for_application_ready(
+            &self,
+            child: &rustok_test_utils::postgres_fixture::PostgresChild,
+        ) {
             let client = reqwest::Client::builder()
                 .no_proxy()
                 .timeout(std::time::Duration::from_secs(3))
@@ -8460,16 +8473,18 @@ mod tests {
             let mut last = String::from("not listening");
             let until = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
             loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    let mut error = String::new();
-                    child
-                        .stderr
-                        .take()
-                        .unwrap()
-                        .read_to_string(&mut error)
-                        .await
-                        .unwrap();
-                    panic!("managed fixture exited {status} before readiness: {error}");
+                if let Some(status) = child.try_wait().await.unwrap() {
+                    let output = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        child.wait_with_output_bounded(4 * 1024 * 1024),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    panic!(
+                        "managed fixture exited {status} before readiness: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
                 }
                 if let Ok(reply) = client
                     .get(format!("http://127.0.0.1:{}/health/ready", self.port))
@@ -8625,23 +8640,23 @@ mod tests {
             let mut wrong = self.endpoint.clone();
             assert!(wrong.path().starts_with("/native_boot_test_"));
             wrong.set_path("/postgres");
-            let mut child = self
-                .command(
-                    proof,
-                    &wrong,
-                    plan.candidate.rollout_id,
-                    &plan.node_id,
-                    Uuid::new_v4(),
-                )
-                .spawn()
-                .unwrap();
+            let mut command = self.command(
+                proof,
+                &wrong,
+                plan.candidate.rollout_id,
+                &plan.node_id,
+                Uuid::new_v4(),
+            );
+            let child = self.database.spawn_child(&mut command).unwrap();
             // Do not allow early EOF to bypass the database identity assertion.
-            let pipe = child.stdin.take().unwrap();
-            let outcome =
-                tokio::time::timeout(std::time::Duration::from_secs(20), child.wait_with_output())
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let pipe = child.take_stdin().await.unwrap();
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                child.wait_with_output_bounded(4 * 1024 * 1024),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             drop(pipe);
             assert!(!outcome.status.success());
             assert!(outcome.stdout.is_empty());
@@ -8674,18 +8689,16 @@ mod tests {
                 None
             };
             use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-            let mut child = self
-                .command(
-                    proof,
-                    &self.endpoint,
-                    work.candidate.rollout_id,
-                    &work.drain_receipt.node_id,
-                    work.dispatch_key,
-                )
-                .spawn()
-                .unwrap();
-            let pid = child.id().unwrap();
-            let stdout = child.stdout.take().unwrap();
+            let mut command = self.command(
+                proof,
+                &self.endpoint,
+                work.candidate.rollout_id,
+                &work.drain_receipt.node_id,
+                work.dispatch_key,
+            );
+            let child = self.database.spawn_child(&mut command).unwrap();
+            let pid = child.id().await.unwrap();
+            let (mut pipe, stdout) = child.take_piped_io().await.unwrap();
             let mut reader = BufReader::new(stdout).take(4097);
             let mut reply = Vec::new();
             tokio::time::timeout(
@@ -8696,7 +8709,13 @@ mod tests {
             .unwrap()
             .unwrap();
             if reply.is_empty() {
-                let output = child.wait_with_output().await.unwrap();
+                let output = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    child.wait_with_output_bounded(4 * 1024 * 1024),
+                )
+                .await
+                .unwrap()
+                .unwrap();
                 panic!(
                     "successor did not acknowledge boot: {}",
                     String::from_utf8_lossy(&output.stderr)
@@ -8709,7 +8728,7 @@ mod tests {
             assert_eq!(receipt.dispatch_key, work.dispatch_key);
             assert_eq!(receipt.signed_evidence_digest, work.signed_evidence_digest);
             assert_eq!(receipt.artifact_digest, self.artifact_digest);
-            assert!(child.try_wait().unwrap().is_none());
+            assert!(child.try_wait().await.unwrap().is_none());
             assert!(
                 tokio::net::TcpStream::connect(("127.0.0.1", self.port))
                     .await
@@ -8761,7 +8780,6 @@ mod tests {
                     plan
                 );
             }
-            let mut pipe = child.stdin.take().unwrap();
             let request = frame.encode().unwrap();
             pipe.write_all(&request).await.unwrap();
             pipe.flush().await.unwrap();
@@ -8775,8 +8793,8 @@ mod tests {
             .unwrap();
             if approved {
                 assert_eq!(ack, request);
-                assert_eq!(child.id(), Some(pid));
-                assert!(child.try_wait().unwrap().is_none());
+                assert_eq!(child.id().await, Some(pid));
+                assert!(child.try_wait().await.unwrap().is_none());
                 assert!(matches!(
                     consume_native_worker_admission(
                         db,
@@ -8790,7 +8808,7 @@ mod tests {
                     .await,
                     Err(ModuleStaticDistributionRolloutError::AuthorizationDenied(_))
                 ));
-                self.wait_for_application_ready(&mut child).await;
+                self.wait_for_application_ready(&child).await;
                 let client = reqwest::Client::builder()
                     .no_proxy()
                     .timeout(std::time::Duration::from_secs(3))
@@ -8954,14 +8972,18 @@ mod tests {
                     reqwest::StatusCode::OK,
                     "diagnostics stay available with business closed"
                 );
-                assert_eq!(child.id(), Some(pid));
+                assert_eq!(child.id().await, Some(pid));
                 drop(pipe);
                 assert!(
-                    tokio::time::timeout(std::time::Duration::from_secs(15), child.wait())
-                        .await
-                        .unwrap()
-                        .unwrap()
-                        .success()
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(15),
+                        child.wait_with_output_bounded(4 * 1024 * 1024),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status
+                    .success()
                 );
                 assert!(
                     tokio::net::TcpStream::connect(("127.0.0.1", self.port))
@@ -8973,7 +8995,7 @@ mod tests {
                 assert!(ack.is_empty());
                 let failed = tokio::time::timeout(
                     std::time::Duration::from_secs(5),
-                    child.wait_with_output(),
+                    child.wait_with_output_bounded(4 * 1024 * 1024),
                 )
                 .await
                 .unwrap()

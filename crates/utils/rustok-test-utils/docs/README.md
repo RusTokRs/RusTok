@@ -60,7 +60,9 @@ only verified owner drain/shutdown permits confirmation, otherwise databases
 are retained with a typed cleanup failure.
 Bound captured streams using `wait_with_output_bounded`. Interactive tests
 can take the configured stdin/stdout with `take_piped_io` without taking
-ownership of the process. For a test using multiple databases or
+ownership of the process. EOF-controlled hosts that retain bounded output
+capture use `take_stdin`; `id` observes the registered direct process ID
+for identity assertions, not arbitrary signalling. For a test using multiple databases or
 processes across independent database owners, use `with_postgres_databases` with
 a fixed array of distinct names, rather than nesting independent supervisors.
 One worker and shared child registry prevent early deletion of a sibling database.

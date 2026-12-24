@@ -204,9 +204,10 @@ pub(super) async fn rehearse_before_maintenance(
 
     if with_version_migration() {
         assert!(!version_applied(&clone).await);
-        let mut migrator = spawn_fixture_host(fixture, &fixture.binary, &endpoint, port, true);
-        wait_for_fixture_ready(port, &mut migrator).await;
+        let migrator = spawn_fixture_host(fixture, rehearsal, &fixture.binary, port, true);
+        wait_for_fixture_ready(port, &migrator).await;
         stop_fixture_host(migrator).await;
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
         assert!(version_applied(&clone).await);
         assert!(
             !version_applied(db).await,
@@ -216,13 +217,16 @@ pub(super) async fn rehearse_before_maintenance(
     let journal = migration_journal(&clone).await;
     let journal_digest =
         digest(&rustok_api::manifest_hash::canonical_json_bytes(&journal).unwrap());
-    let mut old = spawn_fixture_host(fixture, predecessor, &endpoint, port, false);
+    let old = spawn_fixture_host(fixture, rehearsal, predecessor, port, false);
     let (compatible, read_write) = if with_version_migration() {
-        let control = old.stdin.take().unwrap();
-        let output = tokio::time::timeout(Duration::from_secs(12), old.wait_with_output())
-            .await
-            .expect("the unmodified old build must reject the expanded journal")
-            .unwrap();
+        let control = old.take_stdin().await.unwrap();
+        let output = tokio::time::timeout(
+            Duration::from_secs(12),
+            old.wait_with_output_bounded(4 * 1024 * 1024),
+        )
+        .await
+        .expect("the unmodified old build must reject the expanded journal")
+        .unwrap();
         drop(control);
         assert!(!output.status.success());
         let err = String::from_utf8_lossy(&output.stderr);
@@ -231,7 +235,7 @@ pub(super) async fn rehearse_before_maintenance(
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
         (false, json!({"result": JOURNAL_MISMATCH}))
     } else {
-        wait_for_fixture_ready(port, &mut old).await;
+        wait_for_fixture_ready(port, &old).await;
         verify_account(fixture, port).await;
         let written = register(port, "Created on isolated rollback rehearsal").await;
         login_and_read(port, &written).await;
@@ -255,31 +259,33 @@ pub(super) async fn rehearse_before_maintenance(
 
 fn spawn_fixture_host(
     fixture: &SuccessorBootFixture,
+    database: &rustok_test_utils::postgres_fixture::PostgresDatabase,
     binary: &Path,
-    endpoint: &url::Url,
     port: u16,
     migrate: bool,
-) -> Child {
-    fixture
-        .runtime_command_for(binary)
+) -> rustok_test_utils::postgres_fixture::PostgresChild {
+    let mut command = fixture.runtime_command_for(binary);
+    command
         .arg("native-managed")
         .env("RUSTOK_PORT", port.to_string())
-        .env("DATABASE_URL", endpoint.as_str())
+        .env("DATABASE_URL", database.url())
         .env(
             "DATABASE_AUTO_MIGRATE",
             if migrate { "true" } else { "false" },
-        )
-        .spawn()
-        .unwrap()
+        );
+    database.spawn_child(&mut command).unwrap()
 }
 
-async fn wait_for_fixture_ready(port: u16, child: &mut Child) {
+async fn wait_for_fixture_ready(
+    port: u16,
+    child: &rustok_test_utils::postgres_fixture::PostgresChild,
+) {
     let http = client();
     let url = format!("http://127.0.0.1:{port}/health/ready");
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             assert!(
-                child.try_wait().unwrap().is_none(),
+                child.try_wait().await.unwrap().is_none(),
                 "rehearsal host exited before readiness"
             );
             if let Ok(reply) = http.get(&url).send().await
@@ -294,12 +300,15 @@ async fn wait_for_fixture_ready(port: u16, child: &mut Child) {
     .unwrap();
 }
 
-async fn stop_fixture_host(mut child: Child) {
-    drop(child.stdin.take().unwrap());
-    let output = tokio::time::timeout(Duration::from_secs(15), child.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
+async fn stop_fixture_host(child: rustok_test_utils::postgres_fixture::PostgresChild) {
+    drop(child.take_stdin().await.unwrap());
+    let output = tokio::time::timeout(
+        Duration::from_secs(15),
+        child.wait_with_output_bounded(4 * 1024 * 1024),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert!(output.status.success());
 }
 
@@ -387,9 +396,8 @@ impl RetainedPredecessorProbe {
 
         // This is not owner-controlled recovery: only the disposable test
         // starts the predecessor, and the owner must not observe a cutover.
-        let mut old =
-            spawn_fixture_host(fixture, predecessor, &fixture.endpoint, fixture.port, false);
-        wait_for_fixture_ready(fixture.port, &mut old).await;
+        let old = spawn_fixture_host(fixture, &fixture.database, predecessor, fixture.port, false);
+        wait_for_fixture_ready(fixture.port, &old).await;
         let readiness = serving_readiness(fixture.port).await;
         assert_eq!(
             readiness, baseline.readiness,
