@@ -110,7 +110,20 @@ impl SeaOrmModuleGovernanceService {
         let staging_id = self.infrastructure.prefixed_id("rpas");
         let descriptor_digest = crate::canonical_artifact_descriptor_digest(&command.descriptor);
         let descriptor = serde_json::to_value(&command.descriptor).map_err(store_error)?;
-        let inserted = tx
+        let existing_receipt = super::receipts::stage_receipt_already_exists(
+            &tx,
+            backend,
+            ModulePublicationArtifactOrigin::AlloyAuthored,
+            &command.request_id,
+            command.context.idempotency_key,
+            command.expected_revision,
+            request_revision,
+        )
+        .await?;
+        let inserted = if existing_receipt {
+            false
+        } else {
+            tx
             .execute_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
@@ -198,8 +211,9 @@ impl SeaOrmModuleGovernanceService {
                 ],
             ))
             .await
-            .map_err(store_error)?;
-        if inserted.rows_affected() == 0 {
+            .map_err(store_error)?.rows_affected() == 1
+        };
+        if !inserted {
             let existing = tx
                 .query_one_raw(Statement::from_sql_and_values(
                     backend.db_backend(),

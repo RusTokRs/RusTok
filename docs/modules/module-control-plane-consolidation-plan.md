@@ -610,8 +610,12 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   settlement revision on admission failure. No latest-status substitution.
   Migration 000347 preserves historical decisions and
   admits one immutable contract per stage. Published releases select the
-  recorded admission digest, never the latest decision. Remaining: bind
-  marketplace approval and stage-pass outcomes to exact source identities.
+  recorded admission digest, never the latest decision. Stage-pass outcomes and marketplace approval now bind exact attachment/stage
+  identities in the shared owner projection, approval gates and durable events.
+  Migration 000348 rejects new duplicate and mutable staging receipts and
+  guards approval insertion against the current reviewed revision. Replays
+  reauthorize and validate the release-pinned approval evidence. Remaining:
+  validation job claim/terminal replay identity and artifact-download authority.
   The origin-selected validation-stage projection now exposes
   `owner_evidence` and non-runnable status for every current publication profile;
   no current gate can be completed by an operator report or local Cargo run.
@@ -3496,7 +3500,9 @@ multi-node reconciliation path consumed by those transports.
   replay. All staging and current author-signature reads now use the exact
   attachment witness, including identical signature facts across generations.
   Build/admission evidence and immutable admission contracts now require exact
-  stage and attachment binding. Approval and stage-pass events remain open.
+  stage and attachment binding. Owner validation-stage passes and final approval
+  also require that witness; old events do not count as current passes even
+  for identical bytes. Historical release contracts remain readable.
   Release yanking also dispatches directly to the owner. The command carries
   only authenticated principal/privilege facts; the owner locks the exact
   release, derives authorization from `modules.manage`, the current owner
