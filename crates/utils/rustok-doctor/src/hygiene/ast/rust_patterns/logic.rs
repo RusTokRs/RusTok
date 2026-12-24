@@ -579,6 +579,48 @@ fn true_literal(expr: &Expr) -> bool {
         && matches!(&value.lit, Lit::Bool(value) if value.value))
 }
 
+/// The same literal success fallback may be spelled eager, lazy, or as
+/// identity map_or. Keep this selector shared with the preview producer.
+pub(in crate::hygiene) fn validation_success_fallback(item: &ExprMethodCall) -> bool {
+    if !item.attrs.is_empty() || item.turbofish.is_some() {
+        return false;
+    }
+    if item.method == "unwrap_or" {
+        return item.args.len() == 1 && true_literal(&item.args[0]);
+    }
+    let closure = if item.method == "unwrap_or_else" && item.args.len() == 1 {
+        &item.args[0]
+    } else if item.method == "map_or" && item.args.len() == 2 && true_literal(&item.args[0]) {
+        &item.args[1]
+    } else {
+        return false;
+    };
+    let Expr::Closure(closure) = strip_parens(closure) else {
+        return false;
+    };
+    if !closure.attrs.is_empty() || closure.asyncness.is_some() {
+        return false;
+    }
+    let Some(body) = direct_tail(&closure.body) else {
+        return false;
+    };
+    if item.method == "unwrap_or_else" {
+        return true_literal(body)
+            && (closure.inputs.is_empty()
+                || (closure.inputs.len() == 1
+                    && closure.inputs.first().is_some_and(|pat| {
+                        matches!(pat, Pat::Wild(wild) if wild.attrs.is_empty())
+                            || plain_pattern(pat).is_some()
+                    })));
+    }
+    closure.inputs.len() == 1
+        && closure
+            .inputs
+            .first()
+            .and_then(plain_pattern)
+            .is_some_and(|binding| name(body) == Some(binding))
+}
+
 fn literal_default(expr: &Expr) -> bool {
     if literal(expr)
         || matches!(strip_parens(expr), Expr::Tuple(tuple) if tuple.attrs.is_empty() && tuple.elems.is_empty())
@@ -2291,23 +2333,26 @@ impl RustPatternVisitor<'_> {
                 "Verify whether overflow, underflow or division failure may legitimately map to zero/default. Propagate a typed arithmetic error when failure must remain observable.",
             );
         }
+        if validation_success_fallback(item)
+            && call_name(&item.receiver)
+                .is_some_and(|method| predicate_method_name(&method.to_string()))
+        {
+            self.add(
+                item.span().start().line, RUST_VALIDATION_FAIL_OPEN, "Validation Fallback Permits Success", super::Severity::High,
+                if item.method == "unwrap_or" {
+                    "A direct validation/admission-shaped call uses unwrap_or(true), which can convert an absent decision or an error into acceptance."
+                } else {
+                    "A direct validation/admission-shaped call uses a literal true fallback, which can convert an absent decision or an error into acceptance."
+                },
+                "Confirm the actual return type and admission policy. Fail closed or propagate an unavailable decision unless an explicit owner policy permits acceptance.",
+            );
+        }
         if !item.attrs.is_empty() || item.turbofish.is_some() || item.args.len() != 1 {
             return;
         }
         let Some(argument) = item.args.first() else {
             return;
         };
-        if item.method == "unwrap_or"
-            && true_literal(argument)
-            && call_name(&item.receiver)
-                .is_some_and(|method| predicate_method_name(&method.to_string()))
-        {
-            self.add(
-                item.span().start().line, RUST_VALIDATION_FAIL_OPEN, "Validation Fallback Permits Success", super::Severity::High,
-                "A direct validation/admission-shaped call uses unwrap_or(true), which can convert an absent decision or an error into acceptance.",
-                "Confirm the actual return type and admission policy. Fail closed or propagate an unavailable decision unless an explicit owner policy permits acceptance.",
-            );
-        }
         if super::conditional_expression(argument) {
             return;
         }

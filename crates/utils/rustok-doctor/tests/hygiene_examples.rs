@@ -8570,3 +8570,105 @@ fn storage_probe_cleanup_verification_owner_review_checks_absence_confirmation()
         .is_empty()
     );
 }
+
+#[test]
+fn rate_limiter_absence_bypass_is_generic_to_graphql_enforcement_extensions() {
+    let rule = "P-RUST-RATE-LIMITER-ABSENCE-BYPASS";
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .collect::<Vec<_>>()
+    };
+    let bypass = r#"use async_graphql::extensions::{Extension, NextExecute};
+impl Extension for SomeModulePolicy {
+    async fn execute(&self, ctx: &ExtensionContext<'_>, operation_name: Option<&str>, next: NextExecute<'_>) -> Response {
+        let Some(limiter) = self.limiter.as_ref() else {
+            return next.run(ctx, operation_name).await;
+        };
+        let Some(policy) = ctx.data_opt::<DocumentPolicy>() else {
+            return next.run(ctx, operation_name).await;
+        };
+        for key in policy.keys() {
+            match limiter.0.check_rate_limit(&key).await { Ok(()) => {}, Err(_) => return denied() }
+        }
+        next.run(ctx, operation_name).await
+    }
+}"#;
+    for path in [
+        "crates/module_a/src/graphql.rs",
+        "crates/module_b/src/graphql/policy.rs",
+        "apps/server/src/api.rs",
+    ] {
+        let hits = selected(path, bypass);
+        assert_eq!(hits.len(), 1, "{path}");
+        assert_eq!(hits[0].line, 4);
+        assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+        assert_eq!(hits[0].evidence, rustok_doctor::Evidence::Ast);
+    }
+    assert_eq!(
+        selected(
+            "src/policy.rs",
+            &bypass.replace("self.limiter.as_ref()", "self.rate_limiter.as_deref()")
+        )
+        .len(),
+        1
+    );
+    let qualified = bypass
+        .replace(
+            "use async_graphql::extensions::{Extension, NextExecute};",
+            "",
+        )
+        .replace(
+            "impl Extension for",
+            "impl async_graphql::extensions::Extension for",
+        )
+        .replace(
+            "next: NextExecute",
+            "next: async_graphql::extensions::NextExecute",
+        );
+    assert_eq!(selected("src/policy.rs", &qualified).len(), 1);
+    let blocked = bypass.replacen(
+        "return next.run(ctx, operation_name).await;",
+        "return unavailable();",
+        1,
+    );
+    assert!(selected("src/policy.rs", &blocked).is_empty());
+    for unknown in [
+        bypass.replace("async_graphql::extensions", "custom::extensions"),
+        bypass.replace("check_rate_limit", "observe"),
+        bypass.replace("self.limiter.as_ref()", "self.policy.as_ref()"),
+        bypass.replace(
+            "        for key",
+            "        let limiter = replacement;\n        for key",
+        ),
+        bypass.replace("let Some(limiter)", "#[cfg(test)] let Some(limiter)"),
+    ] {
+        assert!(selected("src/policy.rs", &unknown).is_empty(), "{unknown}");
+    }
+}
+
+#[test]
+fn validation_success_fallback_covers_equivalent_direct_boolean_adapters() {
+    let source = r#"async fn should_admit(input: Input) -> bool {
+    let positive_a = validate(input).unwrap_or(true);
+    let positive_b = authorize(input).await.unwrap_or_else(|_| true);
+    let positive_c = can_access(input).unwrap_or_else(|| { true });
+    let positive_d = has_permission(input).map_or(true, |decision| decision);
+    let safe = validate(input).unwrap_or_else(|_| false);
+    let safe_map = authorize(input).map_or(false, |decision| decision);
+    let unrelated = parse(input).unwrap_or_else(|_| true);
+    let transformed = validate(input).map_or(true, |decision| !decision);
+    let effect = validate(input).unwrap_or_else(|_| { log(); true });
+    let unknown = config.unwrap_or_else(|| true);
+    positive_a
+}"#;
+    let hits = rustok_doctor::scan_source(Path::new("src/service.rs"), source)
+        .into_iter()
+        .filter(|f| f.pattern_id == "P-RUST-VALIDATION-FAIL-OPEN")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        hits.iter().map(|f| f.line).collect::<Vec<_>>(),
+        [2, 3, 4, 5]
+    );
+}

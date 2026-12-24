@@ -1557,6 +1557,67 @@ next D07.8 error-security should distinguish rejected authentication,
 authority/storage failures and proven fail-open decisions from ordinary
 error classification, using existing owner identifiers where appropriate.
 
+### D07.8: reusable fail-open classes and missing enforcement — 2026-12-24
+
+**Maintainer direction:** retain the existing historical/owner review rules
+rather than removing useful regression coverage. Continue development
+toward reusable failure classes across owners. Historical defects are
+evidence and regression fixtures, not by themselves a reason to introduce
+one rule per old source fragment. Prefer extending stable IDs, and retain
+owner-specific checks only for distinct documented owner invariants;
+do not duplicate the general-purpose ecosystem or change the default
+gate simply to increase detection count.
+
+- Added cross-module `P-RUST-RATE-LIMITER-ABSENCE-BYPASS` (ContractReview,
+  ErrorSecurity). In a syntactically identified async-graphql execution
+  extension, an absent optional limiter extracted from the limiter field
+  directly delegates to the next executor, despite a later awaited
+  rate-limit check on that binding. The rule does not use a file/module
+  allowlist. Non-limiter document-policy absence, a denial response,
+  unrelated/custom extension types, unknown control flow and explicit
+  limiter disablement are not inferred as bypasses. This is a review
+  candidate, not evidence of deployment reachability.
+- Extended the existing `P-RUST-VALIDATION-FAIL-OPEN` direct validation/
+  admission call to equivalent true defaults: constant-true
+  `unwrap_or_else` (Option/Result) and `map_or(true, identity)`. The
+  original eager fallback remains unchanged. Share the shape selector
+  with the experimental D05.1 fail-open provenance fixture so direct
+  and local-alias evidence is consistent without activating a producer
+  switch. Deliberate transformations, nonconstant closures, arbitrary
+  receiver aliases in the native scanner and resolved policy semantics
+  remain outside the supported source shape.
+
+**Evidence:** `22208d9ea5c803a04c7dbbfbb4339e15ce1030da` corrected Auth's
+historical missing GraphQL limiter path (parent line 233); the candidate
+recognizes it and not the fixed/current Auth source. The same rule finds
+an independent live review candidate in Blog
+`src/graphql/rate_limit.rs:455` on current main. Host composition
+normally publishes a limiter even if configuration explicitly disables
+rate limiting; the absence branch still directly delegates. This is
+an owner-contract review, not a reproduced deployed bypass, and the
+Blog owner has not been modified by this Doctor change.
+
+**Complementary-tool control:** a standalone Result/Option truth-table
+fixture confirms that the eager, lazy and identity-map forms return true
+even when validation is unavailable, unlike a false fallback. Standard
+Clippy 1.100.1 recommends the eager syntactic simplification for the lazy
+and identity forms (three warnings); its suggested simplification still
+admits an unavailable decision. Doctor's advisory addresses the policy
+risk, not the syntactic optimization. No standalone CodeQL owner scan
+or claim of missing CodeQL alerts.
+
+**Verification:** focused native rule tests, three D05 fail-open preview
+tests and eleven security CLI regressions, scoped Clippy and fmt.
+Inclusive prior/candidate corpus: 1,484 Rust files across server (410),
+Auth (87), Blog (156), Forum (421) and Modules (410). Exactly one new
+finding in Blog, 398 previous findings unchanged, no AST parse failures;
+no current extra fallback witnesses on this corpus. Security inventory
+now selects 49 IDs (48 source, one compiler), default gate unchanged.
+Full package, xtask and Blog owner integration remain unrun. Continue
+D07.8 with generic error classification and false-success boundaries;
+distinguish backend unavailability from invalid credentials or missing
+authority, and confirm a unique diagnostic class before adding a rule.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

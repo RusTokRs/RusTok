@@ -5695,9 +5695,14 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Branch completeness and local invariant integrity. **Review:** Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Intentional recovery remains valid.
 - **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-RATE-LIMITER-ABSENCE-BYPASS — Missing enforcement must not delegate required operations
+
+- **Category:** Error-security and resource admission. **Review:** In an identified async-graphql execution extension, an absent optional limiter extracted from its field causes direct delegation to the next executor while the same limiter is used for a later rate-limit check. Applies across module owners, not to an absent document-policy classifier, disabled-but-present limiter or arbitrary Option fallback. Historical Auth correction `22208d9ea5c803a04c7dbbfbb4339e15ce1030da`; current Blog extension supplies independent source evidence.
+- **Correction:** Decide whether the selected operation requires enforcement before delegation. Keep an explicit disabled policy separate from unavailable required enforcement; preserve legitimate unclassified routes and typed availability failures. This is a review candidate, not proof that a particular missing dependency is reachable in production.
+
 ### P-RUST-VALIDATION-FAIL-OPEN — Validation fallback permits success
 
-- **Category:** Branch completeness and local invariant integrity. **Review:** Direct validation/admission-named call, including await, immediately followed by unwrap_or(true). The actual Result/Option or custom return type and acceptance policy are unresolved.
+- **Category:** Branch completeness and local invariant integrity. **Review:** Direct validation/admission-named call, including await, immediately followed by a literal success fallback: unwrap_or(true), unwrap_or_else with a constant true closure, or map_or(true, identity closure). The actual Result/Option or custom return type and acceptance policy are unresolved.
 - **Correction:** Verify actual owner contracts, return semantics and edge cases before changing behavior. This is an advisory source candidate, not proof.
 
 ### P-RUST-CONSTANT-QUANTIFIER — Collection predicate ignores every element
@@ -6206,7 +6211,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-RETRY-UNCLASSIFIED-MUTATION: A named mutation-like call followed by an is_err guard on that result whose sole statement repeats the same fallible call, including matching await shape. No error classification or idempotency proof.
 - P-RUST-SUCCESS-BEFORE-MUTATION: A success-shaped named field of a simple receiver is set to true immediately before a fallible mutation on another receiver or unqualified function. External observability and recovery are not inferred.
 - P-RUST-MATCH-ERROR-FALLBACK: Two unguarded conventional Ok/Err arms with Err(_) and direct literal or qualified Default::default fallback; the success arm forwards its binding or returns Ok while the error arm also returns Ok with a default. Intentional recovery remains valid.
-- P-RUST-VALIDATION-FAIL-OPEN: Direct validation/admission-named call, including await, immediately followed by unwrap_or(true). The actual Result/Option or custom return type and acceptance policy are unresolved.
+- P-RUST-VALIDATION-FAIL-OPEN: Direct validation/admission-named call, including await, immediately followed by a literal success fallback: unwrap_or(true), unwrap_or_else with a constant true closure, or map_or(true, identity closure). The actual Result/Option or custom return type and acceptance policy are unresolved.
 - P-RUST-CONSTANT-QUANTIFIER: Direct all/any method with a sole wildcard-input closure returning a boolean literal, including a single-expression block. Deliberate emptiness checks and constant policy remain valid.
 - P-RUST-FILTER-MAP-ALWAYS-NONE: Direct filter_map with a wildcard-input closure returning only None. No iterator type, side effects of consuming it, or owner projection contract are inferred.
 - P-RUST-INDEX-UPPER-BOUND-GAP: Early rejecting index > collection.len() guard immediately followed by direct indexing, or a reference to that indexing, of the same simple receiver/index names. Does not infer custom indexing or independent bounds.

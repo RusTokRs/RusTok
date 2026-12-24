@@ -1,13 +1,13 @@
 use crate::catalog::{Rule, rule::*};
 
 mod rust_patterns;
-#[cfg(test)]
-pub(super) use rust_patterns::is_state_effect_source;
 pub(super) use rust_patterns::predicate_method_name;
 #[cfg(test)]
 pub(super) use rust_patterns::{
     cached_predecessor_pair, cached_predecessor_return, select_cached_predecessor_effect,
 };
+#[cfg(test)]
+pub(super) use rust_patterns::{is_state_effect_source, validation_success_fallback};
 #[cfg(test)]
 pub(super) use rust_patterns::{ordered_state_effect_rule, select_ordered_state_effect};
 #[cfg(test)]
@@ -21,6 +21,7 @@ pub(super) mod mounted_secret;
 pub(super) mod permit_owner;
 pub(super) mod rbac_scope;
 pub(super) mod secret_debug;
+pub(super) mod security_gate;
 mod suppressions;
 pub(super) mod tenant_cache;
 pub(super) mod url_owner;
