@@ -180,6 +180,15 @@ receiver; the raw GraphQL message conflicts with the sibling HTTP
 adapter's bounded Database/Internal messages. Unknown or shadowed
 receivers, intervening statements, deferred bodies, E2EE registry
 validation and explicitly safe messages remain outside that selector.
+The canonical Alloy query and mutation roots also select direct
+storage/execution-log operations returning ScriptResult through the
+single immutable scoped runtime local, with the explicit GraphQL
+context and owner helper. A direct success-only Result::map or the
+two direct execution-history match branches can preserve that error
+source; the explicit Err binding of a direct storage result is also
+reviewed. Unknown calls, ambiguous local bindings, deferred bodies,
+the redacted AlloyAuthoringError/cron review error and statically safe
+messages are not inferred as this owner flow.
 
 The `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` advisory applies the same
 public-message distinction to the canonical `rustok_web::HttpError`

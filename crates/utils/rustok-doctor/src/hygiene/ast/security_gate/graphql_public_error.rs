@@ -1,5 +1,6 @@
 //! Source evidence for the RusToK GraphQL error-message boundary. The
 //! internal-error code does not sanitize its public message.
+mod alloy;
 mod messenger;
 use super::public_error_common::error_arm;
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
@@ -380,6 +381,28 @@ fn ai_management_result(expr: &Expr) -> bool {
     call.args.len() == arity
 }
 
+fn admitted_graphql_context(sig: &syn::Signature, imported: bool) -> bool {
+    sig.inputs.iter().any(|arg| {
+        let syn::FnArg::Typed(arg) = arg else {
+            return false;
+        };
+        let syn::Type::Reference(reference) = arg.ty.as_ref() else {
+            return false;
+        };
+        let syn::Type::Path(ty) = reference.elem.as_ref() else {
+            return false;
+        };
+        !conditional_attributes(&arg.attrs)
+            && binding(&arg.pat).is_some_and(|name| name == "ctx")
+            && reference.mutability.is_none()
+            && ty.qself.is_none()
+            && ((imported && ty.path.segments.len() == 1 && ty.path.segments[0].ident == "Context")
+                || (ty.path.segments.len() == 2
+                    && ty.path.segments[0].ident == "async_graphql"
+                    && ty.path.segments[1].ident == "Context"))
+    })
+}
+
 fn graphql_owner(path: &std::path::Path, file: &syn::File) -> Option<(&'static str, &'static str)> {
     let owner = if path.ends_with("crates/modules/rustok-ai/src/graphql/query.rs") {
         ("AiQuery", "Object")
@@ -387,6 +410,10 @@ fn graphql_owner(path: &std::path::Path, file: &syn::File) -> Option<(&'static s
         ("AiMutation", "Object")
     } else if path.ends_with("crates/modules/rustok-ai/src/graphql/subscription.rs") {
         ("AiSubscription", "Subscription")
+    } else if path.ends_with("crates/modules/alloy/src/graphql/query.rs") {
+        ("AlloyQuery", "Object")
+    } else if path.ends_with("crates/modules/alloy/src/graphql/mutation.rs") {
+        ("AlloyMutation", "Object")
     } else if path.ends_with("crates/modules/rustok-messenger/src/graphql/query.rs") {
         ("MessengerQuery", "Object")
     } else if path.ends_with("crates/modules/rustok-messenger/src/graphql/mutation.rs") {
@@ -483,6 +510,7 @@ fn raw_argument(expr: &Expr, target: &syn::Ident) -> bool {
 struct Scope<'a> {
     symbols: &'a Symbols,
     ai_management: bool,
+    alloy_root: Option<&'a syn::Ident>,
     lines: Vec<usize>,
     ambiguous: bool,
 }
@@ -528,15 +556,19 @@ impl<'ast> Visit<'ast> for Scope<'_> {
     fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
         // A deferred closure is not the selected resolver's direct owner call.
         let previous = self.ai_management;
+        let previous_alloy = self.alloy_root.take();
         self.ai_management = false;
         visit::visit_expr_closure(self, closure);
         self.ai_management = previous;
+        self.alloy_root = previous_alloy;
     }
     fn visit_expr_async(&mut self, block: &'ast syn::ExprAsync) {
         let previous = self.ai_management;
+        let previous_alloy = self.alloy_root.take();
         self.ai_management = false;
         visit::visit_expr_async(self, block);
         self.ai_management = previous;
+        self.alloy_root = previous_alloy;
     }
     fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
         self.ambiguous |= matches!(
@@ -558,7 +590,10 @@ impl<'ast> Visit<'ast> for Scope<'_> {
                 &closure.body,
                 error,
                 self.symbols.database_query(&call.receiver)
-                    || (self.ai_management && ai_management_result(&call.receiver)),
+                    || (self.ai_management && ai_management_result(&call.receiver))
+                    || self
+                        .alloy_root
+                        .is_some_and(|root| alloy::result(&call.receiver, root)),
             );
         }
         visit::visit_expr_method_call(self, call);
@@ -569,7 +604,8 @@ impl<'ast> Visit<'ast> for Scope<'_> {
                 continue;
             }
             if let Some((error, backend)) = error_arm(&arm.pat) {
-                self.direct_sink(&arm.body, error, backend);
+                self.direct_sink(&arm.body, error, backend || (self.alloy_root.is_some_and(|root| alloy::result(&item.expr, root))
+                    && matches!(&arm.pat, syn::Pat::TupleStruct(pattern) if pattern.path.is_ident("Err") && pattern.elems.first().and_then(binding).is_some())));
             }
         }
         visit::visit_expr_match(self, item);
@@ -589,11 +625,15 @@ enum ScanContext {
     OtherMethod,
     AiMethod,
     MessengerMethod,
+    AlloyMethod,
 }
 
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
     let symbols = Symbols::from_file(file);
     let owner = graphql_owner(path, file);
+    let alloy_imports = owner
+        .filter(|(name, _)| name.starts_with("Alloy"))
+        .map(|_| alloy::Imports::from_file(file));
     let messenger_origins = owner
         .filter(|(name, _)| name.starts_with("Messenger"))
         .map(|_| messenger::Origins::from_file(file));
@@ -609,11 +649,22 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
         let mut scope = Scope {
             symbols: &symbols,
             ai_management: context == ScanContext::AiMethod,
+            alloy_root: None,
             lines: Vec::new(),
             ambiguous: false,
         };
         scope.visit_signature(sig);
-        scope.visit_block(block);
+        if context == ScanContext::AlloyMethod
+            && let Some(imports) = &alloy_imports
+            && let Some((index, root)) = alloy::root(imports, sig, block)
+        {
+            for (current, stmt) in block.stmts.iter().enumerate() {
+                scope.alloy_root = (current > index).then_some(root);
+                scope.visit_stmt(stmt);
+            }
+        } else {
+            scope.visit_block(block);
+        }
         if !scope.ambiguous {
             if context == ScanContext::MessengerMethod
                 && let Some(origins) = &messenger_origins
@@ -682,6 +733,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                     .map_or(ScanContext::OtherMethod, |(name, _)| {
                         if name.starts_with("Messenger") {
                             ScanContext::MessengerMethod
+                        } else if name.starts_with("Alloy") {
+                            ScanContext::AlloyMethod
                         } else {
                             ScanContext::AiMethod
                         }

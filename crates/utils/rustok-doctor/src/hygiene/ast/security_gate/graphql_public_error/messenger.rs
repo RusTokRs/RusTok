@@ -235,35 +235,13 @@ impl Origins {
     }
 }
 
-fn admitted_context(sig: &syn::Signature, imported: bool) -> bool {
-    sig.inputs.iter().any(|arg| {
-        let syn::FnArg::Typed(arg) = arg else {
-            return false;
-        };
-        let syn::Type::Reference(reference) = arg.ty.as_ref() else {
-            return false;
-        };
-        let syn::Type::Path(ty) = reference.elem.as_ref() else {
-            return false;
-        };
-        !conditional_attributes(&arg.attrs)
-            && binding(&arg.pat).is_some_and(|name| name == "ctx")
-            && reference.mutability.is_none()
-            && ty.qself.is_none()
-            && ((imported && ty.path.segments.len() == 1 && ty.path.segments[0].ident == "Context")
-                || (ty.path.segments.len() == 2
-                    && ty.path.segments[0].ident == "async_graphql"
-                    && ty.path.segments[1].ident == "Context"))
-    })
-}
-
 pub(super) fn scan(
     origins: &Origins,
     sig: &syn::Signature,
     block: &syn::Block,
     symbols: &Symbols,
 ) -> Vec<usize> {
-    let runtime = origins.runtime && admitted_context(sig, origins.context);
+    let runtime = origins.runtime && super::admitted_graphql_context(sig, origins.context);
     let mut lines = Vec::new();
     for (index, statement) in block.stmts.iter().enumerate() {
         let (receiver, next) = if service_constructor(statement, origins.service) {

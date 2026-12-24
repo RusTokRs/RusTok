@@ -3042,6 +3042,63 @@ CI triggers, dependencies or default gates changed; full package
 and runtime tests remain with the maintainer. D07.8 remains open
 for residual evidence; D08 remains conditional on Rust CodeQL.
 
+### D07.8: Alloy scoped storage errors forwarded to GraphQL — 2026-12-25
+
+Input main `d882c03d69e2d8daf1467b073bcabe05c7f1fdf2`.
+Alloy owns authoring, storage and execution history. Its canonical
+`runtime_from_graphql_ctx` returns ScopedAlloyRuntime with typed
+SeaOrmStorage and SeaOrmExecutionLog fields; reviewed methods
+return ScriptResult. ScriptError::Storage(String) retains the
+backing diagnostic (including concrete SeaORM error mappings),
+whereas AlloyAuthoringError::Failed has a fixed public Display
+and its conversion explicitly discards the underlying Storage
+details. AlloyCronReviewError::Storage likewise has a fixed
+message. Do not mistake those safe owner projections for the
+raw storage result. At this input, 26 direct storage/execution
+history error-to-GraphQL-message sites (17 mutation and nine query)
+were not selected by the previous Doctor. The two existing
+Alloy successful-absence fallback findings remain distinct.
+
+Reuse `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` without changing
+its catalog ID or gate. Require the canonical AlloyQuery/Mutation
+Object owner file, explicit GraphQL Context and owner runtime
+helper, and a single root immutable runtime local constructed
+through the identified fallible context helper. In the suffix
+of that resolver, the exact storage or execution_log field and
+reviewed ScriptResult method/arity are required. Accept a direct
+awaited call, one direct success-only Result::map, or the two
+fully recognized direct match alternatives of execution history;
+also select a direct raw Err binding in a match of that result.
+Unknown methods/fields, aliases, other roots, local bindings
+shadowing the runtime/context, nested items, opaque macros
+referencing them, deferred bodies, explicit known absence and
+safe/static public messages remain outside the selector. Reuse
+the same typed Context proof for Messenger and Alloy; preserve
+the existing source rules. No generic local/interprocedural
+provenance engine or tenant authorization inference.
+
+**Independent evidence:** pinned thiserror 2.0.21 fixture replicates
+ScriptError::Storage's actual Display and the AlloyAuthoringError
+conversion. A synthetic backend marker survives the raw Display;
+the authoring failure message omits it. Fixture and strict
+Clippy passed. The earlier pinned async-graphql schema fixture
+establishes the Error::new message projection. No actual database,
+script, execution, credential or deployed response accessed;
+the observations are candidates, not 26 confirmed leaks.
+General sensitive-data flow remains independent CodeQL coverage.
+
+**Verification:** seven focused GraphQL hygiene tests, 34 security
+CLI tests, one independent Display test (42 distinct tests),
+strict scoped Clippy and formatter passed. Across 40 selected
+scopes at the input main, 4,701 Rust files, all 1,753 previous
+complete findings preserved, exactly 26 new Alloy candidates
+and zero AST parse failures. Security coverage JSON identical
+(56 executable IDs). Documentation and strict new-hygiene delta
+passed. No owner source, dependency pins, CI triggers or default
+gates changed; full package and runtime tests remain with the
+maintainer. D07.8 remains open for residual evidence; D08 remains
+conditional on managed Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

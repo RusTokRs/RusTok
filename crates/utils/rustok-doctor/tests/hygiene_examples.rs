@@ -10226,3 +10226,94 @@ fn map_pages_error(error: PagesError) -> async_graphql::Error {
     assert!(selected("crates/other/src/graphql/mutation.rs", source).is_empty());
     assert!(selected("crates/modules/rustok-pages/src/graphql/query.rs", source).is_empty());
 }
+
+#[test]
+fn graphql_alloy_storage_error_disclosure_requires_scoped_runtime_binding() {
+    let path = "crates/modules/alloy/src/graphql/query.rs";
+    let source = r#"use async_graphql::{Context, Object, Result};
+use super::runtime_from_graphql_ctx;
+#[Object]
+impl AlloyQuery {
+    async fn query(&self, ctx: &Context<'_>) -> Result<()> {
+        let state = runtime_from_graphql_ctx(ctx)?;
+        let rows = state.storage.find_paginated(query, 0, 10).await.map_err(|e| async_graphql::Error::new(e.to_string()))?; // report
+        let reviews = state.storage.list_reviews(id, rev).await.map(|rows| rows).map_err(|e| async_graphql::Error::new(e.to_string()))?; // report
+        let items = match id {
+            Some(id) => state.execution_log.list_for_script_for_tenant(id, tenant, limit).await,
+            None => state.execution_log.list_recent_for_tenant(tenant, limit).await,
+        }.map_err(|e| async_graphql::Error::new(e.to_string()))?; // report
+        match state.storage.get(id).await {
+            Ok(_) => Ok(()),
+            Err(error) => Err(async_graphql::Error::new(error.to_string())), // report
+        }
+    }
+    async fn controls(&self, ctx: &Context<'_>) -> Result<()> {
+        let state = runtime_from_graphql_ctx(ctx)?;
+        let safe = state.storage.get(id).await.map_err(|_| async_graphql::Error::new("unavailable"))?;
+        let unknown = state.storage.custom_lookup(id).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let authoring = AlloyAuthoringService::from_scoped(state.clone());
+        let result = authoring.create_script_from(origin, actor, input).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let other = state.other.get(id).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let deferred = || async { state.storage.get(id).await.map_err(|e| async_graphql::Error::new(e.to_string())) };
+        let mixed = match id {
+            Some(id) => state.execution_log.list_for_script_for_tenant(id, tenant, limit).await,
+            None => other_repo.list().await,
+        }.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(())
+    }
+    async fn shadowed(&self, ctx: &Context<'_>) -> Result<()> {
+        let state = runtime_from_graphql_ctx(ctx)?;
+        let state = other;
+        let value = state.storage.get(id).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| line.contains("// report").then_some(i + 1))
+        .collect();
+    assert_eq!(selected(path, source), expected);
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    assert!(
+        selected(
+            path,
+            &source.replace(
+                "use super::runtime_from_graphql_ctx",
+                "use other::runtime_from_graphql_ctx"
+            )
+        )
+        .is_empty()
+    );
+    assert!(selected(path, &source.replace("impl AlloyQuery", "impl Other")).is_empty());
+    assert!(
+        selected(
+            path,
+            &source.replace("ctx: &Context<'_>", "ctx: &OtherContext")
+        )
+        .is_empty()
+    );
+    assert!(
+        selected(
+            path,
+            &source.replace(
+                "let state = runtime_from_graphql_ctx(ctx)?;",
+                "let state = runtime_from_graphql_ctx(other)?;"
+            )
+        )
+        .is_empty()
+    );
+    let mutation = source.replace("AlloyQuery", "AlloyMutation");
+    assert_eq!(
+        selected("crates/modules/alloy/src/graphql/mutation.rs", &mutation),
+        expected
+    );
+}

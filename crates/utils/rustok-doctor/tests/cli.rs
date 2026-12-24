@@ -9246,3 +9246,48 @@ fn starter_error(error: PagesError) -> async_graphql::Error {
         "information_exposure"
     );
 }
+
+#[test]
+fn alloy_graphql_storage_error_security_projection_reuses_existing_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/alloy/src/graphql/query.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use async_graphql::{Context, Object, Result};
+use super::runtime_from_graphql_ctx;
+#[Object]
+impl AlloyQuery {
+    async fn query(&self, ctx: &Context<'_>) -> Result<()> {
+        let state = runtime_from_graphql_ctx(ctx)?;
+        let value = state.storage.get(id).await.map_err(|e| async_graphql::Error::new(e.to_string()))?; let marker = "SYNTHETIC_ALLOY_ERROR";
+        Ok(())
+    }
+}
+"#,
+    ).unwrap();
+    let ordinary = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(String::from_utf8_lossy(&ordinary.stdout).contains("SYNTHETIC_ALLOY_ERROR"));
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_ALLOY_ERROR"));
+    let report: Value = serde_json::from_slice(&security.stdout).unwrap();
+    assert_eq!(report["total_findings"], 1);
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(report["findings"][0]["pattern_id"], id);
+    assert_eq!(
+        report["security_rules"][id]["family"],
+        "information_exposure"
+    );
+}
