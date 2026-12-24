@@ -67,9 +67,9 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: "Full Fly owner checks or only the browser host feature matrix"
+        description: "Run the whole Fly owner suite or an exact native/browser slice"
         type: choice
-        options: [all, wasm-hosts]
+        options: [all, core, native-hosts, wasm-hosts]
         default: all
         required: true
 
@@ -188,13 +188,16 @@ jobs:
           cargo test --locked -p rustok-pages-admin --lib native_symbol_text::tests
 
   verify:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' }}
-    name: Fly core and host integration checks
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'core' }}
+    name: Fly core and framework integration checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       # rust-toolchain.toml selects stable; use the toolchain installed by this job.
       RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
@@ -203,7 +206,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          shared-key: fly-page-builder
+          shared-key: fly-page-builder-native-core
 
       - name: Run Fly core tests
         run: cargo test --locked -p fly --all-targets
@@ -248,6 +251,39 @@ jobs:
           cargo check --locked -p fly-dioxus --features desktop
           cargo check --locked -p fly-leptos --no-default-features
 
+      - name: Lint Fly
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo clippy --locked
+          -p fly
+          -p fly-ui
+          -p fly-web
+          -p fly-leptos
+          -p fly-dioxus
+          --all-targets -- -D warnings
+
+  native-hosts:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'native-hosts' }}
+    name: Page Builder and Pages native host integration checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: fly-page-builder-native-hosts
+
       - name: Run Page Builder admin unit tests
         if: ${{ !cancelled() }}
         run: cargo test --locked -p rustok-page-builder-admin --lib
@@ -272,17 +308,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo check --locked -p rustok-admin --bin rustok-admin --no-default-features --features ssr
 
-      - name: Lint Fly
-        if: ${{ !cancelled() }}
-        run: >-
-          cargo clippy --locked
-          -p fly
-          -p fly-ui
-          -p fly-web
-          -p fly-leptos
-          -p fly-dioxus
-          --all-targets -- -D warnings
-
       - name: Lint Fly browser and Page Builder integrations
         if: ${{ !cancelled() }}
         run: >-
@@ -297,6 +322,7 @@ jobs:
   # Keep browser-target feature checks out of the serial native suite's time budget.
   # Each target combination stays independent; do not unify adapter features.
   wasm-hosts:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'wasm-hosts' }}
     name: Fly and Page Builder browser hosts (wasm32)
     runs-on: ubuntu-latest
     timeout-minutes: 30
