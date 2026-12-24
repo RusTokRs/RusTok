@@ -113,8 +113,11 @@ jobs:
           source "$repo_root/scripts/build/release-composition-input.sh"
           resolve_release_composition_input
           server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
-          cargo tree --locked -p rustok-server --no-default-features --features "$server_features" \
-            --edges normal,build --prefix none --format '{p}|{f}' > "$RUNNER_TEMP/browser-server-features.log"
+          # Cargo colors the repeated-node (*) suffix when CARGO_TERM_COLOR=always.
+          # Resolve only the target's normal dependency graph, not build-script
+          # resolver contexts (which may have a different feature set).
+          cargo tree --color never --locked -p rustok-server --no-default-features --features "$server_features" \
+            --edges normal --prefix none --format '{p}|{f}' > "$RUNNER_TEMP/browser-server-features.log"
           mapfile -t plans < <(awk -F'|' '$1 ~ /^rustok-migrations v/ { sub(/ \(\*\)$/, "", $2); print $2 }' "$RUNNER_TEMP/browser-server-features.log" | sort -u)
           if [[ "${#plans[@]}" != 1 || ",${plans[0]}," != *,composition-base,* ]]; then
             echo "Could not resolve the exact compiled migration composition" >&2
