@@ -16,9 +16,7 @@ use rustok_api::{
     ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
     TenantContext, TenantContextExtension,
 };
-use rustok_channel::{
-    BindChannelModuleInput, ChannelModule, ChannelResponse, ChannelService, CreateChannelInput,
-};
+use rustok_channel::{ChannelModule, ChannelResponse, ChannelService, CreateChannelInput};
 use rustok_core::{MigrationSource, SecurityContext};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_pages::dto::{
@@ -36,6 +34,9 @@ use sea_orm::{
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use tower::ServiceExt;
 use uuid::Uuid;
+
+#[allow(dead_code)]
+mod support;
 
 const RESPONSE_BODY_LIMIT: usize = 1024 * 1024;
 const SERVER_FN_PATH: &str = "/api/fn/pages/storefront-data";
@@ -143,14 +144,7 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
         })
         .await?;
     channel_service
-        .bind_module(
-            channel.id,
-            BindChannelModuleInput {
-                module_slug: "pages".to_string(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, channel.id, false)
         .await?;
 
     let cache = Arc::new(RecordingCachePort::new(PageCacheGenerationSnapshot::new(
@@ -158,19 +152,20 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
     )));
     let cache_port: Arc<dyn PagesCacheReadPort> = cache.clone();
     let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(support::pages_enabled_policy(tenant_id))
         .with_shared_value(event_bus)
         .with_shared_value(PagesCacheReadRuntime::new(cache_port));
     let without_provider = native_server_fn_router(host.clone());
     let app = native_server_fn_router(host.with_shared_value(
-        rustok_channel::in_process_public_module_read_port(db.clone()),
+        rustok_channel::ports::in_process_active_selection_port(db.clone()),
     ));
     let tenant = tenant_context(tenant_id);
     let web_context = channel_context(&channel);
 
     let disabled = call_storefront(&app, &tenant, &web_context).await?;
     assert_ne!(disabled.status, StatusCode::OK);
-    assert!(disabled.body.contains("pages"));
-    assert!(disabled.body.contains("not enabled"));
+    assert!(disabled.body.contains("Pages"));
+    assert!(disabled.body.contains("unavailable"));
     assert!(disabled.body.contains("web"));
     let disabled_cache = cache.snapshot();
     assert_eq!(disabled_cache.generation_reads, 0);
@@ -179,14 +174,7 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
     assert!(disabled_cache.keys.is_empty());
 
     channel_service
-        .bind_module(
-            channel.id,
-            BindChannelModuleInput {
-                module_slug: "pages".to_string(),
-                is_enabled: true,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, channel.id, true)
         .await?;
     let unavailable = call_storefront(&without_provider, &tenant, &web_context).await?;
     assert_ne!(unavailable.status, StatusCode::OK);
@@ -225,14 +213,7 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
         })
         .await?;
     channel_service
-        .bind_module(
-            mobile.id,
-            BindChannelModuleInput {
-                module_slug: "pages".to_string(),
-                is_enabled: true,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, mobile.id, true)
         .await?;
     let mobile_context = channel_context(&mobile);
     let moved = pages
@@ -289,19 +270,12 @@ async fn native_storefront_channel_admission_precedes_cache_lookup() -> TestResu
     assert!(changed_cache.keys.is_empty());
 
     channel_service
-        .bind_module(
-            channel.id,
-            BindChannelModuleInput {
-                module_slug: "pages".to_string(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, channel.id, false)
         .await?;
     let before_second_denial = cache.snapshot();
     let disabled_again = call_storefront(&app, &tenant, &web_context).await?;
     assert_ne!(disabled_again.status, StatusCode::OK);
-    assert!(disabled_again.body.contains("not enabled"));
+    assert!(disabled_again.body.contains("unavailable"));
     let after_second_denial = cache.snapshot();
     assert_eq!(
         after_second_denial.generation_reads,
@@ -394,13 +368,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<DatabaseConnection> {
 
     let manager = SchemaManager::new(&db);
     SysEventsMigration.up(&manager).await?;
-    for migration in ChannelModule
-        .migrations()
-        .into_iter()
-        .take_while(|migration| {
-            migration.name() != rustok_channel::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
-        })
-    {
+    for migration in ChannelModule.migrations().into_iter() {
         migration.up(&manager).await?;
     }
     for migration in PagesModule.migrations() {

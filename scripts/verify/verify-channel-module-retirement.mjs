@@ -34,12 +34,15 @@ requireText(migration, "if observed != expected");
 requireText(migration, "journal without freeze is not sufficient");
 if (host.indexOf("require_module_binding_retirement(&db)") > host.indexOf("configure_late_observation_store(&db"))
   errors.push("Channel cutover proof must precede application startup");
-requireText(runtime, "require_retired_module_policy()");
+if (runtime.includes("require_retired_module_policy")) errors.push("Artifact serving must not load retired Channel bindings");
 requireText(runtime, "selected != request.selected_channel_id");
 requireText(runtime, "require_resolution_invalidation_generation_on(tx, self.generation)");
 if (runtime.includes("ModuleEffectivePolicyChannelInput") || runtime.includes(".module_bindings"))
   errors.push("artifact serving must not compose Channel module bindings");
-requireText(dto, "!binding.is_enabled || binding.settings != serde_json::json!({})");
+if (dto.includes("module_bindings:") || dto.includes("available_modules:")) errors.push("Retired Channel policy must not appear in runtime DTOs");
+const archive = read("crates/modules/rustok-channel/src/migrations/m20261224_000025_archive_channel_module_bindings.rs");
+for (const marker of ["CREATE TABLE retired_channel_module_bindings AS SELECT", "DROP TABLE channel_module_bindings", "LOCK TABLE channel_module_bindings IN ACCESS EXCLUSIVE MODE", "check_neutral(&txn, false)", "original", "BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE", "recorded != 2", "archive has deleted identities"]) requireText(archive, marker);
+requireText(inventory, "m20261224_000025_archive_channel_module_bindings::require_archive(db)");
 const serving = policy.split("pub(crate) async fn resolve_artifact_serving(")[1]?.split("pub async fn resolve_view(")[0] ?? "";
 if (!/artifact_serving_policy_for_context\(\s*tenant_id,\s*supported_payload_kinds,\s*Some\(maintenance\)/.test(serving))
   errors.push("artifact module policy must be platform/tenant only");
@@ -61,6 +64,19 @@ requireText(stored, "identity.tenant_id != tenant");
 if (buyer.includes("is_tenant_module_enabled(") || buyer.includes("is_public_module_available(") || stored.includes("permits_modules")) {
   errors.push("Buyer or saved checkout still delegates module authority to Channel or raw override rows");
 }
+const searchPublication = read("crates/modules/rustok-search/src/publication_audience.rs");
+const localizedPublic = read("crates/modules/rustok-distribution/src/localized_record_index/public_reader.rs");
+for (const source of [searchPublication, localizedPublic]) {
+  requireText(source, "SharedModuleEffectivePolicyReader");
+  requireText(source, "resolve_verified_active_selection(");
+  requireText(source, "ChannelSelection::IdAndSlug");
+  if (source.includes("ChannelPublicModuleReadPort")) errors.push("Search public audience still relies on Channel module policy");
+}
+const activeTransaction = read("crates/modules/rustok-channel/src/services/channel_service/active_identity_transaction.rs");
+for (const marker of ["ChannelActiveIdentityTransactionReadPort", "Column::IsActive.eq(true)", "channel_index_tombstones", "if revision < minimum", "if !active", "CHANNEL_ACTIVE_SELECTION_CLAIM"]) requireText(activeTransaction, marker);
+if (activeTransaction.includes("module_slug") || activeTransaction.includes("channel_module_bindings")) errors.push("Transaction identity must not query module policy");
+requireText(read("crates/modules/rustok-product/src/search_projection.rs"), ".is_active_identity_in(");
+requireText(read("crates/modules/rustok-distribution/src/product_search.rs"), ".current_active_channel_slug_in(");
 if (errors.length) {
   console.error("Channel retirement verification failed:", errors.join("\n"));
   process.exit(1);

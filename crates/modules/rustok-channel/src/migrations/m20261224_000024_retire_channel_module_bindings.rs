@@ -8,10 +8,10 @@ pub struct Migration;
 
 const LEGACY_POLICY_PRESENT: &str = "Channel module binding retirement requires operator review: existing disabled bindings or nonempty/invalid settings must be resolved before removing Channel module policy";
 
-const POSTGRES_REVIEW_SQL: &str = "SELECT COUNT(*) AS blocked FROM channel_module_bindings WHERE is_enabled IS NOT TRUE OR settings IS DISTINCT FROM '{}'::jsonb";
-const SQLITE_REVIEW_SQL: &str = "SELECT COUNT(*) AS blocked FROM channel_module_bindings WHERE CASE WHEN typeof(is_enabled) = 'integer' AND is_enabled = 1 AND json_valid(settings) THEN json(settings) <> '{}' ELSE 1 END";
+pub(super) const POSTGRES_REVIEW_SQL: &str = "SELECT COUNT(*) AS blocked FROM channel_module_bindings WHERE is_enabled IS NOT TRUE OR settings IS DISTINCT FROM '{}'::jsonb";
+pub(super) const SQLITE_REVIEW_SQL: &str = "SELECT COUNT(*) AS blocked FROM channel_module_bindings WHERE CASE WHEN typeof(is_enabled) = 'integer' AND is_enabled = 1 AND json_valid(settings) THEN json(settings) <> '{}' ELSE 1 END";
 
-const POSTGRES_FREEZE: &str = r#"
+pub(super) const POSTGRES_FREEZE: &str = r#"
 CREATE FUNCTION channel_reject_retired_module_binding_write()
 RETURNS trigger AS $$
 BEGIN
@@ -23,7 +23,7 @@ CREATE TRIGGER channel_retired_module_bindings_write
     BEFORE INSERT OR UPDATE ON channel_module_bindings
     FOR EACH STATEMENT EXECUTE FUNCTION channel_reject_retired_module_binding_write();
 "#;
-const SQLITE_FREEZE: &str = r#"
+pub(super) const SQLITE_FREEZE: &str = r#"
 CREATE TRIGGER channel_retired_module_bindings_insert
     BEFORE INSERT ON channel_module_bindings
     BEGIN SELECT RAISE(ABORT, 'Channel module bindings are retired; use Module Manager or Tenant'); END;
@@ -34,6 +34,7 @@ CREATE TRIGGER channel_retired_module_bindings_update
 
 /// Read-only startup proof; the retired writers may not be used on a host
 /// whose migration was skipped, rolled back or whose freeze was removed.
+#[cfg(test)]
 pub(super) async fn require_retirement(db: &impl ConnectionTrait) -> Result<(), DbErr> {
     let backend = db.get_database_backend();
     let (journal, triggers, expected, review) = match backend {

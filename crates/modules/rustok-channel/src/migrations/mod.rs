@@ -24,6 +24,7 @@ mod m20261213_000021_enforce_oauth_binding_tenant_scope;
 mod m20261214_000022_bind_legacy_homepages_to_default_channel;
 mod m20261214_000023_bind_legacy_shop_routes_to_default_channel;
 mod m20261224_000024_retire_channel_module_bindings;
+mod m20261224_000025_archive_channel_module_bindings;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -31,13 +32,15 @@ use sea_orm_migration::MigrationTrait;
 /// Legacy-policy fixtures deliberately stop before this production cutover.
 pub const MODULE_BINDING_RETIREMENT_MIGRATION: &str =
     "m20261224_000024_retire_channel_module_bindings";
+pub const MODULE_BINDING_ARCHIVE_MIGRATION: &str =
+    "m20261224_000025_archive_channel_module_bindings";
 
 /// The process must not admit frontend traffic before the cutover that
 /// preserves meaningful legacy restrictions and freezes the old writers.
 pub async fn require_module_binding_retirement(
     db: &sea_orm_migration::sea_orm::DatabaseConnection,
 ) -> Result<(), sea_orm_migration::sea_orm::DbErr> {
-    m20261224_000024_retire_channel_module_bindings::require_retirement(db).await
+    m20261224_000025_archive_channel_module_bindings::require_archive(db).await
 }
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
@@ -66,6 +69,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261214_000022_bind_legacy_homepages_to_default_channel::Migration),
         Box::new(m20261214_000023_bind_legacy_shop_routes_to_default_channel::Migration),
         Box::new(m20261224_000024_retire_channel_module_bindings::Migration),
+        Box::new(m20261224_000025_archive_channel_module_bindings::Migration),
     ]
 }
 
@@ -93,6 +97,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20261224_000024_retire_channel_module_bindings",
             vec!["m20261214_000023_bind_legacy_shop_routes_to_default_channel"],
+        ),
+        MigrationDependencyDescriptor::new(
+            MODULE_BINDING_ARCHIVE_MIGRATION,
+            vec![MODULE_BINDING_RETIREMENT_MIGRATION],
         ),
     ]
 }

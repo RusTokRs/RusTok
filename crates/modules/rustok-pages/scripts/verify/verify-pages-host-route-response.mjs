@@ -175,8 +175,8 @@ ordered(serverFn, [
   "let request_context = leptos_axum::extract",
   "let tenant_context = leptos_axum::extract",
   "let (tenant_id, fallback_locale)",
-  "ChannelService::new(runtime_ctx.db_clone())",
-  ".is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+  "pages_module_available_from_host(&runtime_ctx, tenant_id)",
+  ".for_request_or_selected(",
   "let requested_locale = locale",
   "build_locale_candidates(",
   "Some(requested_locale)",
@@ -228,7 +228,7 @@ ordered(hostPipeline, [
   "if let Some(decision) = pages_decision",
   "render_canonical_pages_response(",
   "fetch_seo_page_context(locale, route_segment, &query_params).await",
-  "render_module_page_with_nonce(",
+  "render_module_page_with_modules(",
 ], "Pages route decision before canonical composition and generic SEO/render");
 
 for (const marker of [
@@ -251,7 +251,7 @@ for (const marker of [
   '"removed"',
   '"gone"',
   '"conflict"',
-  "set_pages_enabled(&channel_service, channel.id, false)",
+  "set_channel_active(&channel_service, tenant_id, channel.id, false)",
   "assert!(!denied_alias.body.contains(\"redirect\"))",
 ]) need(harness, marker, "registered SQLite/Axum route decision harness");
 

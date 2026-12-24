@@ -3,7 +3,7 @@ use super::visibility::{post_is_readable, security_context_from_auth};
 use crate::BlogPostStatus;
 use rustok_api::AuthContext;
 use rustok_api::{RequestContext, context::ChannelResolutionSource};
-use rustok_channel::{BindChannelModuleInput, ChannelService, CreateChannelInput};
+use rustok_channel::{ChannelService, CreateChannelInput};
 use rustok_core::{SecurityActorKind, SecurityContext, UserRole};
 use rustok_test_utils::setup_test_db;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
@@ -66,7 +66,7 @@ fn request_context(tenant_id: Uuid, channel_id: Uuid, channel_slug: &str) -> Req
 }
 
 #[tokio::test]
-async fn public_request_rejects_disabled_blog_channel_binding() {
+async fn public_request_rejects_inactive_blog_channel() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant-blog").await;
@@ -81,20 +81,13 @@ async fn public_request_rejects_disabled_blog_channel_binding() {
         .await
         .expect("channel should be created");
     service
-        .bind_module(
-            channel.id,
-            BindChannelModuleInput {
-                module_slug: "blog".to_string(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, channel.id, false)
         .await
-        .expect("binding should be saved");
+        .unwrap();
 
     let result = ensure_public_blog_channel_enabled(
         &crate::BlogChannelAvailability::new(Some(
-            rustok_channel::in_process_public_module_read_port(db),
+            rustok_channel::ports::in_process_active_selection_port(db),
         )),
         tenant_id,
         Some(&request_context(tenant_id, channel.id, "blog-web")),
@@ -104,12 +97,12 @@ async fn public_request_rejects_disabled_blog_channel_binding() {
 
     assert!(
         result.is_err(),
-        "public blog read-path must be gated by channel binding"
+        "public blog read-path must require an active channel"
     );
 }
 
 #[tokio::test]
-async fn authenticated_request_bypasses_blog_channel_module_gate() {
+async fn authorized_editor_bypasses_blog_channel_gate() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant-blog").await;
@@ -124,16 +117,9 @@ async fn authenticated_request_bypasses_blog_channel_module_gate() {
         .await
         .expect("channel should be created");
     service
-        .bind_module(
-            channel.id,
-            BindChannelModuleInput {
-                module_slug: "blog".to_string(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, channel.id, false)
         .await
-        .expect("binding should be saved");
+        .unwrap();
 
     let result = ensure_public_blog_channel_enabled(
         &crate::BlogChannelAvailability::default(),
@@ -150,7 +136,7 @@ async fn authenticated_request_bypasses_blog_channel_module_gate() {
 }
 
 #[tokio::test]
-async fn public_request_allows_blog_channel_without_explicit_binding() {
+async fn public_request_allows_active_blog_channel_without_module_binding() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant-blog").await;
@@ -167,7 +153,7 @@ async fn public_request_allows_blog_channel_without_explicit_binding() {
 
     let result = ensure_public_blog_channel_enabled(
         &crate::BlogChannelAvailability::new(Some(
-            rustok_channel::in_process_public_module_read_port(db),
+            rustok_channel::ports::in_process_active_selection_port(db),
         )),
         tenant_id,
         Some(&request_context(tenant_id, channel.id, "blog-web")),
@@ -175,10 +161,7 @@ async fn public_request_allows_blog_channel_without_explicit_binding() {
     )
     .await;
 
-    assert!(
-        result.is_ok(),
-        "missing blog binding should keep module enabled by default in v0"
-    );
+    assert!(result.is_ok(), "an active channel needs no Blog binding");
 }
 
 /// Visibility follows the caller's authority, not the presence of a token.
@@ -244,7 +227,7 @@ fn channel_visibility_follows_authority_not_authentication() {
 }
 
 #[tokio::test]
-async fn disabled_binding_error_is_redacted() {
+async fn inactive_channel_error_is_redacted() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant-blog").await;
@@ -259,16 +242,9 @@ async fn disabled_binding_error_is_redacted() {
         .await
         .expect("channel should be created");
     service
-        .bind_module(
-            channel.id,
-            BindChannelModuleInput {
-                module_slug: "blog".to_string(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
+        .set_channel_active(tenant_id, channel.id, false)
         .await
-        .expect("binding should be saved");
+        .unwrap();
 
     let request_context = RequestContext {
         tenant_id,
@@ -281,12 +257,12 @@ async fn disabled_binding_error_is_redacted() {
     };
 
     let availability = crate::BlogChannelAvailability::new(Some(
-        rustok_channel::in_process_public_module_read_port(db),
+        rustok_channel::ports::in_process_active_selection_port(db),
     ));
     let error =
         ensure_public_blog_channel_enabled(&availability, tenant_id, Some(&request_context), false)
             .await
-            .expect_err("disabled binding should be reported");
+            .expect_err("inactive channel should be reported");
 
     assert_eq!(
         error.message,
@@ -311,7 +287,7 @@ async fn resolved_channel_requires_a_provider_instead_of_falling_back() {
 }
 
 #[tokio::test]
-async fn resolved_channel_id_cannot_borrow_another_tenants_binding() {
+async fn resolved_channel_id_cannot_borrow_another_tenants_identity() {
     let db = setup_channel_db().await;
     let owner = Uuid::new_v4();
     let tenant = Uuid::new_v4();
@@ -327,12 +303,14 @@ async fn resolved_channel_id_cannot_borrow_another_tenants_binding() {
         .await
         .unwrap();
     let availability = crate::BlogChannelAvailability::from_port(
-        rustok_channel::in_process_public_module_read_port(db),
+        rustok_channel::ports::in_process_active_selection_port(db),
     );
     let request = request_context(tenant, channel.id, "blog-web");
-    let error = availability
-        .for_request(tenant, Some(&request))
-        .await
-        .unwrap_err();
-    assert_eq!(error.kind, rustok_api::PortErrorKind::NotFound);
+    assert_eq!(
+        availability
+            .for_request(tenant, Some(&request))
+            .await
+            .unwrap(),
+        Some(false)
+    );
 }

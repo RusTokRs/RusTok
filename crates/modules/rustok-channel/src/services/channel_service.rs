@@ -18,21 +18,17 @@ use rustok_core::{
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
-    BindChannelModuleInput, BindChannelOauthAppInput, BindingExpectation, ChannelAdminCatalog,
-    ChannelAdminExactNames, ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage,
-    ChannelBootstrapRequest, ChannelDetailResponse, ChannelModuleBindingResponse,
-    ChannelNameDisplaySource, ChannelNameEdit, ChannelOauthAppResponse,
+    BindChannelOauthAppInput, BindingExpectation, ChannelAdminCatalog, ChannelAdminExactNames,
+    ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest,
+    ChannelDetailResponse, ChannelNameDisplaySource, ChannelNameEdit, ChannelOauthAppResponse,
     ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
     ChannelResolutionRuleResponse, ChannelResponse, ChannelRuleFieldEdit, ChannelTargetResponse,
     CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, ModuleBindingState, ReorderChannelResolutionRulesInput,
-    TargetEditState, TargetWriteExpectation, UpdateChannelInput, UpdateChannelResolutionRuleInput,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, TargetEditState,
+    TargetWriteExpectation, UpdateChannelInput, UpdateChannelResolutionRuleInput,
     UpdateChannelTargetInput,
 };
 use crate::entities::channel::{self, ActiveModel as ChannelActiveModel};
-use crate::entities::channel_module_binding::{
-    self, ActiveModel as ChannelModuleBindingActiveModel,
-};
 use crate::entities::channel_oauth_app::{self, ActiveModel as ChannelOauthAppActiveModel};
 use crate::entities::channel_resolution_policy_rule::{
     self, ActiveModel as ChannelResolutionPolicyRuleActiveModel,
@@ -53,10 +49,8 @@ use crate::resolution::TargetSurface;
 use crate::target_type::ChannelTargetType;
 use crate::translation_journal::{self, NameKind};
 
-mod public_module;
-pub use public_module::{
-    in_process_public_module_read_port, in_process_public_module_transaction_read_port,
-};
+mod active_identity_transaction;
+pub use active_identity_transaction::in_process_active_identity_transaction_read_port;
 
 /// Column widths the channel schema enforces.
 ///
@@ -66,7 +60,6 @@ pub use public_module::{
 /// column through to fail later as a database error.
 const CHANNEL_SLUG_MAX_CHARS: usize = 100;
 pub(crate) const CHANNEL_NAME_MAX_CHARS: usize = 255;
-const CHANNEL_MODULE_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_OAUTH_ROLE_MAX_CHARS: usize = 100;
 const CHANNEL_POLICY_SET_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_TARGET_VALUE_MAX_CHARS: usize = 500;
@@ -1221,29 +1214,6 @@ impl ChannelService {
         self.replace_default_channel(tenant_id, channel_id).await
     }
 
-    /// Module gate that trusts its channel id.
-    ///
-    /// Owner-internal only: it proves nothing about the caller's tenant. Every path
-    /// where the channel id came from a request (HTTP, GraphQL, storefront, server
-    /// function) must use [`Self::is_module_enabled_for_tenant`] instead.
-    pub async fn is_module_enabled(
-        &self,
-        channel_id: Uuid,
-        module_slug: &str,
-    ) -> ChannelResult<bool> {
-        if channel_id.is_nil() {
-            return Err(ChannelError::NotFound(channel_id));
-        }
-        let module_slug = normalize_module_slug(module_slug)?;
-        Self::read_module_availability(
-            &self.db,
-            channel::Entity::find_by_id(channel_id),
-            &module_slug,
-        )
-        .await?
-        .ok_or(ChannelError::NotFound(channel_id))
-    }
-
     /// Verifies a set of channel slugs belongs to the selected tenant inside the
     /// caller's transaction. This is intended for consumer modules that persist
     /// slug-based visibility relations and cannot rely on a foreign key.
@@ -1285,54 +1255,6 @@ impl ChannelService {
         }
 
         Ok(())
-    }
-
-    /// Checks module availability while proving that the channel belongs to the
-    /// caller-selected tenant. Consumers must use this form whenever both tenant
-    /// and channel identifiers cross a transport boundary.
-    pub async fn is_module_enabled_for_tenant(
-        &self,
-        tenant_id: Uuid,
-        channel_id: Uuid,
-        module_slug: &str,
-    ) -> ChannelResult<bool> {
-        if tenant_id.is_nil() || channel_id.is_nil() {
-            return Err(ChannelError::NotFound(channel_id));
-        }
-        let module_slug = normalize_module_slug(module_slug)?;
-        let query =
-            channel::Entity::find_by_id(channel_id).filter(channel::Column::TenantId.eq(tenant_id));
-        Self::read_module_availability(&self.db, query, &module_slug)
-            .await?
-            .ok_or(ChannelError::NotFound(channel_id))
-    }
-
-    /// Read the active flag and explicit binding in one SQL observation.
-    /// The caller supplies an already scoped channel selector.
-    async fn read_module_availability(
-        connection: &impl ConnectionTrait,
-        query: sea_orm::Select<channel::Entity>,
-        module_slug: &str,
-    ) -> ChannelResult<Option<bool>> {
-        use sea_orm::sea_query::{ExprTrait, Query};
-
-        let disabled = Query::select()
-            .column(channel_module_binding::Column::ChannelId)
-            .from(channel_module_binding::Entity)
-            .and_where(channel_module_binding::Column::ModuleSlug.eq(module_slug))
-            .and_where(channel_module_binding::Column::IsEnabled.eq(false))
-            .to_owned();
-        let state = query
-            .select_only()
-            .column(channel::Column::IsActive)
-            .expr_as(
-                Expr::col((channel::Entity, channel::Column::Id)).not_in_subquery(disabled),
-                "module_enabled",
-            )
-            .into_tuple::<(bool, bool)>()
-            .one(connection)
-            .await?;
-        Ok(state.map(|(active, enabled)| active && enabled))
     }
 
     /// Adds a target to a channel.
@@ -1675,241 +1597,6 @@ impl ChannelService {
         }
     }
 
-    /// Commerce admission is an input to the channel-scoped Product index.
-    /// Use the existing Channel revision and sealed refresh in the binding transaction.
-    async fn publish_commerce_binding_refresh(
-        &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        channel_id: Uuid,
-    ) -> ChannelResult<()> {
-        if self.index_events.is_none() {
-            return Ok(());
-        }
-        if txn.get_database_backend() != DbBackend::Postgres {
-            return Err(
-                DbErr::Custom("SalesChannel Index publication requires PostgreSQL".into()).into(),
-            );
-        }
-
-        // The parent is already locked. Touch only the revision column so the
-        // owner trigger advances it without changing the route or its identity generation.
-        let changed = txn
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "UPDATE channels SET index_revision = index_revision
-                 WHERE tenant_id = $1 AND id = $2",
-                [tenant_id.into(), channel_id.into()],
-            ))
-            .await?;
-        if changed.rows_affected() != 1 {
-            return Err(ChannelError::NotFound(channel_id));
-        }
-        self.publish_index_refresh(txn, tenant_id, channel_id, false)
-            .await
-    }
-
-    pub async fn bind_module(
-        &self,
-        channel_id: Uuid,
-        input: BindChannelModuleInput,
-    ) -> ChannelResult<ChannelModuleBindingResponse> {
-        self.bind_module_checked(channel_id, input, None).await
-    }
-
-    #[instrument(skip(self, input, expected), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
-    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
-    pub async fn bind_module_checked(
-        &self,
-        channel_id: Uuid,
-        input: BindChannelModuleInput,
-        expected: Option<BindingExpectation<ModuleBindingState>>,
-    ) -> ChannelResult<ChannelModuleBindingResponse> {
-        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
-        self.bind_module_for_tenant_checked(tenant_id, channel_id, input, expected)
-            .await
-    }
-
-    /// Tenant-scoped write entry point for an admitted transport or module.
-    /// The tenant identity is retained inside the owner transaction.
-    pub async fn bind_module_for_tenant_checked(
-        &self,
-        tenant_id: Uuid,
-        channel_id: Uuid,
-        input: BindChannelModuleInput,
-        expected: Option<BindingExpectation<ModuleBindingState>>,
-    ) -> ChannelResult<ChannelModuleBindingResponse> {
-        if channel_id.is_nil() {
-            return Err(ChannelError::NotFound(channel_id));
-        }
-
-        let module_slug = normalize_module_slug(&input.module_slug)?;
-        let settings = input.settings.map(normalize_channel_settings).transpose()?;
-
-        // The binding is upserted in one statement: `idx_channel_module_bindings_unique`
-        // makes the database the arbiter, so two concurrent bind requests cannot
-        // both take the "row does not exist" branch and collide on insert. The
-        // read-back runs in the same transaction, so a concurrent unbind cannot
-        // delete the row between the upsert and the read and turn a successful
-        // bind into a spurious storage error.
-        let txn = self
-            .begin_channel_child_write(tenant_id, channel_id)
-            .await?;
-        // Decide replay under the same parent fence as every binding mutation.
-        // Even a redundant UPSERT fires the durable invalidation triggers.
-        let selection = channel_module_binding::Entity::find()
-            .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
-            .filter(channel_module_binding::Column::ModuleSlug.eq(&module_slug));
-        let existing = Self::lock_channel_child_selection(&txn, selection.clone())
-            .one(&txn)
-            .await?;
-        if let Some(expected) = expected {
-            require_binding_expectation(
-                expected,
-                existing.as_ref().map(|row| {
-                    (
-                        row.id,
-                        ModuleBindingState {
-                            is_enabled: row.is_enabled,
-                            settings: row.settings.clone(),
-                        },
-                    )
-                }),
-            )?;
-        }
-        // An absent local binding and an enabled one both defer to the tenant.
-        let commerce_admission_changed = module_slug == "commerce"
-            && existing.as_ref().is_none_or(|row| row.is_enabled) != input.is_enabled;
-        if let Some(existing) = existing
-            && existing.is_enabled == input.is_enabled
-            && settings
-                .as_ref()
-                .is_none_or(|value| value == &existing.settings)
-        {
-            let response = to_channel_module_binding_response(existing);
-            txn.commit().await?;
-            return Ok(response);
-        }
-        let now = chrono::Utc::now().into();
-        // On an existing binding omission is not a replacement. Let the
-        // upsert preserve the stored document without a read/modify/write race.
-        let mut conflict = OnConflict::columns([
-            channel_module_binding::Column::ChannelId,
-            channel_module_binding::Column::ModuleSlug,
-        ]);
-        conflict.update_columns([
-            channel_module_binding::Column::IsEnabled,
-            channel_module_binding::Column::UpdatedAt,
-        ]);
-        if settings.is_some() {
-            conflict.update_column(channel_module_binding::Column::Settings);
-        }
-        let settings = settings.unwrap_or_else(|| serde_json::json!({}));
-        channel_module_binding::Entity::insert(ChannelModuleBindingActiveModel {
-            id: Set(generate_id()),
-            channel_id: Set(channel_id),
-            module_slug: Set(module_slug.clone()),
-            is_enabled: Set(input.is_enabled),
-            settings: Set(settings),
-            created_at: Set(now),
-            updated_at: Set(now),
-        })
-        .on_conflict(conflict.to_owned())
-        .exec_without_returning(&txn)
-        .await?;
-
-        // The upsert above either inserted or updated the row, so a missing row here
-        // is an owner defect rather than a missing channel: report it as such
-        // instead of answering `404` for a channel that does exist.
-        let model = selection
-            .one(&txn)
-            .await?
-            .ok_or(ChannelError::Database(DbErr::RecordNotInserted))?;
-        if commerce_admission_changed {
-            self.publish_commerce_binding_refresh(&txn, tenant_id, channel_id)
-                .await?;
-        }
-        txn.commit().await?;
-
-        Ok(to_channel_module_binding_response(model))
-    }
-
-    pub async fn remove_module_binding(
-        &self,
-        channel_id: Uuid,
-        binding_id: Uuid,
-    ) -> ChannelResult<ChannelModuleBindingResponse> {
-        self.remove_module_binding_checked(channel_id, binding_id, None)
-            .await
-    }
-
-    #[instrument(skip(self, expected), fields(channel_id = %channel_id, binding_id = %binding_id))]
-    /// Trusted compatibility entry point. Request adapters must use the explicitly scoped variant.
-    pub async fn remove_module_binding_checked(
-        &self,
-        channel_id: Uuid,
-        binding_id: Uuid,
-        expected: Option<BindingExpectation<ModuleBindingState>>,
-    ) -> ChannelResult<ChannelModuleBindingResponse> {
-        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
-        self.remove_module_binding_for_tenant_checked(tenant_id, channel_id, binding_id, expected)
-            .await
-    }
-
-    /// Tenant-scoped write entry point for an admitted transport or module.
-    /// The tenant identity is retained inside the owner transaction.
-    pub async fn remove_module_binding_for_tenant_checked(
-        &self,
-        tenant_id: Uuid,
-        channel_id: Uuid,
-        binding_id: Uuid,
-        expected: Option<BindingExpectation<ModuleBindingState>>,
-    ) -> ChannelResult<ChannelModuleBindingResponse> {
-        if channel_id.is_nil() {
-            return Err(ChannelError::NotFound(channel_id));
-        }
-        if binding_id.is_nil() {
-            return Err(ChannelError::NotFound(binding_id));
-        }
-        let txn = self
-            .begin_channel_child_write(tenant_id, channel_id)
-            .await?;
-        let query = channel_module_binding::Entity::find_by_id(binding_id)
-            .filter(channel_module_binding::Column::ChannelId.eq(channel_id));
-        let binding = Self::lock_channel_child_selection(&txn, query)
-            .one(&txn)
-            .await?
-            .ok_or(ChannelError::NotFound(binding_id))?;
-        if let Some(expected) = expected {
-            require_binding_expectation(
-                expected,
-                Some((
-                    binding.id,
-                    ModuleBindingState {
-                        is_enabled: binding.is_enabled,
-                        settings: binding.settings.clone(),
-                    },
-                )),
-            )?;
-        }
-        let commerce_admission_changed = binding.module_slug == "commerce" && !binding.is_enabled;
-        let response = to_channel_module_binding_response(binding);
-        let deleted = channel_module_binding::Entity::delete_many()
-            .filter(channel_module_binding::Column::Id.eq(binding_id))
-            .filter(channel_module_binding::Column::ChannelId.eq(channel_id))
-            .exec(&txn)
-            .await?;
-        if deleted.rows_affected == 0 {
-            return Err(ChannelError::NotFound(binding_id));
-        }
-        if commerce_admission_changed {
-            self.publish_commerce_binding_refresh(&txn, tenant_id, channel_id)
-                .await?;
-        }
-        txn.commit().await?;
-        Ok(response)
-    }
-
     pub async fn bind_oauth_app(
         &self,
         channel_id: Uuid,
@@ -1991,7 +1678,7 @@ impl ChannelService {
             return Ok(response);
         }
 
-        // Same upsert reasoning as `bind_module`: `idx_channel_oauth_apps_unique`
+        // Atomic association upsert: `idx_channel_oauth_apps_unique`
         // decides the winner, so a retried bind cannot create a duplicate row and
         // the stored role is always the last writer's value.
         let now = chrono::Utc::now().into();
@@ -3190,9 +2877,9 @@ impl ChannelService {
     /// Loads complete channel details for a set of channels.
     ///
     /// Details are assembled with three set-based queries (targets, module
-    /// bindings, OAuth app bindings) instead of three queries per channel, so the
+    /// and OAuth app bindings) instead of per-channel child queries, so the
     /// admin bootstrap and the tenant channel list stay O(1) in round trips
-    /// instead of 3N+1.
+    /// instead of N-dependent round trips.
     async fn build_channel_details(
         &self,
         db: &impl ConnectionTrait,
@@ -3211,11 +2898,6 @@ impl ChannelService {
             .order_by_asc(channel_target::Column::Id)
             .all(db)
             .await?;
-        let module_bindings = channel_module_binding::Entity::find()
-            .filter(channel_module_binding::Column::ChannelId.is_in(channel_ids.clone()))
-            .order_by_asc(channel_module_binding::Column::ModuleSlug)
-            .all(db)
-            .await?;
         let oauth_apps = channel_oauth_app::Entity::find()
             .filter(channel_oauth_app::Column::ChannelId.is_in(channel_ids))
             .order_by_asc(channel_oauth_app::Column::CreatedAt)
@@ -3228,14 +2910,6 @@ impl ChannelService {
                 .entry(target.channel_id)
                 .or_default()
                 .push(to_channel_target_response(target));
-        }
-        let mut modules_by_channel: HashMap<Uuid, Vec<ChannelModuleBindingResponse>> =
-            HashMap::new();
-        for binding in module_bindings {
-            modules_by_channel
-                .entry(binding.channel_id)
-                .or_default()
-                .push(to_channel_module_binding_response(binding));
         }
         let mut oauth_apps_by_channel: HashMap<Uuid, Vec<ChannelOauthAppResponse>> = HashMap::new();
         for binding in oauth_apps {
@@ -3268,7 +2942,6 @@ impl ChannelService {
                     .ok(),
                     channel: to_channel_response(model, name.map(|name| name.value)),
                     targets: targets_by_channel.remove(&id).unwrap_or_default(),
-                    module_bindings: modules_by_channel.remove(&id).unwrap_or_default(),
                     oauth_apps: oauth_apps_by_channel.remove(&id).unwrap_or_default(),
                 }
             })
@@ -3671,20 +3344,6 @@ fn to_channel_target_response(model: channel_target::Model) -> ChannelTargetResp
     }
 }
 
-fn to_channel_module_binding_response(
-    model: channel_module_binding::Model,
-) -> ChannelModuleBindingResponse {
-    ChannelModuleBindingResponse {
-        id: model.id,
-        channel_id: model.channel_id,
-        module_slug: model.module_slug,
-        is_enabled: model.is_enabled,
-        settings: model.settings,
-        created_at: model.created_at.into(),
-        updated_at: model.updated_at.into(),
-    }
-}
-
 fn to_channel_oauth_app_response(model: channel_oauth_app::Model) -> ChannelOauthAppResponse {
     ChannelOauthAppResponse {
         id: model.id,
@@ -3764,26 +3423,6 @@ fn require_supported_policy_schema(
         )));
     }
     Ok(())
-}
-
-fn normalize_module_slug(raw: &str) -> ChannelResult<String> {
-    let slug = raw.trim().to_ascii_lowercase();
-    if slug.is_empty() {
-        return Err(ChannelError::Validation(
-            "module_slug must not be empty".into(),
-        ));
-    }
-    if slug.contains('\0') {
-        return Err(ChannelError::Validation(
-            "module_slug must not contain a NUL character".into(),
-        ));
-    }
-    if slug.chars().count() > CHANNEL_MODULE_SLUG_MAX_CHARS {
-        return Err(ChannelError::Validation(format!(
-            "module_slug must not exceed {CHANNEL_MODULE_SLUG_MAX_CHARS} characters"
-        )));
-    }
-    Ok(slug)
 }
 
 pub(crate) fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
@@ -4146,12 +3785,7 @@ mod tests {
         .await
         .expect("oauth_apps table should exist for channel foreign keys");
         let manager = SchemaManager::new(&db);
-        for migration in migrations::migrations()
-            .into_iter()
-            .take_while(|migration| {
-                migration.name() != crate::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
-            })
-        {
+        for migration in migrations::migrations().into_iter() {
             migration
                 .up(&manager)
                 .await
@@ -4379,19 +4013,6 @@ mod tests {
                 Err(ChannelError::Validation(_))
             ));
         }
-        assert!(matches!(
-            service
-                .bind_module(
-                    channel_id,
-                    crate::dto::BindChannelModuleInput {
-                        module_slug: "bad\0module".into(),
-                        is_enabled: true,
-                        settings: None,
-                    }
-                )
-                .await,
-            Err(ChannelError::Validation(_))
-        ));
         assert!(matches!(
             service
                 .bind_oauth_app(
@@ -4925,66 +4546,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn module_availability_uses_the_binding_slug_and_tenant() {
-        let db = setup_channel_db().await;
-        let tenant_id = Uuid::new_v4();
-        let other_tenant = Uuid::new_v4();
-        seed_tenant(&db, tenant_id, "tenant").await;
-        seed_tenant(&db, other_tenant, "other").await;
-        let service = ChannelService::new(db);
-        let channel_id = create_channel(&service, tenant_id, "web").await;
-        service
-            .bind_module(
-                channel_id,
-                crate::dto::BindChannelModuleInput {
-                    module_slug: " Pages ".into(),
-                    is_enabled: false,
-                    settings: None,
-                },
-            )
-            .await
-            .unwrap();
-        assert!(
-            !service
-                .is_module_enabled(channel_id, " PAGES ")
-                .await
-                .unwrap()
-        );
-        assert!(
-            !service
-                .is_module_enabled_for_tenant(tenant_id, channel_id, "PAGES")
-                .await
-                .unwrap()
-        );
-        assert!(
-            service
-                .is_module_enabled_for_tenant(tenant_id, channel_id, "blog")
-                .await
-                .unwrap()
-        );
-        assert!(matches!(
-            service.is_module_enabled_for_tenant(other_tenant, channel_id, "pages").await,
-            Err(ChannelError::NotFound(id)) if id == channel_id
-        ));
-        assert!(matches!(
-            service.is_module_enabled(channel_id, " ").await,
-            Err(ChannelError::Validation(_))
-        ));
-        service
-            .set_channel_active(tenant_id, channel_id, false)
-            .await
-            .unwrap();
-        assert!(
-            !service
-                .is_module_enabled_for_tenant(tenant_id, channel_id, "blog")
-                .await
-                .unwrap()
-        );
-    }
-
-    #[tokio::test]
-    async fn target_and_binding_settings_preserve_omitted_values_and_validate_replacements() {
-        use crate::dto::BindChannelModuleInput;
+    async fn target_settings_preserve_omitted_values_and_validate_replacements() {
         use serde_json::json;
 
         let db = setup_channel_db().await;
@@ -5029,39 +4591,6 @@ mod tests {
             generation
         );
 
-        let binding_input = |is_enabled, settings| BindChannelModuleInput {
-            module_slug: "pages".into(),
-            is_enabled,
-            settings,
-        };
-        let binding = service
-            .bind_module(channel_id, binding_input(true, Some(settings.clone())))
-            .await
-            .unwrap();
-        let updated = service
-            .bind_module(channel_id, binding_input(false, None))
-            .await
-            .unwrap();
-        assert_eq!(updated.id, binding.id);
-        assert!(!updated.is_enabled);
-        assert_eq!(updated.settings, settings);
-        let generation = crate::read_resolution_invalidation_generation(&service.db)
-            .await
-            .unwrap();
-        for replay_settings in [None, Some(settings.clone())] {
-            let replay = service
-                .bind_module(channel_id, binding_input(false, replay_settings))
-                .await
-                .unwrap();
-            assert_eq!(replay, updated);
-            assert_eq!(
-                crate::read_resolution_invalidation_generation(&service.db)
-                    .await
-                    .unwrap(),
-                generation
-            );
-        }
-
         for invalid in [
             json!([]),
             json!(true),
@@ -5079,36 +4608,20 @@ mod tests {
                     .await,
                 Err(ChannelError::Validation(_))
             ));
-            assert!(matches!(
-                service
-                    .bind_module(channel_id, binding_input(true, Some(invalid)))
-                    .await,
-                Err(ChannelError::Validation(_))
-            ));
         }
         let detail = service.get_channel_detail(channel_id).await.unwrap();
         assert_eq!(detail.targets[0].settings, settings);
-        assert_eq!(detail.module_bindings[0].settings, settings);
-        assert!(!detail.module_bindings[0].is_enabled);
 
         let updated = service
             .update_target(channel_id, target.id, target_patch(Some(json!({}))))
             .await
             .unwrap();
         assert_eq!(updated.settings, json!({}));
-        let updated = service
-            .bind_module(channel_id, binding_input(false, Some(json!({}))))
-            .await
-            .unwrap();
-        assert_eq!(updated.settings, json!({}));
     }
 
     #[tokio::test]
-    async fn binding_expectations_reject_stale_creates_edits_and_replacements() {
-        use crate::{
-            BindChannelModuleInput, BindingExpectation, ModuleBindingState,
-            read_resolution_invalidation_generation,
-        };
+    async fn oauth_binding_expectations_reject_stale_creates_edits_and_replacements() {
+        use crate::{BindingExpectation, read_resolution_invalidation_generation};
 
         let db = setup_channel_db().await;
         let tenant = Uuid::new_v4();
@@ -5116,23 +4629,10 @@ mod tests {
         let service = ChannelService::new(db.clone());
         let channel_id = create_channel(&service, tenant, "web").await;
         let app_id = seed_oauth_app(&db, tenant, "app").await;
-        let module_input = |is_enabled, settings| BindChannelModuleInput {
-            module_slug: "pages".into(),
-            is_enabled,
-            settings,
-        };
         let oauth_input = |role: Option<&str>| BindChannelOauthAppInput {
             oauth_app_id: app_id,
             role: role.map(str::to_owned),
         };
-        let module = service
-            .bind_module_checked(
-                channel_id,
-                module_input(true, Some(serde_json::json!({"key": "value"}))),
-                Some(BindingExpectation::Missing),
-            )
-            .await
-            .unwrap();
         let oauth = service
             .bind_oauth_app_checked(
                 channel_id,
@@ -5141,28 +4641,11 @@ mod tests {
             )
             .await
             .unwrap();
-        let module_expected = || BindingExpectation::Existing {
-            id: module.id,
-            value: ModuleBindingState {
-                is_enabled: module.is_enabled,
-                settings: module.settings.clone(),
-            },
-        };
         let oauth_expected = || BindingExpectation::Existing {
             id: oauth.id,
             value: oauth.role.clone(),
         };
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
-        assert!(matches!(
-            service
-                .bind_module_checked(
-                    channel_id,
-                    module_input(false, None),
-                    Some(BindingExpectation::Missing)
-                )
-                .await,
-            Err(ChannelError::Conflict(_))
-        ));
         assert!(matches!(
             service
                 .bind_oauth_app_checked(
@@ -5178,28 +4661,10 @@ mod tests {
             generation
         );
         service
-            .bind_module_checked(
-                channel_id,
-                module_input(false, None),
-                Some(module_expected()),
-            )
-            .await
-            .unwrap();
-        service
             .bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected()))
             .await
             .unwrap();
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
-        assert!(matches!(
-            service
-                .bind_module_checked(
-                    channel_id,
-                    module_input(true, None),
-                    Some(module_expected())
-                )
-                .await,
-            Err(ChannelError::Conflict(_))
-        ));
         assert!(matches!(
             service
                 .bind_oauth_app_checked(
@@ -5215,10 +4680,6 @@ mod tests {
             generation
         );
         assert!(matches!(
-            service.remove_module_binding_checked(channel_id, module.id, Some(module_expected())).await,
-            Err(error) if error.is_stale_binding_edit()
-        ));
-        assert!(matches!(
             service.revoke_oauth_app_binding_checked(channel_id, oauth.id, Some(oauth_expected())).await,
             Err(error) if error.is_stale_binding_edit()
         ));
@@ -5226,20 +4687,6 @@ mod tests {
             read_resolution_invalidation_generation(&db).await.unwrap(),
             generation
         );
-        service
-            .remove_module_binding_checked(
-                channel_id,
-                module.id,
-                Some(BindingExpectation::Existing {
-                    id: module.id,
-                    value: ModuleBindingState {
-                        is_enabled: false,
-                        settings: module.settings.clone(),
-                    },
-                }),
-            )
-            .await
-            .unwrap();
         service
             .revoke_oauth_app_binding_checked(
                 channel_id,
@@ -5251,14 +4698,6 @@ mod tests {
             )
             .await
             .unwrap();
-        let new_module = service
-            .bind_module_checked(
-                channel_id,
-                module_input(true, Some(module.settings.clone())),
-                Some(BindingExpectation::Missing),
-            )
-            .await
-            .unwrap();
         let new_oauth = service
             .bind_oauth_app_checked(
                 channel_id,
@@ -5267,19 +4706,8 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_ne!(new_module.id, module.id);
         assert_ne!(new_oauth.id, oauth.id);
         let generation = read_resolution_invalidation_generation(&db).await.unwrap();
-        assert!(matches!(
-            service
-                .bind_module_checked(
-                    channel_id,
-                    module_input(false, None),
-                    Some(module_expected())
-                )
-                .await,
-            Err(ChannelError::Conflict(_))
-        ));
         assert!(matches!(
             service
                 .bind_oauth_app_checked(channel_id, oauth_input(None), Some(oauth_expected()))
@@ -5293,7 +4721,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deletes_target_and_bindings() {
+    async fn deletes_target_and_oauth_binding() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
@@ -5312,17 +4740,6 @@ mod tests {
             )
             .await
             .expect("target should be created");
-        let module_binding = service
-            .bind_module(
-                channel_id,
-                crate::dto::BindChannelModuleInput {
-                    module_slug: "pages".to_string(),
-                    is_enabled: false,
-                    settings: None,
-                },
-            )
-            .await
-            .expect("module binding should be created");
         let oauth_binding = service
             .bind_oauth_app(
                 channel_id,
@@ -5339,10 +4756,6 @@ mod tests {
             .await
             .expect("target should be deleted");
         service
-            .remove_module_binding(channel_id, module_binding.id)
-            .await
-            .expect("module binding should be deleted");
-        service
             .revoke_oauth_app_binding(channel_id, oauth_binding.id)
             .await
             .expect("oauth binding should be deleted");
@@ -5353,7 +4766,6 @@ mod tests {
             .expect("channel detail should load")
             .expect("channel should exist");
         assert!(detail.targets.is_empty());
-        assert!(detail.module_bindings.is_empty());
         assert!(detail.oauth_apps.is_empty());
     }
 
@@ -5739,19 +5151,6 @@ mod tests {
             )
             .await
             .unwrap();
-        let module = service
-            .bind_module_for_tenant_checked(
-                foreign,
-                channel_id,
-                BindChannelModuleInput {
-                    module_slug: "pages".into(),
-                    is_enabled: true,
-                    settings: None,
-                },
-                None,
-            )
-            .await
-            .unwrap();
         let before = crate::read_resolution_invalidation_generation(&db)
             .await
             .unwrap();
@@ -5792,23 +5191,6 @@ mod tests {
         );
         denied!(
             service.delete_target_for_tenant_checked(admitted, channel_id, target.id, None),
-            channel_id
-        );
-        denied!(
-            service.bind_module_for_tenant_checked(
-                admitted,
-                channel_id,
-                BindChannelModuleInput {
-                    module_slug: "pages".into(),
-                    is_enabled: false,
-                    settings: None,
-                },
-                None
-            ),
-            channel_id
-        );
-        denied!(
-            service.remove_module_binding_for_tenant_checked(admitted, channel_id, module.id, None),
             channel_id
         );
         denied!(
@@ -5878,7 +5260,6 @@ mod tests {
             .into_detail()
             .unwrap();
         assert_eq!(detail.targets, vec![target]);
-        assert_eq!(detail.module_bindings, vec![module]);
         let current = service.list_active_resolution_rules(foreign).await.unwrap();
         assert_eq!(current.len(), 1);
         assert_eq!(current[0].id, rule.id);
@@ -6870,27 +6251,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bind_module_rejects_empty_slug_and_bind_oauth_app_rejects_nil_id() {
+    async fn bind_oauth_app_rejects_nil_id() {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-bindings").await;
         let service = ChannelService::new(db);
         let channel_id = create_channel(&service, tenant_id, "binding-test").await;
-
-        let err_empty_module = service
-            .bind_module(
-                channel_id,
-                crate::dto::BindChannelModuleInput {
-                    module_slug: "  ".to_string(),
-                    is_enabled: true,
-                    settings: None,
-                },
-            )
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err_empty_module, ChannelError::Validation(msg) if msg.contains("module_slug"))
-        );
 
         let err_nil_oauth = service
             .bind_oauth_app(

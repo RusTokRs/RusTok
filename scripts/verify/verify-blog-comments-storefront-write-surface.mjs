@@ -265,7 +265,7 @@ need(native, 'Blog is not available for the current channel', files.native);
 const nativeCreate =
   native.match(/^async fn create_blog_comment_native\([\s\S]*?^\}/m)?.[0] ?? '';
 const nativeTenantCheck =
-  /rustok_api::is_tenant_module_enabled\(\s*runtime_ctx\.db\(\),\s*tenant\.id,\s*MODULE_SLUG\s*,?\s*\)\s*\.await/;
+  /rustok_blog::blog_module_available_from_host\(\s*&runtime_ctx,\s*tenant\.id\s*,?\s*\)\s*\.await/;
 const nativeChannelCheck =
   /require_blog_comment_channel_enabled\(\s*&runtime_ctx,\s*tenant\.id,\s*request_context\.as_ref\(\)\s*,?\s*\)\s*\.await\?/;
 const nativeCommand = nativeCreate.indexOf('.create_public_comment(');

@@ -33,7 +33,7 @@ pub async fn render_rss_feed(
         return Err("Blog tenant context mismatch");
     }
 
-    match rustok_api::is_tenant_module_enabled(runtime.db(), tenant_id, "blog").await {
+    match rustok_blog::blog_module_available_from_host(runtime, tenant_id).await {
         Ok(true) => {}
         Ok(false) => return Err("Blog is not enabled for this tenant"),
         Err(_) => return Err("Blog module state is unavailable"),
@@ -44,7 +44,7 @@ pub async fn render_rss_feed(
         .await
         .map_err(|_| "Blog channel state is unavailable")?;
     if enabled == Some(false) {
-        return Err("Blog is not enabled for this channel");
+        return Err("The current Blog channel is unavailable");
     }
 
     // Server-side configuration: prefer an explicit server env name and keep

@@ -80,13 +80,16 @@ if (quoteStart < 0 || quoteEnd <= quoteStart) {
   throw new Error("Native quote revision boundary must be present");
 }
 const nativeQuote = native.slice(quoteStart, quoteEnd);
+if (!/security_context_from_access_token\(\s*auth\.user_id,\s*&auth\.grant_type,\s*&auth\.permissions,?\s*\)/.test(nativeQuote)) {
+  throw new Error("Native quote revision must preserve the access-token security context");
+}
+requireContains(native, "forum_module_available(runtime, tenant_id).await?", "Native channel admission must separately check module policy");
+
 for (const gate of [
-  "is_tenant_module_enabled(",
   "forum_channel_enabled(",
   ".with_taxonomy_port(forum_taxonomy_port(",
-  "security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions)",
   "reply.quote_revision_id",
-  "&reply.effective_locale",
+  "effective_locale.as_str()",
 ]) {
   requireContains(nativeQuote, gate, `Native quote revision must preserve ${gate}`);
 }

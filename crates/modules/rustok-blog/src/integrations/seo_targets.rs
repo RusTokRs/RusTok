@@ -214,10 +214,10 @@ fn seo_post_service(runtime: &SeoTargetRuntimeContext) -> PostService {
     }
     if let Some(port) = runtime
         .runtime_extensions
-        .get::<std::sync::Arc<dyn rustok_channel_ports::ChannelPublicModuleReadPort>>()
+        .get::<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
         .cloned()
     {
-        service = service.with_channel_public_module_port(port);
+        service = service.with_active_channel_selection_port(port);
     }
     service
 }

@@ -21,7 +21,6 @@ mod homepage_read;
 #[cfg(feature = "embedded-read")]
 mod index_identity_transaction;
 mod locale_prefix;
-mod public_module;
 mod public_options;
 #[cfg(feature = "embedded-read")]
 mod reference_read;
@@ -33,6 +32,7 @@ pub use active_identity::{CHANNEL_ACTIVE_IDENTITY_READ_CLAIM, ChannelActiveIdent
 pub use active_selection::{
     ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM,
     ChannelSelection, admit_frontend_channel, normalize_channel_selection_slug,
+    resolve_verified_active_selection,
 };
 
 pub use admin_options::{
@@ -42,11 +42,7 @@ pub use admin_options::{
 pub use locale_prefix::{CHANNEL_LOCALE_PREFIX_READ_CLAIM, ChannelLocalePrefixReadPort};
 
 #[cfg(feature = "embedded-read")]
-pub use public_module::ChannelPublicModuleTransactionReadPort;
-pub use public_module::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
-};
+pub use active_selection::ChannelActiveIdentityTransactionReadPort;
 
 pub use public_options::{
     ActiveChannelOption, CHANNEL_PUBLIC_OPTIONS_READ_CLAIM, ChannelPublicOptionsReadPort,

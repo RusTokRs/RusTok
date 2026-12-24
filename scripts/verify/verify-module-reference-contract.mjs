@@ -978,22 +978,8 @@ requireAll("crates/modules/rustok-taxonomy/src/services.rs", [
 ]);
 const channelServicePath = "crates/modules/rustok-channel/src/services/channel_service.rs";
 const channelServiceCode = maskRustNonCode(read(channelServicePath));
-const tenantAvailability = (channelServiceCode.split("pub async fn is_module_enabled_for_tenant(")[1] ?? "")
-  .split("async fn read_module_availability(")[0];
-const channelAvailability = (channelServiceCode.split("async fn read_module_availability(")[1] ?? "")
-  .split("pub async fn add_target(")[0];
-requireAll(channelServicePath, ["pub async fn is_module_enabled(", "pub async fn is_module_enabled_for_tenant("]);
-requireOrdered(
-  channelServicePath, ".filter(channel::Column::TenantId.eq(tenant_id))",
-  "Self::read_module_availability(&self.db, query, &module_slug)", tenantAvailability,
-);
-requireAllSource(channelServicePath, channelAvailability, [
-  ".column(channel::Column::IsActive)",
-  ".and_where(channel_module_binding::Column::ModuleSlug.eq(module_slug))",
-  ".and_where(channel_module_binding::Column::IsEnabled.eq(false))",
-  "Expr::col((channel::Entity, channel::Column::Id)).not_in_subquery(disabled)",
-  "state.map(|(active, enabled)| active && enabled)",
-]);
+forbid(channelServicePath, ["pub async fn is_module_enabled(", "pub async fn is_module_enabled_for_tenant(", "channel_module_binding::Entity"]);
+requireAll("crates/modules/rustok-channel/src/ports.rs", ["impl ActiveChannelSelectionPort for crate::ChannelService", "channel::Column::TenantId.eq(tenant_id)", "channel::Column::IsActive.eq(true)"]);
 requireAll("crates/modules/rustok-blog/src/graphql/query.rs", [
   ".for_request(tenant_id, request_context)",
 ]);

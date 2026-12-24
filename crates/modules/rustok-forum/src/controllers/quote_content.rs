@@ -81,7 +81,7 @@ async fn ensure_public_channel_enabled(
         Ok(true) => Ok(()),
         Ok(false) => Err(HttpError::forbidden(
             "FORBIDDEN",
-            "Forum module is not enabled for this channel",
+            "The current Forum channel is unavailable",
         )),
         Err(error) => {
             tracing::warn!(code = %error.code, "forum quote channel admission failed");

@@ -65,8 +65,6 @@ async fn storefront_page_route_native(
         };
         use rustok_tenant::TenantService;
 
-        const MODULE_SLUG: &str = "pages";
-
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let event_bus = runtime_ctx
             .shared_get::<TransactionalEventBus>()
@@ -103,13 +101,22 @@ async fn storefront_page_route_native(
             )
         };
 
+        if !rustok_pages::pages_module_available_from_host(&runtime_ctx, tenant_id)
+            .await
+            .map_err(|_| {
+                ServerFnError::new("Pages module availability is temporarily unavailable")
+            })?
+        {
+            return Ok(StorefrontPageRouteDecision::terminal(
+                StorefrontPageRouteDisposition::NotFound,
+            ));
+        }
         let channels = rustok_pages::PagesChannelAvailability::from_host(&runtime_ctx);
         if !channels
             .for_request_or_selected(
                 tenant_id,
                 request_context.as_ref(),
                 selected_channel.as_ref(),
-                MODULE_SLUG,
             )
             .await
             .map_err(|_| {

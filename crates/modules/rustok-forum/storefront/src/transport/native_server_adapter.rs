@@ -34,10 +34,41 @@ pub(super) async fn forum_channel_enabled(
     tenant_id: uuid::Uuid,
     request: &rustok_api::RequestContext,
 ) -> Result<bool, ServerFnError> {
+    if tenant_id.is_nil() || tenant_id != request.tenant_id {
+        return Ok(false);
+    }
+    if !forum_module_available(runtime, tenant_id).await? {
+        return Ok(false);
+    }
     rustok_forum::ForumChannelAvailability::from_host(runtime)
         .for_request(tenant_id, request)
         .await
         .map_err(|_| ServerFnError::new("Forum channel availability is temporarily unavailable"))
+}
+
+#[cfg(feature = "ssr")]
+async fn forum_module_available(
+    runtime: &rustok_api::HostRuntimeContext,
+    tenant_id: uuid::Uuid,
+) -> Result<bool, ServerFnError> {
+    if tenant_id.is_nil() {
+        return Ok(false);
+    }
+    let unavailable = || ServerFnError::new("Forum module availability is temporarily unavailable");
+    let reader = runtime
+        .shared_get::<rustok_api::module_policy::SharedModuleEffectivePolicyReader>()
+        .ok_or_else(unavailable)?;
+    let policy = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        reader.0.resolve(tenant_id),
+    )
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?;
+    Ok(policy
+        .decisions
+        .iter()
+        .any(|decision| decision.module_slug == "forum" && decision.enabled))
 }
 
 /// Read the host's static-module-settings owner port for public audience reads.
@@ -166,7 +197,7 @@ async fn storefront_forum_native(
             .map_err(ServerFnError::new)?;
         if !forum_channel_enabled(&runtime_ctx, tenant.id, &request).await? {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let event_bus = runtime_ctx
@@ -693,7 +724,7 @@ async fn storefront_topic_mark_read_native(
             .map_err(ServerFnError::new)?;
         if !forum_channel_enabled(&runtime_ctx, tenant.id, &request).await? {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let event_bus = runtime_ctx
@@ -1202,7 +1233,7 @@ async fn storefront_category_mark_read_native(
             .await?
         {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let event_bus = runtime_ctx
@@ -1306,7 +1337,7 @@ async fn storefront_all_topics_mark_read_native(
             .await?
         {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let event_bus = runtime_ctx
@@ -2033,20 +2064,9 @@ async fn storefront_reply_quote_revision_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
-        match rustok_api::is_tenant_module_enabled(&runtime_ctx.db_clone(), tenant.id, "forum")
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(ServerFnError::new(
-                    "Module 'forum' is not enabled for this tenant",
-                ));
-            }
-            Err(error) => return Err(server_error(rustok_forum::ForumError::Database(error))),
-        }
         if !forum_channel_enabled(&runtime_ctx, tenant.id, &request).await? {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let event_bus = runtime_ctx
@@ -2250,14 +2270,10 @@ async fn resolve_quote_content_native(
     if tenant.id.is_nil() {
         return Err(ServerFnError::new("Invalid Forum tenant"));
     }
-    match rustok_api::is_tenant_module_enabled(&runtime.db_clone(), tenant.id, "forum").await {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(ServerFnError::new(
-                "Module 'forum' is not enabled for this tenant",
-            ));
-        }
-        Err(error) => return Err(server_error(rustok_forum::ForumError::Database(error))),
+    if !forum_module_available(&runtime, tenant.id).await? {
+        return Err(ServerFnError::new(
+            "Module 'forum' is not enabled for this tenant",
+        ));
     }
     let auth = leptos_axum::extract::<OptionalAuthContext>()
         .await
@@ -2275,7 +2291,7 @@ async fn resolve_quote_content_native(
     validate_quote_read_context(tenant.id, auth.as_ref(), Some(&request)).map_err(server_error)?;
     if !owner_read && !forum_channel_enabled(&runtime, tenant.id, &request).await? {
         return Err(ServerFnError::new(
-            "Forum module is not enabled for this channel",
+            "The current Forum channel is unavailable",
         ));
     }
     let target_id = uuid::Uuid::parse_str(target_id.trim())
@@ -2427,7 +2443,7 @@ async fn storefront_report_topic_native(
             .map_err(ServerFnError::new)?;
         if !forum_channel_enabled(&runtime_ctx, tenant.id, &request).await? {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let topic_id = uuid::Uuid::parse_str(topic_id.trim())
@@ -2504,7 +2520,7 @@ async fn storefront_report_reply_native(
             .map_err(ServerFnError::new)?;
         if !forum_channel_enabled(&runtime_ctx, tenant.id, &request).await? {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let reply_id = uuid::Uuid::parse_str(reply_id.trim())
@@ -2593,7 +2609,7 @@ async fn storefront_change_topic_solution_native(
             .map_err(ServerFnError::new)?;
         if !forum_channel_enabled(&runtime, tenant.id, &request).await? {
             return Err(ServerFnError::new(
-                "Forum module is not enabled for this channel",
+                "The current Forum channel is unavailable",
             ));
         }
         let topic_id = uuid::Uuid::parse_str(&topic_id).map_err(server_error)?;

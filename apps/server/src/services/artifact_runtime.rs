@@ -129,11 +129,6 @@ impl ArtifactChannelAuthority {
             {
                 return Err(denied());
             }
-            // Do not widen an unresolved legacy restriction if an older
-            // database is served before the retirement migration succeeds.
-            detail
-                .require_retired_module_policy()
-                .map_err(|_| denied())?;
         }
         Ok(Some(Self {
             tenant_id,

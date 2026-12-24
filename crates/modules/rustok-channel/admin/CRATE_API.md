@@ -34,7 +34,7 @@
 
 ### Transport
 - `ApiError`: Typed error representation for REST and server function failures.
-- Native server functions for bootstrap, channel CRUD, target CRUD, module bindings, OAuth bindings, and policy management.
+- Native server functions for bootstrap, channel CRUD, target CRUD, OAuth bindings, and policy management.
 - REST and native transports are selected once; a rejected mutation is not
   replayed through another transport.
 - Target, module-binding and OAuth-binding removal require an observed
@@ -76,7 +76,7 @@
 - All permission checks strictly enforce tenant boundary equality before authorization admission.
 
 ### Events / Outbox Side Effects
-- Mutates channel routes, target deployments, and module bindings via channel service.
+- Mutates channel routes, target deployments, and OAuth bindings via channel service.
 
 ### Errors / Failure Codes
 - `ApiError::Rest`: REST transport communication or deserialization errors.

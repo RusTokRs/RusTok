@@ -3,7 +3,7 @@ use leptos::prelude::*;
 #[cfg(feature = "ssr")]
 use crate::model::{
     AvailableOauthAppItem, ChannelAdminOption, ChannelAdminPage, ChannelDetail,
-    ChannelModuleBindingRecord, ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
+    ChannelResolutionActionRecord, ChannelResolutionPolicySetDetail,
     ChannelResolutionPredicateRecord, ChannelResolutionRuleDefinitionRecord,
     ResolvedChannelContext,
 };
@@ -199,11 +199,6 @@ fn map_channel_detail(value: rustok_channel::ChannelDetailResponse) -> ChannelDe
         display_name_source: value.display_name_source.map(map_name_display_source),
         channel: map_channel_record(value.channel),
         targets: value.targets.into_iter().map(map_target_record).collect(),
-        module_bindings: value
-            .module_bindings
-            .into_iter()
-            .map(map_module_binding_record)
-            .collect(),
         oauth_apps: value
             .oauth_apps
             .into_iter()
@@ -340,21 +335,6 @@ fn map_policy_action(value: rustok_channel::ResolutionAction) -> ChannelResoluti
                 channel_id: channel_id.to_string(),
             }
         }
-    }
-}
-
-#[cfg(feature = "ssr")]
-fn map_module_binding_record(
-    value: rustok_channel::ChannelModuleBindingResponse,
-) -> ChannelModuleBindingRecord {
-    ChannelModuleBindingRecord {
-        id: value.id.to_string(),
-        channel_id: value.channel_id.to_string(),
-        module_slug: value.module_slug,
-        is_enabled: value.is_enabled,
-        settings: value.settings,
-        created_at: value.created_at.to_rfc3339(),
-        updated_at: value.updated_at.to_rfc3339(),
     }
 }
 
@@ -518,7 +498,6 @@ pub(super) async fn channel_bootstrap_native(
                 channels: catalog.legacy_names.channels,
                 policy_sets: catalog.legacy_names.policy_sets,
             },
-            available_modules: Vec::new(),
             oauth_apps,
         })
     }

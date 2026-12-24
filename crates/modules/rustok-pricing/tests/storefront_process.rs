@@ -301,9 +301,7 @@ fn context(tenant: Uuid, deadline_ms: u64) -> PortContext {
 }
 
 async fn seed(database: &DatabaseConnection) -> Result<(Uuid, Uuid, Uuid)> {
-    use rustok_channel::entities::{
-        channel, channel_module_binding, channel_oauth_app, channel_target,
-    };
+    use rustok_channel::entities::{channel, channel_oauth_app, channel_target};
     use rustok_pricing::entities::price;
     use rustok_product::entities::{product, product_translation, product_variant};
     let backend = database.get_database_backend();
@@ -324,7 +322,6 @@ async fn seed(database: &DatabaseConnection) -> Result<(Uuid, Uuid, Uuid)> {
         schema.create_table_from_entity(rustok_product::entities::ProductImage),
         schema.create_table_from_entity(price::Entity),
         schema.create_table_from_entity(channel::Entity),
-        schema.create_table_from_entity(channel_module_binding::Entity),
         schema.create_table_from_entity(channel_oauth_app::Entity),
         schema.create_table_from_entity(channel_target::Entity),
     ] {

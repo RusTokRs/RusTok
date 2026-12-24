@@ -1,8 +1,7 @@
 pub(crate) mod channel_service;
 
 pub use channel_service::{
-    ChannelService, SalesChannelIndexEventWriter, in_process_public_module_read_port,
-    in_process_public_module_transaction_read_port,
+    ChannelService, SalesChannelIndexEventWriter, in_process_active_identity_transaction_read_port,
 };
 
 /// Keep the detail read bounded and its offset representable on both supported databases.

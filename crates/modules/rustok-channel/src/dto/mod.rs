@@ -152,32 +152,9 @@ pub enum BindingExpectation<T> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModuleBindingState {
-    pub is_enabled: bool,
-    pub settings: Value,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BindChannelModuleInput {
-    pub module_slug: String,
-    pub is_enabled: bool,
-    /// Omitted/null preserves an existing binding's settings, or defaults a new binding to {}.
-    pub settings: Option<Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BindChannelOauthAppInput {
     pub oauth_app_id: Uuid,
     pub role: Option<String>,
-}
-
-/// Legacy requests without an expectation retain the explicit upsert contract.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BindChannelModuleRequest {
-    #[serde(flatten)]
-    pub input: BindChannelModuleInput,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected: Option<BindingExpectation<ModuleBindingState>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,7 +279,6 @@ pub struct ChannelBootstrapResponse<C> {
     #[serde(default)]
     pub exact_names: ChannelAdminExactNames,
     pub channel_options: Vec<ChannelAdminOption>,
-    pub available_modules: Vec<AvailableChannelModuleItem>,
     pub oauth_apps: Vec<AvailableChannelOauthAppItem>,
 }
 
@@ -352,13 +328,6 @@ pub struct ReorderResolutionRulesRequest {
     /// Rule IDs in the order observed before the proposed move.
     pub expected_rule_ids: Vec<Uuid>,
     pub rule_ids: Vec<Uuid>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AvailableChannelModuleItem {
-    pub slug: String,
-    pub name: String,
-    pub kind: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,17 +470,6 @@ pub struct ChannelTargetResponse {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ChannelModuleBindingResponse {
-    pub id: Uuid,
-    pub channel_id: Uuid,
-    pub module_slug: String,
-    pub is_enabled: bool,
-    pub settings: Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelOauthAppResponse {
     pub id: Uuid,
@@ -568,7 +526,6 @@ pub struct ChannelResolutionPolicySetDetailResponse {
 pub struct ChannelDetailResponse {
     pub channel: ChannelResponse,
     pub targets: Vec<ChannelTargetResponse>,
-    pub module_bindings: Vec<ChannelModuleBindingResponse>,
     pub oauth_apps: Vec<ChannelOauthAppResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name_source: Option<ChannelNameDisplaySource>,
@@ -639,36 +596,13 @@ mod tests {
 
     #[test]
     fn binding_request_wire_accepts_legacy_and_observed_state() {
-        use super::{
-            BindChannelModuleRequest, BindChannelOauthAppRequest, BindingExpectation,
-            ModuleBindingState,
-        };
+        use super::{BindChannelOauthAppRequest, BindingExpectation};
         use serde_json::json;
-
-        let legacy: BindChannelModuleRequest = serde_json::from_value(json!({
-            "module_slug": "pages", "is_enabled": true
-        }))
-        .unwrap();
+        let legacy: BindChannelOauthAppRequest =
+            serde_json::from_value(json!({"oauth_app_id": Uuid::from_u128(1), "role": "reader"}))
+                .unwrap();
         assert!(legacy.expected.is_none());
-        assert!(legacy.input.settings.is_none());
         let id = Uuid::from_u128(1);
-        let edit: BindChannelModuleRequest = serde_json::from_value(json!({
-            "module_slug": "pages", "is_enabled": false,
-            "expected": {"kind": "existing", "id": id, "value": {
-                "is_enabled": true, "settings": {"key": "value"}
-            }}
-        }))
-        .unwrap();
-        assert_eq!(
-            edit.expected,
-            Some(BindingExpectation::Existing {
-                id,
-                value: ModuleBindingState {
-                    is_enabled: true,
-                    settings: json!({"key": "value"}),
-                },
-            })
-        );
         let create: BindChannelOauthAppRequest = serde_json::from_value(json!({
             "oauth_app_id": id, "role": null, "expected": {"kind": "missing"}
         }))
@@ -807,22 +741,5 @@ mod tests {
         assert_eq!(input.slug, "retail");
         assert_eq!(input.name, "Retail");
         assert!(input.settings.is_none());
-    }
-}
-
-impl ChannelDetailResponse {
-    /// During retirement, fail closed if code is started against unresolved
-    /// historical module policy. This is an upgrade guard, not a module gate.
-    pub fn require_retired_module_policy(&self) -> crate::ChannelResult<()> {
-        if self
-            .module_bindings
-            .iter()
-            .any(|binding| !binding.is_enabled || binding.settings != serde_json::json!({}))
-        {
-            return Err(crate::ChannelError::Conflict(
-                "Legacy Channel module policy requires operator review before retirement".into(),
-            ));
-        }
-        Ok(())
     }
 }

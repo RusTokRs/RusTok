@@ -105,7 +105,7 @@ solution reconciliation uses the same topic visibility rule.
   individual mentions does not require Profiles. The final identity and mention
   admission check runs on the borrowed Forum write transaction; PostgreSQL holds
   the admitted profile rows until settlement;
-- reads channel availability through the host-selected `ChannelPublicModuleReadPort` from `rustok-channel-ports`. Unknown, foreign and disabled channels deny public reads; a missing channel provider fails closed for channel-scoped requests without querying Channel tables. Tenant module policy and Forum-owned audience restrictions remain separate;
+- reads channel availability through the host-selected `ActiveChannelSelectionPort` from `rustok-channel-ports`. Unknown, foreign and disabled channels deny public reads; a missing channel provider fails closed for channel-scoped requests without querying Channel tables. Tenant module policy and Forum-owned audience restrictions remain separate;
 - the canonical `use_reactions` engagement setting is persisted in static module
   settings and consumed through the tenant-module runtime API. Forum never imports
   the `tenant_modules` persistence entity for engagement selection; Reactions remains

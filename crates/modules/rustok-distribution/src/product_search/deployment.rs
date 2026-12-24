@@ -91,7 +91,7 @@ pub fn configure_product_catalog_pilot(
     let catalog = extensions.get::<ProductCatalogReadRuntime>()
         .and_then(ProductCatalogReadRuntime::search_projection_catalog_service)
         .ok_or_else(|| Error::Validation("Product Search pilot requires the selected embedded Product owner with Pricing, Inventory and Taxonomy".into()))?;
-    let channel = rustok_channel::in_process_public_module_transaction_read_port();
+    let channel = rustok_channel::in_process_active_identity_transaction_read_port();
     extensions.insert(storefront_product_catalog_provider(
         PgSearchEngine::new(db.clone()),
         catalog.clone(),

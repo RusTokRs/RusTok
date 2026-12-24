@@ -42,6 +42,102 @@ pub trait ActiveChannelSelectionPort: Send + Sync {
     ) -> Result<ActiveChannelSelection, PortError>;
 }
 
+/// Exact active frontend identity in the caller's existing PostgreSQL snapshot.
+/// Callers correlate with their domain data under repeatable read; no module
+/// policy is requested or returned and the provider never finishes the transaction.
+#[cfg(feature = "embedded-read")]
+#[async_trait]
+pub trait ChannelActiveIdentityTransactionReadPort: Send + Sync {
+    async fn is_active_identity_in(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        context: PortContext,
+        selector: ChannelSelection,
+    ) -> Result<bool, PortError>;
+
+    /// Only a proved inactive channel or retained deletion yields None. An
+    /// absent or behind revision is unavailable and must be retried.
+    async fn current_active_channel_slug_in(
+        &self,
+        _transaction: &sea_orm::DatabaseTransaction,
+        _context: PortContext,
+        _channel_id: Uuid,
+        _minimum_revision: u64,
+    ) -> Result<Option<String>, PortError> {
+        Err(PortError::unavailable(
+            "channel.active_identity_revision_unavailable",
+            "Revision-aware Channel identity is not configured",
+        ))
+    }
+}
+
+/// Resolve a public identity and independently verify the provider response.
+/// Callers must bound the future by their own deadline. Missing/inactive
+/// identities retain the provider's typed NotFound; no replacement is allowed.
+pub async fn resolve_verified_active_selection(
+    provider: &dyn ActiveChannelSelectionPort,
+    context: PortContext,
+    tenant_id: Uuid,
+    selector: ChannelSelection,
+) -> Result<ActiveChannelSelection, PortError> {
+    context.require_read_semantics()?;
+    if context.actor.kind != PortActorKind::Service
+        || context.actor.id.trim().is_empty()
+        || !context
+            .claims
+            .iter()
+            .any(|claim| claim == CHANNEL_ACTIVE_SELECTION_CLAIM)
+    {
+        return Err(PortError::forbidden(
+            "channel.selection_forbidden",
+            "Channel identity read is denied",
+        ));
+    }
+    if context.deadline_ms.unwrap_or_default() > 30_000 {
+        return Err(PortError::validation(
+            "channel.selection_deadline_invalid",
+            "Channel identity deadline exceeds 30 seconds",
+        ));
+    }
+    let invalid = || {
+        PortError::validation(
+            "channel.selection_identity_invalid",
+            "Invalid Channel identity",
+        )
+    };
+    if tenant_id.is_nil() || context.tenant_id.parse::<Uuid>().ok() != Some(tenant_id) {
+        return Err(invalid());
+    }
+    let (id, slug) = match &selector {
+        ChannelSelection::Id(id) => (Some(*id), None),
+        ChannelSelection::Slug(slug) => (None, Some(slug)),
+        ChannelSelection::IdAndSlug { id, slug } => (Some(*id), Some(slug)),
+    };
+    if id.is_some_and(|id| id.is_nil())
+        || slug.is_some_and(|slug| {
+            !normalize_channel_selection_slug(slug).is_ok_and(|canonical| canonical == *slug)
+        })
+    {
+        return Err(invalid());
+    }
+    let identity = provider
+        .resolve_active_selection(context, selector.clone())
+        .await?;
+    if identity.tenant_id != tenant_id
+        || identity.id.is_nil()
+        || id.is_some_and(|id| id != identity.id)
+        || slug.is_some_and(|slug| slug != &identity.slug)
+        || !normalize_channel_selection_slug(&identity.slug)
+            .is_ok_and(|canonical| canonical == identity.slug)
+    {
+        return Err(PortError::invariant_violation(
+            "channel.selection_projection_invalid",
+            "Channel owner returned a different or invalid identity",
+        ));
+    }
+    Ok(identity)
+}
+
 /// Validate the host-resolved frontend connection. Channel is an identity
 /// boundary only: module availability is never supplied to or returned by it.
 /// An entirely unscoped request does not require a Channel provider.

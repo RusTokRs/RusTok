@@ -19,8 +19,6 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::channel_target::Entity")]
     ChannelTargets,
-    #[sea_orm(has_many = "super::channel_module_binding::Entity")]
-    ChannelModuleBindings,
     #[sea_orm(has_many = "super::channel_oauth_app::Entity")]
     ChannelOauthApps,
 }
@@ -28,12 +26,6 @@ pub enum Relation {
 impl Related<super::channel_target::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::ChannelTargets.def()
-    }
-}
-
-impl Related<super::channel_module_binding::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ChannelModuleBindings.def()
     }
 }
 

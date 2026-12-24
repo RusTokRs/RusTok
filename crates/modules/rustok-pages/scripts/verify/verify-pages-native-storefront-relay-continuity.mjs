@@ -166,7 +166,8 @@ ordered(relay, [
   "self.mark_dispatched(model, attempt_id).await?"
 ], "relay target acknowledgement ordering");
 ordered(adapter, [
-  "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+  "pages_module_available_from_host(&runtime_ctx, tenant_id)",
+    ".for_request_or_selected(",
   "get_public_by_slug_with_locale_fallback(",
   "load_public_bound_artifact_with_fallback(",
   "list_public_visible_with_locale_fallback("
@@ -183,14 +184,15 @@ forbid(
 );
 
 for (const marker of [
-  "EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy",
-  "TenantGenerationDeliveryGate::new",
-  "OutboxRelay::new(ctx.db_clone(), target)"
+  "rustok_events_module::prepare_event_graph(",
+  "TenantGenerationDeliveryGate::with_runtime_link",
+  "prepare_delivery_effects(ctx, &cache, requirements)"
 ]) need(serverFactory, marker, "production server transport topology");
+need(read("crates/modules/rustok-events-module/src/runtime_preparation.rs"), "crate::local_outbox_relay(request.db, target)", "Events owner local relay topology");
 ordered(deliveryGate, [
   "handler.handles(&envelope.event)",
   "handler.handle(&envelope).await?",
-  "self.ensure_listener_ready().await?",
+  "self.ensure_listener_ready(&ctx).await?",
   "self.inner.publish(envelope).await"
 ], "production Pages delivery gate");
 ordered(serverPort, [

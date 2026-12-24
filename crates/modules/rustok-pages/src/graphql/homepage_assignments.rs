@@ -184,9 +184,17 @@ impl HomepageAssignmentsQuery {
         let channels = host
             .map(crate::PagesChannelAvailability::from_host)
             .unwrap_or_default();
-        let pages_available = public_web_module_enabled(ctx, &channels, request, "pages").await?;
-        let blog_enabled = public_web_module_enabled(ctx, &channels, request, "blog").await?;
-        let forum_enabled = public_web_module_enabled(ctx, &channels, request, "forum").await?;
+        if !channels
+            .for_request(tenant.id, Some(request))
+            .await
+            .map_err(public_section_route_error)?
+        {
+            return Err(<FieldError as GraphQLError>::not_found(
+                "Active channel not found",
+            ));
+        }
+        let blog_enabled = web_modules_configured(ctx, &["blog"]).await?;
+        let forum_enabled = web_modules_configured(ctx, &["forum"]).await?;
         let locales: Vec<_> = ctx
             .data::<SiteLocaleAdmission>()?
             .enabled_locales()
@@ -196,7 +204,7 @@ impl HomepageAssignmentsQuery {
             host,
             tenant.id,
             &locales,
-            if pages_available { selected } else { None },
+            selected,
             blog_enabled,
             forum_enabled,
         )
@@ -286,12 +294,7 @@ impl HomepageAssignmentsQuery {
             .get_channel_for_tenant(tenant_id, channel_id)
             .await
             .map_err(channel_error)?;
-        if !channel.is_active
-            || !service
-                .is_module_enabled_for_tenant(tenant_id, channel_id, "pages")
-                .await
-                .map_err(channel_error)?
-        {
+        if !channel.is_active {
             return Err(<FieldError as GraphQLError>::not_found(
                 "Pages is not available in this channel",
             ));
@@ -336,7 +339,7 @@ impl HomepageAssignmentsQuery {
         }
         require_known_target(&service, tenant_id, channel_id, target_id).await?;
         let locales = enabled_locales(db, tenant_id).await?;
-        let sections = available_sections(ctx, &service, tenant_id, channel_id).await?;
+        let sections = available_sections(ctx).await?;
         let profile =
             ChannelHomepages::from_channel_settings(&channel.settings).map_err(channel_error)?;
         Ok(workspace(channel_id, target_id, locales, sections, profile))
@@ -419,7 +422,7 @@ impl HomepageAssignmentsMutation {
             ));
         }
         let locales = enabled_locales(db, tenant_id).await?;
-        let sections = available_sections(ctx, &service, tenant_id, input.channel_id).await?;
+        let sections = available_sections(ctx).await?;
         if !locales.contains(&locale)
             || !sections.iter().any(|section| section.key == input.section)
         {
@@ -512,21 +515,11 @@ async fn web_workspace_scope(
         &auth.permissions,
         &[Permission::SETTINGS_MANAGE, Permission::MODULES_MANAGE],
     );
-    let pages_enabled =
-        web_module_enabled(ctx, &service, tenant_id, Some(channel_id), &["pages"]).await?;
-    let shop_enabled = pages_enabled
-        && web_module_enabled(
-            ctx,
-            &service,
-            tenant_id,
-            Some(channel_id),
-            &["commerce", "product"],
-        )
-        .await?;
-    let blog_enabled = pages_enabled
-        && web_module_enabled(ctx, &service, tenant_id, Some(channel_id), &["blog"]).await?;
-    let forum_enabled = pages_enabled
-        && web_module_enabled(ctx, &service, tenant_id, Some(channel_id), &["forum"]).await?;
+    let pages_enabled = web_modules_configured(ctx, &["pages"]).await?;
+    let shop_enabled =
+        pages_enabled && web_modules_configured(ctx, &["commerce", "product"]).await?;
+    let blog_enabled = pages_enabled && web_modules_configured(ctx, &["blog"]).await?;
+    let forum_enabled = pages_enabled && web_modules_configured(ctx, &["forum"]).await?;
     let global_hide_locale_prefix = TenantService::new(db.clone())
         .find_tenant_module(tenant_id, "channel")
         .await
@@ -623,21 +616,6 @@ fn public_section_route_error(error: rustok_api::PortError) -> FieldError {
     }
 }
 
-async fn public_web_module_enabled(
-    ctx: &Context<'_>,
-    channels: &crate::PagesChannelAvailability,
-    request: &RequestContext,
-    module: &str,
-) -> Result<bool> {
-    if !web_modules_configured(ctx, &[module]).await? {
-        return Ok(false);
-    }
-    channels
-        .for_request(request.tenant_id, Some(request), module)
-        .await
-        .map_err(public_section_route_error)
-}
-
 async fn web_modules_configured(ctx: &Context<'_>, modules: &[&str]) -> Result<bool> {
     match require_modules_enabled(ctx, modules).await {
         Ok(()) => {}
@@ -650,30 +628,6 @@ async fn web_modules_configured(ctx: &Context<'_>, modules: &[&str]) -> Result<b
             return Ok(false);
         }
         Err(error) => return Err(error),
-    }
-    Ok(true)
-}
-
-async fn web_module_enabled(
-    ctx: &Context<'_>,
-    service: &ChannelService,
-    tenant_id: Uuid,
-    channel_id: Option<Uuid>,
-    modules: &[&str],
-) -> Result<bool> {
-    if !web_modules_configured(ctx, modules).await? {
-        return Ok(false);
-    }
-    if let Some(channel_id) = channel_id {
-        for module in modules {
-            if !service
-                .is_module_enabled_for_tenant(tenant_id, channel_id, module)
-                .await
-                .map_err(channel_error)?
-            {
-                return Ok(false);
-            }
-        }
     }
     Ok(true)
 }
@@ -738,17 +692,8 @@ async fn require_known_target(
     Ok(())
 }
 
-async fn available_sections(
-    ctx: &Context<'_>,
-    service: &ChannelService,
-    tenant_id: Uuid,
-    channel_id: Uuid,
-) -> Result<Vec<HomepageSection>> {
-    if !service
-        .is_module_enabled_for_tenant(tenant_id, channel_id, "pages")
-        .await
-        .map_err(channel_error)?
-    {
+async fn available_sections(ctx: &Context<'_>) -> Result<Vec<HomepageSection>> {
+    if !web_modules_configured(ctx, &["pages"]).await? {
         return Ok(Vec::new());
     }
     let mut sections = Vec::new();
@@ -761,21 +706,10 @@ async fn available_sections(
         ("forum_topic", &["forum"][..]),
         ("category", &["commerce", "product"][..]),
     ] {
-        if !modules.is_empty() && require_modules_enabled(ctx, modules).await.is_err() {
+        if !modules.is_empty() && !web_modules_configured(ctx, modules).await? {
             continue;
         }
-        let mut allowed = true;
-        for module in modules {
-            if !service
-                .is_module_enabled_for_tenant(tenant_id, channel_id, module)
-                .await
-                .map_err(channel_error)?
-            {
-                allowed = false;
-                break;
-            }
-        }
-        if allowed && SECTIONS.contains(&key) {
+        if SECTIONS.contains(&key) {
             sections.push(HomepageSection {
                 key: key.to_owned(),
             });
@@ -893,8 +827,8 @@ mod storefront_routes_tests {
         },
     };
     use rustok_channel_ports::{
-        CHANNEL_SECTION_ROUTES_READ_CLAIM, ChannelPublicModuleReadPort, ChannelSectionAliases,
-        ChannelSectionRoutesReadPort, ReadChannelPublicModule,
+        ActiveChannelSelection, ActiveChannelSelectionPort, CHANNEL_SECTION_ROUTES_READ_CLAIM,
+        ChannelSectionAliases, ChannelSectionRoutesReadPort, ChannelSelection,
     };
     use std::sync::Arc;
 
@@ -912,7 +846,7 @@ mod storefront_routes_tests {
                     .into_iter()
                     .map(|slug| ModuleEffectivePolicyDecisionView {
                         module_slug: slug.into(),
-                        enabled: true,
+                        enabled: slug != "forum",
                         selection_source: ModuleEffectivePolicySelectionSource::ManifestDefault,
                         policy_revision: "test".into(),
                         denial_reasons: vec![],
@@ -922,15 +856,27 @@ mod storefront_routes_tests {
         }
     }
 
-    struct ChannelProvider;
+    struct ChannelProvider(Uuid, Uuid);
     #[async_trait::async_trait]
-    impl ChannelPublicModuleReadPort for ChannelProvider {
-        async fn is_public_module_available(
+    impl ActiveChannelSelectionPort for ChannelProvider {
+        async fn resolve_active_selection(
             &self,
-            _: PortContext,
-            request: ReadChannelPublicModule,
-        ) -> std::result::Result<bool, PortError> {
-            Ok(request.module_slug != "forum")
+            context: PortContext,
+            selector: ChannelSelection,
+        ) -> std::result::Result<ActiveChannelSelection, PortError> {
+            assert_eq!(context.tenant_id, self.0.to_string());
+            assert_eq!(
+                selector,
+                ChannelSelection::IdAndSlug {
+                    id: self.1,
+                    slug: "web".into()
+                }
+            );
+            Ok(ActiveChannelSelection {
+                tenant_id: self.0,
+                id: self.1,
+                slug: "web".into(),
+            })
         }
     }
     #[async_trait::async_trait]
@@ -965,8 +911,8 @@ mod storefront_routes_tests {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let tenant = Uuid::new_v4();
         let id = Uuid::new_v4();
-        let admission: Arc<dyn ChannelPublicModuleReadPort> = Arc::new(ChannelProvider);
-        let routes: Arc<dyn ChannelSectionRoutesReadPort> = Arc::new(ChannelProvider);
+        let admission: Arc<dyn ActiveChannelSelectionPort> = Arc::new(ChannelProvider(tenant, id));
+        let routes: Arc<dyn ChannelSectionRoutesReadPort> = Arc::new(ChannelProvider(tenant, id));
         let host = HostRuntimeContext::new(db)
             .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(EffectivePolicy)))
             .with_shared_value(admission)

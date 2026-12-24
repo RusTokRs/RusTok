@@ -37,19 +37,19 @@ const pagesStorefront = assertAll('crates/modules/rustok-pages/storefront/src/tr
   '.list_public_visible_with_locale_fallback(',
   'ctx.channel_slug.as_deref()',
 ]);
-assertContains(pagesStorefront, "Module '{MODULE_SLUG}' is not enabled for channel", 'pages storefront must return channel-binding denial context');
+assertContains(pagesStorefront, "Pages channel '{}' is unavailable", 'pages storefront must return channel-binding denial context');
 
 assertAll('crates/modules/rustok-pages/src/graphql/query.rs', [
   'PagesChannelAvailability::from_host(inputs.host())',
-  '.for_request(tenant_id, Some(request_context), module_slug)',
+  '.for_request(tenant_id, Some(request_context))',
   'public_channel_slug(ctx)',
   'is_page_visible_for_channel',
-  'public_request_rejects_disabled_pages_channel_binding',
+  'public_request_rejects_inactive_pages_channel',
 ]);
 assertAll('crates/modules/rustok-pages/src/channel_availability.rs', [
-  'ChannelPublicModuleReadPort',
-  '.is_public_module_available(',
-  'CHANNEL_PUBLIC_MODULE_READ_CLAIM',
+  'ActiveChannelSelectionPort',
+  'resolve_verified_active_selection(',
+  'CHANNEL_ACTIVE_SELECTION_CLAIM',
 ]);
 assertAll('crates/modules/rustok-pages/src/services/page.rs', [
   'apply_public_page_channel_filter',
@@ -58,7 +58,7 @@ assertAll('crates/modules/rustok-pages/src/services/page.rs', [
   'is_page_visible_for_channel',
 ]);
 assertAll('crates/modules/rustok-pages/README.md', [
-  'channel module gating',
+  'active Channel identity',
   'page_channel_visibility',
   'rustok-channel',
 ]);
@@ -89,15 +89,13 @@ if ([blogGraphql, blogGraphqlVisibility, blogStorefront].some((source) => source
   fail('Blog GraphQL and storefront must use the host-composed Channel availability port');
 }
 assertAll('crates/modules/rustok-blog/src/integrations/channel_availability.rs', [
-  'ChannelPublicModuleSelector::Id(id)',
-  'ChannelPublicModuleSelector::Slug(slug)',
-  'CHANNEL_PUBLIC_MODULE_READ_CLAIM',
-  '.is_public_module_available(',
+  'ChannelSelection::IdAndSlug',
+  'ChannelSelection::Slug(slug)',
+  'CHANNEL_ACTIVE_SELECTION_CLAIM',
+  'resolve_verified_active_selection(',
 ]);
-// The channel-binding denial proof test lives in the query module's tests file
-// (query.rs declares `mod tests;`).
 assertAll('crates/modules/rustok-blog/src/graphql/query/tests.rs', [
-  'public_request_rejects_disabled_blog_channel_binding',
+  'public_request_rejects_inactive_blog_channel',
 ]);
 assertAll('crates/modules/rustok-blog/src/integrations/seo_targets.rs', [
   // Channel-aware SEO resolution: public loads and route matches expose only
@@ -108,7 +106,7 @@ assertAll('crates/modules/rustok-blog/src/integrations/seo_targets.rs', [
   'request.channel_slug',
 ]);
 assertAll('crates/modules/rustok-blog/README.md', [
-  'channel module bindings',
+  'active Channel identities',
   'rustok-channel',
 ]);
 assertAll('crates/modules/rustok-blog/CRATE_API.md', [
@@ -167,9 +165,9 @@ assertAll('crates/modules/rustok-commerce/storefront/src/core/presentation.rs', 
   'channel_resolution_source',
   'channel_slug',
 ]);
-assertAll('crates/modules/rustok-commerce/tests/support.rs', [
+assertAll('crates/modules/rustok-commerce/tests/support/mod.rs', [
   'rustok_channel::entities',
-  'channel_module_binding::Entity',
+  'channel::Entity',
 ]);
 assertAll('crates/modules/rustok-commerce/tests/pricing_service_test/resolve.rs', [
   'test_resolve_variant_price_matches_channel_slug_without_channel_id',
@@ -178,7 +176,7 @@ assertAll('crates/modules/rustok-commerce/tests/pricing_service_test/resolve.rs'
 ]);
 assertAll('crates/modules/rustok-commerce/docs/README.md', [
   'ChannelContext',
-  'channel_module_bindings',
+  'ChannelContext',
   'channel_slug',
 ]);
 assertAll('crates/modules/rustok-commerce/README.md', [
@@ -194,9 +192,9 @@ assertAll('crates/modules/rustok-forum/src/graphql/mod.rs', [
   'ForumChannelAvailability::from_host(inputs.host())',
 ]);
 assertAll('crates/modules/rustok-forum/src/channel_availability.rs', [
-  'ChannelPublicModuleReadPort',
-  '.is_public_module_available(',
-  'module_slug: "forum".into()',
+  'ActiveChannelSelectionPort',
+  'resolve_verified_active_selection(',
+  'ChannelSelection::IdAndSlug',
 ]);
 assertAll('crates/modules/rustok-forum/src/graphql/query_runtime.rs', [
   'require_public_forum_channel_enabled(ctx)',
@@ -230,7 +228,7 @@ assertAll('crates/modules/rustok-forum/README.md', [
 ]);
 assertAll('crates/modules/rustok-forum/docs/README.md', [
   'rustok-channel',
-  'ChannelPublicModuleReadPort',
+  'ActiveChannelSelectionPort',
 ]);
 
 for (const path of [

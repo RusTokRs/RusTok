@@ -141,16 +141,26 @@ test('category overview counts use the interface locale in both storefronts', ()
   const leptos = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/category_overview.rs', import.meta.url), 'utf8');
   const host = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/src/ui/leptos.rs', import.meta.url), 'utf8');
   assert.match(host, /locale=overview_locale.get_value\(\)/);
+  const assertCountMessage = (catalog, key, locale) => {
+    const message = catalog.match(new RegExp('^' + key + ' =([^\\r\\n]*(?:\\r?\\n[ \\t]+[^\\r\\n]*)*)', 'm'))?.[1];
+    assert.ok(message, key + ' missing in ' + locale);
+    assert.match(message, /\{ \$count \}/);
+    if (locale === 'en') {
+      assert.match(message, /\{ \$count ->/);
+      assert.match(message, /\[one\][^\r\n]*\{ \$count \}/);
+      assert.match(message, /\*\[other\][^\r\n]*\{ \$count \}/);
+    }
+  };
   for (const key of ['RootCount', 'TotalCount', 'SubcategoryCount', 'TopicCount', 'ReplyCount']) {
     assert.ok(next.includes("forum('category" + key + "', { count:"));
     assert.ok(leptos.includes('"forum.categories.overview' + key + '"'));
     for (const locale of ['en', 'ru', 'fr']) {
       const catalog = readFileSync(new URL('../../../../messages/' + locale + '.ftl', import.meta.url), 'utf8');
-      assert.match(catalog, new RegExp('^Forum-category' + key + ' = .*\\{ \\$count \\}', 'm'));
+      assertCountMessage(catalog, 'Forum-category' + key, locale);
     }
     for (const locale of ['en', 'ru', 'ar']) {
       const catalog = readFileSync(new URL('../../../../../../crates/modules/rustok-forum/storefront/locales/' + locale + '.ftl', import.meta.url), 'utf8');
-      assert.match(catalog, new RegExp('^forum-categories-overview' + key + ' = .*\\{ \\$count \\}', 'm'));
+      assertCountMessage(catalog, 'forum-categories-overview' + key, locale);
     }
   }
   assert.match(next, /forum\('categoryTotalsHint'\)/);

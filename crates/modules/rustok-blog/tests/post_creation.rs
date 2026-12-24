@@ -221,7 +221,7 @@ async fn selected_channel_writer_reaches_rest_and_graphql_creation() {
     );
 
     let host = rustok_api::HostRuntimeContext::new(db.clone())
-        .with_shared_value(rustok_channel::in_process_public_module_read_port(
+        .with_shared_value(rustok_channel::ports::in_process_active_selection_port(
             db.clone(),
         ))
         .with_shared_value(rustok_channel::ports::in_process_channel_write_reference_port());

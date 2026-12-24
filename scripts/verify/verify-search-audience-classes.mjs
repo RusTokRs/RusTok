@@ -275,8 +275,8 @@ forbid(paths.scopePort, [
   "expand_forum_category_scope",
 ]);
 requireAll(paths.engine, [
-  "OR id IN ({category_params})",
-  "OR facets ->> 'category_id' IN ({category_facet_params})",
+  "id IN ({category_params})",
+  "OR ranked.facets ->> 'category_id' IN ({category_facet_params})",
 ]);
 forbid(paths.engine, ["source_module = 'forum'", "entity_type = 'forum_category'"]);
 

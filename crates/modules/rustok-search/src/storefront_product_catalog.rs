@@ -162,11 +162,12 @@ pub async fn execute_native_catalog_search(
         .resolve(tenant.id)
         .await
         .map_err(|_| StorefrontProductSearchUnavailable)?;
-    if !policy
-        .decisions
-        .iter()
-        .any(|value| value.module_slug == "search" && value.enabled)
-    {
+    if !["search", "commerce", "product"].iter().all(|slug| {
+        policy
+            .decisions
+            .iter()
+            .any(|value| value.module_slug == *slug && value.enabled)
+    }) {
         return Err(StorefrontProductSearchUnavailable);
     }
     provider.search(&registry, request, query).await

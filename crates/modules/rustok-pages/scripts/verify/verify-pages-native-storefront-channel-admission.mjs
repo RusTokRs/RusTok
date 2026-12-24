@@ -160,7 +160,7 @@ for (const marker of [
   "for migration in PagesModule.migrations()",
   "ChannelService::new(db.clone())",
   ".create_channel(CreateChannelInput",
-  ".bind_module(",
+  ".set_channel_active(",
   "PageService::new(db.clone(), event_bus.clone())",
   ".publish_non_builder_if_current(",
   "PageCacheGenerationSnapshot::new(",
@@ -178,20 +178,20 @@ const testBody = sliceBetween(
 requireOrder(
   testBody,
   [
-    'is_enabled: false',
+    '.set_channel_active(tenant_id, channel.id, false)',
     "let disabled = call_storefront",
     "assert_ne!(disabled.status, StatusCode::OK)",
     "assert_eq!(disabled_cache.generation_reads, 0)",
     "assert!(disabled_cache.get_keys.is_empty())",
     "assert!(disabled_cache.put_keys.is_empty())",
-    'is_enabled: true',
+    '.set_channel_active(tenant_id, channel.id, true)',
     "let enabled = call_storefront",
     "assert_eq!(enabled.status, StatusCode::OK)",
     "assert_eq!(enabled_cache.generation_reads, 0)",
     "assert!(enabled_cache.get_keys.is_empty())",
     "assert!(enabled_cache.put_keys.is_empty())",
     "assert!(enabled_cache.keys.is_empty())",
-    'is_enabled: false',
+    '.set_channel_active(tenant_id, channel.id, false)',
     "let before_second_denial = cache.snapshot()",
     "let disabled_again = call_storefront",
     "assert_ne!(disabled_again.status, StatusCode::OK)",
@@ -231,10 +231,8 @@ const nativeBody = sliceBetween(
 requireOrder(
   nativeBody,
   [
-    "let channel_id = request_context",
-    "ChannelService::new(runtime_ctx.db_clone())",
-    "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
-    "if !enabled",
+      "pages_module_available_from_host(&runtime_ctx, tenant_id)",
+    ".for_request_or_selected(",
     "return Err(ServerFnError::new(format!(",
     "let service = PageService::new",
     "get_public_by_slug_with_locale_fallback(",
@@ -244,35 +242,13 @@ requireOrder(
   "production channel admission cache owner ordering",
 );
 
-const moduleRead = sliceBetween(
-  channelService,
-  "pub async fn is_module_enabled(",
-  "#[instrument(skip(self, input), fields(channel_id = %channel_id, target_type = %input.target_type))]",
-  "channel module admission owner",
-);
-requireOrder(
-  moduleRead,
-  [
-    "self.ensure_channel_exists(channel_id).await?",
-    "channel_module_binding::Entity::find()",
-    "channel_module_binding::Column::ChannelId.eq(channel_id)",
-    "channel_module_binding::Column::ModuleSlug.eq(module_slug)",
-    "Ok(binding.map(|item| item.is_enabled).unwrap_or(true))",
-  ],
-  "channel binding owner ordering",
-);
-const bindWrite = sliceBetween(
-  channelService,
-  "pub async fn bind_module(",
-  "#[instrument(skip(self), fields(channel_id = %channel_id, binding_id = %binding_id))]",
-  "channel module binding write owner",
-);
+const channelIdentity = read("crates/modules/rustok-pages/src/channel_availability.rs");
 for (const marker of [
-  "self.ensure_channel_exists(channel_id).await?",
-  "is_enabled: Set(input.is_enabled)",
-  "ChannelModuleBindingActiveModel",
-]) {
-  requireText(bindWrite, marker, "channel binding write owner");
+  "ActiveChannelSelectionPort", "ChannelSelection::IdAndSlug",
+  "resolve_verified_active_selection(", "SharedModuleEffectivePolicyReader",
+]) requireText(channelIdentity, marker, "independent Channel identity and module eligibility");
+if (channelService.includes("pub async fn bind_module(") || channelService.includes("pub async fn is_module_enabled_for_tenant(")) {
+  failures.push("Channel must not manage module availability");
 }
 
 for (const marker of [

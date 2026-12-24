@@ -217,7 +217,7 @@ pub(crate) async fn require_public_forum_channel_enabled(
         Ok(())
     } else {
         Err(
-            async_graphql::Error::new("Forum module is not enabled for this channel")
+            async_graphql::Error::new("The current Forum channel is unavailable")
                 .extend_with(|_, extension| extension.set("code", "FORBIDDEN")),
         )
     }

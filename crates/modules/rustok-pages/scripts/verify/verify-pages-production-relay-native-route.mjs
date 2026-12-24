@@ -117,7 +117,7 @@ ordered(harness, [
 ordered(gate, [
   "handler.handles(&envelope.event)",
   "handler.handle(&envelope).await?",
-  "self.ensure_listener_ready().await?",
+  "self.ensure_listener_ready(&ctx).await?",
   "self.inner.publish(envelope).await"
 ], "production gate ordering");
 for (const marker of [
@@ -132,7 +132,8 @@ ordered(relay, [
   "self.mark_dispatched(model, attempt_id).await?"
 ], "relay acknowledgement ordering");
 ordered(adapter, [
-  "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+  "pages_module_available_from_host(&runtime_ctx, tenant_id)",
+    ".for_request_or_selected(",
   "get_public_by_slug_with_locale_fallback(",
   "load_public_bound_artifact_with_fallback(",
   "list_public_visible_with_locale_fallback("

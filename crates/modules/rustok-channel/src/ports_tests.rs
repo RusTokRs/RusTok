@@ -66,7 +66,6 @@ fn fixture() -> (PortContext, SelectedChannelProvider, Uuid) {
                 updated_at: now,
             },
             targets: Vec::new(),
-            module_bindings: Vec::new(),
             oauth_apps: Vec::new(),
         },
     };
@@ -87,31 +86,6 @@ fn fixture() -> (PortContext, SelectedChannelProvider, Uuid) {
         },
         channel_id,
     )
-}
-
-#[test]
-fn retirement_guard_does_not_require_channel_module_bindings() {
-    let (_, provider, id) = fixture();
-    let mut detail = provider.projection.unwrap().detail;
-    assert!(detail.require_retired_module_policy().is_ok());
-    let mut binding = crate::ChannelModuleBindingResponse {
-        id: Uuid::new_v4(),
-        channel_id: id,
-        module_slug: "pages".into(),
-        is_enabled: true,
-        settings: serde_json::json!({}),
-        created_at: detail.channel.created_at,
-        updated_at: detail.channel.updated_at,
-    };
-    detail.module_bindings.push(binding.clone());
-    assert!(detail.require_retired_module_policy().is_ok());
-    binding.is_enabled = false;
-    detail.module_bindings[0] = binding.clone();
-    assert!(detail.require_retired_module_policy().is_err());
-    binding.is_enabled = true;
-    binding.settings = serde_json::json!({"legacy": 1});
-    detail.module_bindings[0] = binding;
-    assert!(detail.require_retired_module_policy().is_err());
 }
 
 #[tokio::test]
@@ -435,12 +409,7 @@ async fn setup_db_for_port_tests() -> sea_orm::DatabaseConnection {
     .await
     .unwrap();
     let manager = SchemaManager::new(&db);
-    for migration in crate::migrations::migrations()
-        .into_iter()
-        .take_while(|migration| {
-            migration.name() != crate::migrations::MODULE_BINDING_RETIREMENT_MIGRATION
-        })
-    {
+    for migration in crate::migrations::migrations().into_iter() {
         migration.up(&manager).await.unwrap();
     }
     db
@@ -516,31 +485,7 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
         .await
         .unwrap();
 
-    service
-        .bind_module(
-            web_channel.id,
-            crate::dto::BindChannelModuleInput {
-                module_slug: "blog".into(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
-        .await
-        .unwrap();
-    service
-        .bind_module(
-            web_channel.id,
-            crate::dto::BindChannelModuleInput {
-                module_slug: "commerce".into(),
-                is_enabled: true,
-                settings: None,
-            },
-        )
-        .await
-        .unwrap();
-    // Frontend admission proves only exact active identity, independent of
-    // module availability. This historical fixture includes a legacy denial
-    // to demonstrate that it cannot select/change a different Channel.
+    // Frontend admission proves the exact active identity, not module eligibility.
     let storefront_context = |channel: &crate::ChannelResponse| rustok_api::ChannelContext {
         id: channel.id,
         tenant_id: channel.tenant_id,
@@ -592,6 +537,42 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
             })
         }
     }
+    use rustok_channel_ports::resolve_verified_active_selection;
+    let selector = ChannelSelection::IdAndSlug {
+        id: web_channel.id,
+        slug: web_channel.slug.clone(),
+    };
+    assert_eq!(
+        resolve_verified_active_selection(
+            &WrongFrontendOwner,
+            context(),
+            tenant_id,
+            selector.clone()
+        )
+        .await
+        .unwrap_err()
+        .kind,
+        PortErrorKind::InvariantViolation,
+    );
+    assert_eq!(
+        resolve_verified_active_selection(
+            identity.as_ref(),
+            ungranted(),
+            tenant_id,
+            selector.clone()
+        )
+        .await
+        .unwrap_err()
+        .kind,
+        PortErrorKind::Forbidden,
+    );
+    assert_eq!(
+        resolve_verified_active_selection(identity.as_ref(), context(), tenant_id, selector)
+            .await
+            .unwrap()
+            .id,
+        web_channel.id,
+    );
     assert_eq!(
         admit_frontend_channel(Some(&WrongFrontendOwner), context(), &request, Some(&web))
             .await
@@ -655,64 +636,6 @@ async fn channel_service_read_port_reads_channel_by_all_selectors() {
             .await
             .is_err()
     );
-    let public_port = crate::in_process_public_module_read_port(db.clone());
-    {
-        use rustok_channel_ports::{
-            CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector, ReadChannelPublicModule,
-        };
-        let context = PortContext::new(
-            tenant_id.to_string(),
-            PortActor::service("public-reader"),
-            "en",
-            "public-module-read-test",
-        )
-        .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
-        .with_deadline(std::time::Duration::from_secs(5));
-        let request = |channel| ReadChannelPublicModule {
-            channel,
-            module_slug: "pages".into(),
-        };
-        assert_eq!(
-            public_port
-                .is_public_module_available(
-                    context.clone(),
-                    request(ChannelPublicModuleSelector::Id(Uuid::nil()))
-                )
-                .await
-                .unwrap_err()
-                .kind,
-            PortErrorKind::Validation
-        );
-        assert_eq!(
-            public_port
-                .is_public_module_available(
-                    context.clone(),
-                    request(ChannelPublicModuleSelector::Id(foreign_channel.id))
-                )
-                .await
-                .unwrap_err()
-                .kind,
-            PortErrorKind::NotFound
-        );
-        assert!(
-            !public_port
-                .is_public_module_available(
-                    context.clone(),
-                    request(ChannelPublicModuleSelector::Slug("unknown".into()))
-                )
-                .await
-                .unwrap()
-        );
-        assert!(
-            public_port
-                .is_public_module_available(
-                    context,
-                    request(ChannelPublicModuleSelector::Slug(" STOREFRONT ".into()))
-                )
-                .await
-                .unwrap()
-        );
-    }
     let port = in_process_channel_read_port(db);
     let context = PortContext::new(
         tenant_id.to_string(),
@@ -950,18 +873,6 @@ async fn active_identity_port_is_tenant_scoped_and_independent_of_public_module_
         })
         .await
         .unwrap();
-    owner
-        .bind_module(
-            channel.id,
-            crate::BindChannelModuleInput {
-                module_slug: "navigation".into(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
-        .await
-        .unwrap();
-
     let port = in_process_active_identity_read_port(db);
     let context = |tenant: Uuid| {
         PortContext::new(
@@ -1021,92 +932,6 @@ async fn active_identity_port_is_tenant_scoped_and_independent_of_public_module_
         .await
         .unwrap();
     assert!(!port.is_channel_active(trusted, channel.id).await.unwrap());
-}
-
-#[tokio::test]
-async fn public_module_port_checks_exact_id_slug_pair_and_current_module_binding() {
-    use rustok_channel_ports::{
-        CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleSelector, ReadChannelPublicModule,
-    };
-    use sea_orm::{ConnectionTrait, Statement};
-
-    let db = setup_db_for_port_tests().await;
-    let tenant = Uuid::new_v4();
-    db.execute_raw(Statement::from_sql_and_values(
-        db.get_database_backend(),
-        "INSERT INTO tenants (id, name, slug) VALUES (?, 'Tenant', 'tenant')",
-        [tenant.into()],
-    ))
-    .await
-    .unwrap();
-    let owner = crate::ChannelService::new(db.clone());
-    let channel = owner
-        .create_channel(crate::CreateChannelInput {
-            tenant_id: tenant,
-            slug: "web".into(),
-            name: "Web".into(),
-            settings: None,
-        })
-        .await
-        .unwrap();
-    let other = owner
-        .create_channel(crate::CreateChannelInput {
-            tenant_id: tenant,
-            slug: "mobile".into(),
-            name: "Mobile".into(),
-            settings: None,
-        })
-        .await
-        .unwrap();
-    owner
-        .bind_module(
-            channel.id,
-            crate::BindChannelModuleInput {
-                module_slug: "product".into(),
-                is_enabled: false,
-                settings: None,
-            },
-        )
-        .await
-        .unwrap();
-    let port = crate::in_process_public_module_read_port(db);
-    let check = |tenant: Uuid, id: Uuid, slug: &str, module_slug: &str| {
-        port.is_public_module_available(
-            PortContext::new(
-                tenant.to_string(),
-                PortActor::service("commerce"),
-                "en",
-                "pair-test",
-            )
-            .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
-            .with_deadline(std::time::Duration::from_secs(2)),
-            ReadChannelPublicModule {
-                channel: ChannelPublicModuleSelector::IdAndSlug {
-                    id,
-                    slug: slug.into(),
-                },
-                module_slug: module_slug.into(),
-            },
-        )
-    };
-    assert!(check(tenant, channel.id, "web", "commerce").await.unwrap());
-    assert!(!check(tenant, channel.id, "web", "product").await.unwrap());
-    assert!(!check(tenant, other.id, "web", "commerce").await.unwrap());
-    assert!(
-        !check(tenant, channel.id, " WEB ", "commerce")
-            .await
-            .unwrap()
-    );
-    assert!(
-        !check(Uuid::new_v4(), channel.id, "web", "commerce")
-            .await
-            .unwrap()
-    );
-    owner
-        .set_channel_active(tenant, channel.id, false)
-        .await
-        .unwrap();
-    assert!(!check(tenant, channel.id, "web", "commerce").await.unwrap());
 }
 
 #[tokio::test]

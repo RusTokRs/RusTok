@@ -4,11 +4,11 @@ use async_trait::async_trait;
 use rustok_api::search_publication::{TenantSearchPublication, TenantSearchPublicationSources};
 use rustok_api::{
     PortActor, PortContext, PortError, PortErrorKind, SharedStaticModuleSettingsReader,
-    is_valid_module_slug,
+    is_valid_module_slug, module_policy::SharedModuleEffectivePolicyReader,
 };
 use rustok_channel_ports::{
-    CHANNEL_PUBLIC_MODULE_READ_CLAIM, ChannelPublicModuleReadPort, ChannelPublicModuleSelector,
-    ReadChannelPublicModule,
+    ActiveChannelSelectionPort, CHANNEL_ACTIVE_SELECTION_CLAIM, ChannelSelection,
+    resolve_verified_active_selection,
 };
 use rustok_core::ModuleRuntimeExtensions;
 use sea_orm::DatabaseConnection;
@@ -39,9 +39,18 @@ impl SearchAudienceRegistry {
                 )
             })?;
 
+        let policy = extensions
+            .get::<SharedModuleEffectivePolicyReader>()
+            .cloned()
+            .ok_or_else(|| {
+                PortError::unavailable(
+                    "search.publication.module_policy_missing",
+                    "Search publication sources require effective module policy",
+                )
+            })?;
         let mut registry = self.clone();
         let channel = extensions
-            .get::<Arc<dyn ChannelPublicModuleReadPort>>()
+            .get::<Arc<dyn ActiveChannelSelectionPort>>()
             .cloned();
         for source in sources {
             if !is_valid_module_slug(source.module_slug)
@@ -57,6 +66,7 @@ impl SearchAudienceRegistry {
                 entity_type: source.entity_type,
                 owner: (source.build)(db.clone(), settings.clone()),
                 channel: channel.clone(),
+                policy: policy.clone(),
             })?;
         }
         *self = registry;
@@ -68,7 +78,30 @@ struct PublicationAudience {
     slug: &'static str,
     entity_type: &'static str,
     owner: Arc<dyn TenantSearchPublication>,
-    channel: Option<Arc<dyn ChannelPublicModuleReadPort>>,
+    channel: Option<Arc<dyn ActiveChannelSelectionPort>>,
+    policy: SharedModuleEffectivePolicyReader,
+}
+
+impl PublicationAudience {
+    async fn module_enabled(&self, tenant_id: Uuid) -> Result<bool, PortError> {
+        if tenant_id.is_nil() {
+            return Ok(false);
+        }
+        let unavailable = || {
+            PortError::unavailable(
+                "search.publication.module_policy_unavailable",
+                "Search publication module policy is unavailable",
+            )
+        };
+        let view = tokio::time::timeout(Duration::from_secs(2), self.policy.0.resolve(tenant_id))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?;
+        Ok(view
+            .decisions
+            .iter()
+            .any(|decision| decision.module_slug == self.slug && decision.enabled))
+    }
 }
 
 #[async_trait]
@@ -82,6 +115,9 @@ impl SearchAudiencePolicyPort for PublicationAudience {
     }
 
     async fn public_discovery_allowed(&self, tenant_id: Uuid) -> Result<bool, PortError> {
+        if !self.module_enabled(tenant_id).await? {
+            return Ok(false);
+        }
         self.owner.public_discovery_allowed(tenant_id).await
     }
 
@@ -105,7 +141,10 @@ impl SearchAudiencePolicyPort for PublicationAudience {
                     "Search requires matching tenant and actor context",
                 )
             })?;
-        let Some(channel_id) = context.channel_id.filter(|id| !id.is_nil()) else {
+        let (Some(channel_id), Some(channel_slug)) = (
+            context.channel_id.filter(|id| !id.is_nil()),
+            context.channel_slug.as_deref(),
+        ) else {
             return Ok(Vec::new());
         };
 
@@ -119,32 +158,51 @@ impl SearchAudiencePolicyPort for PublicationAudience {
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
+        if !self.module_enabled(request.tenant_id).await? {
+            return Ok(Vec::new());
+        }
         let channel = self.channel.as_ref().ok_or_else(|| {
             PortError::unavailable(
                 "search.publication.channel_reader_missing",
                 "Search publication requires the channel reader",
             )
         })?;
-        match channel
-            .is_public_module_available(
-                PortContext::new(
-                    request.tenant_id.to_string(),
-                    PortActor::service("search"),
-                    context.locale.clone(),
-                    context.correlation_id.clone(),
-                )
-                .with_claim(CHANNEL_PUBLIC_MODULE_READ_CLAIM)
-                .with_deadline(Duration::from_secs(2)),
-                ReadChannelPublicModule {
-                    channel: ChannelPublicModuleSelector::Id(channel_id),
-                    module_slug: self.slug.into(),
+        let port_context = PortContext::new(
+            request.tenant_id.to_string(),
+            PortActor::service("search"),
+            context.locale.clone(),
+            context.correlation_id.clone(),
+        )
+        .with_claim(CHANNEL_ACTIVE_SELECTION_CLAIM)
+        .with_deadline(Duration::from_secs(2));
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            resolve_verified_active_selection(
+                channel.as_ref(),
+                port_context,
+                request.tenant_id,
+                ChannelSelection::IdAndSlug {
+                    id: channel_id,
+                    slug: channel_slug.into(),
                 },
+            ),
+        )
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "search.publication.channel_timeout",
+                "Channel verification timed out",
             )
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => return Ok(Vec::new()),
-            Err(error) if error.kind == PortErrorKind::NotFound => return Ok(Vec::new()),
+        })? {
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind,
+                    PortErrorKind::NotFound | PortErrorKind::Validation
+                ) =>
+            {
+                return Ok(Vec::new());
+            }
             Err(error) => return Err(error),
         }
         if self.owner.requires_exact_copy() {

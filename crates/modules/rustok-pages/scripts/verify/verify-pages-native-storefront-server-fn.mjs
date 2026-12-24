@@ -206,15 +206,14 @@ for (const marker of [
   'endpoint = "pages/storefront-data"',
   "leptos_axum::extract::<rustok_api::RequestContext>()",
   "leptos_axum::extract::<rustok_api::TenantContext>()",
-  "ChannelService::new(runtime_ctx.db_clone())",
 ]) {
   requireText(nativeAdapter, marker, "production native storefront route");
 }
 requireOrder(
   nativeBody,
   [
-    "let channel_id = request_context",
-    "is_module_enabled_for_tenant(tenant_id, channel_id, MODULE_SLUG)",
+    "pages_module_available_from_host(&runtime_ctx, tenant_id)",
+    ".for_request_or_selected(",
     "let service = PageService::new",
     "get_public_by_slug_with_locale_fallback(",
     "load_public_bound_artifact_with_fallback(",

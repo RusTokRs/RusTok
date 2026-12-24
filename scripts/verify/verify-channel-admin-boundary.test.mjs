@@ -176,7 +176,6 @@ pub struct CreateResolutionPolicySetRequest {}
 pub struct CreateResolutionRuleRequest {}
 pub struct UpdateResolutionRuleRequest {}
 pub struct ReorderResolutionRulesRequest {}
-pub struct AvailableChannelModuleItem {}
 pub struct AvailableChannelOauthAppItem {}
 pub fn create_resolution_policy_set_input() {}
 pub fn create_resolution_rule_input() {}
@@ -192,7 +191,6 @@ pub fn controller() {
     let _ = "create_resolution_policy_set_input(tenant.id, input)";
     let _ = "create_resolution_rule_input(input)";
     let _ = "update_resolution_rule_input(input)";
-    let _ = "available_modules: Vec::new()";
     let _ = "AvailableChannelOauthAppItem";
 }
 ${includeServerOwnedDto ? "struct CreateResolutionRuleRequest; fn build_rule_definition() {}" : ""}
