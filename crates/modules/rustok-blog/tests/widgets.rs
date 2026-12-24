@@ -1,6 +1,6 @@
-mod support;
 #[path = "support/postgres.rs"]
 mod postgres_support;
+mod support;
 #[path = "support/transport.rs"]
 mod transport;
 use transport::{Fixture, fixture, fixture_on, http, request_context, router};
@@ -591,23 +591,16 @@ async fn real_rest_router_serves_catalog_validation_preview_and_explicit_denials
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn postgres_widget_owner_preview_contract() {
-    use rustok_test_utils::db::{
-        connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-        postgres_database_url, unique_postgres_database_name,
+    use rustok_test_utils::{
+        postgres_fixture::with_postgres_database, unique_postgres_database_name,
     };
-    let url = postgres_support::postgres_database_url().unwrap();
-    let control = connect_postgres(&url).await.unwrap();
+
+    let admin_url = postgres_support::postgres_database_url().unwrap();
     let name = unique_postgres_database_name("blog_widgets");
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&url, &name);
-    let outcome = tokio::spawn(async move {
-        owner_preview_contract(fixture_on(connect_postgres(&url).await.unwrap()).await).await;
+    with_postgres_database(&admin_url, &name, |database| async move {
+        owner_preview_contract(fixture_on(database.connection()).await).await;
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = outcome {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }

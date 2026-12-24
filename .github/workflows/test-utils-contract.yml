@@ -179,3 +179,46 @@ jobs:
           cargo test --locked -p rustok-test-utils --no-default-features --test postgres_fixture -- --ignored | tee postgres-fixture.log
           grep -Eq '^running 3 tests$' postgres-fixture.log
           grep -Eq 'test result: ok\. 3 passed; 0 failed; 0 ignored' postgres-fixture.log
+
+  blog-postgres:
+    name: Blog owner PostgreSQL contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_BLOG_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-blog-postgres
+      - name: Execute both explicit owner PostgreSQL scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          cargo test --locked -p rustok-blog --test post_creation postgres_graphql_creation_contract -- --ignored --exact | tee blog-creation-postgres.log
+          grep -Eq '^running 1 test$' blog-creation-postgres.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-creation-postgres.log
+          cargo test --locked -p rustok-blog --test widgets postgres_widget_owner_preview_contract -- --ignored --exact | tee blog-widgets-postgres.log
+          grep -Eq '^running 1 test$' blog-widgets-postgres.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-widgets-postgres.log
