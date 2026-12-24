@@ -2476,7 +2476,7 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   bounded immutable-request-matching OCI receipt, including its opaque job ID,
   fixed image digest, build attempt, source scenario digest, dependency-lock
   digest, toolchain digest, WIT digest, exact component target and Cargo
-  executable SHA-256 (receipt v5), and a
+  executable SHA-256 and exact owner execution fence (receipt v6), and a
   domain-separated digest of the exact request JSON delivered to the launcher,
   before the worker accepts its terminal result. The receipt schema rejects
   unknown fields, so a launcher cannot smuggle unreviewed controls into
@@ -2489,7 +2489,7 @@ untrusted source inside `apps/server` or the runtime sandbox process.
   not a mutable pathname. Publication consumes the sealed worker-finalized
   descriptor value, never the mutable diagnostic file. Local result scope
   includes the pinned Cargo, wasm-tools and optional materializer identities.
-  Deployment must update the launcher v5 and materializer v2 together,
+  Deployment must update the launcher v6 and materializer v3 together,
   protect image tools/ancestors, and provide Linux procfs; descriptor-relative
   output access does not prove whole-tree or provider quiescence.
   Startup and
@@ -4792,3 +4792,17 @@ This plan is complete only when all of the following are proven:
   quarantine, and revocation preserve the same durable revisions and identity;
 - the old hardcoded optional-module runtime path and all internal compatibility
   fallbacks are deleted.
+
+
+### Build execution fencing follow-up (2026-12-24)
+
+The module-build queue now grants execution only on queued-to-running CAS.
+The exact tenant/request/project/attempt must match the queued event. A live
+or expired claim cannot be taken over: redelivery queries the original fence
+through `RecoverCompleted`, which never launches tools. Exact late result
+settlement remains valid. Migration 000352 protects old writer paths; receipt
+scope v3, OCI receipt v6 and dependency materializer receipt v3 bind the exact
+fence. Stop/drain legacy dispatchers and workers before coordinated rollout.
+Outstanding gaps: provider-level distributed identity/quiescence, audited
+operator reconciliation for missing/unbound receipts, and live PostgreSQL and
+OCI deployment evidence.

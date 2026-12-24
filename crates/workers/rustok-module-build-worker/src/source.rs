@@ -58,6 +58,22 @@ impl SourceMaterializer {
         .map_err(|_| "module build attempt reservation unconfirmed".to_string())?
     }
 
+    /// Read-only lookup; never creates an attempt, even if this replica has
+    /// never seen the request. Absence is local uncertainty, not no-effect proof.
+    pub(crate) async fn find_existing(
+        &self,
+        request: &ModuleBuildRequest,
+    ) -> Result<Option<AttemptWorkspace>, String> {
+        let workspace_root = self.workspace_root.clone();
+        let request_id = request.request_id;
+        let attempt = request.attempt;
+        tokio::task::spawn_blocking(move || {
+            AttemptWorkspace::existing(&workspace_root, request_id, attempt)
+        })
+        .await
+        .map_err(|_| "module build receipt lookup unconfirmed".to_string())?
+    }
+
     pub(crate) async fn materialize(
         &self,
         request: &ModuleBuildRequest,
@@ -114,19 +130,33 @@ impl AttemptWorkspace {
             .map_err(|_| "could not clean unstarted module build attempt".into())
     }
 
+    fn existing(
+        workspace_root: &Path,
+        request_id: uuid::Uuid,
+        attempt: u32,
+    ) -> Result<Option<Self>, String> {
+        let root = attempt_root(workspace_root, request_id, attempt)?;
+        match fs::symlink_metadata(&root) {
+            Ok(_) => {
+                validate_attempt_directory(&root)?;
+                Ok(Some(Self {
+                    job_dir: root.join("job"),
+                    root,
+                    is_new: false,
+                    external_started: true,
+                }))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("could not inspect existing module build attempt".into()),
+        }
+    }
+
     pub(crate) fn reserve(
         workspace_root: &Path,
         request_id: uuid::Uuid,
         attempt: u32,
     ) -> Result<Self, String> {
-        // An older worker used the bare request UUID and could remove it
-        // while another process was running. Never adopt that directory.
-        match fs::symlink_metadata(workspace_root.join(request_id.to_string())) {
-            Ok(_) => return Err("legacy module build workspace requires reconciliation".into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err("could not inspect legacy module build workspace".into()),
-        }
-        let root = workspace_root.join(format!("{request_id}-attempt-{attempt}"));
+        let root = attempt_root(workspace_root, request_id, attempt)?;
         let job_dir = root.join("job");
         let is_new = match create_private_directory(&root) {
             Ok(()) => {
@@ -140,25 +170,10 @@ impl AttemptWorkspace {
                     .map_err(|_| "could not persist module build job directory".to_string())?;
                 true
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let metadata = fs::symlink_metadata(&root)
-                    .map_err(|_| "could not inspect existing module build attempt".to_string())?;
-                if !metadata.is_dir() || metadata.file_type().is_symlink() {
-                    return Err("module build attempt fence is not a directory".into());
-                }
-                false
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
             Err(_) => return Err("could not reserve module build attempt directory".into()),
         };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let metadata = fs::symlink_metadata(&root)
-                .map_err(|_| "module build attempt fence cannot be inspected".to_string())?;
-            if !metadata.is_dir() || metadata.permissions().mode() & 0o777 != 0o700 {
-                return Err("module build attempt fence must be private (0700)".into());
-            }
-        }
+        validate_attempt_directory(&root)?;
         Ok(Self {
             root,
             job_dir,
@@ -166,6 +181,36 @@ impl AttemptWorkspace {
             external_started: false,
         })
     }
+}
+
+fn attempt_root(
+    workspace_root: &Path,
+    request_id: uuid::Uuid,
+    attempt: u32,
+) -> Result<PathBuf, String> {
+    // Never adopt a bare request-ID path left by an old worker.
+    match fs::symlink_metadata(workspace_root.join(request_id.to_string())) {
+        Ok(_) => return Err("legacy module build workspace requires reconciliation".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("could not inspect legacy module build workspace".into()),
+    }
+    Ok(workspace_root.join(format!("{request_id}-attempt-{attempt}")))
+}
+
+fn validate_attempt_directory(root: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(root)
+        .map_err(|_| "module build attempt fence cannot be inspected".to_string())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("module build attempt fence is not a directory".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o777 != 0o700 {
+            return Err("module build attempt fence must be private (0700)".into());
+        }
+    }
+    Ok(())
 }
 
 fn create_private_directory(path: &Path) -> std::io::Result<()> {

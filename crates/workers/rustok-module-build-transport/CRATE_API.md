@@ -44,7 +44,7 @@ It operates strictly as a transport boundary:
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- `ExecuteBuildRequest`: Protobuf envelope carrying UTF-8 JSON encoded payload (`module_build_request_json` or `work_item_json`).
+- `ExecuteBuildRequest`: Protobuf envelope carrying UTF-8 JSON encoded payload (`module_build_request_json` with `execution_fence_json`, or static distribution `work_item_json`).
 - `ReadinessRequest`: Empty probe request triggering runtime readiness checks on the worker daemon.
 
 ### Domain Invariants
@@ -71,3 +71,10 @@ Verified via:
 - Scoped verification: `cargo test -p rustok-module-build-transport`.
 - Scoped linter: `cargo clippy -p rustok-module-build-transport --all-targets`.
 - Gatekeeper verification: `python scripts/verify/verify-remediation-gate.py`.
+
+
+For module builds, `ExecuteClaimedBuild` executes the owner-issued claim;
+`RecoverCompleted` reads only the existing terminal receipt. Both require
+an exact validated fence and return it alongside the result; the client rejects
+a missing or different fence. Uncertain outcomes map to reconciliation, not
+an instruction to replay execution.

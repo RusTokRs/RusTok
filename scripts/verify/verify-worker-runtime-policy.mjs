@@ -138,12 +138,14 @@ requireMarkers("crates/workers/rustok-module-build-transport/src/server.rs", [
   "pub fn new(worker: Arc<W>, admission: WorkerAdmission)",
   "let _permit = self.admission.acquire().await?;",
   "self.worker.is_ready()",
-  ".execute_build(request)",
+  ".execute_build(request, fence.clone())",
+  ".recover_completed(request, fence.clone())",
+  "fence.validate_against(&build)",
 ]);
 requireCount(
   "crates/workers/rustok-module-build-transport/src/server.rs",
   "self.admission.acquire().await?",
-  1,
+  2,
 );
 requireMarkers("crates/workers/rustok-module-build-worker/src/main.rs", [
   "WorkerAdmission::from_listener(&listener)",

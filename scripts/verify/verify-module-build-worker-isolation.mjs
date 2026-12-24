@@ -247,8 +247,11 @@ try {
     !jobLauncher.includes('OciJobRuntime') ||
     !jobLauncher.includes('verify_oci_job_receipt') ||
     !jobLauncher.includes('oci-job-receipt.json') ||
-    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 5;') ||
+    !jobLauncher.includes('OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 6;') ||
     !jobLauncher.includes('RUSTOK_MODULE_BUILD_CARGO_DIGEST') ||
+    !jobLauncher.includes('RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST') ||
+    !jobLauncher.includes('"execution_fence_digest"') ||
+    !jobLauncher.includes('async fn recover_completed(') ||
     !jobLauncher.includes('"cargo_digest"') ||
     !jobLauncher.includes('struct OciJobReceipt') ||
     !jobLauncher.includes('oci_job_receipt_requires_the_complete_current_schema') ||

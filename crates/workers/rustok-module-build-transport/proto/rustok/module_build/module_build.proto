@@ -6,16 +6,20 @@ package rustok.module_build;
 // Protobuf supplies only framing, method identity, deadlines, cancellation,
 // and status semantics for the separately deployed build worker.
 service ModuleBuildService {
-  rpc ExecuteBuild(ExecuteBuildRequest) returns (ExecuteBuildResponse);
+  rpc ExecuteClaimedBuild(ExecuteBuildRequest) returns (ExecuteBuildResponse);
+  // Query only a previously persisted local receipt; never execute on a miss.
+  rpc RecoverCompleted(ExecuteBuildRequest) returns (ExecuteBuildResponse);
   rpc GetReadiness(ReadinessRequest) returns (ReadinessResponse);
 }
 
 message ExecuteBuildRequest {
   bytes module_build_request_json = 1;
+  bytes execution_fence_json = 2;
 }
 
 message ExecuteBuildResponse {
   bytes module_build_result_json = 1;
+  bytes execution_fence_json = 2;
 }
 
 message ReadinessRequest {}

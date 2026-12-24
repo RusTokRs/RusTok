@@ -8,10 +8,13 @@ consumer group on the dedicated `module-build` topic. It holds an opaque Events
 commits an offset only after remote worker delivery and owner result persistence
 succeed. A completed replay must validate the exact owner record and result
 digest. An active execution claim is not completion evidence; it leaves the
-offset uncommitted for redelivery after completion or lease expiry.
+offset uncommitted until the exact original claim is settled. Expiry alone
+never grants replay authority. Redelivery calls read-only recovery; if no
+matching receipt is available, the cursor remains blocked.
 Before it exposes a delivery, the adapter verifies every envelope
 identity, event type/schema version, and queued-event payload, then requires
-the payload tenant to equal the envelope tenant. A processing failure leaves
+the payload tenant to equal the envelope tenant. The owner also checks the
+exact project and attempt before granting a claim. A processing failure leaves
 the offset uncommitted; an uncertain ACK must be resolved by broker redelivery
 and exact owner-result replay.
 

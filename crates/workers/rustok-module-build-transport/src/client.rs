@@ -1,19 +1,19 @@
 use async_trait::async_trait;
 use rustok_modules::{
-    ModuleBuildProtocolError, ModuleBuildRequest, ModuleBuildResult, ModuleBuildWorker,
+    ModuleBuildExecutionFence, ModuleBuildProtocolError, ModuleBuildRequest, ModuleBuildResult,
+    ModuleBuildWorker,
 };
-use tokio::sync::Mutex;
-use tonic::Request;
 use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
+use tonic::{Code, Request, Status};
 
 use crate::module_build_proto::module_build_service_client::ModuleBuildServiceClient;
-use crate::module_build_proto::{ExecuteBuildRequest, ReadinessRequest};
+use crate::module_build_proto::{ExecuteBuildRequest, ExecuteBuildResponse, ReadinessRequest};
 
 /// Owner-side adapter for the separately deployed build worker. Connection,
 /// deadline, protocol, and worker errors are returned to the caller; this
 /// adapter never falls back to in-process Cargo execution.
 pub struct GrpcModuleBuildWorker {
-    client: Mutex<ModuleBuildServiceClient<Channel>>,
+    client: ModuleBuildServiceClient<Channel>,
 }
 
 impl std::fmt::Debug for GrpcModuleBuildWorker {
@@ -26,7 +26,7 @@ impl std::fmt::Debug for GrpcModuleBuildWorker {
 impl GrpcModuleBuildWorker {
     fn from_channel(channel: Channel) -> Self {
         Self {
-            client: Mutex::new(ModuleBuildServiceClient::new(channel)),
+            client: ModuleBuildServiceClient::new(channel),
         }
     }
 
@@ -49,8 +49,7 @@ impl GrpcModuleBuildWorker {
     pub async fn check_readiness(&self) -> Result<(), String> {
         let response = self
             .client
-            .lock()
-            .await
+            .clone()
             .get_readiness(Request::new(ReadinessRequest {}))
             .await
             .map_err(|error| error.to_string())?
@@ -68,20 +67,88 @@ impl ModuleBuildWorker for GrpcModuleBuildWorker {
     async fn execute_build(
         &self,
         request: ModuleBuildRequest,
+        fence: ModuleBuildExecutionFence,
     ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
-        let payload = serde_json::to_vec(&request)
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
+        let payload = encode_request(&request, &fence)?;
         let response = self
             .client
-            .lock()
+            .clone()
+            .execute_claimed_build(Request::new(payload))
             .await
-            .execute_build(Request::new(ExecuteBuildRequest {
-                module_build_request_json: payload,
-            }))
-            .await
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?
+            .map_err(decode_status)?
             .into_inner();
-        serde_json::from_slice(&response.module_build_result_json)
-            .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))
+        decode_result(response, &request, &fence)
+    }
+
+    async fn recover_completed(
+        &self,
+        request: ModuleBuildRequest,
+        fence: ModuleBuildExecutionFence,
+    ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+        let payload = encode_request(&request, &fence)?;
+        let response = self
+            .client
+            .clone()
+            .recover_completed(Request::new(payload))
+            .await
+            .map_err(decode_status)?
+            .into_inner();
+        decode_result(response, &request, &fence)
+    }
+}
+
+fn encode_request(
+    request: &ModuleBuildRequest,
+    fence: &ModuleBuildExecutionFence,
+) -> Result<ExecuteBuildRequest, ModuleBuildProtocolError> {
+    request.validate()?;
+    fence.validate_against(request)?;
+    let payload =
+        serde_json::to_vec(request).map_err(|_| ModuleBuildProtocolError::InvalidRequest)?;
+    let execution_fence_json =
+        serde_json::to_vec(fence).map_err(|_| ModuleBuildProtocolError::InvalidRequest)?;
+    Ok(ExecuteBuildRequest {
+        module_build_request_json: payload,
+        execution_fence_json,
+    })
+}
+
+fn decode_result(
+    response: ExecuteBuildResponse,
+    request: &ModuleBuildRequest,
+    expected_fence: &ModuleBuildExecutionFence,
+) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+    validate_returned_fence(&response.execution_fence_json, expected_fence)?;
+    let result: ModuleBuildResult = serde_json::from_slice(&response.module_build_result_json)
+        .map_err(|_| ModuleBuildProtocolError::InvalidResult)?;
+    result.validate_against(request)?;
+    if matches!(
+        result.outcome,
+        rustok_modules::ModuleBuildOutcome::Succeeded
+    ) && result.publication.is_none()
+    {
+        return Err(ModuleBuildProtocolError::InvalidResult);
+    }
+    Ok(result)
+}
+
+pub(crate) fn validate_returned_fence(
+    bytes: &[u8],
+    expected_fence: &ModuleBuildExecutionFence,
+) -> Result<(), ModuleBuildProtocolError> {
+    let returned: ModuleBuildExecutionFence =
+        serde_json::from_slice(bytes).map_err(|_| ModuleBuildProtocolError::InvalidResult)?;
+    if &returned != expected_fence {
+        return Err(ModuleBuildProtocolError::InvalidResult);
+    }
+    Ok(())
+}
+
+pub(crate) fn decode_status(status: Status) -> ModuleBuildProtocolError {
+    match status.code() {
+        Code::InvalidArgument => ModuleBuildProtocolError::InvalidRequest,
+        Code::FailedPrecondition => ModuleBuildProtocolError::InvalidResult,
+        Code::Aborted => ModuleBuildProtocolError::ReconciliationRequired,
+        _ => ModuleBuildProtocolError::Transport("module build worker unavailable".into()),
     }
 }

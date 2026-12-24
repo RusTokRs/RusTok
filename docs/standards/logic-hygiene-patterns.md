@@ -7413,3 +7413,16 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   persist the actor-bound receipt with both queue mutations. Treat recorded
   remaining counts as a snapshot, not as proof that in-flight work stopped.
 - **Owner:** [queue-drain service](../../crates/modules/rustok-modules/src/queue_drain.rs).
+
+
+### P-MODULE-BUILD-EXACT-EXECUTION-FENCE — lease expiry does not grant execution
+
+- **Observed defect:** Replacing an expired module-build claim can launch a
+  second remote OCI/signing operation while the original is unresolved.
+- **Remediation:** Only queued-to-running owner CAS grants execution, with
+  exact event identity. Preserve live/expired claim, query only an exact
+  fence-bound terminal receipt, accept late evidence only for the current
+  claim, and protect the transition in storage. Unresolved receipts block
+  acknowledgement. Local receipt caching is not global provider quiescence.
+- **Verification:** `build::tests::lost_response_redelivery_queries_only_receipt_and_never_redispatches`,
+  `build::tests::database_fence_rejects_old_dispatcher_reclaim_and_sqlite_replace`.

@@ -1,7 +1,7 @@
 # Module Build Worker Transport
 
 - Date: 2026-07-16
-- Amended: 2026-08-09
+- Amended: 2026-12-24
 - Status: Accepted
 
 ## Context
@@ -17,15 +17,15 @@ authenticated readiness and no accidental in-process fallback.
 Use a dedicated `rustok-module-build-transport` support crate. It maps the
 owner-owned `ModuleBuildWorker` port onto the single current tonic gRPC service
 whose
-bodies are canonical JSON serializations of `ModuleBuildRequest` and
-`ModuleBuildResult`. `rustok-worker-transport` owns the shared mTLS listener
+bodies are canonical JSON serializations of `ModuleBuildRequest`,
+`ModuleBuildExecutionFence` and `ModuleBuildResult`. `rustok-worker-transport` owns the shared mTLS listener
 baseline used by both verification and build workers. Production callers use
 mTLS and the same authenticated listener exposes readiness. The transport
 contains no build policy, source/CAS access, database access, result
 persistence, or Cargo execution.
 
 `rustok-module-build-worker` is the separate process/OCI-job boundary. It
-accepts only the immutable request, invokes a fixed image-owned job runner with
+accepts only the immutable request and exact owner-issued fence, invokes a fixed image-owned job runner with
 a cleared environment, enforces the request deadline/output cap, and returns a
 validated terminal result. Before becoming ready, the worker must load a
 bounded deployment-owned isolation attestation that matches the selected
@@ -40,8 +40,8 @@ The shared worker transport owns one process-wide bounded admission semaphore,
 not merely tonic's per-connection limit. Expensive verification and build RPCs
 must acquire it with a bounded wait; readiness remains permit-free so saturation
 is observable. Worker hosts use the shared SIGTERM/Ctrl+C future with tonic
-graceful shutdown, and every external subprocess uses kill-on-drop semantics so
-cancellation cannot orphan tool execution.
+graceful shutdown, and external subprocesses use bounded owned termination/exit observation.
+Dropping an RPC or expiring its lease is not proof that an external job stopped.
 
 The build worker has no attestation-free construction path. Its bounded
 isolation-attestation schema rejects unknown fields, and the worker reloads the
@@ -155,3 +155,25 @@ terminal outcome. Its client exposes only the mTLS connection constructor.
 - Build execution and OCI-job isolation remain worker-owned follow-up work;
   readiness attestation is required before deployment evidence can close that
   work.
+
+
+## Execution authority and uncertain outcomes (2026-12-24)
+
+The durable owner CAS grants a claim only from queued to running; a broker
+event also matches the exact tenant, request, project and attempt. Live and
+expired running claims preserve the same UUID/revision, cannot be reset or
+replaced, and authorize only the current `RecoverCompleted` RPC. An exact
+late receipt can settle the original claim and commit the result/event
+atomically. Migration 000352 fences the old reclaim paths. Missing or invalid
+evidence leaves the delivery outstanding; operator recovery requires separate
+proof of provider quiescence and outcome, and is not implemented by expiry.
+
+`ExecuteClaimedBuild` replaces the previous module-build RPC (no compatibility
+fallback). Both methods validate and echo the exact execution fence. Local
+receipt scope v3, OCI job receipt v6 and materializer receipt v3 bind that
+fence; recovery cannot create a workspace or launch an external program.
+Stop/drain old dispatchers, workers and launchers before migration and
+coordinated rollout; reconcile pre-existing unbound claims separately.
+This protects canonical dispatcher redelivery, not arbitrary direct RPC
+replays across replicas or global provider exactly-once execution; the
+deployment must independently prove external effect identity and quiescence.

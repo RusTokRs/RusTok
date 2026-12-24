@@ -54,7 +54,7 @@ reconcile and reclaim bounded ephemeral storage without discarding an
 unsettled attempt or permitting duplicate work. Linux is required; stop old
 workers and reconcile their bare request-ID directories before adopting the
 new attempt layout. Configure the new Cargo/wasm-tools/materializer digests,
-update the launcher to OCI receipt v5 and optional materializer to receipt v2
+update the launcher to OCI receipt v6 and optional materializer to receipt v3
 coordinately; old local result scopes must be reconciled, not replayed with
 new tool pins. The deployment must protect tool paths and ancestors; digest
 checks are not an atomic exec-by-descriptor guarantee. Linux procfs is
@@ -64,3 +64,12 @@ execution and physical settlement remain separate deployment evidence.
 
 See [local documentation](./docs/README.md) and the
 [control-plane plan](../../../docs/modules/module-control-plane-consolidation-plan.md).
+
+
+The dispatcher and worker must be stopped/drained before this coordinated
+protocol change and migration 000352. The current methods are
+`ExecuteClaimedBuild` and read-only `RecoverCompleted`. The request and
+response carry the same owner-issued execution fence. Recovery never reserves a
+workspace or invokes any external program. An exact local terminal receipt
+may settle the original claim after expiry; absence, corruption or a legacy
+unbound receipt requires reconciliation, never automatic redispatch.

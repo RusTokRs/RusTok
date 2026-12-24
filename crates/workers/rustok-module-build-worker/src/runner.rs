@@ -12,11 +12,11 @@ use rustok_build_publication::{
     SignedOciArtifactPublicationError, publish_signed_oci_artifact, validate_fixed_program,
 };
 use rustok_modules::{
-    ArtifactAdmissionLimits, ModuleBuildDiagnostic, ModuleBuildEvidence, ModuleBuildFailureCode,
-    ModuleBuildMetrics, ModuleBuildNextAction, ModuleBuildOutcome, ModuleBuildProtocolError,
-    ModuleBuildPublicationReceipt, ModuleBuildRequest, ModuleBuildResult, ModuleBuildScenario,
-    ModuleBuildSignatureAuthority, ModuleBuildWorker, ModuleBuildWorkerReadiness,
-    OciArtifactPublicationTarget,
+    ArtifactAdmissionLimits, ModuleBuildDiagnostic, ModuleBuildEvidence, ModuleBuildExecutionFence,
+    ModuleBuildFailureCode, ModuleBuildMetrics, ModuleBuildNextAction, ModuleBuildOutcome,
+    ModuleBuildProtocolError, ModuleBuildPublicationReceipt, ModuleBuildRequest, ModuleBuildResult,
+    ModuleBuildScenario, ModuleBuildSignatureAuthority, ModuleBuildWorker,
+    ModuleBuildWorkerReadiness, OciArtifactPublicationTarget,
 };
 use rustok_sandbox::LocalSandboxScenario;
 use serde::{Deserialize, Serialize};
@@ -45,7 +45,7 @@ const LOCAL_TERMINAL_RECEIPT_VERSION: u32 = 1;
 /// External receipt contract emitted by the independently deployed OCI-job
 /// launcher. A new version is required whenever a launcher claim becomes part
 /// of the worker's acceptance decision.
-const OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 5;
+const OCI_JOB_RECEIPT_PROTOCOL_VERSION: u32 = 6;
 
 /// Deployment-owned OCI job runtime required for untrusted build execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +152,7 @@ struct OciJobReceipt {
     component_target: String,
     cargo_digest: String,
     request_digest: String,
+    execution_fence_digest: String,
     runtime: String,
     image_digest: String,
     job_id: String,
@@ -165,6 +166,7 @@ impl OciJobReceipt {
         image_digest: &str,
         request_digest: &str,
         cargo_digest: &str,
+        execution_fence_digest: &str,
     ) -> bool {
         self.protocol_version == OCI_JOB_RECEIPT_PROTOCOL_VERSION
             && self.request_id == request.request_id.to_string()
@@ -177,6 +179,7 @@ impl OciJobReceipt {
             && self.component_target == request.toolchain.component_target
             && self.cargo_digest == cargo_digest
             && self.request_digest == request_digest
+            && self.execution_fence_digest == execution_fence_digest
             && self.runtime == runtime.as_str()
             && self.image_digest == image_digest
             && is_valid_oci_job_id(&self.job_id)
@@ -380,8 +383,10 @@ impl ModuleBuildWorker for OciJobBuildWorker {
     async fn execute_build(
         &self,
         request: ModuleBuildRequest,
+        fence: ModuleBuildExecutionFence,
     ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
         request.validate()?;
+        fence.validate_against(&request)?;
         let execution_timeout = self
             .request_timeout
             .min(Duration::from_millis(request.limits.wall_clock_ms));
@@ -390,7 +395,7 @@ impl ModuleBuildWorker for OciJobBuildWorker {
             .ok_or(ModuleBuildProtocolError::InvalidLimits)?;
         let result = timeout_at(
             execution_deadline,
-            self.execute_build_until(request, execution_deadline),
+            self.execute_build_until(request, fence, execution_deadline),
         )
         .await
         .map_err(|_| {
@@ -405,12 +410,54 @@ impl ModuleBuildWorker for OciJobBuildWorker {
         }
         result
     }
+
+    async fn recover_completed(
+        &self,
+        request: ModuleBuildRequest,
+        fence: ModuleBuildExecutionFence,
+    ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+        request.validate()?;
+        fence.validate_against(&request)?;
+        // This path cannot reserve a directory, materialize source, invoke
+        // a tool or publish. A local miss never proves remote absence.
+        let deadline = Instant::now()
+            .checked_add(self.request_timeout)
+            .ok_or(ModuleBuildProtocolError::InvalidLimits)?;
+        let result = timeout_at(deadline, async {
+            if !self.is_ready() {
+                return Err(ModuleBuildProtocolError::ReconciliationRequired);
+            }
+            let workspace = self
+                .source_materializer
+                .find_existing(&request)
+                .await
+                .map_err(|_| ModuleBuildProtocolError::ReconciliationRequired)?
+                .ok_or(ModuleBuildProtocolError::ReconciliationRequired)?;
+            let request_json = serde_json::to_vec(&request)
+                .map_err(|_| ModuleBuildProtocolError::InvalidRequest)?;
+            let digest = oci_job_request_digest(&request_json);
+            let local_scope = self.local_receipt_scope(&fence)?;
+            tokio::task::spawn_blocking(move || {
+                load_terminal_receipt(&workspace, &request, &digest, &local_scope)
+            })
+            .await
+            .map_err(|_| ModuleBuildProtocolError::ReconciliationRequired)?
+            .map_err(|_| ModuleBuildProtocolError::ReconciliationRequired)
+        })
+        .await
+        .map_err(|_| ModuleBuildProtocolError::ReconciliationRequired)?;
+        if Instant::now() >= deadline {
+            return Err(ModuleBuildProtocolError::ReconciliationRequired);
+        }
+        result
+    }
 }
 
 impl OciJobBuildWorker {
     async fn execute_build_until(
         &self,
         request: ModuleBuildRequest,
+        fence: ModuleBuildExecutionFence,
         execution_deadline: Instant,
     ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
         if !self.is_ready() {
@@ -421,7 +468,7 @@ impl OciJobBuildWorker {
         let request_json = serde_json::to_vec(&request)
             .map_err(|error| ModuleBuildProtocolError::Transport(error.to_string()))?;
         let request_digest = oci_job_request_digest(&request_json);
-        let local_scope = self.local_receipt_scope()?;
+        let local_scope = self.local_receipt_scope(&fence)?;
         let mut workspace = self
             .source_materializer
             .reserve(&request)
@@ -443,6 +490,7 @@ impl OciJobBuildWorker {
                 &request,
                 &request_json,
                 &request_digest,
+                &fence.protocol_digest(),
                 &mut workspace,
                 execution_deadline,
             )
@@ -492,8 +540,12 @@ impl OciJobBuildWorker {
         })?
     }
 
-    fn local_receipt_scope(&self) -> Result<String, ModuleBuildProtocolError> {
+    fn local_receipt_scope(
+        &self,
+        fence: &ModuleBuildExecutionFence,
+    ) -> Result<String, ModuleBuildProtocolError> {
         let bytes = serde_json::to_vec(&(
+            fence,
             self.job_runtime.as_str(),
             &self.job_image_digest,
             &self.job_launcher_digest,
@@ -508,7 +560,7 @@ impl OciJobBuildWorker {
             ModuleBuildProtocolError::Transport("local receipt scope encoding failed".into())
         })?;
         let mut hasher = Sha256::new();
-        hasher.update(b"rustok.module.build.local-receipt-scope.v2\0");
+        hasher.update(b"rustok.module.build.local-receipt-scope.v3\0");
         hasher.update(bytes);
         Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
     }
@@ -518,6 +570,7 @@ impl OciJobBuildWorker {
         request: &ModuleBuildRequest,
         request_json: &[u8],
         request_digest: &str,
+        execution_fence_digest: &str,
         workspace: &mut AttemptWorkspace,
         execution_deadline: Instant,
     ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
@@ -641,6 +694,7 @@ impl OciJobBuildWorker {
                         source.source_dir(),
                         source.job_dir(),
                         request,
+                        execution_fence_digest,
                         execution_deadline,
                     )
                     .await
@@ -748,6 +802,10 @@ impl OciJobBuildWorker {
             )
             .env("RUSTOK_MODULE_BUILD_REQUEST_DIGEST", request_digest)
             .env(
+                "RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST",
+                execution_fence_digest,
+            )
+            .env(
                 "RUSTOK_MODULE_BUILD_PROTOCOL_VERSION",
                 request.protocol_version.to_string(),
             )
@@ -809,6 +867,7 @@ impl OciJobBuildWorker {
             &self.job_image_digest,
             request_digest,
             self.cargo_metadata.cargo_digest(),
+            execution_fence_digest,
         )
         .await?;
         result.validate_against(request)?;
@@ -1071,11 +1130,7 @@ fn load_terminal_receipt(
 ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
     use std::io::Read;
     let path = workspace.root.join(TERMINAL_RECEIPT_FILE);
-    let unavailable = || {
-        ModuleBuildProtocolError::Transport(
-            "existing build attempt has no valid terminal receipt; reconcile before retry".into(),
-        )
-    };
+    let unavailable = || ModuleBuildProtocolError::ReconciliationRequired;
     let metadata = std::fs::symlink_metadata(&path).map_err(|_| unavailable())?;
     if !metadata.is_file()
         || metadata.file_type().is_symlink()
@@ -1220,6 +1275,7 @@ async fn verify_oci_job_receipt(
     image_digest: &str,
     request_digest: &str,
     cargo_digest: &str,
+    execution_fence_digest: &str,
 ) -> Result<(), ModuleBuildProtocolError> {
     let output_dir = output_dir.clone();
     let bytes = tokio::task::spawn_blocking(move || {
@@ -1231,7 +1287,14 @@ async fn verify_oci_job_receipt(
     let receipt: OciJobReceipt = serde_json::from_slice(&bytes).map_err(|_| {
         ModuleBuildProtocolError::Transport("OCI job receipt has invalid JSON".into())
     })?;
-    if !receipt.matches_request(request, runtime, image_digest, request_digest, cargo_digest) {
+    if !receipt.matches_request(
+        request,
+        runtime,
+        image_digest,
+        request_digest,
+        cargo_digest,
+        execution_fence_digest,
+    ) {
         return Err(ModuleBuildProtocolError::Transport(
             "OCI job receipt does not match the immutable build request".to_string(),
         ));
@@ -1552,6 +1615,7 @@ pub(crate) mod tests {
             "component_target": "wasm32-wasip2",
             "cargo_digest": format!("sha256:{}", "1".repeat(64)),
             "request_digest": format!("sha256:{}", "e".repeat(64)),
+            "execution_fence_digest": format!("sha256:{}", "2".repeat(64)),
             "runtime": "gvisor",
             "image_digest": format!("sha256:{}", "f".repeat(64)),
             "job_id": "module-build/8ba1a4e8-229e-4a94-93d7-2a16c4b69f26"
@@ -1565,6 +1629,12 @@ pub(crate) mod tests {
             .remove("component_target");
         assert!(serde_json::from_value::<OciJobReceipt>(without_component_target).is_err());
 
+        let mut without_fence = receipt.clone();
+        without_fence
+            .as_object_mut()
+            .unwrap()
+            .remove("execution_fence_digest");
+        assert!(serde_json::from_value::<OciJobReceipt>(without_fence).is_err());
         let mut without_cargo_digest = receipt.clone();
         without_cargo_digest
             .as_object_mut()
@@ -1664,6 +1734,7 @@ pub(crate) mod tests {
             component_target: request.toolchain.component_target.clone(),
             cargo_digest: format!("sha256:{}", "1".repeat(64)),
             request_digest: request_digest.clone(),
+            execution_fence_digest: format!("sha256:{}", "2".repeat(64)),
             runtime: "gvisor".to_string(),
             image_digest: image_digest.clone(),
             job_id: "module-build/8ba1a4e8-229e-4a94-93d7-2a16c4b69f26".to_string(),
@@ -1674,6 +1745,7 @@ pub(crate) mod tests {
             &image_digest,
             &request_digest,
             &format!("sha256:{}", "1".repeat(64)),
+            &format!("sha256:{}", "2".repeat(64)),
         ));
 
         assert!(!receipt.matches_request(
@@ -1681,10 +1753,19 @@ pub(crate) mod tests {
             OciJobRuntime::Gvisor,
             &image_digest,
             &request_digest,
+            &format!("sha256:{}", "3".repeat(64)),
             &format!("sha256:{}", "2".repeat(64)),
         ));
+        assert!(!receipt.matches_request(
+            &request,
+            OciJobRuntime::Gvisor,
+            &image_digest,
+            &request_digest,
+            &format!("sha256:{}", "1".repeat(64)),
+            &format!("sha256:{}", "3".repeat(64)),
+        ));
         let old_receipt = OciJobReceipt {
-            protocol_version: 4,
+            protocol_version: 5,
             ..receipt.clone()
         };
         assert!(!old_receipt.matches_request(
@@ -1693,6 +1774,7 @@ pub(crate) mod tests {
             &image_digest,
             &request_digest,
             &format!("sha256:{}", "1".repeat(64)),
+            &format!("sha256:{}", "2".repeat(64)),
         ));
 
         let receipt_with_substituted_scenario = OciJobReceipt {
@@ -1705,6 +1787,7 @@ pub(crate) mod tests {
             &image_digest,
             &request_digest,
             &format!("sha256:{}", "1".repeat(64)),
+            &format!("sha256:{}", "2".repeat(64)),
         ));
 
         let receipt_with_native_target = OciJobReceipt {
@@ -1717,6 +1800,7 @@ pub(crate) mod tests {
             &image_digest,
             &request_digest,
             &format!("sha256:{}", "1".repeat(64)),
+            &format!("sha256:{}", "2".repeat(64)),
         ));
     }
 
@@ -1810,6 +1894,13 @@ pub(crate) mod tests {
         use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
         let request = fixture_request();
         request.validate().unwrap();
+        let fence = rustok_modules::ModuleBuildExecutionFence {
+            claim_id: Uuid::new_v4(),
+            revision: 2,
+            tenant_id: request.context.tenant_id.unwrap(),
+            request_id: request.request_id,
+            attempt: request.attempt,
+        };
         let root = env::temp_dir().join(format!("rustok-build-entrypoint-{}", Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         for name in ["source", "work", "cargo"] {
@@ -1875,28 +1966,67 @@ pub(crate) mod tests {
             isolation,
         )
         .unwrap();
-        assert!(worker.execute_build(request.clone()).await.is_err());
+        assert!(matches!(
+            worker
+                .recover_completed(request.clone(), fence.clone())
+                .await,
+            Err(rustok_modules::ModuleBuildProtocolError::ReconciliationRequired)
+        ));
+        assert_eq!(fs::read_dir(root.join("work")).unwrap().count(), 0);
+        assert!(
+            worker
+                .execute_build(request.clone(), fence.clone())
+                .await
+                .is_err()
+        );
         assert_eq!(fs::read_dir(root.join("work")).unwrap().count(), 0);
         let blob = root
             .join("source")
             .join(format!("{}.tar", &request.source.digest[7..]));
         fs::write(&blob, b"wrong archive").unwrap();
-        let result = worker.execute_build(request.clone()).await.unwrap();
+        let result = worker
+            .execute_build(request.clone(), fence.clone())
+            .await
+            .unwrap();
         assert_eq!(
             result.outcome,
             ModuleBuildOutcome::Failed(ModuleBuildFailureCode::SourceDigestMismatch)
         );
         fs::remove_file(blob).unwrap();
-        assert_eq!(worker.execute_build(request.clone()).await.unwrap(), result);
+        assert_eq!(
+            worker
+                .execute_build(request.clone(), fence.clone())
+                .await
+                .unwrap(),
+            result
+        );
+        assert_eq!(
+            worker
+                .recover_completed(request.clone(), fence.clone())
+                .await
+                .unwrap(),
+            result
+        );
+        let mut wrong_fence = fence.clone();
+        wrong_fence.claim_id = Uuid::new_v4();
+        assert!(matches!(
+            worker.recover_completed(request.clone(), wrong_fence).await,
+            Err(rustok_modules::ModuleBuildProtocolError::ReconciliationRequired)
+        ));
         assert!(worker.is_ready());
         fs::write(&wasm_tool, b"mutated").unwrap();
         assert!(!worker.is_ready());
-        assert!(worker.execute_build(request.clone()).await.is_err());
+        assert!(
+            worker
+                .execute_build(request.clone(), fence.clone())
+                .await
+                .is_err()
+        );
         fs::write(&wasm_tool, script).unwrap();
         assert!(worker.is_ready());
         let mut changed = request;
         changed.context.trace_id = "changed".into();
-        assert!(worker.execute_build(changed).await.is_err());
+        assert!(worker.execute_build(changed, fence.clone()).await.is_err());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1912,6 +2042,7 @@ pub(crate) mod tests {
             endpoints: endpoints.clone(),
         };
         request.validate().unwrap();
+        let fence_digest = format!("sha256:{}", "d".repeat(64));
         let root = env::temp_dir().join(format!("rustok-materializer-receipt-{}", Uuid::new_v4()));
         fs::create_dir(&root).unwrap();
         let source = root.join("source");
@@ -1920,12 +2051,14 @@ pub(crate) mod tests {
             (0, request.attempt, "materialized"),
             (1, request.attempt + 1, "materialized"),
             (2, request.attempt, "endpoint_denied"),
+            (3, request.attempt, "materialized"),
         ] {
             let job = root.join(format!("job-{index}"));
             fs::create_dir(&job).unwrap();
             let program = root.join(format!("materializer-{index}"));
             let receipt = serde_json::json!({
-                "protocol_version":2,
+                "protocol_version":3,
+                "execution_fence_digest": if index == 3 { format!("sha256:{}", "e".repeat(64)) } else { fence_digest.clone() },
                 "request_digest":"__REQUEST_DIGEST__",
                 "request_id":request.request_id.to_string(),
                 "attempt":attempt,
@@ -1952,12 +2085,13 @@ printf '%s%s%s' '{prefix}' "$RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGES
                     &source,
                     &job,
                     &request,
+                    &fence_digest,
                     tokio::time::Instant::now() + Duration::from_secs(5),
                 )
                 .await;
             match index {
                 0 => assert_eq!(actual.unwrap(), job.join("materialized-cargo-home")),
-                1 => assert!(matches!(
+                1 | 3 => assert!(matches!(
                     actual,
                     Err(DependencyMaterializationError::Internal(_))
                 )),

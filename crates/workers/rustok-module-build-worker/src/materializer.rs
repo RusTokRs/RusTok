@@ -10,7 +10,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
-const MATERIALIZER_PROTOCOL_VERSION: u32 = 2;
+const MATERIALIZER_PROTOCOL_VERSION: u32 = 3;
 const MAX_CACHE_ENTRIES: usize = 65_536;
 
 /// Deployment-owned client for a separately isolated OCI dependency
@@ -53,6 +53,7 @@ impl OciScopedDependencyMaterializer {
         source_dir: &Path,
         job_dir: &Path,
         request: &ModuleBuildRequest,
+        execution_fence_digest: &str,
         deadline: Instant,
     ) -> Result<PathBuf, DependencyMaterializationError> {
         let ModuleBuildNetworkPolicy::ScopedDependencyMaterialization { endpoints } =
@@ -84,6 +85,10 @@ impl OciScopedDependencyMaterializer {
             .env(
                 "RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGEST",
                 &request_digest,
+            )
+            .env(
+                "RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_EXECUTION_FENCE_DIGEST",
+                execution_fence_digest,
             )
             .env(
                 "RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_SOURCE_DIR",
@@ -120,6 +125,7 @@ impl OciScopedDependencyMaterializer {
             })?;
         if receipt.protocol_version != MATERIALIZER_PROTOCOL_VERSION
             || receipt.request_digest != request_digest
+            || receipt.execution_fence_digest != execution_fence_digest
             || receipt.request_id != request.request_id.to_string()
             || receipt.attempt != request.attempt
             || receipt.source_digest != request.source.digest
@@ -160,6 +166,7 @@ enum MaterializationOutcome {
 struct MaterializationReceipt {
     protocol_version: u32,
     request_digest: String,
+    execution_fence_digest: String,
     request_id: String,
     attempt: u32,
     source_digest: String,

@@ -1,6 +1,6 @@
 use rustok_modules::{
-    ModuleBuildProtocolError, ModuleBuildRequest, ModuleBuildResult, ModuleBuildWorker,
-    ModuleBuildWorkerReadiness, ModuleStaticDistributionCompletionOutcome,
+    ModuleBuildExecutionFence, ModuleBuildProtocolError, ModuleBuildRequest, ModuleBuildResult,
+    ModuleBuildWorker, ModuleBuildWorkerReadiness, ModuleStaticDistributionCompletionOutcome,
     ModuleStaticDistributionExecutor, ModuleStaticDistributionExecutorError,
     ModuleStaticDistributionExecutorReadiness, ModuleStaticDistributionWorkItem,
 };
@@ -51,11 +51,13 @@ fn crate_api_contract_specification_is_complete() {
 fn module_build_proto_structures_invariants() {
     let req = MbExecuteBuildRequest {
         module_build_request_json: b"{\"test\": 1}".to_vec(),
+        execution_fence_json: Vec::new(),
     };
     assert_eq!(req.module_build_request_json, b"{\"test\": 1}");
 
     let resp = MbExecuteBuildResponse {
         module_build_result_json: b"{\"success\": true}".to_vec(),
+        execution_fence_json: Vec::new(),
     };
     assert_eq!(resp.module_build_result_json, b"{\"success\": true}");
 
@@ -107,8 +109,17 @@ impl ModuleBuildWorker for DummyWorker {
     async fn execute_build(
         &self,
         _request: ModuleBuildRequest,
+        _fence: ModuleBuildExecutionFence,
     ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
         Err(ModuleBuildProtocolError::Transport("dummy".to_string()))
+    }
+
+    async fn recover_completed(
+        &self,
+        _: ModuleBuildRequest,
+        _: ModuleBuildExecutionFence,
+    ) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+        Err(ModuleBuildProtocolError::ReconciliationRequired)
     }
 }
 
@@ -150,4 +161,50 @@ fn service_adapters_debug_formatting() {
     let dist_service = StaticDistributionGrpcService::new(Arc::new(DummyExecutor));
     let dist_debug = format!("{dist_service:?}");
     assert!(dist_debug.contains("StaticDistributionGrpcService"));
+}
+
+#[test]
+fn module_build_uncertain_outcome_and_error_redaction() {
+    use crate::{client::decode_status, server::worker_status};
+    let status = worker_status(ModuleBuildProtocolError::ReconciliationRequired);
+    assert_eq!(status.code(), Code::Aborted);
+    assert!(matches!(
+        decode_status(status),
+        ModuleBuildProtocolError::ReconciliationRequired
+    ));
+    let status = worker_status(ModuleBuildProtocolError::Transport(
+        "private-provider-path".into(),
+    ));
+    assert_eq!(status.code(), Code::Unavailable);
+    assert!(!status.message().contains("private-provider-path"));
+    assert!(matches!(
+        decode_status(tonic::Status::unavailable("private-provider-path")),
+        ModuleBuildProtocolError::Transport(message) if !message.contains("private-provider-path")
+    ));
+    assert!(matches!(
+        decode_status(worker_status(ModuleBuildProtocolError::InvalidRequest)),
+        ModuleBuildProtocolError::InvalidRequest
+    ));
+    assert!(matches!(
+        decode_status(worker_status(ModuleBuildProtocolError::InvalidResult)),
+        ModuleBuildProtocolError::InvalidResult
+    ));
+}
+
+#[test]
+fn module_build_result_rejects_missing_or_substituted_execution_fence() {
+    use crate::client::validate_returned_fence;
+    let expected: ModuleBuildExecutionFence = serde_json::from_value(serde_json::json!({
+        "claim_id":"45def883-d727-4f85-a47f-398d2fee6c98",
+        "revision":2,
+        "tenant_id":"e14de0dd-a5b0-4da4-9aa0-65309c3e0f41",
+        "request_id":"c6de8ef1-b54a-4db5-85c7-2c87276b8ca1",
+        "attempt":1
+    }))
+    .expect("fence");
+    assert!(validate_returned_fence(&serde_json::to_vec(&expected).unwrap(), &expected).is_ok());
+    assert!(validate_returned_fence(&[], &expected).is_err());
+    let mut foreign = expected.clone();
+    foreign.revision += 1;
+    assert!(validate_returned_fence(&serde_json::to_vec(&foreign).unwrap(), &expected).is_err());
 }

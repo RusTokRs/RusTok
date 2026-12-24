@@ -7,11 +7,13 @@ and commits an offset only after the owner persists a terminal result.
 The result event uses the Events publisher selected for the shared owner
 database and commits in the same transaction as that result.
 Before invoking the remote worker, the dispatcher obtains the owner-issued
-durable build claim. A duplicate delivery that finds a live claim elsewhere is
-left unacknowledged without starting another worker; only the claim holder can
-persist the terminal result. If that holder is lost, the owner allows a later
-delivery to replace the claim only after its lease expires. A completed replay
-must reload and validate the exact owner result before acknowledging.
+durable build claim. The queued event must match tenant, request, project and
+attempt. Only the queued-to-running transition authorizes execution. Redelivery
+while running, even after lease expiry, can only query the exact claim's
+completed receipt; it cannot replace the claim or start another execution.
+An unresolved outcome leaves the cursor unacknowledged, potentially blocking
+later messages until reconciliation. A completed replay must reload and
+validate the exact owner result before acknowledging.
 
 The `rustok-module-build-dispatcher` binary is the separately deployable host
 for that adapter. It has only a database connection, external Iggy credentials,

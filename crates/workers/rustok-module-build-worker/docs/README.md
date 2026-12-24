@@ -139,9 +139,9 @@ environment. `RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_REQUEST_DIGEST` is the
 SHA-256 of the exact stdin bytes, domain-separated by
 `rustok.module.build.materializer-request.v1`, NUL, and the big-endian u64
 byte length. The materializer must write exactly one strict JSON receipt:
-`protocol_version: 2`, `request_digest`, `request_id`, `attempt`,
+`protocol_version: 3`, `request_digest`, `execution_fence_digest`, `request_id`, `attempt`,
 `source_digest`, `dependency_lock_digest`, the exact ordered `endpoints`,
-and `outcome` (`materialized` or `endpoint_denied`). A v1, unknown-field,
+and `outcome` (`materialized` or `endpoint_denied`). A legacy, unknown-field,
 mismatched or incomplete receipt is infrastructure failure, not endpoint
 denial. It
 must not create `config` or `config.toml` in Cargo home, links anywhere in that
@@ -194,7 +194,7 @@ request-scoped source/output/target/home paths, the fixed
 a verified `CARGO_HOME`, and
 `CARGO_NET_OFFLINE=true`. The launcher must independently verify the exact Cargo digest in the pinned
 OCI job image before use and invoke that fixed executable. The exposed
-`RUSTOK_MODULE_BUILD_OCI_JOB_RECEIPT_PROTOCOL_VERSION` is 5. The job must
+`RUSTOK_MODULE_BUILD_OCI_JOB_RECEIPT_PROTOCOL_VERSION` is 6. The job must
 not clear or override offline mode. Cargo homes containing config or
 credential files are rejected. The worker uses a fixed image-owned workdir,
 caps aggregate stdout/stderr by the request output limit while reading it,
@@ -229,7 +229,7 @@ and reconcile legacy paths before rolling out this layout.
 A returned, fully settled **preflight** error before invoking any external
 tool can release its own attempt directory for retry. Cancellation does not
 take this cleanup path. A validated terminal result writes a bounded local
-versioned receipt with the exact canonical request digest, launcher/runtime/
+versioned receipt with the exact canonical request and execution fence, launcher/runtime/
 image, Cargo/wasm-tools/optional materializer pins and publication-target
 scope, and result; the worker syncs
 a create-new temporary file, publishes it under a create-only final name,
@@ -241,6 +241,16 @@ while preserving the fence/receipt. Externally started workspaces remain
 until deployment reconciliation, including on failure/cancellation; do not
 delete them merely because a gRPC call returned or a lease expired.
 
+The owner never replaces a running claim, even after expiry. The read-only
+recovery RPC requires a matching local receipt and does not start tools or
+create a workspace. The local scope v3 rejects legacy unbound receipts.
+OCI receipt v6 and materializer receipt v3 require the fence digest through
+`RUSTOK_MODULE_BUILD_EXECUTION_FENCE_DIGEST` and
+`RUSTOK_MODULE_DEPENDENCY_MATERIALIZER_EXECUTION_FENCE_DIGEST` respectively.
+The digest uses SHA-256 over NUL-delimited domain
+`rustok.module.build.execution-fence.v1`, tenant UUID, request UUID, decimal
+attempt, claim UUID and decimal revision (NUL separates fields, without a trailing NUL).
+
 This is a local replay cache, not a second owner ledger. Across replicas,
 volume loss or deployment reconfiguration, the owner claim and external OCI
 job/provider idempotency and quiescence still need independent proof.
@@ -250,16 +260,16 @@ sweeper for started attempts.
 
 Before the worker accepts any terminal result, the launched job must write the
 regular non-symlink `oci-job-receipt.json` file in its output directory. Its
-bounded JSON object contains `protocol_version: 5`, `request_id`,
+bounded JSON object contains `protocol_version: 6`, `request_id`,
 `source_digest`, `scenario_digest`, `attempt`, `dependency_lock_digest`,
 `toolchain_digest`, `wit_digest`, `component_target`, `cargo_digest`, `request_digest`,
-`runtime`, `image_digest`, and a bounded opaque `job_id`. The worker requires
+`execution_fence_digest`, `runtime`, `image_digest`, and a bounded opaque `job_id`. The worker requires
 those values to equal the immutable request, its exact canonical request JSON,
-and its fixed
+the exact execution fence, and its fixed
 gVisor/Kata, image and Cargo digest configuration; a missing, oversized, symlinked,
 malformed, unknown-field-bearing, or mismatched receipt is a transport failure
-and is never accepted as build evidence. The launcher must be updated to v5
-coordinately with this worker and the optional v2 materializer. No legacy
+and is never accepted as build evidence. The launcher must be updated to v6
+coordinately with this worker and the optional v3 materializer. No legacy
 receipt is accepted. Local terminal replay also binds the configured Cargo,
 wasm-tools and materializer digests; reconcile stored older attempt scopes
 rather than running their external commands again.
@@ -381,7 +391,7 @@ checks every resolved package, dependency source, custom build target, native
 link declaration, workspace path, and resolve-node identity. For scoped
 dependency policy, the worker first invokes only the fixed materializer adapter
 with the exact endpoint list and a fresh job-local Cargo home. The materializer
-must return an exact v2 request/attempt receipt. The worker rejects links,
+must return an exact v3 request/attempt/fence receipt. The worker rejects links,
 special files, Cargo config and credential files in that cache before again
 forcing Cargo offline. Missing materializer configuration or an explicitly
 denied, matching receipt becomes `network_policy_denied`; a stale receipt,

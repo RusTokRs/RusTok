@@ -237,3 +237,11 @@ adapter also fails closed: an unreconciled session with a recorded owner blocks
 new applies even after lease expiry, and `recovery_required` remains blocking
 until manual reconciliation. State and receipt writes do not yet compare the
 owner on every mutation, so full stale-worker fencing remains open.
+
+
+Module-build application (2026-12-24): a running build remains the original
+durable execution claim even after expiry. Broker redelivery can only query a
+receipt bound to that exact claim; it cannot authorize execution. An exact
+late terminal receipt settles the claim. Unresolved outcomes retain their
+evidence and block acknowledgement; explicit audited operator resolution and
+external-provider quiescence proofs remain open.
