@@ -20,7 +20,7 @@ use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
-use sea_orm_migration::{MigrationTrait, SchemaManager};
+use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -105,6 +105,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
         migration.up(&manager).await?;
     }
 
+    flex::cache_generation::create_field_definition_cache_generation_table(&manager).await?;
     for migration in ChannelModule.migrations() {
         migration.up(&manager).await?;
     }

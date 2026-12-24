@@ -11,62 +11,81 @@ pub fn default_starter() -> StarterBlueprint {
 /// Built-in seed content supported by this binary. User-authored blueprints are
 /// not rewritten; the importer rejects sections for unavailable drivers.
 pub fn default_starter_for_build() -> StarterBlueprint {
+    default_starter_for_enabled_modules(&[
+        "pages".into(),
+        "page_builder".into(),
+        "blog".into(),
+        "forum".into(),
+        "taxonomy".into(),
+        "navigation".into(),
+    ])
+}
+
+/// Project the built-in pack onto the effective module composition. This is
+/// strictly subtractive: it cannot activate a module or change caller-authored
+/// blueprints. The caller supplies the reviewed, tenant-authorized enablement.
+pub fn default_starter_for_enabled_modules(enabled: &[String]) -> StarterBlueprint {
+    let has = |slug: &str| enabled.iter().any(|module| module == slug);
+    let pages = cfg!(feature = "mod-pages") && has("pages") && has("page_builder");
+    let blog = cfg!(feature = "mod-blog") && has("blog") && has("taxonomy");
+    let forum = cfg!(feature = "mod-forum") && has("forum") && has("taxonomy");
+    let navigation = cfg!(feature = "mod-navigation") && has("navigation");
     let mut blueprint = default_starter();
-    if !cfg!(feature = "mod-forum") {
+    if !forum {
         blueprint.content.forum = None;
     }
-    if !cfg!(feature = "mod-blog") {
+    if !blog {
         blueprint.content.blog = None;
         blueprint.content.taxonomy = None;
     }
-    if !cfg!(feature = "mod-pages") {
+    if !pages {
         blueprint.content.pages = None;
     }
-    if !cfg!(feature = "mod-navigation") {
+    if !navigation {
         blueprint.content.navigation = None;
     }
+    let available_link = |href: &str| match href {
+        "/" => pages,
+        "/modules/forum" => forum,
+        "/modules/blog" => blog,
+        _ => true,
+    };
     if let Some(pages) = &mut blueprint.content.pages {
         for page in pages {
-            filter_unavailable_links(&mut page.body.document);
+            filter_unavailable_links(&mut page.body.document, &available_link);
             for translation in page.translations.values_mut() {
-                filter_unavailable_links(&mut translation.body.document);
+                filter_unavailable_links(&mut translation.body.document, &available_link);
             }
         }
     }
     if let Some(navigation) = &mut blueprint.content.navigation {
         for menu in &mut navigation.menus {
-            menu.items.retain(|item| match item.url.as_str() {
-                "/" => cfg!(feature = "mod-pages"),
-                "/modules/forum" => cfg!(feature = "mod-forum"),
-                "/modules/blog" => cfg!(feature = "mod-blog"),
-                _ => true,
-            });
+            menu.items.retain(|item| available_link(&item.url));
+        }
+        navigation.menus.retain(|menu| !menu.items.is_empty());
+        if navigation.menus.is_empty() {
+            blueprint.content.navigation = None;
         }
     }
     blueprint
 }
 
 // Built-in only: user-authored blueprints are not rewritten.
-fn filter_unavailable_links(value: &mut serde_json::Value) {
+fn filter_unavailable_links(value: &mut serde_json::Value, available: &impl Fn(&str) -> bool) {
     match value {
         serde_json::Value::Array(items) => {
             items.retain(|item| {
-                match item
-                    .pointer("/attributes/href")
+                item.pointer("/attributes/href")
                     .and_then(serde_json::Value::as_str)
-                {
-                    Some("/modules/blog") => cfg!(feature = "mod-blog"),
-                    Some("/modules/forum") => cfg!(feature = "mod-forum"),
-                    _ => true,
-                }
+                    .is_none_or(available)
             });
             for item in items {
-                filter_unavailable_links(item);
+                filter_unavailable_links(item, available);
             }
         }
         serde_json::Value::Object(fields) => {
             for field in fields.values_mut() {
-                filter_unavailable_links(field);
+                filter_unavailable_links(field, available);
             }
         }
         _ => {}
@@ -91,6 +110,11 @@ mod tests {
         assert_eq!(
             blueprint.content.navigation.is_some(),
             cfg!(feature = "mod-navigation")
+                && cfg!(any(
+                    feature = "mod-pages",
+                    feature = "mod-blog",
+                    feature = "mod-forum"
+                ))
         );
         if let Some(navigation) = blueprint.content.navigation.as_ref() {
             for (link, enabled) in [
@@ -111,6 +135,50 @@ mod tests {
             blueprint.content.taxonomy.is_some(),
             cfg!(feature = "mod-blog"),
         );
+    }
+
+    #[test]
+    fn core_or_digital_without_content_owners_imports_no_content() {
+        for enabled in [
+            vec!["auth".into(), "tenant".into()],
+            vec!["digital_keys".into(), "accounting".into()],
+        ] {
+            let content = default_starter_for_enabled_modules(&enabled).content;
+            assert!(content.pages.is_none());
+            assert!(content.taxonomy.is_none());
+            assert!(content.blog.is_none());
+            assert!(content.forum.is_none());
+            assert!(content.navigation.is_none());
+        }
+    }
+
+    #[test]
+    fn partial_selection_never_resurrects_disabled_sections_or_links() {
+        let enabled = ["pages", "page_builder", "navigation"].map(str::to_owned);
+        let content = default_starter_for_enabled_modules(&enabled).content;
+        assert!(content.blog.is_none());
+        assert!(content.taxonomy.is_none());
+        assert!(content.forum.is_none());
+        if let Some(pages) = content.pages {
+            for page in pages {
+                for body in std::iter::once(page.body)
+                    .chain(page.translations.into_values().map(|entry| entry.body))
+                {
+                    let json = body.document.to_string();
+                    assert!(!json.contains("/modules/blog"));
+                    assert!(!json.contains("/modules/forum"));
+                }
+            }
+        }
+        if let Some(navigation) = content.navigation {
+            assert!(
+                navigation
+                    .menus
+                    .iter()
+                    .flat_map(|menu| &menu.items)
+                    .all(|item| item.url == "/")
+            );
+        }
     }
 
     #[test]
