@@ -187,6 +187,9 @@ impl Fixture {
             .up(&SchemaManager::new(&db))
             .await
             .expect("real outbox migration");
+        rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+            .await
+            .expect("platform composition fixture");
         for migration in ModulesModule.migrations() {
             migration
                 .up(&SchemaManager::new(&db))

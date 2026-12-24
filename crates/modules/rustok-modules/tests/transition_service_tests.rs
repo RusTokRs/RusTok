@@ -46,6 +46,9 @@ async fn setup_db() -> DatabaseConnection {
     for migration in rustok_outbox::OutboxModule.migrations() {
         migration.up(&manager).await.expect("outbox migration");
     }
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration.up(&manager).await.expect("module migration");
     }

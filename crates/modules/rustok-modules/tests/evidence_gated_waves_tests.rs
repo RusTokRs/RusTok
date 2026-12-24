@@ -33,6 +33,9 @@ async fn setup_test_db() -> sea_orm::DatabaseConnection {
         .up(&schema_manager)
         .await
         .expect("outbox migration");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&schema_manager)

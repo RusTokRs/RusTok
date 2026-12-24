@@ -58,6 +58,9 @@ async fn serving_closure_fences_corequisite_security_and_selection() {
         .up(&SchemaManager::new(&db))
         .await
         .unwrap();
+    crate::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in crate::ModulesModule.migrations() {
         migration.up(&SchemaManager::new(&db)).await.unwrap();
     }
@@ -436,6 +439,9 @@ async fn active_resolution_selects_scope_before_release_and_rejects_ambiguity() 
         .up(&SchemaManager::new(&database))
         .await
         .expect("outbox migration");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in crate::ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -910,6 +916,9 @@ async fn runtime_resolver_prefers_tenant_artifact_and_honors_tenant_disable() {
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))

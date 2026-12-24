@@ -7534,3 +7534,33 @@ adapter: [scaffold registration](../../xtask/src/scaffold/registration_toml.rs).
   real_cargo_metadata_uses_only_checked_cold_cache.
 - **Detection:** `rg -n 'RUSTOK_MODULE_BUILD_CARGO_CACHE_SEED|RUSTOK_MODULE_BUILD_OCI_RECEIPT_DIR|verify_cache_seed|oci_job_result_digest' crates/workers/rustok-module-build-worker/src`.
   Category: runtime isolation; dimensions: identity, resource bounds, result settlement.
+
+
+### P-OWNER-RECEIPT-SQL-PROJECTION — execute receipt proof queries
+
+Category: persistence; dimensions: branch completeness, identity and replay.
+An owner-stage receipt query contained literal backslashes and projected only
+the old command fields even though the verifier required the resulting
+revision, current request, exact stage identity/status and receipt count.
+Compilation cannot validate raw SQL or its result column names. Select the
+proof columns and owner joins in the same query, e.g.
+`SELECT o.resulting_request_revision, r.revision AS current_revision,
+s.request_id AS stage_request_id ...`, with bound values; use ordinary
+multiline Rust strings or a single line-continuation backslash. Exercise both
+the real writer/read-back and historical replay against the database, including
+a substituted stage and duplicate revision.
+
+Detection: `rg -n 'validation_stage_report_replay|record_validation_stage_report_receipt' crates/modules/rustok-modules/src/governance`.
+
+### P-SQLITE-HOST-SCHEMA-FIXTURE — include the actual migration prerequisites
+
+Category: persistence testing; dimensions: order of operations and schema
+integrity. A standalone Modules fixture ran the entire owner migration chain
+without the host-owned `platform_state` table. SQLite accepted the trigger
+definition but rejected a later schema alteration because the referenced
+table did not exist. Compose the explicit empty host-schema fixture before
+the owner migrations; never disable trigger enforcement or seed a fake
+active authority. An upgrade regression must stop the migration list at its
+predecessor, not apply newer migrations out of order.
+
+Detection: `rg -n 'ModulesModule.migrations\(\)' crates/modules/rustok-modules`; inspect real host migration order and fixture setup.

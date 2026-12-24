@@ -1725,6 +1725,9 @@ mod tests {
             .up(&manager)
             .await
             .expect("outbox migration");
+        crate::migrations::install_sqlite_platform_state_fixture(&database)
+            .await
+            .expect("platform composition fixture");
         for migration in ModulesModule.migrations() {
             migration.up(&manager).await.expect("module migration");
         }
@@ -1883,6 +1886,9 @@ mod tests {
             .up(&manager)
             .await
             .expect("outbox");
+        crate::migrations::install_sqlite_platform_state_fixture(&database)
+            .await
+            .expect("platform composition fixture");
         for migration in ModulesModule.migrations() {
             migration.up(&manager).await.expect("module migration");
         }
@@ -2081,6 +2087,9 @@ mod tests {
             .await
             .expect("sqlite database");
         let manager = SchemaManager::new(&database);
+        crate::migrations::install_sqlite_platform_state_fixture(&database)
+            .await
+            .expect("platform composition fixture");
         for migration in ModulesModule.migrations() {
             migration.up(&manager).await.expect("module migration");
         }
@@ -2196,6 +2205,9 @@ mod tests {
             .await
             .expect("sqlite database");
         let manager = SchemaManager::new(&database);
+        crate::migrations::install_sqlite_platform_state_fixture(&database)
+            .await
+            .expect("platform composition fixture");
         for migration in ModulesModule.migrations() {
             migration.up(&manager).await.expect("module migration");
         }

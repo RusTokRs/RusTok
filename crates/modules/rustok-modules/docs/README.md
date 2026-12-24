@@ -54,6 +54,22 @@ revision; an admin must not attach a newer registry revision to older settings.
 
 The owner-only, read-only `module_preset_catalog` defines functional root sets and independent optional defaults; `ModulePresetCatalog::validate_against` checks complete trusted catalog membership, not active runtime state. Media is selected by all functional sets without becoming Core; Marketplace extends the Online Store roots. This does not assert universal asset integration. The owner now resolves explicit checkbox intent into deduplicated roots with typed reasons, rejects mandatory exclusions and contradictory selections, and checks the resolved graph for exclusions and explicit advanced opt-in. Additive selection preserves installed membership without implicit removal or re-opt-in for retained infrastructure. Exact version pins are checked against resolved versions without changing selected roots or package identity. The native host preview consumes these operations and the existing dependency traversal; this is not installer, HTTP, GraphQL or UI integration or runtime availability evidence. Source regressions and outstanding work are tracked in the [module presets plan](../../../../docs/modules/module-presets-plan.md).
 
+## Owner regression schema
+
+Full-chain isolated SQLite fixtures must provide the host composition table
+before applying Modules migrations. The platform migrator normally installs
+`platform_state` before the native-candidate intake migrations; SQLite checks
+all trigger references when later tables are altered. Use the test-only
+`migrations::install_sqlite_platform_state_fixture` for isolated owner
+fixtures. It installs an empty table, not an active serving base or an
+authorization bypass. Upgrade fixtures instead apply only the migrations
+preceding the upgrade under test before seeding predecessor state.
+
+Historical manual-stage report replay reads the exact stored receipt together
+with its request and stage identity, revision count, and current status under
+the owner transaction. It rejects missing, foreign, ambiguous, or inconsistent
+outcomes. It never issues fresh manual approval for owner-evidence stages.
+
 ## Responsibility Zone
 
 Maintenance object migration requires host-supplied storage and an explicit

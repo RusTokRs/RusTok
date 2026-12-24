@@ -7435,6 +7435,21 @@ mod tests {
             executor.renew_native_serving(renew.clone()).await.is_err(),
             "initial probe is not renewal evidence"
         );
+        // Renew while the first serving lease is still current. Waiting until
+        // the five-second traffic gate expires without a renewal leaves only
+        // the incidental latency between two five-second lease issuances.
+        // A legitimate newer probe gives the post-bridge checks their own
+        // real renewal window without weakening production lease deadlines.
+        let renewal_at = first.issued_at + chrono::Duration::seconds(2);
+        let delay = (renewal_at - Utc::now()).to_std().unwrap_or_default();
+        tokio::time::sleep(delay).await;
+        let tx = db.begin().await.unwrap();
+        renew.observation.checked_at = rollout_lease_database_now(&tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let bridge_renewal = executor.renew_native_serving(renew.clone()).await.unwrap();
+        assert_eq!(bridge_renewal.generation, 2);
+        assert!(bridge_renewal.expires_at > traffic_expiry);
+        renew.expected_generation = bridge_renewal.generation;
         // A separate serving lease can span expiry of the temporary bridges;
         // their old keys still cannot be used to publish or reactivate.
         let delay = (traffic_expiry - Utc::now()).to_std().unwrap_or_default();
@@ -7479,7 +7494,7 @@ mod tests {
                 .unwrap();
         }
         let next = executor.renew_native_serving(renew.clone()).await.unwrap();
-        assert_eq!(next.generation, 2);
+        assert_eq!(next.generation, 3);
         assert!(
             confirm_native_serving_continuity(db, traffic, key)
                 .await
@@ -7494,7 +7509,7 @@ mod tests {
                 "a legacy successor can renew but cannot activate"
             );
         }
-        assert!(next.expires_at > first.expires_at);
+        assert!(next.expires_at > bridge_renewal.expires_at);
         assert!(
             executor.renew_native_serving(renew.clone()).await.is_err(),
             "old generation cannot renew"

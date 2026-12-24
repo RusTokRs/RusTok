@@ -54,6 +54,9 @@ async fn sea_orm_store_persists_scoped_digest_pinned_installation() {
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))

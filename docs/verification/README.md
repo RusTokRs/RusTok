@@ -313,9 +313,11 @@ declare production release admission.
 
 [Module Control Plane Evidence](../../.github/workflows/module-control-plane-evidence.yml)
 is an explicit scoped workflow, not the full CI aggregate or a new branch
-protection requirement. Run it on main from Actions; committing a change to
-that workflow itself triggers one run. Other main pushes do not trigger or
-cancel it. Each job checks out the exact run SHA and uses Rust 1.100.1.
+protection requirement. Run it on main from Actions and choose `all`,
+`owner`, `dynamic-build`, or `static-distribution`. Commits changing the
+workflow itself trigger only the owner suite; other main pushes never trigger
+or cancel it. Worker jobs are run manually when their evidence needs refreshing.
+Each job checks out the exact run SHA and uses Rust 1.100.1.
 
 - Dynamic build worker regressions, the real pinned Cargo sparse-cache
   corpus and local launcher fixture, source/publication/dispatcher/transport
@@ -323,7 +325,8 @@ cancel it. Each job checks out the exact run SHA and uses Rust 1.100.1.
 - Owner library tests including normally ignored PostgreSQL tests, serially
   against a disposable PostgreSQL 17 service with schema/role/database
   fixture privileges. The workflow requires specific fence, governance and
-  node-lease tests to actually execute.
+  node-lease tests to actually execute, followed by strict owner Clippy
+  including integration-test targets.
 - Static distribution worker library regressions and compilation of its
   worker, fixed launcher and publisher binaries.
 

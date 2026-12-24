@@ -502,6 +502,9 @@ async fn admission_replay_heals_pending_permission_registration_without_registry
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in module.migrations() {
         migration
             .up(&SchemaManager::new(&database))
@@ -656,6 +659,9 @@ async fn concurrent_admission_replay_rejects_a_conflicting_fetched_descriptor() 
         .up(&SchemaManager::new(&database))
         .await
         .unwrap();
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in crate::ModulesModule.migrations() {
         migration.up(&SchemaManager::new(&database)).await.unwrap();
     }
