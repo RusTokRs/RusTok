@@ -87,6 +87,9 @@ jobs:
         run: cargo test --locked -p rustok-starter --all-features --lib --test starter_import_integration
       - name: Verify demo CLI default and opt-out
         run: cargo test --locked -p rustok-installer-cli --no-default-features --features content --lib demo_seed_selects_default_starter_only_in_demo_dev_profile
+      - name: Verify Forum Taxonomy provider error contract
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-distribution --no-default-features --features mod-forum --lib provider_failures_keep_classification_and_redaction
 
   installer-demo-contract:
     name: Installer selection and demo receipt
@@ -111,15 +114,15 @@ jobs:
           cargo test --locked -p rustok-installer --lib production_demo_content_requires_opt_in_not_dev_seed
           cargo test --locked -p rustok-installer --test base_bundle_install_tests demo_import_is_explicit_and_runs_after_verified_identity
           cargo test --locked -p rustok-installer-cli --no-default-features --features content --lib install_demo_intent_is_independent_of_modules
-      - name: Check installer server demo adapter and named distribution inputs
-        run: |
-          cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation named_install_profiles_follow_checked_in_build_inputs
-          cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation initial_preset_preview_resolves_combined_roots_and_dependencies
-          cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation builtin_catalog_covers_shipped_inventory_and_all_preset_roots
-          cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation named_install_profiles_preview_exact_combined_membership
-      - name: Verify moved Forum Taxonomy provider error contract
+      - name: Verify actual Core Content Digital Case compositions
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p rustok-distribution --no-default-features --features mod-forum --lib provider_failures_keep_classification_and_redaction
+        run: cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation named_install_profiles
+      - name: Verify all shipped catalog entries and preset roots
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation builtin_catalog_covers_shipped_inventory_and_all_preset_roots
+      - name: Verify optional functional preset dependency closure
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p rustok-server --lib --no-default-features --features mod-blog,mod-forum,mod-pages,mod-navigation initial_preset_preview_resolves_combined_roots_and_dependencies
 
   installer-browser-contract:
     name: Leptos installer client type check
