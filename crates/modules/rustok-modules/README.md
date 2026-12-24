@@ -199,6 +199,8 @@ digests and cannot change the active composition or an existing intake record.
 
 ## Known Limitations / Pending Implementation
 
+- Registry validation gates require exact stage-owned pass events; stale generic remote attempts are retired under the request revision fence. Existing historical pass rows without that proof are not accepted as proof. The next publication hardening step must replace timestamp-only stage/evidence freshness checks with a single exact current attachment generation, including same-digest reuploads. This gap does not grant remote runners evidence authority.
+
 - An exact direct-predecessor native Recovery can be prepared without
   interrupting the currently observed process's renewable serving lease.
   Preparation alone cannot stop the incumbent or activate the retained

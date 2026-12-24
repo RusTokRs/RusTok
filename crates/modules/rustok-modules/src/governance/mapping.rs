@@ -3,17 +3,13 @@
 use sea_orm::QueryResult;
 
 use super::helpers::*;
+use super::validation_evidence::effective_validation_stage_status;
 use super::*;
 
 pub(crate) struct GovernanceRequestRow {
     pub(crate) snapshot: ModuleGovernanceRequestSnapshot,
     pub(crate) validated_at: Option<String>,
     pub(crate) approved_at: Option<String>,
-}
-
-pub(crate) struct GovernanceEventRow {
-    pub(crate) snapshot: ModuleGovernanceEventSnapshot,
-    pub(crate) details: serde_json::Value,
 }
 
 pub(crate) fn map_governance_owner_snapshot(
@@ -85,24 +81,20 @@ pub(crate) fn map_governance_release_snapshot(
 
 pub(crate) fn map_governance_event_row(
     row: &QueryResult,
-) -> Result<GovernanceEventRow, ModuleGovernanceError> {
+) -> Result<ModuleGovernanceEventSnapshot, ModuleGovernanceError> {
     let details = optional_json_text(row, "details")?.unwrap_or(serde_json::Value::Null);
-    Ok(GovernanceEventRow {
-        snapshot: ModuleGovernanceEventSnapshot {
-            id: required_column(row, "id")?,
-            event_type: required_column(row, "event_type")?,
-            actor_principal: required_json_text(row, "actor_principal")?,
-            publisher_principal: optional_json_text(row, "publisher_principal")?,
-            payload: governance_event_payload(&details),
-            created_at: required_timestamp(row, "created_at")?,
-        },
-        details,
+    Ok(ModuleGovernanceEventSnapshot {
+        id: required_column(row, "id")?,
+        event_type: required_column(row, "event_type")?,
+        actor_principal: required_json_text(row, "actor_principal")?,
+        publisher_principal: optional_json_text(row, "publisher_principal")?,
+        payload: governance_event_payload(&details),
+        created_at: required_timestamp(row, "created_at")?,
     })
 }
 
 pub(crate) fn derive_governance_validation_stages(
     latest_request: Option<&GovernanceRequestRow>,
-    recent_events: &[GovernanceEventRow],
     stage_rows: &[QueryResult],
 ) -> Result<Vec<ModuleGovernanceValidationStageSnapshot>, ModuleGovernanceError> {
     let Some(request) = latest_request else {
@@ -125,45 +117,6 @@ pub(crate) fn derive_governance_validation_stages(
     for required_stage in required_stages {
         if let Some(row) = latest_by_key.get(required_stage.key) {
             snapshots.push(map_governance_validation_stage_row(row, *required_stage)?);
-            continue;
-        }
-
-        if let Some(event) = recent_events.iter().find(|event| {
-            matches!(
-                event.snapshot.event_type.as_str(),
-                "follow_up_gate_queued" | "follow_up_gate_passed" | "follow_up_gate_failed"
-            ) && event
-                .details
-                .get("stage_key")
-                .and_then(serde_json::Value::as_str)
-                == Some(required_stage.key)
-        }) {
-            let status = event
-                .details
-                .get("status")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(match event.snapshot.event_type.as_str() {
-                    "follow_up_gate_passed" => "passed",
-                    "follow_up_gate_failed" => "failed",
-                    _ => "queued",
-                });
-            snapshots.push(governance_validation_stage_snapshot(
-                *required_stage,
-                if status.eq_ignore_ascii_case("pending") {
-                    "queued"
-                } else {
-                    status
-                },
-                event
-                    .details
-                    .get("detail")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_else(|| governance_gate_detail(required_stage.key)),
-                0,
-                event.snapshot.created_at.clone(),
-                None,
-                None,
-            ));
             continue;
         }
 
@@ -191,10 +144,19 @@ pub(crate) fn map_governance_validation_stage_row(
     row: &QueryResult,
     stage: PublicationFollowUpStage,
 ) -> Result<ModuleGovernanceValidationStageSnapshot, ModuleGovernanceError> {
+    let recorded_status: String = required_column(row, "status")?;
+    let proven: bool = required_column(row, "owner_pass_proven")?;
+    let status = effective_validation_stage_status(stage, &recorded_status, proven);
+    let recorded_detail: String = required_column(row, "detail")?;
+    let detail = if status == "blocked" && recorded_status == "passed" {
+        "Historical stage pass has no matching origin-specific owner evidence."
+    } else {
+        &recorded_detail
+    };
     Ok(governance_validation_stage_snapshot(
         stage,
-        &required_column::<String>(row, "status")?,
-        &required_column::<String>(row, "detail")?,
+        status,
+        detail,
         required_column(row, "attempt_number")?,
         required_timestamp(row, "updated_at")?,
         optional_timestamp(row, "started_at")?,
@@ -248,82 +210,21 @@ pub(crate) fn governance_validation_stage_snapshot(
 }
 
 pub(crate) fn derive_governance_follow_up_gates(
-    latest_request: Option<&GovernanceRequestRow>,
-    recent_events: &[GovernanceEventRow],
     validation_stages: &[ModuleGovernanceValidationStageSnapshot],
-) -> Result<Vec<ModuleGovernanceGateSnapshot>, ModuleGovernanceError> {
-    if !validation_stages.is_empty() {
-        return Ok(validation_stages
-            .iter()
-            .map(|stage| ModuleGovernanceGateSnapshot {
-                key: stage.key.clone(),
-                status: if stage.status == "queued" {
-                    "pending".to_string()
-                } else {
-                    stage.status.clone()
-                },
-                detail: stage.detail.clone(),
-                updated_at: stage.updated_at.clone(),
-            })
-            .collect());
-    }
-
-    let Some(request) = latest_request else {
-        return Ok(Vec::new());
-    };
-    let origin = ModulePublicationArtifactOrigin::parse(&request.snapshot.artifact_origin)
-        .ok_or_else(|| {
-            ModuleGovernanceError::InvalidLifecycleArtifactOrigin(
-                request.snapshot.artifact_origin.clone(),
-            )
-        })?;
-    let mut gates = Vec::new();
-    for required_stage in publication_follow_up_stages(origin) {
-        if let Some(event) = recent_events.iter().find(|event| {
-            matches!(
-                event.snapshot.event_type.as_str(),
-                "follow_up_gate_queued" | "follow_up_gate_passed" | "follow_up_gate_failed"
-            ) && event
-                .details
-                .get("stage_key")
-                .and_then(serde_json::Value::as_str)
-                == Some(required_stage.key)
-        }) {
-            let status = event
-                .details
-                .get("status")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(match event.snapshot.event_type.as_str() {
-                    "follow_up_gate_passed" => "passed",
-                    "follow_up_gate_failed" => "failed",
-                    _ => "pending",
-                });
-            gates.push(ModuleGovernanceGateSnapshot {
-                key: required_stage.key.to_string(),
-                status: status.to_string(),
-                detail: event
-                    .details
-                    .get("detail")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_else(|| governance_gate_detail(required_stage.key))
-                    .to_string(),
-                updated_at: event.snapshot.created_at.clone(),
-            });
-        } else if matches!(request.snapshot.status.as_str(), "approved" | "published") {
-            gates.push(ModuleGovernanceGateSnapshot {
-                key: required_stage.key.to_string(),
-                status: "pending".to_string(),
-                detail: governance_gate_detail(required_stage.key).to_string(),
-                updated_at: request
-                    .validated_at
-                    .as_ref()
-                    .or(request.approved_at.as_ref())
-                    .cloned()
-                    .unwrap_or_default(),
-            });
-        }
-    }
-    Ok(gates)
+) -> Vec<ModuleGovernanceGateSnapshot> {
+    validation_stages
+        .iter()
+        .map(|stage| ModuleGovernanceGateSnapshot {
+            key: stage.key.clone(),
+            status: if stage.status == "queued" {
+                "pending".to_string()
+            } else {
+                stage.status.clone()
+            },
+            detail: stage.detail.clone(),
+            updated_at: stage.updated_at.clone(),
+        })
+        .collect()
 }
 
 pub(crate) fn derive_governance_request_actions(

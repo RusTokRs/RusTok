@@ -6,6 +6,7 @@ use super::actions_review::authorize_publish_request_review;
 use super::helpers::*;
 use super::receipts::*;
 use super::receipts_reviews::*;
+use super::remote_runners::remote_validation_stage_allowed;
 use super::validation_evidence::*;
 use super::*;
 
@@ -399,7 +400,7 @@ impl SeaOrmModuleGovernanceService {
         .ok_or(ModuleGovernanceError::RemoteValidationLeaseNotFound)?;
         let stage_lock = validation_child_lock(backend, ValidationRequestLocator::ClaimId);
         let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(), format!(
-            "SELECT s.id, s.stage_key, s.status, s.claimed_by, s.runner_kind, s.attempt_number, s.queue_reason, r.id AS request_id, r.revision AS request_revision, r.slug, r.version, r.status AS request_status \
+            "SELECT s.id, s.stage_key, s.status, s.claimed_by, s.runner_kind, s.attempt_number, s.queue_reason, r.id AS request_id, r.revision AS request_revision, r.slug, r.version, r.artifact_origin, r.status AS request_status \
              FROM registry_validation_stages s JOIN registry_publish_requests r ON r.id = s.request_id WHERE s.claim_id = {} AND r.id = {}{stage_lock}", mark(1), mark(2)), vec![command.claim_id.clone().into(), fenced_request.into()]))
             .await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?
             .ok_or(ModuleGovernanceError::RemoteValidationLeaseNotFound)?;
@@ -449,6 +450,12 @@ impl SeaOrmModuleGovernanceService {
         let request_status: String = row
             .try_get("", "request_status")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        let origin: String = row.try_get("", "artifact_origin").map_err(store_error)?;
+        if !remote_validation_stage_allowed(&origin, &stage_key)
+            || !matches!(request_status.as_str(), "approved" | "published")
+        {
+            return Err(ModuleGovernanceError::RemoteValidationLeaseRunnerMismatch);
+        }
         let attempt_number: i32 = row
             .try_get("", "attempt_number")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;

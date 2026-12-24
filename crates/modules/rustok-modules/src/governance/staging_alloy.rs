@@ -582,7 +582,7 @@ pub(crate) async fn reconcile_alloy_authored_security_stage(
             stage_key: "security_policy_review",
             actor_principal,
             detail: "Reviewed Alloy source, capability-free production sandbox smoke, author-signature, and exact platform-admission evidence satisfied the security policy stage.",
-            reason_code: "alloy_sandbox_evidence_passed",
+            reason_code: ModulePublicationArtifactOrigin::AlloyAuthored.owner_evidence_pass_reason_code(),
         },
     )
     .await

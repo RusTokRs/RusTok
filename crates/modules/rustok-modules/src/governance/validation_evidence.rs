@@ -5,6 +5,61 @@ use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement, Value};
 use super::helpers::*;
 use super::*;
 
+/// Correlated predicate for a stage row aliased as `s`. A passed status
+/// alone is not proof: historical manual/remote results used the same row
+/// status and cleared runner_kind. Stage IDs are unique and reattachment
+/// removes the previous artifact's stage rows, not its audit history.
+pub(crate) fn owner_evidence_pass_exists_sql(backend: SupportedBackend) -> String {
+    let json_text = |key: &str| match backend {
+        SupportedBackend::Postgres => format!("e.details ->> '{key}'"),
+        SupportedBackend::Sqlite => format!("CAST(json_extract(e.details, '$.{key}') AS TEXT)"),
+    };
+    let reason = json_text("reason_code");
+    let mut eligible = Vec::new();
+    for origin in ModulePublicationArtifactOrigin::ALL {
+        for stage in publication_follow_up_stages(origin) {
+            if stage.runner_kind == "owner_evidence" {
+                eligible.push(format!(
+                    "(r.artifact_origin = '{}' AND s.stage_key = '{}' AND {reason} = '{}')",
+                    origin.as_str(),
+                    stage.key,
+                    origin.owner_evidence_pass_reason_code()
+                ));
+            }
+        }
+    }
+    let policy = if eligible.is_empty() {
+        "1 = 0".to_string()
+    } else {
+        eligible.join(" OR ")
+    };
+    format!(
+        "EXISTS (SELECT 1 FROM registry_governance_events e JOIN registry_publish_requests r ON r.id = e.request_id          WHERE e.request_id = s.request_id AND e.event_type = 'validation_stage_passed'            AND {stage_id} = CAST(s.id AS TEXT) AND {stage_key} = s.stage_key            AND {attempt} = CAST(s.attempt_number AS TEXT) AND {status} = 'passed'            AND {runner} = 'owner_evidence' AND ({policy}))",
+        stage_id = json_text("stage_id"),
+        stage_key = json_text("stage_key"),
+        attempt = json_text("attempt_number"),
+        status = json_text("status"),
+        runner = json_text("runner_kind"),
+    )
+}
+
+pub(crate) fn effective_validation_stage_status(
+    stage: PublicationFollowUpStage,
+    recorded_status: &str,
+    owner_pass_proven: bool,
+) -> &'static str {
+    if stage.runner_kind == "owner_evidence" && recorded_status == "passed" && !owner_pass_proven {
+        return "blocked";
+    }
+    match recorded_status {
+        "queued" => "queued",
+        "running" => "running",
+        "passed" => "passed",
+        "failed" => "failed",
+        _ => "blocked",
+    }
+}
+
 pub(crate) fn validation_stage_actor_label(
     principal: &serde_json::Value,
 ) -> Result<String, ModuleGovernanceError> {
@@ -49,11 +104,13 @@ pub(crate) async fn pass_owner_evidence_validation_stage(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT id, status, attempt_number, queue_reason, runner_kind \
-                 FROM registry_validation_stages WHERE request_id = {} AND stage_key = {} \
-                 ORDER BY attempt_number DESC, created_at DESC, id DESC LIMIT 1",
+                "SELECT s.id, s.status, s.attempt_number, s.queue_reason, s.runner_kind, \
+                        {proof} AS owner_pass_proven \
+                 FROM registry_validation_stages s WHERE s.request_id = {} AND s.stage_key = {} \
+                 ORDER BY s.attempt_number DESC, s.created_at DESC, s.id DESC LIMIT 1",
                 mark(1),
                 mark(2),
+                proof = owner_evidence_pass_exists_sql(backend),
             ),
             vec![request_id.to_string().into(), stage_key.to_string().into()],
         ))
@@ -66,19 +123,42 @@ pub(crate) async fn pass_owner_evidence_validation_stage(
         return Ok(());
     };
     let status: String = stage.try_get("", "status").map_err(store_error)?;
-    if status == "passed" {
+    if status == "passed"
+        && stage
+            .try_get::<bool>("", "owner_pass_proven")
+            .map_err(store_error)?
+    {
         return Ok(());
     }
     let runner_kind: Option<String> = stage.try_get("", "runner_kind").map_err(store_error)?;
-    if runner_kind.as_deref() != Some("owner_evidence") {
-        return Err(ModuleGovernanceError::Store(format!(
-            "validation stage '{stage_key}' is not owned by immutable owner evidence"
-        )));
-    }
     let prior_attempt: i32 = stage.try_get("", "attempt_number").map_err(store_error)?;
     let prior_queue_reason: String = stage.try_get("", "queue_reason").map_err(store_error)?;
     let detail = detail.to_string();
-    let (stage_id, attempt_number, queue_reason) = if status == "failed" {
+    // A previous terminal or non-owner attempt is history, not a witness.
+    // Close obsolete work before inserting a fresh evidence-owned attempt.
+    let new_attempt = matches!(status.as_str(), "failed" | "passed")
+        || runner_kind.as_deref() != Some("owner_evidence");
+    let (stage_id, attempt_number, queue_reason) = if new_attempt {
+        if matches!(status.as_str(), "queued" | "running") {
+            let obsolete_id: String = stage.try_get("", "id").map_err(store_error)?;
+            let retired = tx.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("UPDATE registry_validation_stages SET status = 'blocked', detail = 'Superseded by origin-specific owner evidence.', finished_at = {now}, claim_id = NULL, claimed_by = NULL, claim_expires_at = NULL, last_heartbeat_at = NULL, runner_kind = NULL, updated_at = {now} WHERE id = {} AND status IN ('queued', 'running')", mark(1)),
+                vec![obsolete_id.clone().into()],
+            )).await.map_err(store_error)?;
+            if retired.rows_affected() != 1 {
+                return Err(ModuleGovernanceError::Store(
+                    "obsolete validation attempt changed under the request lock".into(),
+                ));
+            }
+            tx.execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!("INSERT INTO registry_governance_events (id, slug, request_id, release_id, event_type, actor_principal, publisher_principal, details, created_at) VALUES ({}, {}, {}, NULL, 'validation_stage_blocked', {}, NULL, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5)),
+                vec![infrastructure.prefixed_id("rge").into(), slug.to_string().into(), request_id.to_string().into(),
+                    Value::Json(Some(Box::new(actor_principal.clone()))),
+                    Value::Json(Some(Box::new(serde_json::json!({"stage_id":obsolete_id,"stage_key":stage_key,"attempt_number":prior_attempt,"status":"blocked","reason_code":"remote_stage_policy_changed","detail":"Superseded by origin-specific owner evidence."}))))],
+            )).await.map_err(store_error)?;
+        }
         let stage_id = infrastructure.prefixed_id("rvs");
         let attempt_number = next_attempt_number(i64::from(prior_attempt))?;
         let queue_reason = reason_code.to_string();

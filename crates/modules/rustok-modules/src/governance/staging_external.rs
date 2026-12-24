@@ -404,7 +404,7 @@ pub(crate) async fn reconcile_external_prebuilt_security_stage(
             stage_key: "security_policy_review",
             actor_principal,
             detail: "External provenance, quarantine, author-signature, and admitted signature/SBOM/SLSA/vulnerability evidence satisfied the security policy stage.",
-            reason_code: "external_supply_chain_evidence_passed",
+            reason_code: ModulePublicationArtifactOrigin::ExternalPrebuilt.owner_evidence_pass_reason_code(),
         },
     )
     .await

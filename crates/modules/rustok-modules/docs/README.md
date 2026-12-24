@@ -1957,6 +1957,19 @@ authenticated principal and privilege fact, while the owner locks the current
 binding and permits either `modules.manage` or that bound owner before writing
 the immutable audit fact. No server owner/release SeaORM model remains in the
 production path.
+A stage status of `passed` is not sufficient evidence. The projection and
+publication override calculation share a correlated durable proof check: the
+owner pass event must match the exact request, stage ID, key, attempt number,
+terminal status, runner kind and origin-specific reason code. Historical
+manual/remote passes without this proof project as blocked; audit events alone
+cannot resurrect removed stage rows after reupload. Fresh trusted owner
+evidence can supersede an unproven terminal attempt without rewriting it.
+Generic remote claims, heartbeats and terminal results check the origin-selected
+execution policy rather than trusting child-row runner kind. The reaper retires
+obsolete queued and running remote attempts immediately and queues a successor
+only for the latest still-required stage in its canonical owner mode. Both the
+retirement and any successor are revisioned and audited together. Identical
+publication evidence replay does not mutate later stage state.
 All current origin-selected validation gates are `owner_evidence`: their
 projection is non-runnable and does not advertise manual or remote reason codes.
 Manual report previews and fresh writes cannot complete them. The live manual

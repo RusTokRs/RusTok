@@ -343,6 +343,25 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
         vec!["approve", "request_changes", "hold", "reject"]
     );
 
+    database
+        .execute_unprepared(
+            "UPDATE registry_validation_stages SET status='passed' WHERE id='stage-1'",
+        )
+        .await
+        .unwrap();
+    let unproven = service
+        .publish_request_status_snapshot("request-1", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unproven.validation_stages[0].status, "blocked");
+    assert!(unproven.approval_override_required);
+    database
+        .execute_unprepared(
+            "UPDATE registry_validation_stages SET status='failed' WHERE id='stage-1'",
+        )
+        .await
+        .unwrap();
     let anonymous = service
         .publish_request_status_snapshot("request-1", None)
         .await

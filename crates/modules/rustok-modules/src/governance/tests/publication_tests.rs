@@ -407,6 +407,23 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         ))
         .await
         .expect("passed validation stage fixtures");
+    // Legacy status-only passes cannot waive the independent reviewer override.
+    assert_eq!(
+        service.publish_request(command.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestApprovalOverrideRequired)
+    );
+    database.execute_unprepared("INSERT INTO registry_governance_events (id,slug,request_id,event_type,actor_principal,details,created_at)
+        SELECT 'wrong-attempt-' || id, 'sample_module', request_id, 'validation_stage_passed', '{}',
+            json_object('stage_id',CAST(id AS TEXT),'stage_key',stage_key,'attempt_number',attempt_number+1,'status','passed','runner_kind','owner_evidence','reason_code','platform_build_evidence_passed'), datetime('now')
+        FROM registry_validation_stages").await.unwrap();
+    assert_eq!(
+        service.publish_request(command.clone()).await,
+        Err(ModuleGovernanceError::PublishRequestApprovalOverrideRequired)
+    );
+    database.execute_unprepared("INSERT INTO registry_governance_events (id,slug,request_id,event_type,actor_principal,details,created_at)
+        SELECT 'exact-owner-' || id, 'sample_module', request_id, 'validation_stage_passed', '{}',
+            json_object('stage_id',CAST(id AS TEXT),'stage_key',stage_key,'attempt_number',attempt_number,'status','passed','runner_kind','owner_evidence','reason_code','platform_build_evidence_passed'), datetime('now')
+        FROM registry_validation_stages").await.unwrap();
 
     assert!(
         unlisted.is_current(&database).await.unwrap(),
@@ -633,7 +650,7 @@ async fn publication_persists_release_binding_request_and_audit_facts_together()
         ))
         .await
         .expect("events query");
-    assert_eq!(events.len(), 3);
+    assert_eq!(events.len(), 7);
     let event_types = events
         .iter()
         .map(|event| {

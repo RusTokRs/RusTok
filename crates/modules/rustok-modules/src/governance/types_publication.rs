@@ -20,6 +20,20 @@ pub enum ModulePublicationArtifactOrigin {
 }
 
 impl ModulePublicationArtifactOrigin {
+    pub(crate) const ALL: [Self; 3] = [
+        Self::PlatformBuilt,
+        Self::ExternalPrebuilt,
+        Self::AlloyAuthored,
+    ];
+
+    pub(crate) fn owner_evidence_pass_reason_code(self) -> &'static str {
+        match self {
+            Self::PlatformBuilt => "platform_build_evidence_passed",
+            Self::ExternalPrebuilt => "external_supply_chain_evidence_passed",
+            Self::AlloyAuthored => "alloy_sandbox_evidence_passed",
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::PlatformBuilt => "platform_built",

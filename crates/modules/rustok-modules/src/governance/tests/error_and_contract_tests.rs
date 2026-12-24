@@ -265,7 +265,7 @@ fn lifecycle_rejects_unknown_durable_artifact_origin() {
         validated_at: Some("2026-07-22T00:00:00Z".to_string()),
         approved_at: None,
     };
-    let error = derive_governance_validation_stages(Some(&request), &[], &[])
+    let error = derive_governance_validation_stages(Some(&request), &[])
         .expect_err("unknown durable origin must fail closed");
     assert!(matches!(
         error,

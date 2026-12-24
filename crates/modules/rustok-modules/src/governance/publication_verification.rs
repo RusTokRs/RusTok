@@ -3,6 +3,9 @@
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 
 use super::helpers::*;
+use super::validation_evidence::{
+    effective_validation_stage_status, owner_evidence_pass_exists_sql,
+};
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -421,33 +424,41 @@ pub(crate) async fn resolve_approval_override(
         .query_all_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT stage_key, status, attempt_number \
-                     FROM registry_validation_stages WHERE request_id = {} \
-                     ORDER BY attempt_number DESC, created_at DESC, id DESC",
+                "SELECT s.stage_key, s.status, s.attempt_number, {proof} AS owner_pass_proven \
+                     FROM registry_validation_stages s WHERE s.request_id = {} \
+                     ORDER BY s.attempt_number DESC, s.created_at DESC, s.id DESC",
                 mark(1),
+                proof = owner_evidence_pass_exists_sql(backend),
             ),
             vec![command.request_id.clone().into()],
         ))
         .await
         .map_err(store_error)?;
-    let mut latest_by_key = std::collections::HashMap::<String, (String, i64)>::new();
+    let mut latest_by_key = std::collections::HashMap::<String, (String, i64, bool)>::new();
     for row in rows {
         let stage_key: String = row.try_get("", "stage_key").map_err(store_error)?;
         let status: String = row.try_get("", "status").map_err(store_error)?;
         let attempt_number: i32 = row.try_get("", "attempt_number").map_err(store_error)?;
-        latest_by_key
-            .entry(stage_key.to_ascii_lowercase())
-            .or_insert((status.to_ascii_lowercase(), i64::from(attempt_number)));
+        latest_by_key.entry(stage_key).or_insert((
+            status,
+            i64::from(attempt_number),
+            row.try_get("", "owner_pass_proven").map_err(store_error)?,
+        ));
     }
 
     let mut incomplete = Vec::new();
     for required_stage in publication_follow_up_stages(artifact_origin) {
-        let (status, attempt_number) = latest_by_key
+        let (recorded_status, attempt_number, proven) = latest_by_key
             .get(required_stage.key)
             .cloned()
-            .unwrap_or_else(|| ("queued".to_string(), 0));
+            .unwrap_or_else(|| ("queued".to_string(), 0, false));
+        let status = effective_validation_stage_status(*required_stage, &recorded_status, proven);
         if status != "passed" {
-            incomplete.push((required_stage.key.to_string(), status, attempt_number));
+            incomplete.push((
+                required_stage.key.to_string(),
+                status.to_string(),
+                attempt_number,
+            ));
         }
     }
 

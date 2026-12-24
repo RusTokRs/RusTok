@@ -586,7 +586,17 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   evidence commands now use the same CAS: a newly recorded immutable fact
   advances the aggregate, while an exact replay returns the locked revision.
   The platform evidence producer chains the source, build-evidence, and
-  admission revisions. The origin-selected validation-stage projection now exposes
+  admission revisions. Exact request, stage ID/key/attempt, terminal status, owner runner kind and
+  origin-specific pass reason must match in a durable stage pass event. Owner
+  projection, approval override and evidence reconciliation share the same
+  proof predicate; historical event-only fallbacks cannot mark stages passed.
+  Obsolete generic remote work cannot claim, renew or settle current gates,
+  and the reaper retires queued/running obsolete attempts and opens only a
+  latest required successor in the canonical origin-selected mode. Fresh
+  evidence can repair unproven terminal history; exact replays do not repair
+  mutable stage state off-revision. Remaining: unify exact upload-generation
+  binding across stage and evidence producers/consumers instead of timestamps.
+  The origin-selected validation-stage projection now exposes
   `owner_evidence` and non-runnable status for every current publication profile;
   no current gate can be completed by an operator report or local Cargo run.
   The manual report boundary rejects owner-evidence previews and fresh writes,

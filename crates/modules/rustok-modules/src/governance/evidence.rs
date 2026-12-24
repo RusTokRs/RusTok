@@ -293,25 +293,8 @@ impl SeaOrmModuleGovernanceService {
                     )
                 })?;
             let evidence_id: String = existing.try_get("", "id").map_err(store_error)?;
-            if artifact_origin == ModulePublicationArtifactOrigin::ExternalPrebuilt.as_str() {
-                reconcile_external_prebuilt_security_stage(
-                    &self.infrastructure,
-                    &tx,
-                    backend,
-                    &command.request_id,
-                    &command.actor_principal,
-                )
-                .await?;
-            } else if artifact_origin == ModulePublicationArtifactOrigin::AlloyAuthored.as_str() {
-                reconcile_alloy_authored_security_stage(
-                    &self.infrastructure,
-                    &tx,
-                    backend,
-                    &command.request_id,
-                    &command.actor_principal,
-                )
-                .await?;
-            }
+            // A duplicate immutable fact is read-only. Reconciliation of
+            // an obsolete stage requires a new revisioned owner transaction.
             let result = ModulePublicationEvidenceResult {
                 evidence_id,
                 recorded: false,

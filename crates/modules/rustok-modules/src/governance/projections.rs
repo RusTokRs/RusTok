@@ -5,6 +5,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
 use super::helpers::*;
 use super::mapping::*;
 use super::market_projections::*;
+use super::validation_evidence::owner_evidence_pass_exists_sql;
 use super::*;
 use crate::ControlPlaneInfrastructure;
 use crate::marketplace::{ModuleMarketplaceEntry, ModuleMarketplaceVersion};
@@ -254,11 +255,12 @@ impl SeaOrmModuleGovernanceService {
                 .query_all_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
-                        "SELECT stage_key, status, detail, attempt_number, updated_at, \
-                                started_at, finished_at \
-                         FROM registry_validation_stages WHERE request_id = {} \
-                         ORDER BY attempt_number DESC, created_at DESC, id DESC",
-                        mark(1)
+                        "SELECT s.stage_key, s.status, s.detail, s.attempt_number, s.updated_at, \
+                                s.started_at, s.finished_at, {proof} AS owner_pass_proven \
+                         FROM registry_validation_stages s WHERE s.request_id = {} \
+                         ORDER BY s.attempt_number DESC, s.created_at DESC, s.id DESC",
+                        mark(1),
+                        proof = owner_evidence_pass_exists_sql(backend)
                     ),
                     vec![request.snapshot.id.clone().into()],
                 ))
@@ -277,16 +279,9 @@ impl SeaOrmModuleGovernanceService {
             return Ok(None);
         }
 
-        let validation_stages = derive_governance_validation_stages(
-            latest_request.as_ref(),
-            &recent_event_rows,
-            &stage_rows,
-        )?;
-        let follow_up_gates = derive_governance_follow_up_gates(
-            latest_request.as_ref(),
-            &recent_event_rows,
-            &validation_stages,
-        )?;
+        let validation_stages =
+            derive_governance_validation_stages(latest_request.as_ref(), &stage_rows)?;
+        let follow_up_gates = derive_governance_follow_up_gates(&validation_stages);
         let governance_actions = derive_governance_actions(
             latest_request.as_ref().map(|request| &request.snapshot),
             latest_release.as_ref(),
@@ -306,10 +301,7 @@ impl SeaOrmModuleGovernanceService {
             owner_binding,
             latest_request: latest_request.map(|request| request.snapshot),
             latest_release,
-            recent_events: recent_event_rows
-                .into_iter()
-                .map(|event| event.snapshot)
-                .collect(),
+            recent_events: recent_event_rows,
             follow_up_gates,
             validation_stages,
             governance_actions,
@@ -481,20 +473,19 @@ impl SeaOrmModuleGovernanceService {
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT stage_key, status, detail, attempt_number, updated_at, \
-                            started_at, finished_at \
-                     FROM registry_validation_stages WHERE request_id = {} \
-                     ORDER BY attempt_number DESC, created_at DESC, id DESC",
-                    mark(1)
+                    "SELECT s.stage_key, s.status, s.detail, s.attempt_number, s.updated_at, \
+                            s.started_at, s.finished_at, {proof} AS owner_pass_proven \
+                     FROM registry_validation_stages s WHERE s.request_id = {} \
+                     ORDER BY s.attempt_number DESC, s.created_at DESC, s.id DESC",
+                    mark(1),
+                    proof = owner_evidence_pass_exists_sql(backend)
                 ),
                 vec![request.snapshot.id.clone().into()],
             ))
             .await
             .map_err(store_error)?;
-        let validation_stages =
-            derive_governance_validation_stages(Some(&request), &[], &stage_rows)?;
-        let follow_up_gates =
-            derive_governance_follow_up_gates(Some(&request), &[], &validation_stages)?;
+        let validation_stages = derive_governance_validation_stages(Some(&request), &stage_rows)?;
+        let follow_up_gates = derive_governance_follow_up_gates(&validation_stages);
         let approval_override_required = request.snapshot.status == "approved"
             && validation_stages
                 .iter()

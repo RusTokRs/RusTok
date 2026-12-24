@@ -1153,6 +1153,15 @@ Still outside the owner boundary:
   request transition, while an exact terminal redelivery remains idempotent.
   Platform-build, external-prebuilt, and Alloy-authored staging use the same
   request CAS and return the resulting owner revision for the next command.
+  A passed stage now requires the exact immutable owner pass event, including
+  origin-specific reason, stage ID and attempt. The same proof predicate governs
+  projections, approval override and reconciliation, not historical event-only
+  fallback. Generic remote claim/heartbeat/terminal admission verifies origin
+  policy, and the reaper retires obsolete work without duplicating a newer
+  attempt. Historical unproven passes remain audit history; current evidence
+  can create a new attempt. Exact duplicate evidence is read-only. The remaining
+  freshness boundary is the exact attachment generation replacing timestamp-only
+  evidence/staging admission, including same-digest resubmissions.
   All current origin-selected stages project `owner_evidence` rather than
   runnable manual/remote work. The manual report boundary rejects new reports
   for these stages, and the host does not replace the caller-reviewed revision.

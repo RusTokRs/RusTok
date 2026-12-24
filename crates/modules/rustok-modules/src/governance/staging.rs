@@ -300,7 +300,8 @@ impl SeaOrmModuleGovernanceService {
                         "Platform build evidence satisfied validation stage '{}'.",
                         stage.key
                     ),
-                    reason_code: "platform_build_evidence_passed",
+                    reason_code: ModulePublicationArtifactOrigin::PlatformBuilt
+                        .owner_evidence_pass_reason_code(),
                 },
             )
             .await?;
