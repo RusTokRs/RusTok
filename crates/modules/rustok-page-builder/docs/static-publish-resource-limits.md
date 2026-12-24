@@ -30,7 +30,7 @@ The resource policy is implemented in:
 crates/modules/rustok-page-builder/src/static_publish_resource_limits.rs
 ```
 
-Project bytes use a bounded streaming JSON counter. Component count and depth use a bounded iterative traversal of only the current `pages[].component` authority. Obsolete frame trees are not consulted or synchronized.
+Component count and depth use a bounded iterative traversal of only the current `pages[].component` authority. Structural limits are evaluated before the bounded streaming JSON byte counter, so runtime-materialized trees are admitted before recursive serialization. Obsolete frame trees are not consulted or synchronized.
 
 The compiler applies the policy at three checkpoints:
 
@@ -82,7 +82,7 @@ This DTO is used by the validator and focused source/tests. It is not a new publ
 
 ## Typed rejection
 
-Each exceeded budget produces a bounded diagnostic with a stable code and path:
+Structural violations stop before measuring serialized bytes. For structurally admitted projects, an excessive byte count produces its own bounded diagnostic; all diagnostics have stable codes and paths:
 
 ```text
 landing_project_bytes_exceeded

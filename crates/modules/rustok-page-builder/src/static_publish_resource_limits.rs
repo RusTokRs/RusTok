@@ -138,32 +138,14 @@ pub fn validate_static_publish_resource_limits(
     let limits = PageBuilderStaticPublishResourceLimits::default();
     limits.verify_integrity()?;
 
-    let project_bytes = serialized_project_bytes(document, limits.max_project_bytes)?;
     let page_count = document.project().pages.len();
     let asset_count = document.project().assets.len();
     let style_rule_count = document.project().styles.len();
     let (component_count, max_component_depth) = component_observation(document, &limits);
-    let observed = PageBuilderStaticPublishResourceObservation {
-        project_bytes,
-        page_count,
-        component_count,
-        max_component_depth,
-        asset_count,
-        style_rule_count,
-    };
-
     let mut diagnostics = Vec::new();
     reject_excess(
         &mut diagnostics,
-        observed.project_bytes,
-        limits.max_project_bytes,
-        "landing_project_bytes_exceeded",
-        "project",
-        "serialized project bytes",
-    );
-    reject_excess(
-        &mut diagnostics,
-        observed.page_count,
+        page_count,
         limits.max_pages,
         "landing_page_count_exceeded",
         "pages",
@@ -171,7 +153,7 @@ pub fn validate_static_publish_resource_limits(
     );
     reject_excess(
         &mut diagnostics,
-        observed.component_count,
+        component_count,
         limits.max_components,
         "landing_component_count_exceeded",
         "pages[].component",
@@ -179,7 +161,7 @@ pub fn validate_static_publish_resource_limits(
     );
     reject_excess(
         &mut diagnostics,
-        observed.max_component_depth,
+        max_component_depth,
         limits.max_component_depth,
         "landing_component_depth_exceeded",
         "pages[].component",
@@ -187,7 +169,7 @@ pub fn validate_static_publish_resource_limits(
     );
     reject_excess(
         &mut diagnostics,
-        observed.asset_count,
+        asset_count,
         limits.max_assets,
         "landing_asset_count_exceeded",
         "assets",
@@ -195,7 +177,7 @@ pub fn validate_static_publish_resource_limits(
     );
     reject_excess(
         &mut diagnostics,
-        observed.style_rule_count,
+        style_rule_count,
         limits.max_style_rules,
         "landing_style_rule_count_exceeded",
         "styles",
@@ -205,6 +187,30 @@ pub fn validate_static_publish_resource_limits(
     if !diagnostics.is_empty() {
         return Err(PageBuilderStaticPublishResourceLimitError::Rejected { diagnostics });
     }
+
+    // Runtime materialization can build typed trees beyond the JSON decoder
+    // ceiling. Reject structural limits before recursive JSON serialization.
+    let project_bytes = serialized_project_bytes(document, limits.max_project_bytes)?;
+    reject_excess(
+        &mut diagnostics,
+        project_bytes,
+        limits.max_project_bytes,
+        "landing_project_bytes_exceeded",
+        "project",
+        "serialized project bytes",
+    );
+    if !diagnostics.is_empty() {
+        return Err(PageBuilderStaticPublishResourceLimitError::Rejected { diagnostics });
+    }
+
+    let observed = PageBuilderStaticPublishResourceObservation {
+        project_bytes,
+        page_count,
+        component_count,
+        max_component_depth,
+        asset_count,
+        style_rule_count,
+    };
 
     Ok(PageBuilderStaticPublishResourceEvidence {
         format: limits.format.clone(),
@@ -384,17 +390,24 @@ mod tests {
     #[test]
     fn resource_limits_reject_excess_component_depth() {
         let limit = PageBuilderStaticPublishResourceLimits::default().max_component_depth;
-        let mut component = json!({ "id": "leaf", "type": "text", "content": "leaf" });
-        for index in 0..limit {
-            component = json!({
-                "id": format!("node-{index}"),
-                "type": "wrapper",
-                "components": [component]
-            });
-        }
-        let document = document(json!({
-            "pages": [{ "id": "home", "component": component }]
+        let mut document = document(json!({
+            "pages": [{
+                "id": "home",
+                "component": { "id": "leaf", "type": "text", "content": "leaf" }
+            }]
         }));
+        let page = &mut document.project_mut().pages[0];
+        let mut component = page.component.take().expect("root component");
+        // Build the typed runtime tree, rather than exceeding the earlier JSON codec limit.
+        for index in 0..limit {
+            component = ComponentNode::Object(Box::new(fly::ComponentObject {
+                id: Some(format!("node-{index}")),
+                component_type: Some("wrapper".into()),
+                components: ComponentChildren::Nodes(vec![component]),
+                ..Default::default()
+            }));
+        }
+        page.component = Some(component);
         let error =
             validate_static_publish_resource_limits(&document).expect_err("depth limit rejection");
         assert!(

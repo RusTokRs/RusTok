@@ -2012,6 +2012,122 @@ active allocation and total discovery/report input bounds remain
 separate resource questions; the directory-depth descriptor defect is
 resolved.
 
+### D09: bound retained manifest dependency context — 2026-12-24
+
+Input main `a09dbe3ffbc8582cd2ee33c62bb7ace520925fcb`. The previous
+1 MiB manifest input bound limits individual files but not the
+normalised dev-only dependency sets or missing ancestor paths retained
+throughout one source selection. Reproduce with 120 clean Rust files
+in separate directories, each with an admitted 984,019-byte synthetic
+manifest containing 4,800 long, unique dependency keys. Identical
+manifest contents are deliberately reused across the directories; the
+Rust inputs themselves are only 14 bytes each. The baseline aborts at
+a 128 MiB process address-space cap before source analysis; it succeeds
+at 384 MiB while retaining the expanded context. This is a metadata
+retention defect, not a new owner code finding.
+
+Introduce a shared 32 MiB accounted manifest-context budget for current
+and baseline snapshots. Charge retained manifest map record slots, paths,
+normalized dependency-name slots and bytes after bounded per-manifest
+parsing, before retaining the context. Charge each absent lookup path
+and record slot once while its snapshot's negative cache is live; release
+that cache before loading the other snapshot. Positive contexts remain
+charged across both loads because both are needed for baseline comparison.
+A budget violation returns operational exit 2 before workers or any
+report destination is opened, rather than guessing a dev-only context or
+truncating its dependency set. Finish the lazy Git reader on both
+successful and failed loads; preserve the primary error and report any
+cleanup failure. This limits accounted cached metadata, not the transient
+TOML parser, Git selection, allocator capacity, or total process memory.
+
+Same-input locked Debug single-worker replay (virtual address-space cap,
+wait4 peak RSS in KiB):
+
+| Address-space cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 128 MiB | abort / 118,136 | 2 / 50,112 |
+| 384 MiB | 0 / 164,492 | 2 / 50,052 |
+
+The candidate reports the same manifest-context budget exhaustion at
+`crate_031/Cargo.toml` under both caps, with no partial stdout. The unit
+test exercises exact combined snapshot accounting, duplicate context
+lookup and release of missing-path reservations, including negative-cache
+exhaustion. A CLI fixture admits 18 current contexts alone, rejects
+combined current and baseline contexts without altering report files,
+and rejects the staged-only expanded context. One unit and 15 targeted
+manifest-related CLI tests passed, including malformed and oversized
+manifests, staged context, manifest-only scope changes, rename and nested
+boundaries. Locked warnings-denied Doctor Clippy, formatting and
+remediation/architecture checks passed. The strict two-file delta reports
+three baseline matches, no new findings or parse failures, identical
+worker 1/4 JSON. Seven previous non-Product selections preserve all
+1,172 files, 319 findings and 257,960 report bytes. No new diagnostic ID,
+dependency, owner/Product edits or scans, manual full CI dispatch, or
+full package/workspace tests. D09 remains open for active high-worker
+costs and other total selection/metadata input bounds.
+
+### D09: bounded Git metadata command capture — 2026-12-24
+
+Input main `39102818e4d4b0efffa5694b0990293e02a07057`. Non-batch
+Git queries used `Command::output()` and held complete, unbounded stdout
+and stderr before applying Rust path selection. Reproduce with a real
+Git index containing 45,000 long index-only non-Rust paths (one shared
+blob and no working-tree copies). The staged raw metadata stream is
+115,785,000 bytes; the previous Doctor successfully returned an empty
+Rust selection at a 384 MiB virtual address-space limit despite
+collecting all metadata. At a 128 MiB limit Git itself ran out of memory
+loading the index, before Doctor could receive the selection. No owner
+code finding is implied by either stress result.
+
+Replace unbounded capture for the shared non-batch Git command entry
+point with independently admitted 32 MiB stdout and 1 MiB stderr.
+Retain byte-exact output (including native path bytes and NUL records)
+up to the limit, including exact-limit EOF. Drain both pipes concurrently
+with bounded buffers and a two-result channel; a failure on either stream
+terminates and reaps the child before joining the readers. Preserve
+primary errors, including a cleanup failure if present, and reject the
+entire command response rather than interpreting a truncated prefix.
+The root probe distinguishes a capture/operational failure from the
+existing non-Git fallback; missing executable and ordinary nonzero Git
+status still permit standalone filesystem selection. Framed batch blob
+reads retain their existing independent admission and cleanup contracts.
+
+Final same-input locked Debug replay at the 384 MiB cap: baseline exit
+0, sampled Doctor-only /proc VmHWM 121,736 KiB; candidate exit 2 (explicit
+stdout budget error), sampled Doctor-only VmHWM 40,280 KiB, no report
+stdout. Git child memory remains separate: the earlier wait4 maximum
+including child cost was 346,752 KiB for both, and the 128 MiB case still
+returns Git's existing out-of-memory error. These are per-command
+capture guards, not a limit on total Git selection, aggregate expanded
+path/record structures, the Git process's own memory or execution time.
+A previous high-worker stress control at 384 MiB still returned the
+same aggregate-retention exit 2 at one/four workers on 21 finding-heavy
+files; clean input still returned exit 0 at those counts.
+
+Two new discovery units verify exact binary-stream boundaries, admitted
+large output on both pipes, termination/reaping on either overflow, and
+four existing discovery controls pass. Two new Linux CLI regressions
+exercise actual oversized index metadata and root-probe stderr overflow,
+with report destinations unchanged. Six discovery units, 13 focused
+Git CLI tests and the changed/diff selector control passed (20 focused
+tests). Locked warnings-denied Doctor Clippy, formatting, strict delta
+and remediation/architecture checks passed. The strict three-file delta
+has six existing baseline matches, zero new findings or parse failures
+and identical worker 1/4 JSON. Seven previous non-Product real
+selections preserve 1,172 files, 319 findings and 257,960 JSON bytes.
+No new rule, dependency, owner/Product scan/change, manual full CI
+dispatch, or full package/workspace test. D09 remains open on aggregate
+selection and high-worker resource costs.
+
+Main advanced to `9a0cda3c5f89f9bbeed88f28de17553c58596332` during
+integration, changing only Page Builder resource-limit code/documentation.
+Preserve that change and refresh the affected selection: 138 files,
+56 findings, 48,431 JSON bytes, identical baseline/candidate reports
+without AST failures. Doctor, pinned build and verification inputs
+are unchanged; strict three-file delta against the refreshed parent
+still has six baseline matches, no new findings/failures and identical
+1/4-worker JSON.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

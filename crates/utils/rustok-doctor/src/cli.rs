@@ -295,11 +295,7 @@ fn parse(args: &[String], stdout: &mut impl Write) -> Result<Option<Options>, St
 
 fn root() -> Result<PathBuf, String> {
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
-    let bytes = match discovery::git(&cwd, &["rev-parse", "--show-toplevel"]) {
-        Ok(bytes) => bytes,
-        Err(_) => return Ok(cwd),
-    };
-    discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))
+    Ok(discovery::git_root(&cwd)?.unwrap_or(cwd))
 }
 
 fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, String), String> {
@@ -373,41 +369,105 @@ fn targets(root: &Path, options: &Options) -> Result<(Vec<discovery::Target>, St
     ))
 }
 
+// A per-manifest input cap does not bound the dependency contexts retained
+// across a selection. Account their owned paths, dependency slots and names
+// before retaining them, including temporary negative lookup entries.
+const MAX_MANIFEST_CONTEXT_BYTES: usize = 32 * 1024 * 1024;
+
+struct ManifestContextBudget {
+    limit: usize,
+    remaining: usize,
+}
+
+impl ManifestContextBudget {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            remaining: limit,
+        }
+    }
+
+    fn reserve(&mut self, path: &Path, bytes: usize) -> Result<(), String> {
+        let remaining = self.remaining.checked_sub(bytes).ok_or_else(|| {
+            format!(
+                "{}: manifest context exceeds {} byte budget",
+                path.display(),
+                self.limit
+            )
+        })?;
+        self.remaining = remaining;
+        Ok(())
+    }
+}
+
+fn manifest_context_bytes(path: &Path, dependencies: &BTreeSet<String>) -> usize {
+    dependencies.iter().fold(
+        std::mem::size_of::<(PathBuf, BTreeSet<String>)>().saturating_add(path.as_os_str().len()),
+        |bytes, dependency| {
+            bytes
+                .saturating_add(std::mem::size_of::<String>())
+                .saturating_add(dependency.len())
+        },
+    )
+}
+
 fn load_dev_only_crates_by_manifest(
     root: &Path,
     targets: &[discovery::Target],
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
+    budget: &mut ManifestContextBudget,
 ) -> Result<BTreeMap<PathBuf, BTreeSet<String>>, String> {
     let mut reader = discovery::SourceReader::new(root);
     let mut manifests = BTreeMap::new();
     let mut absent = BTreeSet::new();
-    for target in targets {
-        let mut dir = target.path.parent();
-        while let Some(current) = dir {
-            let path = current.join("Cargo.toml");
-            if manifests.contains_key(&path) {
-                break;
-            }
-            if !absent.contains(&path) {
-                let content = match manifest_blobs {
-                    Some(tree) => tree
-                        .get(&path)
-                        .map(|manifest| reader.read(manifest))
-                        .transpose()?,
-                    None => discovery::read_manifest(root, &path)?,
-                };
-                if let Some(content) = content {
-                    let dev_only = parse_dev_only_crates(&content)
-                        .map_err(|error| format!("{}: {error}", path.display()))?;
-                    manifests.insert(path, dev_only);
+    let mut absent_bytes = 0;
+    let result = (|| -> Result<(), String> {
+        for target in targets {
+            let mut dir = target.path.parent();
+            while let Some(current) = dir {
+                let path = current.join("Cargo.toml");
+                if manifests.contains_key(&path) {
                     break;
                 }
-                absent.insert(path);
+                if !absent.contains(&path) {
+                    let content = match manifest_blobs {
+                        Some(tree) => tree
+                            .get(&path)
+                            .map(|manifest| reader.read(manifest))
+                            .transpose()?,
+                        None => discovery::read_manifest(root, &path)?,
+                    };
+                    if let Some(content) = content {
+                        let dev_only = parse_dev_only_crates(&content)
+                            .map_err(|error| format!("{}: {error}", path.display()))?;
+                        budget.reserve(&path, manifest_context_bytes(&path, &dev_only))?;
+                        manifests.insert(path, dev_only);
+                        break;
+                    }
+                    let bytes =
+                        std::mem::size_of::<PathBuf>().saturating_add(path.as_os_str().len());
+                    budget.reserve(&path, bytes)?;
+                    absent_bytes += bytes;
+                    absent.insert(path);
+                }
+                dir = current.parent();
             }
-            dir = current.parent();
         }
+        Ok(())
+    })();
+    match (result, reader.finish()) {
+        (Err(error), Err(cleanup)) => {
+            return Err(format!(
+                "{error}; manifest reader cleanup also failed: {cleanup}"
+            ));
+        }
+        (Err(error), _) | (_, Err(error)) => return Err(error),
+        (Ok(()), Ok(())) => {}
     }
-    reader.finish()?;
+    // Only successful manifest contexts survive into scanning and baseline
+    // loading. The negative cache never crosses snapshot boundaries.
+    drop(absent);
+    budget.remaining += absent_bytes;
     Ok(manifests)
 }
 
@@ -715,10 +775,17 @@ fn scan(
     manifest_blobs: Option<&BTreeMap<PathBuf, discovery::Target>>,
     baseline: Option<&discovery::Baseline>,
 ) -> Result<Vec<ScannedFile>, String> {
-    let manifests = load_dev_only_crates_by_manifest(root, targets, manifest_blobs)?;
+    let mut manifest_budget = ManifestContextBudget::new(MAX_MANIFEST_CONTEXT_BYTES);
+    let manifests =
+        load_dev_only_crates_by_manifest(root, targets, manifest_blobs, &mut manifest_budget)?;
     let baseline_manifests = if let Some(base) = baseline {
         let previous_targets: Vec<_> = base.previous.values().cloned().collect();
-        load_dev_only_crates_by_manifest(root, &previous_targets, Some(&base.manifests))?
+        load_dev_only_crates_by_manifest(
+            root,
+            &previous_targets,
+            Some(&base.manifests),
+            &mut manifest_budget,
+        )?
     } else {
         BTreeMap::new()
     };
@@ -1546,6 +1613,60 @@ mod scan_worker_tests {
         ACTIVE_SOURCE_BUDGET, MAX_HYGIENE_WORKERS, MIN_SOURCE_WEIGHT, ScanAdmission,
         scan_worker_count,
     };
+
+    #[test]
+    fn manifest_context_budget_shares_snapshots_and_releases_negative_cache() {
+        use super::{
+            ManifestContextBudget, discovery, load_dev_only_crates_by_manifest,
+            manifest_context_bytes,
+        };
+        use std::collections::{BTreeMap, BTreeSet};
+        use std::path::{Path, PathBuf};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[dev-dependencies]\nfoo-bar = \"1\"",
+        )
+        .unwrap();
+        let targets = ["src/a.rs", "src/b.rs"].map(|path| discovery::Target {
+            path: PathBuf::from(path),
+            blob: None,
+        });
+        let manifest = PathBuf::from("Cargo.toml");
+        let expected = BTreeSet::from(["foo_bar".to_owned()]);
+        let positive = manifest_context_bytes(&manifest, &expected);
+        let negative =
+            std::mem::size_of::<PathBuf>() + Path::new("src/Cargo.toml").as_os_str().len();
+        let mut budget = ManifestContextBudget::new(positive * 2 + negative);
+        let current = load_dev_only_crates_by_manifest(root, &targets, None, &mut budget).unwrap();
+        assert_eq!(current[&manifest], expected);
+        assert_eq!(budget.remaining, positive + negative);
+        let baseline_blobs = BTreeMap::from([(
+            manifest.clone(),
+            discovery::Target {
+                path: manifest.clone(),
+                blob: None,
+            },
+        )]);
+        let previous =
+            load_dev_only_crates_by_manifest(root, &targets, Some(&baseline_blobs), &mut budget)
+                .unwrap();
+        assert_eq!(previous, current);
+        assert_eq!(budget.remaining, negative);
+        assert!(
+            load_dev_only_crates_by_manifest(root, &targets, None, &mut budget)
+                .unwrap_err()
+                .contains("manifest context exceeds")
+        );
+        let mut too_small = ManifestContextBudget::new(negative - 1);
+        assert!(
+            load_dev_only_crates_by_manifest(root, &targets, None, &mut too_small)
+                .unwrap_err()
+                .contains(&Path::new("src").join("Cargo.toml").display().to_string())
+        );
+    }
 
     #[test]
     fn retained_report_budget_accepts_exact_concurrent_total_and_stays_exhausted() {

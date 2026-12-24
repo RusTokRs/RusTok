@@ -2283,6 +2283,103 @@ fn git_snapshot_reports_keep_rule_batches_and_baselines_in_sync() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn staged_git_metadata_budget_rejects_large_index_output_before_report_writes() {
+    use std::io::{BufWriter, Write};
+    use std::process::Stdio;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "baseline",
+        ],
+    );
+    fs::write(root.join("blob"), "x").unwrap();
+    let oid = command(root, "git", &["hash-object", "-w", "blob"]);
+    assert!(oid.status.success(), "{oid:?}");
+    let oid = std::str::from_utf8(&oid.stdout).unwrap().trim();
+    let prefix = vec!["d".repeat(245); 10].join("/");
+    let mut update = Command::new("git")
+        .current_dir(root)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = BufWriter::new(update.stdin.take().unwrap());
+    // Index-only non-Rust paths exercise actual Git metadata output, not
+    // the source, manifest, or report-retention admission limits.
+    for i in 0..14_000 {
+        write!(input, "100644 {oid}\t{prefix}/doc_{i:05}.txt\0").unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(update.wait().unwrap().success());
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    let output = doctor(
+        root,
+        &[
+            "--staged",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("git stdout exceeds 33554432 byte limit")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn git_root_capture_failure_is_not_treated_as_a_non_git_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let git = bin.join("git");
+    fs::write(&git, "#!/bin/sh\nexec head -c 1048577 /dev/zero >&2\n").unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
+        .current_dir(root)
+        .env("PATH", path)
+        .args(["--path", ".", "--json", "--markdown-report", "report.md"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("git stderr exceeds 1048576 byte limit")
+    );
+    assert!(!root.join("report.md").exists());
+}
+
 #[test]
 fn git_selectors_reject_unmerged_rust_and_manifests_even_with_clean_working_content() {
     for (name, base, ours, theirs) in [
@@ -5539,6 +5636,91 @@ fn oversized_manifest_cannot_establish_dependency_context() {
     let staged = doctor(root, &["--staged", "--json", "--strict"]);
     assert_eq!(staged.status.code(), Some(2), "{staged:?}");
     assert!(String::from_utf8_lossy(&staged.stderr).contains("1048576 byte limit"));
+}
+
+#[test]
+fn manifest_context_budget_covers_current_and_baseline_before_report_output() {
+    use std::fmt::Write;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    let mut manifest = "[dev-dependencies]\n".to_owned();
+    let suffix = "x".repeat(188);
+    for i in 0..4800 {
+        writeln!(manifest, "dep_{i:05}_{suffix} = \"1\"").unwrap();
+    }
+    assert!(manifest.len() < 1024 * 1024);
+    for i in 0..18 {
+        let path = root.join(format!("crate_{i:02}"));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("Cargo.toml"), &manifest).unwrap();
+        fs::write(path.join("source.rs"), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for i in 0..18 {
+        fs::write(
+            root.join(format!("crate_{i:02}/source.rs")),
+            "fn clean() {}\n\n",
+        )
+        .unwrap();
+    }
+    // Each snapshot independently fits; only combined contexts exceed the
+    // cache limit. The current-only selection must remain fully admitted.
+    let working = doctor(root, &["--changed", "--strict", "--json"]);
+    assert!(working.status.success(), "{working:?}");
+    let report: Value = serde_json::from_slice(&working.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 18);
+    assert_eq!(report["total_findings"], 0);
+    let csv = root.join("report.csv");
+    fs::write(&csv, "previous report\n").unwrap();
+    let args = [
+        "--changed",
+        "--only-new",
+        "--strict",
+        "--json",
+        "--csv",
+        "report.csv",
+        "--markdown-report",
+        "report.md",
+    ];
+    let output = doctor(root, &args);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("manifest context exceeds 33554432 byte budget")
+    );
+    assert_eq!(fs::read_to_string(csv).unwrap(), "previous report\n");
+    assert!(!root.join("report.md").exists());
+
+    // The same aggregate admission also guards the index-only entry point.
+    for i in 18..36 {
+        let path = root.join(format!("crate_{i:02}"));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("Cargo.toml"), &manifest).unwrap();
+        fs::write(path.join("source.rs"), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "--", "crate_*"]);
+    let staged = doctor(root, &["--staged", "--strict", "--summary-only"]);
+    assert_eq!(staged.status.code(), Some(2), "{staged:?}");
+    assert!(staged.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&staged.stderr)
+            .contains("manifest context exceeds 33554432 byte budget")
+    );
 }
 
 #[test]

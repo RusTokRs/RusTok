@@ -62,8 +62,16 @@ index Rust sources whose nearest manifest context may have changed through a
 staged Cargo.toml addition, removal or dev-only dependency change. An unchanged
 nested manifest shields its sources; version-only dependency edits do not
 expand the scan. Staged hotspots still ranks only changed Rust files. Git
-selectors require Git. All Git
-selectors reject unresolved index stages for Rust sources and Cargo manifests
+selectors require Git. Each non-batch Git metadata command admits up to
+32 MiB of stdout and 1 MiB of stderr, including NUL-delimited path records.
+Capture both streams concurrently to avoid pipe backpressure deadlocks;
+overflow stops and reaps the command, returning an operational error
+without parsing a partial response. A root probe can fall back to the
+working directory when Git is unavailable or returns a nonzero status,
+but not when its output capture failed. The Git process's own memory,
+aggregate selection storage and expanded metadata structures are separate
+costs; Git blob reads retain their existing independent framed limits.
+All Git selectors reject unresolved index stages for Rust sources and Cargo manifests
 with exit code 2, even when the working file matches the comparison commit.
 Resolving the file content alone is not sufficient; the index must be resolved.
 
@@ -100,6 +108,15 @@ or over-limit historical manifest in a current-only comparison still
 selects affected sources for review. Hotspots uses its separate streaming
 source reader without the hygiene full-source cap; only the retained
 generated-file header is byte-bounded.
+
+The required manifest context cache admits at most 32 MiB of accounted
+records and owned text across current and baseline loading. Charge each
+manifest path, dependency-set slot and normalized dependency name only once
+per snapshot; charge missing ancestor paths while the negative cache is
+live, then release those reservations before loading the other snapshot.
+A context that cannot fit is an operational error before worker startup or
+report output, not a guessed or truncated dependency set. The independent
+1 MiB per-manifest input bound remains in force.
 
 The shipped native lexical and AST producers independently admit at most
 32 MiB of accounted finding records per selected source version. Account

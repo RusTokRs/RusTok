@@ -87,6 +87,12 @@ supplied Cargo capture also returns exit 2 if current source admission
 prevents span verification, even without a gate. Relevant
 Cargo manifests are limited to 1 MiB; an oversized required current or
 baseline manifest is an operational error rather than a guessed context.
+A separate 32 MiB accounted manifest-context budget covers retained
+normalized dependency names, record slots and paths, including temporary
+negative ancestor lookups. Current and baseline contexts share this budget;
+negative lookups are released at the end of each snapshot load. Exhaustion
+returns exit 2 before scanning or report output, not a partial dependency
+context. This is not an allocator or RSS ceiling.
 Native lexical/AST findings also have an independent 32 MiB accounted
 materialization budget per source version, covering record slots and retained
 path, content, message and fix bytes before copying full source lines. The
@@ -124,6 +130,12 @@ walk, retaining pending paths rather than an open directory handle per
 ancestor. Descendant symlinks and `target`, `node_modules`, and `.git`
 directories are not traversed; selected Rust paths remain sorted. Discovery
 errors stop the command instead of emitting a partial selection.
+Git metadata queries admit up to 32 MiB of stdout and 1 MiB of stderr
+per command. Both pipes are captured concurrently; an overflow terminates
+and reaps the command and returns exit 2 without a partial selection or
+report. A failed root-probe capture is not interpreted as a non-Git
+directory. These are Doctor-side capture limits, not bounds on Git's own
+memory or the expanded selected-path set.
 The scanner selects full files in Git modes and
 reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots
