@@ -83,6 +83,10 @@ const AUTH_GRAPHQL: Owners = &[
 const SECURITY_POLICY: Owners = &[("SecurityPolicy", &["captcha_secret_key"])];
 const SECURITY_POLICY_INPUT: Owners = &[("UpdateSecurityPolicyInput", &["captcha_secret_key"])];
 const SECURITY_POLICY_MODEL: Owners = &[("Model", &["captcha_secret_key"])];
+const INSTALLER_SEED: Owners = &[
+    ("SeedUserRequest", &["password"]),
+    ("SeedExecutionRequest", &["demo_customer_password"]),
+];
 const AUTH_BOOTSTRAP: Owners = &[("AuthUserBootstrapRequest", &["email", "name", "password"])];
 const AUTH_REST: Owners = &[
     ("AuthResponse", &["access_token", "refresh_token"]),
@@ -334,25 +338,29 @@ fn opaque_ack_field(field: &syn::Field) -> bool {
             && (plain_path(&p.path, &["Uuid"]) || plain_path(&p.path, &["uuid", "Uuid"]))))
 }
 
-fn scan_ack_enum(file: &syn::File, findings: &mut Vec<AstFinding>) {
+fn scan_secret_enum(
+    file: &syn::File,
+    owner_name: &str,
+    variant_name: &str,
+    raw_field: impl Fn(&syn::Field) -> bool,
+    findings: &mut Vec<AstFinding>,
+) {
     for item in &file.items {
         let Item::Enum(owner) = item else {
             continue;
         };
-        if owner.ident != "ConnectorAckToken" || conditional_attributes(&owner.attrs) {
+        if owner.ident != owner_name || conditional_attributes(&owner.attrs) {
             continue;
         }
-        let Some(variant) = owner
-            .variants
-            .iter()
-            .find(|variant| variant.ident == "IggySdk" && !conditional_attributes(&variant.attrs))
-        else {
+        let Some(variant) = owner.variants.iter().find(|variant| {
+            variant.ident == variant_name && !conditional_attributes(&variant.attrs)
+        }) else {
             continue;
         };
         let fields: Vec<_> = variant
             .fields
             .iter()
-            .filter(|field| opaque_ack_field(field))
+            .filter(|field| !conditional_attributes(&field.attrs) && raw_field(field))
             .filter_map(|field| field.ident.as_ref())
             .collect();
         if fields.is_empty() {
@@ -380,8 +388,8 @@ fn scan_ack_enum(file: &syn::File, findings: &mut Vec<AstFinding>) {
                     if conditional_attributes(&arm.attrs)
                         || conditional_attributes(&pattern.attrs)
                         || pattern.qself.is_some()
-                        || !(plain_path(&pattern.path, &["Self", "IggySdk"])
-                            || plain_path(&pattern.path, &["ConnectorAckToken", "IggySdk"]))
+                        || !(plain_path(&pattern.path, &["Self", variant_name])
+                            || plain_path(&pattern.path, &[owner_name, variant_name]))
                     {
                         continue;
                     }
@@ -441,12 +449,34 @@ pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding>
         SECURITY_POLICY_INPUT
     } else if path.ends_with("crates/modules/rustok-security/src/entities/policy.rs") {
         SECURITY_POLICY_MODEL
+    } else if path.ends_with("crates/utils/rustok-installer/src/seed.rs") {
+        INSTALLER_SEED
+    } else if path.ends_with("crates/utils/rustok-installer/src/secrets.rs") {
+        &[]
     } else {
         return Vec::new();
     };
     let mut findings = Vec::new();
     if path.ends_with("crates/modules/rustok-iggy-connector/src/lib.rs") {
-        scan_ack_enum(file, &mut findings);
+        scan_secret_enum(
+            file,
+            "ConnectorAckToken",
+            "IggySdk",
+            opaque_ack_field,
+            &mut findings,
+        );
+    } else if path.ends_with("crates/utils/rustok-installer/src/secrets.rs") {
+        // A SecretRef is an operator-owned locator; the Plaintext value
+        // carries the actual database URL or administrator password.
+        scan_secret_enum(
+            file,
+            "SecretValue",
+            "Plaintext",
+            |field| {
+                field.ident.as_ref().is_some_and(|name| name == "value") && string_type(&field.ty)
+            },
+            &mut findings,
+        );
     }
     // Only top-level, unconditional owner declarations and recognized raw
     // types. A redacting wrapper or unrelated same-named type is not selected.

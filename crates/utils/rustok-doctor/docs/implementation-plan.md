@@ -3099,6 +3099,61 @@ gates changed; full package and runtime tests remain with the
 maintainer. D07.8 remains open for residual evidence; D08 remains
 conditional on managed Rust CodeQL.
 
+### D07.5: installer plaintext credentials in nested Debug — 2026-12-25
+
+Input main `1e55afa07b15cb16da8c565e9e237a592833d9cc`.
+Installer's canonical SecretValue enum in secrets.rs:48 derives
+Debug and its Plaintext value is a raw String. InstallPlan derives
+Debug and contains both DatabaseConfig.url and AdminBootstrap.password
+as SecretValue, so ordinary compact or pretty formatting traverses
+the unredacted nested value. Its explicit redact_secret and
+redact_install_plan projections already omit the raw plaintext
+value (while purposefully retaining the operator-owned reference
+locator). The previous Doctor did not select that actual root
+secret type. This is evidence of a diagnostic exposure surface,
+not proof that a real log contains a password or database URL.
+Owner serialization/intake obligations are separate.
+
+Reuse the existing `P-DEBUG-CONFIG-SECRET-REDACTION` ID; share
+the exact named-variant Debug check already used for
+ConnectorAckToken::IggySdk. At the canonical installer secrets
+file, select SecretValue::Plaintext.value only when visibly a raw
+String and unconditional. Review the Debug derive or the
+direct single-expression match-self formatter forwarding that
+named binding into debug_struct.field.finish. Other variants,
+reference locators, explicit omission/redaction, secret wrappers,
+conditional declarations and unrelated owner names remain excluded.
+Do not emit duplicate findings at outer InstallPlan wrappers.
+Also register the two concrete seed request credential fields
+(SeedUserRequest.password and SeedExecutionRequest.demo_customer_password)
+under their existing owner rule: their current manually redacted
+formatters and owner sentinel test are clean regression controls.
+The registry credential lease and installer database target
+retain their existing independent non-raw Debug policy.
+
+**Independent evidence:** Rust 1.100.1 fixture with the actual
+Plaintext/Reference and nested plan credential shapes, synthetic
+unique database and admin markers. The derived compact and pretty
+Debug both expose both markers, while the explicit variant
+allowlist omits both and retains a non-secret reference locator.
+The fixture and pinned Clippy with warnings denied passed: ordinary
+Clippy does not diagnose the observed raw derived output, which
+is why this platform owner rule adds separate evidence. No actual
+credentials, installer execution or logging sink were accessed.
+
+**Verification:** four targeted secret Debug hygiene tests including
+the existing acknowledgement/policy controls, 35 security CLI tests,
+one independent compact/pretty fixture (40 distinct tests), scoped
+strict Clippy and formatter passed. Across 40 selected scopes at
+this input, 4,701 Rust files, all 1,779 prior complete findings
+preserved, exactly one new installer enum review candidate and
+zero AST parse failures. Security coverage JSON identical
+(56 executable IDs). Documentation and strict new-hygiene delta
+passed. No owner source, dependency pins, CI triggers or gate
+change; full package/runtime tests remain with the maintainer.
+D07.5 remains open for additional demonstrated owner contracts;
+D08 remains conditional on managed Rust CodeQL.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

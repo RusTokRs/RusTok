@@ -4922,11 +4922,20 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
     that field at those three exact owner paths, not the intentionally public
     CAPTCHA site key or other same-named ORM models. This does not classify
     wire serialization or establish a reachable log sink.
+  - Installer: the [SecretValue](../../crates/utils/rustok-installer/src/secrets.rs)
+    Plaintext named variant's raw String value carries the database URL or
+    administrator password nested in the installer plan. Review the
+    enum's derive or direct match-arm formatter, not the intentionally
+    visible reference locator or every outer plan wrapper. The
+    [seed request owners](../../crates/utils/rustok-installer/src/seed.rs)
+    expose raw password and optional demo customer password fields;
+    their existing explicit redaction is a clean regression control.
   Reports recognize Debug derives and direct raw `self.field` references
   in the single-expression formatter-parameter
   `debug_struct(...).field(...).finish()` chain. The acknowledgement
-  enum additionally admits direct forwarding of the sensitive named
-  binding in an unguarded `match self` IggySdk arm. A misleading
+  and Installer plaintext enums additionally admit direct forwarding of
+  the sensitive named binding in an unguarded `match self` IggySdk or
+  Plaintext arm, respectively. A misleading
   configured-state label does not make a raw field safe. This is a
   heuristic owner review before a reachable log sink is established;
   conditional declarations, unrelated types, wrapping secret types,

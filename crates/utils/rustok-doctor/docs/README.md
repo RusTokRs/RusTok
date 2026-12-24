@@ -244,6 +244,13 @@ direct Debug derives on recognized raw fields and direct raw forwarding in
 the single-expression formatter builder chain. The connector's opaque
 acknowledgement enum also checks its historical consumer ID/current
 delivery nonce, including direct forwarding from a recognized match arm.
+Installer's `SecretValue::Plaintext.value` is now reviewed at the
+direct enum owner, including direct custom match-arm forwarding.
+It carries database URL or administrator password material nested in
+the installer plan. Reference locators and outer plan wrappers are
+not separate findings. The owner seed request password and optional
+demo customer password fields are also checked; existing static or
+configured-state redaction remains valid.
 This is an advisory owner-contract check before any actual log sink, not
 a general diagnostic taint detector. Nested redacting owners are checked
 independently rather than warning on an outer wrapper. Redacting wrappers,

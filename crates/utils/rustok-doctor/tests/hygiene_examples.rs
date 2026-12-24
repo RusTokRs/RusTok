@@ -10317,3 +10317,88 @@ impl AlloyQuery {
         expected
     );
 }
+
+#[test]
+fn secret_debug_installer_plaintext_variant_and_seed_ports_are_distinct() {
+    let secret = "crates/utils/rustok-installer/src/secrets.rs";
+    let seed = "crates/utils/rustok-installer/src/seed.rs";
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    let derived = r#"#[derive(Debug)]
+enum SecretValue { Plaintext { value: String }, Reference { reference: SecretRef } }
+#[derive(Debug)]
+struct SecretRef { backend: String, key: String }
+#[derive(Debug)]
+struct InstallPlan { password: SecretValue }
+"#;
+    assert_eq!(selected(secret, derived), [1]);
+    let raw = r#"enum SecretValue { Plaintext { value: String }, Reference { reference: SecretRef } }
+impl std::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Plaintext { value: raw } => f.debug_struct("Plaintext").field("value_configured", raw).finish(),
+            Self::Reference { reference } => f.debug_struct("Reference").field("reference", reference).finish(),
+        }
+    }
+}
+"#;
+    assert_eq!(selected(secret, raw), [5]);
+    for clean in [
+        raw.replace(
+            ".field(\"value_configured\", raw)",
+            ".field(\"value_configured\", &!raw.is_empty())",
+        ),
+        derived.replace(
+            "Plaintext { value: String }",
+            "Plaintext { value: SecretString }",
+        ),
+        derived.replace(
+            "Plaintext { value: String }",
+            "ReferenceOnly { value: String }",
+        ),
+        derived.replace("enum SecretValue", "#[cfg(test)] enum SecretValue"),
+        derived.replace("value: String", "#[cfg(test)] value: String"),
+    ] {
+        assert!(selected(secret, &clean).is_empty(), "{clean}");
+    }
+    assert!(selected("other/src/secrets.rs", derived).is_empty());
+
+    let safe_seed = r#"struct SeedUserRequest { password: String }
+struct SeedExecutionRequest { demo_customer_password: Option<String> }
+impl std::fmt::Debug for SeedUserRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SeedUserRequest").field("password", &"[REDACTED]").finish()
+    }
+}
+impl std::fmt::Debug for SeedExecutionRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SeedExecutionRequest").field("demo_customer_password", &self.demo_customer_password.as_ref().map(|_| "[REDACTED]")).finish()
+    }
+}
+"#;
+    assert!(selected(seed, safe_seed).is_empty());
+    assert_eq!(
+        selected(
+            seed,
+            &safe_seed
+                .replace("&\"[REDACTED]\"", "&self.password")
+                .replace(
+                    "&self.demo_customer_password.as_ref().map(|_| \"[REDACTED]\")",
+                    "&self.demo_customer_password"
+                )
+        ),
+        [5, 10]
+    );
+    assert_eq!(
+        selected(
+            seed,
+            "#[derive(Debug)] struct SeedUserRequest { password: String }\n#[derive(Debug)] struct SeedExecutionRequest { demo_customer_password: Option<String> }"
+        ),
+        [1, 2]
+    );
+}
