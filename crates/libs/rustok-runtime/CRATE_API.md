@@ -47,6 +47,14 @@ Windows uses the duplicated exact direct-process handle. Borrowed Tokio
 children remain their caller's spawn responsibility. No process result
 authorizes a deployment, an external side effect or credential issuance.
 
+`ManagedCoreStartupStage` and `ManagedCoreStartupFailure` define bounded
+nonzero exit codes (19–33) for the executable's `native-managed` command.
+A code identifies the last entered startup phase, not the underlying error or
+an admission receipt. The first-install supervisor may decode the exact
+child's confirmed exit using `from_exit_code`; unrelated process exits and
+signals have no stage. The executable does not propagate raw configuration,
+database, or credential-bearing error details through this diagnostic.
+
 ## Contract invariants
 - **Filesystem containment**: Instance-relative path resolution (`instance_path`) strictly rejects traversal (`..`), empty components, or escapes outside `RUSTOK_INSTANCE_ROOT`.
 - **Digest-addressed immutability**: Role and module materialization verify SHA-256 digests and create immutable directories; they never pull network registries or execute arbitrary commands.
