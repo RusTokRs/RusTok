@@ -16,7 +16,6 @@ use crate::native_lease::NativeAssignmentLease;
 
 const PREFLIGHT_LIMIT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(125);
-const STOP_LIMIT: Duration = Duration::from_secs(3);
 
 const REQUIRED_ENV: &[&str] = &[
     "RUSTOK_ENV",
@@ -163,14 +162,10 @@ fn decode_candidate_response(
 }
 
 async fn stop_child(child: &mut Child) -> Result<(), String> {
-    match child.try_wait() {
-        Ok(Some(_)) => Ok(()),
-        _ => timeout(STOP_LIMIT, child.kill())
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .ok_or_else(|| "could not confirm the native candidate was reaped".to_string()),
-    }
+    crate::native_process::terminate_owned_child(child)
+        .await
+        .map(drop)
+        .map_err(|_| "could not confirm the native candidate was reaped".to_string())
 }
 
 #[cfg(test)]

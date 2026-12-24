@@ -146,7 +146,17 @@ HTTP through the ingress before reporting `Active`. The still-running
 supervisor claims and renews the converged assignment, periodically checks
 readiness, and withdraws ingress on health or lease loss. On shutdown it
 closes ingress, drains the exact child, and records the stopped assignment
-under the retained lease. A controller outage or ambiguous exit can leave
+under the retained lease. Ingress withdrawal is terminal: the listener is
+closed, all admitted forwarding tasks are joined, and an unsuccessful or
+cancelled close cannot be used to release a launch fence. The stop dispatch
+is checked again after closing ingress and immediately before EOF. On a
+normal error path or drain timeout the supervisor attempts bounded direct
+child termination and waits for the owned child handle. This is failure
+cleanup, never a clean stop receipt. Before a successful drain, a previously
+exited successor or missing control pipe is rejected. Offline startup probes
+retain the child outside the lease-watched future and explicitly reap it on
+lease loss. Agent cancellation/crash, descendants outside this direct child,
+and externally committed operations require separate host evidence. A controller outage or ambiguous exit can leave
 the owner state requiring reconciliation. Do not automatically restart this
 first-install mode or clear a quarantined lock. Use a separate deliberate
 recovery operation.

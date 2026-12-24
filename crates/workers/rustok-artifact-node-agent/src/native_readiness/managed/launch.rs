@@ -226,6 +226,7 @@ pub struct ManagedSuccessorBoot {
     traffic_attempted: bool,
     admitted_traffic_key: Option<Uuid>,
     ingress_attempted: bool,
+    ingress_cleanup_uncertain: bool,
     serving_attempted: bool,
     loopback_port: u16,
     http: reqwest::Client,
@@ -685,6 +686,7 @@ impl ManagedSuccessorBoot {
                 "bound successor ingress does not match the admitted address or deadline".into(),
             );
         }
+        self.ingress_cleanup_uncertain = true;
         let mut ingress = LocalIngress::start(
             listener,
             original_socket,
@@ -782,12 +784,23 @@ impl ManagedSuccessorBoot {
                     if let Ok(Ok(Some(plan))) = checked
                         && plan.is_live()
                         && Instant::now() < deadline
-                        && let Some(pipe) = self.child.stdin.take()
                     {
-                        // No await between the last local check, withdrawing
-                        // ingress and closing the exact owned control pipe.
+                        // Stop accepting and join every forwarded connection
+                        // before delivering EOF to the retained child. The
+                        // owner stop budget may expire during that await.
+                        ingress.close().await?;
+                        self.ingress_cleanup_uncertain = false;
+                        if !plan.is_live() || Instant::now() >= deadline {
+                            return Err("Recovery stop authorization expired while withdrawing ingress".into());
+                        }
+                        if self.recovery_listener().await? != original_socket {
+                            return Err("Recovery backend listener changed while withdrawing ingress".into());
+                        }
+                        if !plan.is_live() || Instant::now() >= deadline {
+                            return Err("Recovery stop authorization expired before EOF".into());
+                        }
+                        let pipe = self.child.stdin.take().ok_or("Recovery control pipe missing")?;
                         // From this point no fallback shutdown or second stop.
-                        ingress.withdraw();
                         drop(pipe);
                         let result = self.observe_recovery_exit(plan).await;
                         return Ok(IngressExit::Recovery(result));
@@ -844,7 +857,11 @@ impl ManagedSuccessorBoot {
                 }
             }
         }.await;
-        ingress.close().await;
+        let closed = ingress.close().await;
+        if closed.is_ok() {
+            self.ingress_cleanup_uncertain = false;
+        }
+        closed?;
         running
     }
 
@@ -1152,13 +1169,12 @@ impl ManagedSuccessorBoot {
         &mut self,
         plan: super::NativeRecoveryDrainPlan,
     ) -> Result<NativeRecoveryExit, String> {
-        let status = timeout(Duration::from_secs(15), self.child.wait())
-            .await
-            .map_err(|_| "Recovery stop exit was not confirmed; local fence retained")?
-            .map_err(|_| "could not confirm Recovery stop exit; local fence retained")?;
-        if !status.success() {
-            return Err("Recovery process did not exit cleanly; local fence retained".into());
-        }
+        crate::native_process::confirm_clean_exit(
+            &mut self.child,
+            Duration::from_secs(15),
+            "Recovery process",
+        )
+        .await?;
         Ok(plan.into_exit(self.receipt.clone()))
     }
 
@@ -1360,19 +1376,26 @@ impl ManagedSuccessorBoot {
     }
 
     pub async fn drain(mut self) -> Result<(), String> {
-        let pipe = self
-            .child
-            .stdin
-            .take()
-            .ok_or("managed successor control pipe is missing")?;
-        drop(pipe);
-        let status = timeout(Duration::from_secs(15), self.child.wait())
-            .await
-            .map_err(|_| "managed successor exit was not confirmed before deadline")?
-            .map_err(|_| "could not confirm managed successor exit")?;
-        if !status.success() {
-            return Err("managed successor did not exit cleanly".into());
+        if self.ingress_cleanup_uncertain
+            || self.child.id() != Some(self.receipt.process_id)
+            || !matches!(self.child.try_wait(), Ok(None))
+            || self.child.stdin.is_none()
+        {
+            let reason =
+                "managed successor has no proven live process/control pipe or ingress cleanup";
+            return Err(crate::native_process::terminate_after_failure(
+                &mut self.child,
+                reason.into(),
+            )
+            .await);
         }
+        drop(self.child.stdin.take());
+        crate::native_process::confirm_clean_exit(
+            &mut self.child,
+            Duration::from_secs(15),
+            "managed successor",
+        )
+        .await?;
         self.fence.release()
     }
 }
@@ -1385,7 +1408,13 @@ async fn watch_successor_exit(child: &mut Child) -> String {
             Ok(Some(_)) => {
                 return "successor exited without a supervised drain; fence retained".into();
             }
-            Err(_) => return "could not confirm the successor status; fence retained".into(),
+            Err(_) => {
+                return crate::native_process::terminate_after_failure(
+                    child,
+                    "could not confirm the successor status".into(),
+                )
+                .await;
+            }
             Ok(None) => tokio::time::sleep(Duration::from_millis(100)).await,
         }
     }
@@ -1748,42 +1777,54 @@ impl NativeReadinessObserver {
             .spawn()
             .map_err(|_| "could not start the managed successor process")?;
         fence.child_started = true;
-        let id = child
-            .id()
-            .ok_or("managed successor process has no live handle")?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or("managed successor boot acknowledgement pipe is missing")?;
-        let mut reader = BufReader::new(stdout);
-        let mut reply = Vec::new();
-        timeout_at(
-            grant.deadline,
-            (&mut reader).take(4097).read_until(b'\n', &mut reply),
-        )
-        .await
-        .map_err(|_| "managed successor did not confirm boot within its dispatch")?
-        .map_err(|_| "could not read managed successor boot acknowledgement")?;
-        if reply.len() > 4096 || reply.last() != Some(&b'\n') || !grant.is_live() {
-            return Err("managed successor did not confirm a bounded live boot".into());
+        let boot = async {
+            let id = child
+                .id()
+                .ok_or("managed successor process has no live handle")?;
+            let stdout = child
+                .stdout
+                .take()
+                .ok_or("managed successor boot acknowledgement pipe is missing")?;
+            let mut reader = BufReader::new(stdout);
+            let mut reply = Vec::new();
+            timeout_at(
+                grant.deadline,
+                (&mut reader).take(4097).read_until(b'\n', &mut reply),
+            )
+            .await
+            .map_err(|_| "managed successor did not confirm boot within its dispatch")?
+            .map_err(|_| "could not read managed successor boot acknowledgement")?;
+            if reply.len() > 4096 || reply.last() != Some(&b'\n') || !grant.is_live() {
+                return Err("managed successor did not confirm a bounded live boot".into());
+            }
+            let receipt: ModuleStaticNativeLaunchBootReceipt = serde_json::from_slice(&reply)
+                .map_err(|_| "managed successor returned an invalid boot receipt")?;
+            if receipt.rollout_id != work.candidate.rollout_id
+                || receipt.dispatch_key != work.dispatch_key
+                || receipt.node_id != self.node_id.to_string()
+                || receipt.signed_evidence_digest != work.signed_evidence_digest
+                || receipt.artifact_digest != work.candidate_artifact_digest
+                || receipt.process_id != id
+                || child
+                    .try_wait()
+                    .map_err(|_| "could not check managed successor handle")?
+                    .is_some()
+            {
+                return Err(
+                    "managed successor boot receipt does not match its exact live process".into(),
+                );
+            }
+            Ok::<_, String>((receipt, reader))
         }
-        let receipt: ModuleStaticNativeLaunchBootReceipt = serde_json::from_slice(&reply)
-            .map_err(|_| "managed successor returned an invalid boot receipt")?;
-        if receipt.rollout_id != work.candidate.rollout_id
-            || receipt.dispatch_key != work.dispatch_key
-            || receipt.node_id != self.node_id.to_string()
-            || receipt.signed_evidence_digest != work.signed_evidence_digest
-            || receipt.artifact_digest != work.candidate_artifact_digest
-            || receipt.process_id != id
-            || child
-                .try_wait()
-                .map_err(|_| "could not check managed successor handle")?
-                .is_some()
-        {
-            return Err(
-                "managed successor boot receipt does not match its exact live process".into(),
-            );
-        }
+        .await;
+        let (receipt, reader) = match boot {
+            Ok(boot) => boot,
+            Err(error) => {
+                return Err(
+                    crate::native_process::terminate_after_failure(&mut child, error).await,
+                );
+            }
+        };
         Ok(ManagedSuccessorBoot {
             child,
             snapshot,
@@ -1796,6 +1837,7 @@ impl NativeReadinessObserver {
             traffic_attempted: false,
             admitted_traffic_key: None,
             ingress_attempted: false,
+            ingress_cleanup_uncertain: false,
             serving_attempted: false,
             loopback_port: config.loopback_port,
             http: self.http.clone(),
@@ -2152,7 +2194,7 @@ mod tests {
             ready,
             format!("sha256:{}", hex::encode(Sha256::digest(READY)))
         );
-        bridge.close().await;
+        bridge.close().await.unwrap();
         service.abort();
     }
 

@@ -14,6 +14,16 @@ launch native processes, probe health, or switch traffic. The separate
 `native_startup_probe` mode on Linux and Windows adds a bounded offline
 process check, not a readiness check. Unset keeps dynamic behavior.
 
+Native supervision now separates explicit direct-child termination from clean
+drain evidence. Post-spawn failure, lease loss during an offline probe, and
+drain timeout perform bounded termination and wait on the retained child
+handle; a forced or uncertain stop never clears the launch fence or produces
+a clean exit receipt. Local ingress closure joins the acceptor and every
+forwarding task before a planned EOF, and rechecks the original stop budget.
+Cancellation without an acknowledged close cannot free the fence. This is
+not a guarantee about descendant processes, host crash, provider effects or
+sustained Recovery.
+
 The agent authenticates to `rustok-artifact-node-controller` with mTLS, reads
 only the exact admitted payload digest from platform CAS, writes it atomically
 under the canonical portable instance cache, and rehashes every cache reuse.

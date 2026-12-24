@@ -182,6 +182,13 @@ async fn managed_drain_waits_for_exact_child_and_refuses_unclean_exit() {
             .await
             .unwrap();
         assert!(drain.drain(Duration::ZERO).await.is_err());
+        let expired = drain
+            .drain_with_authority(Duration::from_secs(3), || false)
+            .await
+            .unwrap_err();
+        assert!(expired.contains("dispatch expired before EOF"));
+        assert!(!drain.requested);
+        assert!(drain.child.stdin.is_some());
         if clean {
             // Even once EOF is sent, the live child must not produce a receipt.
             assert!(drain.drain(Duration::from_secs(3)).await.is_err());

@@ -229,6 +229,17 @@ arbitrary-command, or Next.js authority, and reports authenticated monotonic
 receipts. Application/module processes cannot write the deployment root or
 access the agent control socket.
 
+For a retained native child, terminal local ingress withdrawal must join all
+forwarding tasks before a planned control-pipe EOF. Recheck the original
+non-renewable stop deadline immediately before that irreversible request.
+A failed/uncertain drain may trigger bounded direct-child termination using
+its retained OS handle; this is failure cleanup, not clean-stop evidence or
+permission to clear the local launch fence. A claimed or expired DB lease,
+signal delivery, a previously reaped child, and cancellation of an awaiting
+task are not proof of execution quiescence. Descendant containment, host or
+agent death and externally committed effects require separate verified
+controls; no sustained Recovery readiness is inferred from these checks.
+
 Those components are supplied as one independently deployable signed
 operations-tool release. Installer bootstrap and every affected operation bind
 its exact package/component digests, target, signer/evidence identity, and

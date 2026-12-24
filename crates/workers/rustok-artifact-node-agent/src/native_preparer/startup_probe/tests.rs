@@ -97,7 +97,7 @@ async fn a_successful_exit_without_the_challenge_reply_is_not_evidence() {
     let (_root, layout, request) = stage_exit_zero();
     let snapshot = snapshot_native_role_for_probe(&layout, &request).unwrap();
     let directory = snapshot.working_directory().to_owned();
-    let result = run(snapshot).await;
+    let result = run(snapshot, None).await.unwrap();
     assert!(
         matches!(result, Err(StartupProbeError::Reply)),
         "{result:?}"
@@ -118,7 +118,7 @@ async fn exact_server_child_answers_offline_even_if_original_path_changes() {
         .unwrap()
         .join("artifact");
     fs::write(installed, b"replaced after taking the private copy").unwrap();
-    let response = run(snapshot).await.unwrap();
+    let response = run(snapshot, None).await.unwrap().unwrap();
     assert!(response.matches_challenge(response.nonce));
     assert!(!directory.exists());
 }

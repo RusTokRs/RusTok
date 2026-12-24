@@ -338,9 +338,42 @@ async fn spawn_proxy_fixture(root: &Path, frames: &str) -> ManagedSuccessorBoot 
         traffic_attempted: false,
         admitted_traffic_key: None,
         ingress_attempted: false,
+        ingress_cleanup_uncertain: false,
         serving_attempted: false,
         loopback_port: port,
         http,
+    }
+}
+
+#[tokio::test]
+async fn unexpected_clean_exit_or_unconfirmed_ingress_cannot_release_launch_fence() {
+    struct TestRoot(PathBuf);
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                tracing::warn!(%error, "could not remove successor drain fixture");
+            }
+        }
+    }
+    for already_reaped in [true, false] {
+        let root =
+            TestRoot(std::env::temp_dir().join(format!("rustok-drain-fence-{}", Uuid::new_v4())));
+        std::fs::create_dir(&root.0).unwrap();
+        let mut boot = spawn_proxy_fixture(&root.0, "").await;
+        let port = boot.loopback_port;
+        if already_reaped {
+            // Exit code zero is not evidence that this supervisor requested
+            // the authorized stop. Simulate unexpected loss of the pipe.
+            drop(boot.child.stdin.take());
+            assert!(boot.child.wait().await.unwrap().success());
+        } else {
+            // A cancelled borrowed ingress supervisor cannot prove all
+            // forwarded connections joined; terminate without freeing fence.
+            boot.ingress_cleanup_uncertain = true;
+        }
+        assert!(boot.drain().await.is_err());
+        assert!(FirstInstallFence::acquire(&root.0).is_err());
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
     }
 }
 

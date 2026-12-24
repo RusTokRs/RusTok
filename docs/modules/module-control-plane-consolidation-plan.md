@@ -153,8 +153,14 @@ below wherever they differ.
   Native serving lease issuance, continuity acknowledgement, renewal and
   Update activation also verify the exact persisted owner evidence and
   original lease deadline at settlement. Activation rechecks authority and
-  both heads after transactional outbox writes; physical supervision and
-  sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
+  both heads after transactional outbox writes. The node agent now joins
+  local ingress and connection tasks before planned stop, samples the
+  original stop deadline immediately before EOF, and performs bounded
+  direct-child termination/reaping on failed startup or drain. Lost offline
+  probe authority does not discard process ownership. Forced or uncertain
+  stops retain the launch fence; previously exited successors cannot prove
+  a clean drain. Descendant quiescence, abrupt host/agent loss, external
+  effects and sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

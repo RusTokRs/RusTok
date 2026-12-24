@@ -1902,7 +1902,13 @@ backend preflight.
   undispatched grants with no deadline are inert. The approval receipt does
   not mean the process has exited. The opt-in agent revalidates
   it immediately before withdrawing ingress. A missing or expired dispatch
-  leaves the old process serving. Successor launch now has a separate
+  before withdrawal leaves the old process serving. Once withdrawal begins,
+  the local forwarder joins every accepted connection before the supervisor
+  closes the owned control pipe. The original stop deadline is checked
+  immediately before EOF; if it expired, no planned exit receipt is emitted.
+  Failed startup, unclean drain or an unconfirmed ingress join triggers
+  bounded direct-child cleanup without clearing the launch fence. The
+  verified direct-child exit is not process-tree or external-effect proof. Successor launch now has a separate
   operator-side Modules decision and a signed `rustok.core_update_launch`
   document binding the exact stop, target executable, PostgreSQL identity,
   instance, schema/recovery evidence and operations tools. The execution-only

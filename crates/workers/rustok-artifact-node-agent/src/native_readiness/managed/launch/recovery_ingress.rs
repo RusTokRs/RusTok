@@ -106,6 +106,7 @@ impl ManagedSuccessorBoot {
             _ = sleep_until(deadline) => return Ok(false),
             result = TcpListener::bind(address) => result.map_err(|_| "could not bind Recovery loopback ingress")?,
         };
+        self.ingress_cleanup_uncertain = true;
         let mut bridge = LocalIngress::start(
             listener,
             original,
@@ -166,7 +167,8 @@ impl ManagedSuccessorBoot {
                 }
             }
         }.await;
-        bridge.close().await;
+        bridge.close().await?;
+        self.ingress_cleanup_uncertain = false;
         result
     }
 }

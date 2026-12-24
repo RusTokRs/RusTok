@@ -5,6 +5,9 @@ use std::{io, process::Stdio};
 use rustok_runtime::NativeRoleProbeSnapshot;
 use tokio::process::Command;
 
+mod termination;
+pub(crate) use termination::{confirm_clean_exit, terminate_after_failure, terminate_owned_child};
+
 pub(crate) fn command(snapshot: &NativeRoleProbeSnapshot) -> io::Result<Command> {
     let mut command = Command::new(snapshot.executable());
     command
