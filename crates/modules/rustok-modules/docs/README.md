@@ -3538,3 +3538,19 @@ process cancellation may leave subprocesses or provider effects alive;
 no outcome is settled automatically. The returned exact observation bytes
 are local evidence only; independent settlement remains mandatory.
 No serving composition or production deployment is claimed. Tests unrun.
+
+### Validation job claim and settlement identity
+
+Migration 000349 persists the single claim token, principal, reviewed request
+revision and DB-wall-clock start on the existing job. Result and retry writes
+retain the request-before-job fence and require the exact unexpired claim.
+Retries advance sequentially and exact latest retry replay is read-only.
+Terminal replay compares the original normalized result receipt, not current
+request status; historical unproven claims and results are never fabricated.
+Platform/Alloy evidence producers carry the claim through external IO, recheck
+it inside each owner write, and attribute newly committed evidence to that
+job. Only contiguous matching evidence successors of the claimed stage and
+attachment can advance the reviewed revision. Independent owner evidence
+remains independent; it cannot advance a different running job. Authorized
+enqueue recovers expired or unproven running jobs. SQLite migration SQL was
+checked directly; full runtime and PostgreSQL verification remain pending.

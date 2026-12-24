@@ -269,6 +269,13 @@ pub struct ModuleValidationJobClaimCommand {
     pub actor_principal: serde_json::Value,
 }
 
+/// Exact claim presented by validation-owned publication evidence writers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleValidationJobClaimIdentity {
+    pub validation_job_id: String,
+    pub claim_token: String,
+}
+
 /// Immutable artifact-delivery facts leased to one validation worker.
 ///
 /// The worker must fetch only `artifact_storage_key` and verify the exact
@@ -278,6 +285,8 @@ pub struct ModuleValidationJobClaimCommand {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleValidationJobWorkItem {
     pub validation_job_id: String,
+    /// Opaque owner-issued identity of the one successful claim.
+    pub claim_token: String,
     pub request_id: String,
     /// Publish-request revision observed when this exact job was claimed.
     /// The worker must return it so a delayed result cannot overwrite a later
@@ -346,6 +355,8 @@ pub enum ModuleValidationJobResultOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleValidationJobResultCommand {
     pub validation_job_id: String,
+    /// Opaque owner-issued identity of the one successful claim.
+    pub claim_token: String,
     /// Immutable request revision carried from the worker lease. Exact
     /// terminal redelivery remains idempotent; a running job must match it
     /// before the owner accepts its result.
@@ -362,6 +373,9 @@ pub struct ModuleValidationJobResultCommand {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModuleValidationJobRetryCommand {
     pub validation_job_id: String,
+    /// Opaque owner-issued identity of the one successful claim.
+    pub claim_token: String,
+    pub expected_request_revision: i64,
     pub actor_principal: serde_json::Value,
     pub attempt: u32,
     pub retry_after_seconds: Option<u64>,

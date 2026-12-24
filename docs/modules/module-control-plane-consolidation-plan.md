@@ -614,8 +614,21 @@ Freeze the vocabulary and public seams before moving the remaining write paths.
   identities in the shared owner projection, approval gates and durable events.
   Migration 000348 rejects new duplicate and mutable staging receipts and
   guards approval insertion against the current reviewed revision. Replays
-  reauthorize and validate the release-pinned approval evidence. Remaining:
-  validation job claim/terminal replay identity and artifact-download authority.
+  reauthorize and validate the release-pinned approval evidence. Migration
+  000349 adds an immutable one-shot validation job claim (opaque token,
+  principal, reviewed request revision, database-wall-clock start), exact
+  normalized terminal receipt and monotonic retry observation. The request
+  lock precedes the job lock. A live claim must settle before its fixed
+  15-minute deadline; a receipt replay is read-only even after later request
+  transitions and rejects another actor, token, revision or payload. Expired
+  and pre-migration unproven running jobs use the existing authorized enqueue
+  recovery path; historical terminal jobs are retained but cannot invent a
+  receipt. Platform/Alloy evidence writes carry the same live job claim and
+  immutable job attribution, and only contiguous current build/admission
+  evidence successors from that job may advance its reviewed revision. This
+  is a database authority fence, not proof that external OCI IO physically
+  stops on expiry. Remaining: artifact-download authority and accumulated
+  Rust runtime/PostgreSQL verification.
   The origin-selected validation-stage projection now exposes
   `owner_evidence` and non-runnable status for every current publication profile;
   no current gate can be completed by an operator report or local Cargo run.

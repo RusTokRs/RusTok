@@ -50,6 +50,7 @@ async fn external_prebuilt_stage_receipt_rejects_changed_context_or_privilege() 
              )",
         "CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT)",
         "CREATE TABLE registry_publication_evidence (\
+                validation_job_id TEXT,\
                 attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL, \
                 subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
@@ -370,6 +371,7 @@ async fn alloy_authored_stage_receipt_is_authority_scoped_and_idempotent() {
              )",
         "CREATE TABLE registry_publish_platform_admissions (request_id TEXT, attachment_revision INTEGER, stage_revision INTEGER, admission_digest TEXT, admission_reference TEXT, payload_digest TEXT)",
         "CREATE TABLE registry_publication_evidence (\
+                validation_job_id TEXT,\
                 attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL, \
                 subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\

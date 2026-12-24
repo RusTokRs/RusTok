@@ -42,6 +42,7 @@ async fn external_security_stage_reconciles_exact_owner_evidence_once() {
                 request_id TEXT NOT NULL, artifact_digest TEXT NOT NULL, staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                validation_job_id TEXT,\
                 attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\
@@ -256,6 +257,7 @@ async fn alloy_security_stage_reconciles_sandbox_and_admission_evidence_once() {
                 staged_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_publication_evidence (\
+                validation_job_id TEXT,\
                 attachment_revision INTEGER NULL, stage_revision INTEGER NULL, recorded_request_revision INTEGER NULL,\
                 request_id TEXT NOT NULL, authority TEXT NOT NULL,\
                 subject_digest_sha256 TEXT NOT NULL, signature_digest_sha256 TEXT NULL, created_at TEXT NOT NULL, evidence_digest_sha256 TEXT NULL, evidence_reference TEXT NULL\

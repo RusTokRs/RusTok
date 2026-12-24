@@ -9,8 +9,9 @@ use crate::{
     ArtifactVerificationEvidence, ControlPlaneInfrastructure, ModuleAlloyPublicationSource,
     ModuleArtifactPackage, ModuleBuildServiceAttestationCommand, ModuleGovernanceError,
     ModulePlatformAdmissionCommand, ModulePlatformPublicationSource,
-    ModulePublicationEvidenceResult, OciArtifactReference, SeaOrmModuleGovernanceService,
-    TrustVerificationError, TrustVerificationRequest, TrustVerifier, normalize_module_registry_id,
+    ModulePublicationEvidenceResult, ModuleValidationJobClaimIdentity, OciArtifactReference,
+    SeaOrmModuleGovernanceService, TrustVerificationError, TrustVerificationRequest, TrustVerifier,
+    normalize_module_registry_id,
 };
 
 /// Deployment policy selected for one platform-built publication verification.
@@ -19,6 +20,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModulePlatformPublicationEvidenceCommand {
     pub request_id: String,
+    /// Present for work dispatched by a validation job; independent owner evidence has no claim.
+    pub validation_claim: Option<ModuleValidationJobClaimIdentity>,
     /// Reviewed request revision captured by the validation job, before external IO.
     pub expected_request_revision: i64,
     pub registry_id: String,
@@ -89,6 +92,8 @@ pub enum ModulePlatformPublicationEvidenceError {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModuleAlloyPublicationEvidenceCommand {
     pub request_id: String,
+    /// Present for work dispatched by a validation job; independent owner evidence has no claim.
+    pub validation_claim: Option<ModuleValidationJobClaimIdentity>,
     /// Reviewed request revision captured by the validation job, before external IO.
     pub expected_request_revision: i64,
     pub registry_id: String,
@@ -441,6 +446,7 @@ impl ModulePlatformPublicationEvidenceProducer {
             .owner
             .record_build_service_attestation(ModuleBuildServiceAttestationCommand {
                 request_id: source.request_id.clone(),
+                validation_claim: command.validation_claim.clone(),
                 expected_revision: source.request_revision,
                 stage_revision: source.stage_revision,
                 receipt: source.receipt,
@@ -459,6 +465,7 @@ impl ModulePlatformPublicationEvidenceProducer {
             .owner
             .record_platform_admission(ModulePlatformAdmissionCommand {
                 request_id: source.request_id,
+                validation_claim: command.validation_claim,
                 expected_revision: build_service_attestation.request_revision,
                 stage_revision: source.stage_revision,
                 registry_id: command.registry_id,
@@ -589,6 +596,7 @@ impl ModuleAlloyPublicationEvidenceProducer {
             .owner
             .record_platform_admission(ModulePlatformAdmissionCommand {
                 request_id: source.request_id,
+                validation_claim: command.validation_claim,
                 expected_revision: source.request_revision,
                 stage_revision: source.stage_revision,
                 registry_id: command.registry_id,
@@ -889,6 +897,7 @@ mod tests {
     fn command() -> ModulePlatformPublicationEvidenceCommand {
         ModulePlatformPublicationEvidenceCommand {
             request_id: "request-1".to_string(),
+            validation_claim: None,
             expected_request_revision: 3,
             registry_id: "local".to_string(),
             trust_policy_revision: 7,
@@ -902,6 +911,7 @@ mod tests {
     fn alloy_command(artifact: OciArtifactReference) -> ModuleAlloyPublicationEvidenceCommand {
         ModuleAlloyPublicationEvidenceCommand {
             request_id: "request-1".to_string(),
+            validation_claim: None,
             expected_request_revision: 3,
             registry_id: "local".to_string(),
             artifact,

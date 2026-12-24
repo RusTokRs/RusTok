@@ -91,6 +91,7 @@ fn validation_job_result_requires_coherent_evidence() {
     assert!(matches!(
         ModuleValidationJobResultCommand {
             validation_job_id: "job-1".to_string(),
+            claim_token: "token".to_string(),
             expected_request_revision: 1,
             actor_principal: actor_principal.clone(),
             outcome: ModuleValidationJobResultOutcome::Passed,
@@ -104,6 +105,7 @@ fn validation_job_result_requires_coherent_evidence() {
     assert!(matches!(
         ModuleValidationJobResultCommand {
             validation_job_id: "job-1".to_string(),
+            claim_token: "token".to_string(),
             expected_request_revision: 1,
             actor_principal,
             outcome: ModuleValidationJobResultOutcome::Failed,
@@ -120,6 +122,7 @@ fn validation_job_result_requires_coherent_evidence() {
 fn validation_job_result_rejects_invalid_automated_check_evidence() {
     let base = ModuleValidationJobResultCommand {
         validation_job_id: "job-1".to_string(),
+        claim_token: "token".to_string(),
         expected_request_revision: 1,
         actor_principal: serde_json::json!({ "kind": "service", "id": "worker" }),
         outcome: ModuleValidationJobResultOutcome::Passed,
@@ -202,6 +205,7 @@ async fn validation_job_enqueue_replays_only_the_exact_command_context() {
              )",
         "CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL)",
         "CREATE TABLE registry_validation_jobs (\
+                claim_token TEXT, claim_actor TEXT, claim_request_revision INTEGER, result_receipt TEXT, retry_attempt INTEGER NOT NULL DEFAULT 0, retry_after_seconds INTEGER,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, slug TEXT NOT NULL, version TEXT NOT NULL,\
                 status TEXT NOT NULL, triggered_by TEXT NOT NULL, queue_reason TEXT NOT NULL,\
                 attempt_number INTEGER NOT NULL, started_at TEXT NULL, finished_at TEXT NULL,\
@@ -413,8 +417,9 @@ async fn validation_worker_result_uses_claimed_request_revision_and_keeps_termin
                 published_at TEXT NULL, updated_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_validation_jobs (\
+                claim_token TEXT, claim_actor TEXT, claim_request_revision INTEGER, result_receipt TEXT, retry_attempt INTEGER NOT NULL DEFAULT 0, retry_after_seconds INTEGER,\
                 id TEXT PRIMARY KEY, request_id TEXT NOT NULL, status TEXT NOT NULL,\
-                attempt_number INTEGER NOT NULL, queue_reason TEXT NOT NULL, finished_at TEXT NULL,\
+                attempt_number INTEGER NOT NULL, queue_reason TEXT NOT NULL, started_at TEXT, finished_at TEXT NULL,\
                 last_error TEXT NULL, updated_at TEXT NOT NULL\
              )",
         "CREATE TABLE registry_governance_events (\
@@ -430,9 +435,9 @@ async fn validation_worker_result_uses_claimed_request_revision_and_keeps_termin
                 '[]', '[]', datetime('now')\
              )",
         "INSERT INTO registry_validation_jobs (\
-                id, request_id, status, attempt_number, queue_reason, updated_at\
+                id, request_id, status, attempt_number, queue_reason, updated_at, started_at, claim_token, claim_actor, claim_request_revision\
              ) VALUES (\
-                'job-1', 'request-1', 'running', 1, 'initial_validation', datetime('now')\
+                'job-1', 'request-1', 'running', 1, 'initial_validation', datetime('now'), datetime('now'), 'token', '{\"kind\":\"service\",\"id\":\"worker\"}', 4\
              )",
     ] {
         database
@@ -447,6 +452,7 @@ async fn validation_worker_result_uses_claimed_request_revision_and_keeps_termin
     let service = SeaOrmModuleGovernanceService::new(database.clone());
     let failed_result = ModuleValidationJobResultCommand {
         validation_job_id: "job-1".to_string(),
+        claim_token: "token".to_string(),
         expected_request_revision: 4,
         actor_principal: serde_json::json!({ "kind": "service", "id": "worker" }),
         outcome: ModuleValidationJobResultOutcome::Failed,
@@ -468,6 +474,62 @@ async fn validation_worker_result_uses_claimed_request_revision_and_keeps_termin
         })
     );
 
+    let mut wrong_claim = failed_result.clone();
+    wrong_claim.claim_token = "different-token".to_string();
+    assert!(
+        service
+            .apply_validation_job_result(wrong_claim)
+            .await
+            .is_err()
+    );
+    let mut wrong_actor = failed_result.clone();
+    wrong_actor.actor_principal = serde_json::json!({"kind":"service","id":"other-worker"});
+    assert!(
+        service
+            .apply_validation_job_result(wrong_actor)
+            .await
+            .is_err()
+    );
+    database.execute_unprepared("UPDATE registry_validation_jobs SET started_at=datetime('now','-16 minutes') WHERE id='job-1'").await.unwrap();
+    assert!(
+        service
+            .apply_validation_job_result(failed_result.clone())
+            .await
+            .is_err()
+    );
+    database.execute_unprepared("UPDATE registry_validation_jobs SET started_at=datetime('now') WHERE id='job-1'; UPDATE registry_publish_requests SET revision=5 WHERE id='request-1'").await.unwrap();
+    let mut substituted_revision = failed_result.clone();
+    substituted_revision.expected_request_revision = 5;
+    assert!(
+        service
+            .apply_validation_job_result(substituted_revision)
+            .await
+            .is_err()
+    );
+    database
+        .execute_unprepared("UPDATE registry_publish_requests SET revision=4 WHERE id='request-1'")
+        .await
+        .unwrap();
+    let retry = ModuleValidationJobRetryCommand {
+        validation_job_id: "job-1".to_string(),
+        claim_token: "token".to_string(),
+        expected_request_revision: 4,
+        actor_principal: failed_result.actor_principal.clone(),
+        attempt: 1,
+        retry_after_seconds: Some(1),
+        error: "delivery".to_string(),
+    };
+    service
+        .record_validation_job_retry(retry.clone())
+        .await
+        .unwrap();
+    service
+        .record_validation_job_retry(retry.clone())
+        .await
+        .unwrap();
+    let mut changed = retry;
+    changed.retry_after_seconds = Some(2);
+    assert!(service.record_validation_job_retry(changed).await.is_err());
     assert_eq!(
         service
             .apply_validation_job_result(failed_result.clone())
@@ -475,9 +537,25 @@ async fn validation_worker_result_uses_claimed_request_revision_and_keeps_termin
         Ok("request-1".to_string())
     );
     assert_eq!(
+        service
+            .apply_validation_job_result(failed_result.clone())
+            .await,
+        Ok("request-1".to_string())
+    );
+    let mut changed_result = failed_result.clone();
+    changed_result.errors.push("different result".to_string());
+    assert!(
+        service
+            .apply_validation_job_result(changed_result)
+            .await
+            .is_err()
+    );
+    database.execute_unprepared("UPDATE registry_publish_requests SET revision=6,status='validating' WHERE id='request-1'").await.unwrap();
+    assert_eq!(
         service.apply_validation_job_result(failed_result).await,
         Ok("request-1".to_string())
     );
+    database.execute_unprepared("UPDATE registry_publish_requests SET revision=5,status='rejected' WHERE id='request-1'").await.unwrap();
     let request = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,

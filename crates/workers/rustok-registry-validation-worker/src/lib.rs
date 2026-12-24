@@ -18,10 +18,10 @@ use rustok_modules::{
     ModuleGovernanceAutomatedCheck, ModulePlatformPublicationEvidenceCommand,
     ModulePlatformPublicationEvidenceProducer, ModulePublicationArtifactOrigin,
     ModulePublicationArtifactRegistryProvider, ModulePublicationRegistryError,
-    ModulePublishBundleValidation, ModuleValidationJobResultCommand,
-    ModuleValidationJobResultOutcome, ModuleValidationJobRetryCommand,
-    OciArtifactPublicationBundle, OciArtifactPublicationTarget, OciArtifactReference,
-    OciDistributionArtifactRegistry, OciRhaiWorkspacePublicationProvenance,
+    ModulePublishBundleValidation, ModuleValidationJobClaimIdentity,
+    ModuleValidationJobResultCommand, ModuleValidationJobResultOutcome,
+    ModuleValidationJobRetryCommand, OciArtifactPublicationBundle, OciArtifactPublicationTarget,
+    OciArtifactReference, OciDistributionArtifactRegistry, OciRhaiWorkspacePublicationProvenance,
     SeaOrmModuleGovernanceService, validate_module_publish_artifact,
 };
 use rustok_storage::StorageRuntime;
@@ -146,10 +146,12 @@ impl RegistryValidationPublicationPolicy {
         &self,
         request_id: String,
         expected_request_revision: i64,
+        validation_claim: Option<ModuleValidationJobClaimIdentity>,
         actor_principal: serde_json::Value,
     ) -> Result<ModulePlatformPublicationEvidenceCommand, String> {
         let command = ModulePlatformPublicationEvidenceCommand {
             request_id,
+            validation_claim,
             expected_request_revision,
             registry_id: self.registry_id.clone(),
             trust_policy_revision: self.trust_policy_revision,
@@ -166,11 +168,13 @@ impl RegistryValidationPublicationPolicy {
         &self,
         request_id: String,
         expected_request_revision: i64,
+        validation_claim: ModuleValidationJobClaimIdentity,
         artifact: OciArtifactReference,
         actor_principal: serde_json::Value,
     ) -> Result<ModuleAlloyPublicationEvidenceCommand, String> {
         let command = ModuleAlloyPublicationEvidenceCommand {
             request_id,
+            validation_claim: Some(validation_claim),
             expected_request_revision,
             registry_id: self.registry_id.clone(),
             artifact,
@@ -339,6 +343,7 @@ impl RegistryValidationWorker {
         publication_policy.command(
             "configuration-probe".to_string(),
             1,
+            None,
             actor_principal.clone(),
         )?;
         Ok(Self {
@@ -386,6 +391,7 @@ impl RegistryValidationWorker {
         self.service
             .apply_validation_job_result(ModuleValidationJobResultCommand {
                 validation_job_id: validation_job_id.clone(),
+                claim_token: work_item.claim_token.clone(),
                 expected_request_revision: settled_revision,
                 actor_principal: self.actor_principal.clone(),
                 outcome,
@@ -425,6 +431,10 @@ impl RegistryValidationWorker {
             .command(
                 work_item.request_id.clone(),
                 reviewed,
+                Some(ModuleValidationJobClaimIdentity {
+                    validation_job_id: work_item.validation_job_id.clone(),
+                    claim_token: work_item.claim_token.clone(),
+                }),
                 self.actor_principal.clone(),
             )
             .map_err(|error| (reviewed, error))?;
@@ -563,6 +573,10 @@ impl RegistryValidationWorker {
         let command = self.publication_policy.alloy_command(
             work_item.request_id.clone(),
             source.request_revision,
+            ModuleValidationJobClaimIdentity {
+                validation_job_id: work_item.validation_job_id.clone(),
+                claim_token: work_item.claim_token.clone(),
+            },
             receipt.artifact,
             self.actor_principal.clone(),
         )?;
@@ -587,6 +601,8 @@ impl RegistryValidationWorker {
                     self.service
                         .record_validation_job_retry(ModuleValidationJobRetryCommand {
                             validation_job_id: work_item.validation_job_id.clone(),
+                            claim_token: work_item.claim_token.clone(),
+                            expected_request_revision: work_item.expected_request_revision,
                             actor_principal: self.actor_principal.clone(),
                             attempt: attempt as u32,
                             retry_after_seconds,
@@ -618,6 +634,7 @@ impl RegistryValidationWorker {
         self.service
             .apply_validation_job_result(ModuleValidationJobResultCommand {
                 validation_job_id: work_item.validation_job_id.clone(),
+                claim_token: work_item.claim_token.clone(),
                 expected_request_revision: work_item.expected_request_revision,
                 actor_principal: self.actor_principal.clone(),
                 outcome: ModuleValidationJobResultOutcome::Failed,

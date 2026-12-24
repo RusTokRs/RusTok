@@ -1,6 +1,8 @@
 //! Validation job queue enqueue and leasing.
 
-use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, Statement, Value};
+
+use super::validation_results::{require_live_validation_job_lease, validation_job_lease_live_sql};
 
 use super::helpers::*;
 use super::mapping::governance_actor_can_manage_request_principals;
@@ -18,9 +20,7 @@ impl SeaOrmModuleGovernanceService {
         command: ModuleValidationJobEnqueueCommand,
     ) -> Result<ModuleValidationJobEnqueueResult, ModuleGovernanceError> {
         command.validate()?;
-        let tx = self
-            .db
-            .begin()
+        let tx = crate::backend::begin_fenced_transaction(&self.db)
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         crate::backend::set_platform_scope(&tx)
@@ -127,17 +127,10 @@ impl SeaOrmModuleGovernanceService {
                 )).await.map_err(store_error)?;
             }
         }
-        let stale_predicate = if backend == SupportedBackend::Postgres {
-            format!(
-                "started_at <= NOW() - INTERVAL '{} seconds'",
-                VALIDATION_JOB_STALE_AFTER_SECONDS
-            )
-        } else {
-            format!(
-                "datetime(started_at) <= datetime('now', '-{} seconds')",
-                VALIDATION_JOB_STALE_AFTER_SECONDS
-            )
-        };
+        // An unproven pre-migration running job cannot settle. Recover it
+        // through the normal audited retry path, without inventing a claim.
+        let live_lease = validation_job_lease_live_sql(backend, "");
+        let stale_predicate = format!("NOT COALESCE(({live_lease}), FALSE)");
         let stale_job = tx.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
@@ -376,6 +369,7 @@ impl SeaOrmModuleGovernanceService {
         let queue_reason: String = job
             .try_get("", "queue_reason")
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        let claim_token = self.infrastructure.prefixed_id("rvjc");
         let work_item_result =
             (|| -> Result<ModuleValidationJobWorkItem, ModuleGovernanceError> {
                 let artifact_storage_key = job
@@ -411,6 +405,7 @@ impl SeaOrmModuleGovernanceService {
                 .ok_or(ModuleGovernanceError::PublishRequestArtifactOriginUnclassified)?;
                 Ok(ModuleValidationJobWorkItem {
                     validation_job_id: command.validation_job_id.clone(),
+                    claim_token: claim_token.clone(),
                     request_id: request_id.clone(),
                     expected_request_revision: request_revision,
                     slug: slug.clone(),
@@ -449,8 +444,8 @@ impl SeaOrmModuleGovernanceService {
         };
         let updated = tx.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
-            format!("UPDATE registry_validation_jobs SET status = 'running', started_at = {now}, finished_at = NULL, last_error = NULL, updated_at = {now} WHERE id = {} AND status = 'queued'", mark(1)),
-            vec![command.validation_job_id.clone().into()],
+            format!("UPDATE registry_validation_jobs SET status = 'running', started_at = {}, finished_at = NULL, last_error = NULL, updated_at = {now}, claim_token = {}, claim_actor = {}, claim_request_revision = {} WHERE id = {} AND status = 'queued' AND claim_token IS NULL", backend.lease_now_sql(), mark(1), mark(2), mark(3), mark(4)),
+            vec![claim_token.into(), command.actor_principal.to_string().into(), request_revision.into(), command.validation_job_id.clone().into()],
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
         if updated.rows_affected() != 1 {
             tx.commit()
@@ -495,6 +490,7 @@ impl SeaOrmModuleGovernanceService {
             format!("INSERT INTO registry_governance_events (id, slug, request_id, release_id, event_type, actor_principal, publisher_principal, details, created_at) VALUES ({}, {}, {}, NULL, 'validation_job_started', {}, NULL, {}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5)),
             vec![self.infrastructure.prefixed_id("rge").into(), slug.into(), request_id.clone().into(), Value::Json(Some(Box::new(command.actor_principal))), Value::Json(Some(Box::new(serde_json::json!({"job_id":command.validation_job_id,"attempt_number":attempt_number,"queue_reason":queue_reason,"request_status":request_status,"version":version}))))],
         )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
+        require_live_validation_job_lease(&tx, backend, &command.validation_job_id).await?;
         tx.commit()
             .await
             .map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
