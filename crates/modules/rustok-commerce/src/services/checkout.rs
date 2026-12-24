@@ -69,7 +69,6 @@ pub enum CheckoutError {
 pub type CheckoutResult<T> = Result<T, CheckoutError>;
 
 pub struct CheckoutService {
-    db: DatabaseConnection,
     cart_checkout_port: Arc<dyn CartCheckoutPort>,
     inventory_reservation_port: Arc<dyn InventoryReservationPort>,
     product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
@@ -78,6 +77,7 @@ pub struct CheckoutService {
     payment_provider_registry: PaymentProviderRegistry,
     fulfillment_service: FulfillmentService,
     context_service: StoreContextService,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
 }
 
 impl CheckoutService {
@@ -90,7 +90,6 @@ impl CheckoutService {
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     ) -> Self {
         Self {
-            db: db.clone(),
             cart_checkout_port,
             inventory_reservation_port,
             product_catalog_read_port,
@@ -99,7 +98,22 @@ impl CheckoutService {
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
             fulfillment_service: FulfillmentService::new(db.clone()),
             context_service: StoreContextService::new(db, region_read_port),
+            stored_channel_admission: None,
         }
+    }
+
+    pub fn with_stored_channel_admission(
+        mut self,
+        owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
+    ) -> Self {
+        self.stored_channel_admission = owner;
+        self
+    }
+
+    pub(crate) fn selected_stored_channel_admission(
+        &self,
+    ) -> Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>> {
+        self.stored_channel_admission.clone()
     }
 
     pub(crate) fn selected_region_read_port(
@@ -222,6 +236,25 @@ impl CheckoutService {
                     CartError::Validation(message) => CheckoutError::Validation(message),
                     other => CheckoutError::from(other),
                 })?;
+        // Refuse an unbound saved Channel before any context/lifecycle write.
+        // For a context change, verify the selected authority before editing
+        // the Cart; the locked snapshot is still rechecked before materialization.
+        if !context_is_current || self.stored_channel_admission.is_none() {
+            let channel_context = checkout_product_port_context(
+                tenant_id,
+                actor_id,
+                cart.id,
+                cart.locale_code.as_deref(),
+                None,
+            );
+            crate::storefront_channel::resolve_cart_channel_with_port(
+                self.stored_channel_admission.as_deref(),
+                &channel_context,
+                &cart,
+            )
+            .await
+            .map_err(|error| checkout_port_error("read_checkout_channel", error))?;
+        }
         if !context_is_current {
             let pricing_context = rustok_cart::CartPricingContextGuard::capture(&cart)
                 .map_err(|error| checkout_port_error("capture_cart_context", error))?;
@@ -320,9 +353,13 @@ impl CheckoutService {
                 cart.locale_code.as_deref(),
                 None,
             );
-            crate::storefront_channel::resolve_cart_channel(&self.db, &channel_context, &cart)
-                .await
-                .map_err(|error| checkout_port_error("read_checkout_channel", error))?;
+            crate::storefront_channel::resolve_cart_channel_with_port(
+                self.stored_channel_admission.as_deref(),
+                &channel_context,
+                &cart,
+            )
+            .await
+            .map_err(|error| checkout_port_error("read_checkout_channel", error))?;
             let mut order = self
                 .order_service
                 .create_order_with_channel(
@@ -720,10 +757,13 @@ impl CheckoutService {
             cart.locale_code.as_deref(),
             None,
         );
-        let public_channel_slug =
-            crate::storefront_channel::resolve_cart_channel(&self.db, &channel_context, cart)
-                .await
-                .map_err(|error| checkout_port_error("read_checkout_channel", error))?;
+        let public_channel_slug = crate::storefront_channel::resolve_cart_channel_with_port(
+            self.stored_channel_admission.as_deref(),
+            &channel_context,
+            cart,
+        )
+        .await
+        .map_err(|error| checkout_port_error("read_checkout_channel", error))?;
         // Batch product reads concurrently to avoid N+1 sequential owner calls
         let product_futures = demands
             .iter()

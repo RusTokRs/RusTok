@@ -16,7 +16,6 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [dependencies]
-tokio = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 async-graphql = { workspace = true, optional = true }
 async-graphql-value = { workspace = true, optional = true }
@@ -91,7 +90,6 @@ server = [
     "dep:hex",
     "dep:sha2",
     "dep:thiserror",
-    "dep:tokio",
     "dep:tracing",
     "dep:utoipa",
     "dep:rustok-content-richtext",

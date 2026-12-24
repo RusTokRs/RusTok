@@ -51,7 +51,10 @@ pub(crate) async fn setup() -> (
                 event_bus.clone(),
             )),
             Arc::new(checkout_catalog_fixture(&db)),
-        ),
+        )
+        .with_stored_channel_admission(Some(
+            rustok_channel::ports::in_process_active_selection_port(db.clone()),
+        )),
         FulfillmentService::new(db),
     )
 }

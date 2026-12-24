@@ -25,12 +25,10 @@ ssr = [
     "dep:leptos_axum",
     "dep:rustok-core",
     "dep:rustok-forum",
-    "dep:tokio",
     "rustok-api/server",
 ]
 
 [dependencies]
-tokio = { workspace = true, optional = true }
 rustok-auth-ui.workspace = true
 rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true

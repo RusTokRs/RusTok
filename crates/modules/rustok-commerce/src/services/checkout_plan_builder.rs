@@ -82,9 +82,7 @@ impl CheckoutPlanBuilder {
     ) -> Self {
         Self {
             db: db.clone(),
-            stored_channel_admission: Some(
-                rustok_channel::ports::in_process_active_selection_port(db.clone()),
-            ),
+            stored_channel_admission: None,
             inventory_availability_port,
             product_catalog_read_port,
             marketplace_snapshot_read_port: in_process_marketplace_cart_snapshot_read_port(
@@ -98,7 +96,7 @@ impl CheckoutPlanBuilder {
         }
     }
 
-    pub(crate) fn with_stored_channel_admission(
+    pub fn with_stored_channel_admission(
         mut self,
         owner: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     ) -> Self {

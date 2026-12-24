@@ -52,7 +52,11 @@ impl BlogChannelAvailability {
     }
 
     pub fn from_runtime(runtime: &HostRuntimeContext) -> Self {
-        Self::new(runtime.shared_get::<Arc<dyn ActiveChannelSelectionPort>>())
+        Self::new(
+            runtime
+                .shared_get::<Option<Arc<dyn ActiveChannelSelectionPort>>>()
+                .unwrap_or_else(|| runtime.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()),
+        )
     }
 
     /// Check the host-resolved Channel identity, if this request carries one.

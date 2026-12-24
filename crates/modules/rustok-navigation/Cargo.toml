@@ -30,14 +30,12 @@ server = [
     "dep:rustok-web",
     "dep:serde",
     "dep:thiserror",
-    "dep:tokio",
     "dep:tracing",
     "dep:utoipa",
     "dep:uuid",
 ]
 
 [dependencies]
-tokio = { workspace = true, optional = true }
 async-graphql = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }

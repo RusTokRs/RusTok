@@ -14,13 +14,13 @@ use rustok_api::{
     ChannelContext, HostRuntimeContext, PortActor, PortContext, PortError, RequestContext,
     TenantLocale,
 };
-pub use rustok_channel::homepage_web_routing::{
-    DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING,
-};
-use rustok_channel::homepage_web_routing::{MAX_ROUTE_LOCALES, normalize_shop_segment};
 use rustok_channel_ports::{
     CHANNEL_SHOP_ROUTES_READ_CLAIM, ChannelShopRoutes, ChannelShopRoutesReadPort,
 };
+pub use rustok_channel_ports::{
+    DEFAULT_SHOP_SEGMENT, LEGACY_SHOP_URLS_SETTING as SHOP_URLS_SETTING,
+};
+use rustok_channel_ports::{MAX_ROUTE_LOCALES, normalize_shop_segment};
 use rustok_tenant::{TenantError, TenantService};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -104,9 +104,21 @@ pub async fn read_shop_routes(
     selected: Option<&ChannelContext>,
 ) -> Result<Vec<ShopLocaleRoute>, TenantError> {
     let unavailable = || TenantError::Validation("Channel Shop addresses are unavailable".into());
+    if tenant_id.is_nil()
+        || selected.is_some_and(|channel| {
+            channel.tenant_id != tenant_id
+                || channel.id.is_nil()
+                || !channel.is_active
+                || channel.status != "active"
+        })
+    {
+        return Err(unavailable());
+    }
     let host = host.ok_or_else(unavailable)?;
+    type ShopRoutesRead = Arc<dyn ChannelShopRoutesReadPort>;
     let port = host
-        .shared_get::<Arc<dyn ChannelShopRoutesReadPort>>()
+        .shared_get::<Option<ShopRoutesRead>>()
+        .unwrap_or_else(|| host.shared_get::<ShopRoutesRead>())
         .ok_or_else(unavailable)?;
     let context = PortContext::new(
         tenant_id.to_string(),
@@ -116,12 +128,33 @@ pub async fn read_shop_routes(
     )
     .with_claim(CHANNEL_SHOP_ROUTES_READ_CLAIM)
     .with_deadline(Duration::from_secs(2));
-    match port
-        .read_shop_routes(context, selected, locales)
-        .await
-        .map_err(|_| unavailable())?
+    match tokio::time::timeout(
+        Duration::from_secs(2),
+        port.read_shop_routes(context, selected, locales),
+    )
+    .await
+    .map_err(|_| unavailable())?
+    .map_err(|_| unavailable())?
     {
         ChannelShopRoutes::Resolved(rows) => {
+            // Owner returns the canonical, deduplicated locales in request order.
+            // A selected adapter cannot inject an unsafe route or omit/replace a language.
+            let mut seen = HashSet::new();
+            let expected: Vec<_> = locales
+                .iter()
+                .filter_map(|raw| TenantLocale::new(raw).ok())
+                .map(TenantLocale::into_inner)
+                .filter(|locale| seen.insert(locale.clone()))
+                .collect();
+            if rows.len() != expected.len()
+                || rows.iter().zip(&expected).any(|(row, locale)| {
+                    &row.locale != locale
+                        || normalize_shop_segment(&row.segment, locales).as_deref()
+                            != Some(row.segment.as_str())
+                })
+            {
+                return Err(unavailable());
+            }
             return Ok(rows
                 .into_iter()
                 .map(|row| ShopLocaleRoute {
@@ -276,6 +309,41 @@ mod tests {
                 .segment,
             "shop",
         );
+
+        let explicitly_absent = configured
+            .clone()
+            .with_shared_value::<Option<Arc<dyn ChannelShopRoutesReadPort>>>(None);
+        assert!(
+            read_shop_routes(Some(&explicitly_absent), tenant, &locales, None)
+                .await
+                .is_err()
+        );
+        for rows in [
+            vec![],
+            vec![ChannelShopLocaleRoute {
+                locale: "fr".into(),
+                segment: "shop".into(),
+            }],
+            vec![ChannelShopLocaleRoute {
+                locale: "en".into(),
+                segment: "/admin".into(),
+            }],
+            vec![ChannelShopLocaleRoute {
+                locale: "en".into(),
+                segment: "SHOP".into(),
+            }],
+        ] {
+            assert!(
+                read_shop_routes(
+                    Some(&host(ChannelShopRoutes::Resolved(rows))),
+                    tenant,
+                    &locales,
+                    None
+                )
+                .await
+                .is_err()
+            );
+        }
 
         let no_channels = host(ChannelShopRoutes::TenantWithoutChannels);
         assert_eq!(

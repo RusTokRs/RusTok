@@ -2474,3 +2474,56 @@ targets. Those server-specific targets and the separately gated standalone
 Region test were not executed in this pass. All verification artifacts stayed
 in the main target; Architecture dependency/table, docs and staged remediation
 gates passed.
+
+
+## Channel owner selection — 2026-12-24
+
+The live CodeGraph and source trace of saved Cart channel admission, checkout
+Inventory reservation and Order creation, detached Pricing composition, and
+Shop route reads identified the last Channel runtime imports in Commerce.
+Commerce now consumes existing Channel ports, with Channel root only in dev
+fixtures. Fresh scoped CheckoutService calls and staged execution do not
+construct a local provider. Mounted/host and detached composition select the
+actual active-identity authority; journaled checkout retains the exact reader
+selected by its caller. Unscoped checkout requires no Channel capability.
+An absent authority refuses before a context/lifecycle write; a context edit
+uses a fresh Channel proof and the locked snapshot is rechecked during
+materialization. Historical completed/confirmed steps remain replayable as
+before. Detached Pricing/Product compatibility composition explicitly receives
+the selected PricingChannelRuntime, including the native reference participants;
+no local reference factory is selected by Commerce and no transaction is split.
+
+Shop route grammar and constants now belong to Channel ports. The shared pure
+tenant-slug grammar lives in rustok-api; rustok-core maps its existing error
+contract to the same implementation, retaining the prior length, character
+and reserved-name behavior. The Channel runtime reexports the same route helper
+for existing owner-local callers and its migrations. Commerce checks the
+selected response's exact ordered canonical locales and safe segments, bounds
+the wait independently of the provider, and permits legacy tenant settings
+only on an affirmative unscoped no-Channels result. No UI behavior or new
+transport, storage authority or owner package was introduced.
+
+The merge introduced duplicate identical Tokio dependency keys and feature
+entries in Forum, Forum Storefront and Navigation. Removed only the repeated
+declarations to restore workspace metadata; Automation/Workflow untouched.
+
+Local verification: 1,275 scoped Rust successes (171 API, 328 Core, 110
+Channel/ports, 389 Commerce library, 105 pricing, 87 GraphQL parity, 35
+checkout, 48 Fulfillment failure contracts, one Brand contract and one
+actual isolated PostgreSQL 16.13 checkout compensation rollback/replay).
+The same three unrelated broad failures documented in the Region/Tax pass
+persist with identical symptoms; no new test failure. Four other gated
+cases remain ignored. The negative Channel admission fixture proves explicit
+absence over a valid local provider refuses without Cart mutation, then
+recovers under the selected reader. Shop route projection and pure slug
+grammar tests passed. Normal/build Commerce graph excludes the Channel root;
+base and gRPC-client Channel ports graphs exclude owner/ORM/Core.
+16 new source mutation checks and 40 existing contract regression cases,
+Channel, native Cart/Fulfillment checkout source gates, architecture/table
+and docs gates passed. The locked default server library/native SSR profile
+checked successfully in 14m05s. Active and Shop route owner publication use
+authoritative optional slots, including existing Blog/Search registration
+consumers. The expanded server provider-selection unit regression is authored
+but not executed in this pass; no remote or FFA/browser parity claim.
+Two unrelated existing Forum source guards still report missing hierarchy/
+audience and deployment evidence markers in untouched source files.

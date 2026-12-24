@@ -316,10 +316,7 @@ impl CommerceCheckoutMutation {
                     inputs.shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>()
                 }),
         )
-        .with_host_stored_channel_admission(
-            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .map(|inputs| inputs.host()),
-        );
+        .with_stored_channel_admission(crate::graphql_runtime::selected_channel_admission_port(ctx));
         let response = crate::services::storefront_staged_checkout_runtime::complete_storefront_checkout_input(
             &runtime,
             crate::graphql_runtime::payment_provider_registry_from_context(ctx),

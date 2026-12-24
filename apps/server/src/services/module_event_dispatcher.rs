@@ -1005,30 +1005,42 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     #[cfg(feature = "mod-pricing")]
     {
         use rustok_pricing::PricingChannelRuntime;
-        let selected = runtime_ctx
-            .shared_get::<PricingChannelRuntime>()
-            .or_else(|| extensions.get::<PricingChannelRuntime>().cloned());
+        type Active = Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
+        let selected_slot = runtime_ctx
+            .shared_get::<Option<PricingChannelRuntime>>()
+            .or_else(|| runtime_ctx.shared_get::<PricingChannelRuntime>().map(Some))
+            .or_else(|| extensions.get::<Option<PricingChannelRuntime>>().cloned())
+            .or_else(|| extensions.get::<PricingChannelRuntime>().cloned().map(Some));
         if registry.contains("pricing") && registry.contains("channel") {
-            let channel = selected.unwrap_or_else(|| {
-                let native = rustok_distribution::in_process_pricing_channel_runtime(db.clone());
-                let active = runtime_ctx
-                    .shared_get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
-                    .or_else(|| {
-                        extensions
-                            .get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
-                            .cloned()
-                    });
-                if active.is_some() {
-                    native.with_active_selection(active)
-                } else {
-                    native
-                }
-            });
-            extensions.insert(channel);
-        } else if selected.is_some() {
+            let active_slot = runtime_ctx
+                .shared_get::<Option<Active>>()
+                .or_else(|| extensions.get::<Option<Active>>().cloned());
+            let channel = selected_slot
+                .unwrap_or_else(|| {
+                    let native =
+                        rustok_distribution::in_process_pricing_channel_runtime(db.clone());
+                    let active = runtime_ctx
+                        .shared_get::<Active>()
+                        .or_else(|| extensions.get::<Active>().cloned());
+                    Some(match active {
+                        Some(port) => native.with_active_selection(Some(port)),
+                        None => native,
+                    })
+                })
+                .map(|runtime| match active_slot {
+                    Some(active) => runtime.with_active_selection(active),
+                    None => runtime,
+                });
+            extensions.insert(channel.clone());
+            if let Some(runtime) = channel {
+                extensions.insert(runtime);
+            }
+        } else if selected_slot.flatten().is_some() {
             return Err(Error::Message(
                 "Pricing Channel provider requires both selected owners".into(),
             ));
+        } else {
+            extensions.insert::<Option<PricingChannelRuntime>>(None);
         }
     }
 
@@ -1050,8 +1062,13 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                     Some(rustok_product::in_process_product_variant_pricing_reference_port()),
                     event_bus.clone(),
                     extensions
-                        .get::<rustok_pricing::PricingChannelRuntime>()
-                        .cloned(),
+                        .get::<Option<rustok_pricing::PricingChannelRuntime>>()
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            extensions
+                                .get::<rustok_pricing::PricingChannelRuntime>()
+                                .cloned()
+                        }),
                 ));
                 #[cfg(not(feature = "mod-pricing"))]
                 let product_pricing = None;
@@ -1888,12 +1905,15 @@ mod tests {
         use std::sync::Arc;
         let settings = RustokSettings::default();
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        for (pricing, channel, explicit) in [
-            (true, true, false),
-            (true, true, true),
-            (true, false, false),
-            (false, true, false),
-            (true, false, true),
+        type Active = Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
+        type Routes = Arc<dyn rustok_channel_ports::ChannelShopRoutesReadPort>;
+        for (pricing, channel, explicit, withdrawn) in [
+            (true, true, false, false),
+            (true, true, true, false),
+            (true, false, false, false),
+            (false, true, false, false),
+            (true, false, true, false),
+            (true, true, true, true),
         ] {
             let mut registry = ModuleRegistry::new();
             if pricing {
@@ -1910,6 +1930,16 @@ mod tests {
                 .then(|| rustok_distribution::in_process_pricing_channel_runtime(db.clone()));
             if let Some(provider) = supplied.clone() {
                 runtime.shared_insert(provider);
+            }
+            if withdrawn {
+                runtime.shared_insert(rustok_channel::ports::in_process_active_selection_port(
+                    db.clone(),
+                ));
+                runtime.shared_insert(rustok_channel::ports::in_process_shop_routes_read_port(
+                    db.clone(),
+                ));
+                runtime.shared_insert::<Option<Active>>(None);
+                runtime.shared_insert::<Option<Routes>>(None);
             }
             let result = build_shared_runtime_extensions_with_host_providers(
                 &registry,
@@ -1932,14 +1962,15 @@ mod tests {
             let extensions = result.unwrap();
             let host =
                 extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
-            let chosen = host.shared_get::<PricingChannelRuntime>();
+            let chosen = host.shared_get::<Option<PricingChannelRuntime>>().unwrap();
             assert_eq!(chosen.is_some(), pricing && channel);
+            let active = host.shared_get::<Option<Active>>().unwrap();
+            let routes = host.shared_get::<Option<Routes>>().unwrap();
+            assert_eq!(active.is_some(), channel && !withdrawn);
+            assert_eq!(routes.is_some(), channel && !withdrawn);
             if let Some(chosen) = chosen {
-                assert!(
-                    chosen.reference_read().is_some()
-                        && chosen.write_reference().is_some()
-                        && chosen.active_selection().is_some()
-                );
+                assert!(chosen.reference_read().is_some() && chosen.write_reference().is_some());
+                assert_eq!(chosen.active_selection().is_some(), !withdrawn);
                 if let Some(supplied) = supplied {
                     assert!(Arc::ptr_eq(
                         &chosen.reference_read().unwrap(),
@@ -1949,10 +1980,12 @@ mod tests {
                         &chosen.write_reference().unwrap(),
                         &supplied.write_reference().unwrap()
                     ));
-                    assert!(Arc::ptr_eq(
-                        &chosen.active_selection().unwrap(),
-                        &supplied.active_selection().unwrap()
-                    ));
+                    if !withdrawn {
+                        assert!(Arc::ptr_eq(
+                            &chosen.active_selection().unwrap(),
+                            &supplied.active_selection().unwrap()
+                        ));
+                    }
                 }
             }
         }

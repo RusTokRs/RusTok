@@ -29,6 +29,7 @@ pub struct JournaledCheckoutService {
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
     region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
+    stored_channel_admission: Option<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>,
     atomic_cart_checkout: Option<AtomicCartCheckoutHandle>,
     order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
@@ -48,6 +49,7 @@ impl JournaledCheckoutService {
             db,
             events,
             region_read_port: legacy_checkout.selected_region_read_port(),
+            stored_channel_admission: legacy_checkout.selected_stored_channel_admission(),
             atomic_cart_checkout: None,
             order_compensation_port,
             payment_compensation_port,
@@ -116,13 +118,16 @@ impl JournaledCheckoutService {
                 event_bus.clone(),
             )),
         );
-        let plan_builder = plan_builder.with_shipping_option_read_port(shipping.reader());
+        let plan_builder = plan_builder
+            .with_shipping_option_read_port(shipping.reader())
+            .with_stored_channel_admission(self.stored_channel_admission.clone());
         let pipeline = CheckoutStagePipeline::new(
             self.db.clone(),
             event_bus.clone(),
             reservation_port.clone(),
             cart_port.clone(),
         )
+        .with_stored_channel_admission(self.stored_channel_admission.clone())
         .with_payment_provider_registry(self.payment_provider_registry.clone());
         let staged = StagedCheckoutService::new(
             plan_builder,
@@ -155,7 +160,8 @@ mod tests {
     async fn journaled_checkout_retains_the_legacy_selected_region_owner() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let foreign_db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let region = rustok_region::in_process_region_read_port(foreign_db);
+        let region = rustok_region::in_process_region_read_port(foreign_db.clone());
+        let channel = rustok_channel::ports::in_process_active_selection_port(foreign_db);
         let events = rustok_test_utils::mock_transactional_event_bus();
         let product =
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
@@ -171,11 +177,16 @@ mod tests {
             rustok_cart::CartShippingRuntime::default().checkout_port(db.clone()),
             inventory.availability_port(),
             product.read_port(),
-        );
+        )
+        .with_stored_channel_admission(Some(channel.clone()));
         let journaled = JournaledCheckoutService::new(checkout, db, events, None, None);
         assert!(Arc::ptr_eq(
             journaled.region_read_port.as_ref().unwrap(),
             &region
+        ));
+        assert!(Arc::ptr_eq(
+            journaled.stored_channel_admission.as_ref().unwrap(),
+            &channel
         ));
     }
 }

@@ -67,6 +67,7 @@ impl StorefrontCheckoutRuntime {
             host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>>()
                 .flatten(),
         )
+        .with_host_stored_channel_admission(Some(host))
     }
 
     pub(crate) fn cart_shipping_runtime(&self) -> rustok_cart::CartShippingRuntime {
@@ -103,9 +104,7 @@ impl StorefrontCheckoutRuntime {
             order_compensation_port: None,
             payment_compensation_port: None,
             payment_collection_port: None,
-            stored_channel_admission: Some(
-                rustok_channel::ports::in_process_active_selection_port(db.clone()),
-            ),
+            stored_channel_admission: None,
             db,
             event_bus,
             cart_shipping_runtime: cart,
@@ -318,11 +317,11 @@ impl StorefrontCheckoutRuntime {
         host: Option<&rustok_api::HostRuntimeContext>,
     ) -> Self {
         self.with_stored_channel_admission(
-            host.and_then(|host| host.shared_get::<Arc<dyn ActiveChannelSelectionPort>>()),
+            host.and_then(crate::storefront_channel::selected_channel_admission_from_host),
         )
     }
 
-    pub(crate) fn with_stored_channel_admission(
+    pub fn with_stored_channel_admission(
         mut self,
         owner: Option<Arc<dyn ActiveChannelSelectionPort>>,
     ) -> Self {

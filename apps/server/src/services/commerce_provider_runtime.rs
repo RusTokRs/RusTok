@@ -497,6 +497,43 @@ pub fn attach_commerce_provider_registries(
         host.with_shared_value(runtime)
     };
 
+    // The selected registry, not a cached native provider, owns availability.
+    // A disabled Channel cannot be revived through a bare compatibility slot.
+    let channel_enabled = host
+        .shared_get::<rustok_core::ModuleRegistry>()
+        .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+        .is_none_or(|registry| registry.contains("channel"));
+    type Active = std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>;
+    let host = if channel_enabled {
+        host
+    } else {
+        host.with_shared_value::<Option<Active>>(None)
+            .with_shared_value::<Option<std::sync::Arc<dyn rustok_channel_ports::ChannelShopRoutesReadPort>>>(None)
+    };
+
+    #[cfg(feature = "mod-pricing")]
+    let pricing_channel = {
+        type Channel = rustok_pricing::PricingChannelRuntime;
+        channel_enabled
+            .then(|| {
+                host.shared_get::<Option<Channel>>()
+                    .or_else(|| host.shared_get::<Channel>().map(Some))
+                    .or_else(|| server.shared_get::<Option<Channel>>())
+                    .or_else(|| server.shared_get::<Channel>().map(Some))
+                    .flatten()
+            })
+            .flatten()
+            .map(|runtime| {
+                // A full selected Pricing bundle retains its exact active reader.
+                // Only an authoritative host withdrawal removes it here.
+                if matches!(host.shared_get::<Option<Active>>(), Some(None)) {
+                    runtime.with_active_selection(None)
+                } else {
+                    runtime
+                }
+            })
+    };
+
     #[cfg(feature = "mod-product")]
     let existing_product_catalog = host
         .shared_get::<rustok_product::ProductCatalogReadRuntime>()
@@ -525,10 +562,7 @@ pub fn attach_commerce_provider_registries(
                     rustok_pricing::in_process_product_pricing_port(
                         product_pricing_reference.clone(),
                         event_bus,
-                        host.shared_get::<rustok_pricing::PricingChannelRuntime>()
-                            .or_else(|| {
-                                server.shared_get::<rustok_pricing::PricingChannelRuntime>()
-                            }),
+                        pricing_channel.clone(),
                     )
                 })
         }
@@ -792,14 +826,12 @@ pub fn attach_commerce_provider_registries(
             let events = host
                 .shared_get::<rustok_core::events::TransactionalEventBus>()
                 .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())?;
-            let channel = host
-                .shared_get::<rustok_pricing::PricingChannelRuntime>()
-                .or_else(|| server.shared_get::<rustok_pricing::PricingChannelRuntime>());
+            let channel = pricing_channel.clone();
             let selection = match channel.as_ref() {
                 Some(runtime) => runtime.active_selection(),
-                None => {
-                    host.shared_get::<Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>()
-                }
+                None => host
+                    .shared_get::<Option<Active>>()
+                    .unwrap_or_else(|| host.shared_get::<Active>()),
             };
             Some(
                 rustok_pricing::PricingService::new_with_product_catalog_read_runtime(

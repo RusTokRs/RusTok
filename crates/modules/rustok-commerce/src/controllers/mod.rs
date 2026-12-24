@@ -641,9 +641,8 @@ impl CommerceHttpRuntime {
                 ),
             region_read_port: crate::graphql_runtime::selected_region_read_from_host(runtime),
             pricing_read_port: crate::graphql_runtime::selected_pricing_read_from_host(runtime),
-            stored_channel_admission: runtime
-                .shared_get::<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>(
-                ),
+            stored_channel_admission:
+                crate::storefront_channel::selected_channel_admission_from_host(runtime),
             event_bus,
             payment_provider_registry,
             fulfillment_provider_registry,

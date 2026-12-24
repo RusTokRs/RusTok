@@ -57,7 +57,6 @@ server = [
     "dep:rustok-web",
     "dep:rustok-api",
     "dep:rustok-inventory-ports",
-    "dep:rustok-channel",
     "dep:rustok-channel-ports",
     "dep:rustok-telemetry",
     "dep:serde",
@@ -125,7 +124,6 @@ sea-orm-migration = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
-rustok-channel = { workspace = true, optional = true }
 rustok-channel-ports = { workspace = true, optional = true }
 rustok-telemetry = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -141,6 +139,7 @@ uuid = { workspace = true, optional = true }
 validator = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-channel.workspace = true
 rustok-region.workspace = true
 rustok-tax.workspace = true
 rustok-brand.workspace = true
