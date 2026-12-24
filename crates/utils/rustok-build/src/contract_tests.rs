@@ -65,8 +65,13 @@ fn crate_api_contract_specification_is_complete() {
         "CRATE_API.md must document lifecycle states"
     );
     assert!(
-        api_doc.contains("## 3. Transactional Event Publishing & Scopes"),
+        api_doc.contains("## 3. Event Publishing & Scopes"),
         "CRATE_API.md must document event publishing"
+    );
+    assert!(
+        api_doc
+            .contains("Publication happens after commit and is not atomic with build persistence"),
+        "CRATE_API.md must disclose the post-commit delivery boundary"
     );
     assert!(
         api_doc.contains("## 4. Manifest Normalization & Contribution Brokering"),

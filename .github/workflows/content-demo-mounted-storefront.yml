@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "Cargo.lock"
       - ".github/workflows/content-demo-mounted-storefront.yml"
       - "apps/server/tests/content_demo_storefront_mount_sqlite.rs"
       - "apps/server/src/services/forum_search_owner_revision.rs"

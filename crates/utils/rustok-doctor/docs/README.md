@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 49 source diagnostics and one optional compiler
+The current map contains 53 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -105,6 +105,53 @@ denial or negative boolean. Explicitly classified operational errors,
 legitimate input parsing and unrelated verifiers are outside this source
 shape. Keep internal error classification without disclosing sensitive
 authentication information; the rule does not prove a deployed defect.
+
+The existing `P-RUST-MATCH-ERROR-FALLBACK` advisory is also selected by
+security review. In addition to its established literal/default fallback
+shapes, it detects a direct `Ok(Some(...))` success arm paired with
+`Ok(None)` from an unclassified error (including direct returns).
+It also recognizes a lookup-shaped call converted via `.ok()` at a direct
+or immediately adjacent `let Some(...) ... else { return Ok(None); }`
+boundary, or in a direct `Ok(...)` wrapper. Standalone Option conversion,
+input parsing, explicit error propagation, and intervening operations are
+not treated as successful absence by this selector.
+An operational failure is not proof of an absent entity; explicit
+missing-entity handling, typed error propagation and intentional
+observed recovery remain distinct. It is nonblocking and does not
+establish that any particular error is reachable in production.
+
+The `P-RUST-OPERATION-ERROR-AS-NOT-FOUND` advisory addresses a
+different error translation from the existing explicit access-denial
+concealment advisory. A direct lookup, visibility or recognized I/O
+operation may fail for reasons unrelated to absence; mapping every
+failure to a missing-entity error can erase operational evidence.
+Only narrow direct mappings or a sole explicit missing-entity return
+after an unclassified error check are selected. Actual types, reachable
+failures and owner privacy policy remain subject to review. It is
+nonblocking and does not require publicly exposing error details.
+
+The `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` review recognizes a
+direct raw error binding in the public message of the RusToK
+`GraphQLError::internal_error` helper, or a standard GraphQL error
+constructor with a visible internal error variant or conventional
+SeaORM query source. The INTERNAL_ERROR extension is a classification,
+not a redaction mechanism. A stable user message, a classified
+error adapter or a generic domain error without visible internal
+provenance is not selected by this shape. Review the actual response
+contract rather than assuming that every error string is sensitive.
+
+The `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` advisory applies the same
+public-message distinction to the canonical `rustok_web::HttpError`
+internal/explicit HTTP 500 constructors and visibly transparent local
+wrappers. It checks direct error bindings, direct format interpolation
+and an adjacent string alias of the matched failure. The 500 status and
+code do not redact the JSON message. File-local Axum response types
+are also selected when their visible constructor stores the explicit 500
+status and raw message and the IntoResponse implementation passes the
+message directly or through a single envelope with identified Serde
+serialized fields. Custom redaction, unmodeled carrier projections,
+ordinary non-500 validation/conflict responses and arbitrary strings
+are outside this selector.
 
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector

@@ -55,16 +55,39 @@ update that observes a final or concurrently changed status fails rather than
 silently continuing. Publication is still post-commit: an error can describe a
 notification failure after a success or failure was already recorded.
 
-These measures are not crash recovery or process fencing. Process loss, task
-cancellation, a hung or failed database/publisher, or a failed failure-recording
-attempt can still leave a running build. A cancellation racing process launch
-cannot reliably stop that process, and the same-status compare-and-swap is not a
-lease, a global build lock or an ordered progress version. Notifications are not
-an atomic durable outbox and may be lost, repeated or reordered. Operators must
-reconcile state and actual side effects before recovery. The targeted PostgreSQL
-terminal-transition contention test and its execution prerequisites are listed
-in the [implementation plan](./implementation-plan.md); it has not been run in
-the current sandbox.
+Local Cargo/Trunk commands retain the shared `rustok-runtime` exact child
+owner, with noninteractive stdin, inherited stdout/stderr and a single
+monotonic two-hour deadline per command (matching the static worker's maximum
+command budget). On timeout or observation failure the owner attempts bounded
+forced settlement; cancellation drops the owner and requests forced stop and
+independent reap. Neither path counts as success. Linux checks the original
+cooperative process group before accepting leader exit; other Unix and
+Windows observe the direct leader, not the whole process tree.
+
+The existing workspace OS lock spans the entire queued pipeline. A nonempty
+`target/.rustok-build-execution.lock` is now also an unresolved launch marker:
+it is persisted before spawn and cleared only after timely ordinary success,
+a proven start failure, or an observed ordinary nonzero exit with Linux group
+settlement. A timeout, signal, interrupted setup, cancellation or unconfirmed
+stop retains it; the next cooperating invocation refuses that workspace even
+if the OS lock has been released. A standalone command uses the same lock.
+For recovery, stop other local executors, reconcile the original processes
+(including descendants), database status and shared output files, and only
+then truncate the existing lock file to zero while holding its exclusive lock.
+Do not unlink the inode, run cargo clean or delete the target directory as a
+way to bypass the marker. Older executors must be stopped before adopting this
+contract. This is a cooperative local fence; unrelated tools, target directory
+replacement, escaped descendants, filesystem loss or machine failure are not
+contained by it.
+
+These measures are not durable database crash recovery or global build
+admission. Task cancellation, process loss, a hung or failed database/publisher,
+or failed failure recording can still leave a running build. Same-status CAS
+is not a lease or an ordered progress version. Notifications are not an atomic
+durable outbox and may be lost, repeated or reordered. Operators must reconcile
+actual side effects before recovery. The targeted PostgreSQL terminal-transition
+contention test and execution prerequisites are listed in the
+[implementation plan](./implementation-plan.md).
 
 ## Release-Safety Boundary
 

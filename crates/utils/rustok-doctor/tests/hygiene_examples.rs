@@ -8744,3 +8744,251 @@ mod nested {
     );
     assert!(selected("tests/auth.rs", source).is_empty());
 }
+
+#[test]
+fn graphql_internal_error_disclosure_tracks_bound_backend_error_only() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use async_graphql::{Error, FieldError};
+use rustok_api::{TenantContext, graphql::{GraphQLError, require_module_enabled}};
+use sea_orm::{EntityTrait, QueryFilter};
+fn map_error(error: OwnerError) -> FieldError {
+    match error {
+        OwnerError::Database(inner) => { <FieldError as GraphQLError>::internal_error(&inner.to_string()) }
+        OwnerError::Configuration(message) => FieldError::internal_error(&message),
+        OwnerError::Storage(inner) => async_graphql::Error::new(inner.to_string()),
+        OwnerError::Validation(message) => FieldError::new(message),
+        OwnerError::NotFound(inner) => FieldError::new(inner.to_string()),
+        OwnerError::Transport(inner) => FieldError::internal_error("Operation failed"),
+    }
+}
+async fn lookup() -> Result<(), FieldError> {
+    let result = service.get(id).await.map_err(|error| <FieldError as GraphQLError>::internal_error(&error.to_string()))?;
+    let rows = records::Entity::find().filter(condition).all(&db).await.map_err(|error| Error::new(error.to_string()))?;
+    let owner = service.get(id).await.map_err(|error| Error::new(error.to_string()))?;
+    let unknown = repository.all(&db).await.map_err(|error| Error::new(error.to_string()))?;
+    let bounded = service.get(id).await.map_err(|error| <FieldError as GraphQLError>::internal_error("unavailable"))?;
+    let other = service.get(id).await.map_err(|error| <FieldError as GraphQLError>::internal_error(&safe_message.to_string()))?;
+    match load() {
+        Ok(value) => value,
+        Err(error) => return Err(<async_graphql::FieldError as rustok_api::graphql::GraphQLError>::internal_error(&error.to_string())),
+    };
+    Ok(())
+}
+fn shadowed(error: BackendError) -> FieldError {
+    use custom::FieldError;
+    match error { BackendError::Database(inner) => FieldError::new(inner.to_string()) }
+}
+impl<Error> Custom<Error> {
+    fn shadow(error: OwnerError) -> Error { match error { OwnerError::Database(inner) => Error::new(inner.to_string()) } }
+}
+#[cfg(test)]
+fn fixture(error: Error) { match error { OwnerError::Database(inner) => FieldError::new(inner.to_string()) }; }
+"#;
+    for path in [
+        "apps/server/src/graphql.rs",
+        "crates/module/src/transport.rs",
+    ] {
+        let hits = selected(path, source);
+        let mut lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, [6, 7, 8, 15, 16, 23], "{hits:?}");
+        assert!(hits.iter().all(|finding| finding.confidence
+            == rustok_doctor::Confidence::Heuristic
+            && finding.evidence == rustok_doctor::Evidence::Ast));
+    }
+    let unrelated = source
+        .replace(
+            "use async_graphql::{Error, FieldError};",
+            "use custom::{Error, FieldError};",
+        )
+        .replace(
+            "use rustok_api::{TenantContext, graphql::{GraphQLError, require_module_enabled}};",
+            "use custom::GraphQLError;",
+        );
+    let hits = selected("src/graphql.rs", &unrelated);
+    // Only the fully qualified real constructors survive the unrelated imports.
+    assert_eq!(hits.len(), 2, "{hits:?}");
+}
+
+#[test]
+fn http_internal_error_disclosure_requires_canonical_500_and_raw_binding() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use rustok_web::HttpError;
+use axum::http::StatusCode;
+use crate::error::http_error;
+fn internal_error(description: impl Into<String>) -> Error {
+    http_error(HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", description))
+}
+fn typed(error: OwnerError) -> HttpError {
+    match error {
+        OwnerError::Database(inner) => HttpError::internal(inner.to_string()),
+        OwnerError::Validation(message) => HttpError::bad_request("invalid", message),
+        OwnerError::Storage(inner) => HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "storage", inner.to_string()),
+        OwnerError::Internal(inner) => { tracing::warn!(%inner); HttpError::internal(inner.to_string()) }
+        _ => HttpError::internal("bounded"),
+    }
+}
+async fn read() -> Result<Record, Error> {
+    let one = repo.load(id).await.map_err(|error| internal_error(format!("load failed: {error}")))?;
+    let two = repo.load(id).await.map_err(|error| HttpError::internal(format!("load failed: {:?}", error)))?;
+    let three = repo.load(id).await.map_err(|error| HttpError::internal(format!("escaped {{error}}")))?;
+    let four = repo.load(id).await.map_err(|error| HttpError::internal(format!("{error}", error = "bounded")))?;
+    let five = repo.load(id).await.map_err(|error| HttpError::new(StatusCode::CONFLICT, "conflict", error.to_string()))?;
+    let six = repo.load(id).await.map_err(|error| OtherError::internal_error(error.to_string()))?;
+    let seven = repo.load(id).await.map_err(|error| HttpError::internal(sanitize(error)))?;
+    Ok(one)
+}
+fn alias(error: OwnerError) -> HttpError {
+    let message = error.to_string();
+    match error {
+        OwnerError::Database(_) | OwnerError::Storage(_) => HttpError::internal(message),
+        OwnerError::Internal(_) => HttpError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", message),
+        OwnerError::Validation(message) => HttpError::internal(message),
+        OwnerError::Conflict(_) => HttpError::conflict("conflict", message),
+    }
+}
+fn no_alias(error: OwnerError) -> HttpError {
+    let message = public_message(&error);
+    match error { OwnerError::Database(_) => HttpError::internal(message) }
+}
+fn replaced_alias(error: OwnerError) -> HttpError {
+    let mut message = error.to_string();
+    message = public_message(&error);
+    match error { OwnerError::Database(_) => HttpError::internal(message) }
+}
+fn observed_alias(error: OwnerError) -> HttpError {
+    let message = error.to_string();
+    observe();
+    match error { OwnerError::Database(_) => HttpError::internal(message) }
+}
+fn controlled(error: AdminError) -> (StatusCode, String) {
+    (StatusCode::INTERNAL_SERVER_ERROR, format!("ServerError|{error}"))
+}
+#[cfg(test)]
+fn test_only() { let _ = get().map_err(|error| HttpError::internal(error.to_string())); }
+"#;
+    for path in ["apps/server/src/controllers.rs", "crates/other/src/http.rs"] {
+        let hits = selected(path, source);
+        let mut lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, [9, 11, 12, 17, 18, 29, 30], "{hits:?}");
+        assert!(
+            hits.iter()
+                .all(|finding| finding.confidence == rustok_doctor::Confidence::Heuristic)
+        );
+    }
+    let unrelated = source.replace("use rustok_web::HttpError;", "use custom::HttpError;");
+    assert!(selected("src/http.rs", &unrelated).is_empty());
+}
+
+#[test]
+fn local_http_internal_error_disclosure_requires_visible_response_message_projection() {
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("crates/module/src/http.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
+use serde::Serialize;
+struct LocalHttpError { status: StatusCode, code: Code, message: String }
+#[derive(Serialize)]
+struct Envelope<'a> { errors: Vec<PublicError<'a>> }
+#[derive(Serialize)]
+struct PublicError<'a> { message: &'a str, code: &'a str }
+impl LocalHttpError {
+    fn new(status: StatusCode, code: Code, message: impl Into<String>) -> Self {
+        Self { status, code, message: message.into() }
+    }
+    fn internal_error(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, Code::Internal, message)
+    }
+    fn envelope(&self) -> Envelope<'_> {
+        Envelope { errors: vec![PublicError { message: self.message.as_str(), code: self.code.as_str() }] }
+    }
+}
+impl IntoResponse for LocalHttpError {
+    fn into_response(self) -> Response { (self.status, Json(self.envelope())).into_response() }
+}
+fn map_error(error: OwnerError) -> LocalHttpError {
+    match error {
+        OwnerError::Database(inner) => LocalHttpError::internal_error(inner.to_string()), // DETECT
+        OwnerError::Configuration(message) => { tracing::warn!(%message); LocalHttpError::internal_error(message) }, // DETECT
+        OwnerError::Validation(message) => LocalHttpError::new(StatusCode::BAD_REQUEST, Code::Invalid, message),
+        _ => LocalHttpError::internal_error("fixed message"),
+    }
+}
+async fn lookup() -> Result<(), LocalHttpError> {
+    let _ = lookup_record().await.map_err(|error| LocalHttpError::new(StatusCode::INTERNAL_SERVER_ERROR, Code::Internal, error.to_string()))?; // DETECT_DIRECT
+    let _ = lookup_record().await.map_err(|error| LocalHttpError::internal_error(format!("failed: {error}")))?; // DETECT
+    let _ = lookup_record().await.map_err(|error| LocalHttpError::internal_error(sanitize(error)))?;
+    Ok(())
+}
+fn alias(error: OwnerError) -> LocalHttpError {
+    let message = error.to_string();
+    match error { OwnerError::Database(_) => LocalHttpError::internal_error(message), _ => LocalHttpError::internal_error("fixed") } // DETECT
+}
+fn generic<LocalHttpError>(error: OwnerError) -> LocalHttpError {
+    match error { OwnerError::Database(inner) => LocalHttpError::internal_error(inner.to_string()) }
+}
+"#;
+    let expected = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("// DETECT").then_some(index + 1))
+        .collect::<Vec<_>>();
+    let hits = selected(source);
+    let lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+    assert_eq!(lines, expected, "{hits:?}");
+    assert!(
+        hits.iter()
+            .all(|finding| finding.message.contains("file-local HTTP 500"))
+    );
+    for variant in [
+        source.replace(
+            "message: self.message.as_str()",
+            "message: sanitize(&self.message)",
+        ),
+        source.replace(
+            "struct PublicError<'a> { message:",
+            "struct PublicError<'a> { #[serde(skip_serializing)] message:",
+        ),
+        source.replace(
+            "impl IntoResponse for LocalHttpError",
+            "impl custom::IntoResponse for LocalHttpError",
+        ),
+        source.replace("message: message.into()", "message: sanitize(message)"),
+        source.replace("Json(self.envelope())", r#"Json("fixed")"#),
+        source.replace(
+            "Self { status, code, message: message.into() }",
+            "Self { status: StatusCode::BAD_REQUEST, code, message: message.into() }",
+        ),
+    ] {
+        assert!(selected(&variant).is_empty(), "{variant}");
+    }
+    let direct = source.replace("Json(self.envelope())", "self.message");
+    assert_eq!(selected(&direct).len(), expected.len());
+    let non500 = source.replace(
+        "Self::new(StatusCode::INTERNAL_SERVER_ERROR, Code::Internal, message)",
+        "Self::new(StatusCode::BAD_REQUEST, Code::Invalid, message)",
+    );
+    let hits = selected(&non500);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert!(
+        non500
+            .lines()
+            .nth(hits[0].line - 1)
+            .unwrap()
+            .contains("// DETECT_DIRECT")
+    );
+}

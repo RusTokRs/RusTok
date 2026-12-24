@@ -15,7 +15,8 @@ executor boundary for reviewed native module promotions.
   composition output.
 - Share the strict digest-addressed source archive parser from
   `rustok-build-source` with the untrusted module-build worker.
-- Invoke only the fixed launcher with an empty environment and bounded timeout.
+- Invoke only fixed programs with cleared environments, original monotonic deadlines, and the shared Linux native child owner.
+- Admit each launcher attempt once; accept or replay its exact receipt only after observed successful launcher settlement.
 - Accept only a terminal receipt bound to the exact claim, composition, input,
   generated output, launcher, job configuration, toolchain, and target.
 - Parse one strict digest-pinned job configuration and validate the fixed CAS,
@@ -45,6 +46,16 @@ executor boundary for reviewed native module promotions.
 - It does not provide a plaintext, in-process, or generation-suffixed service.
 
 ## Known Limitations / Pending Implementation
+
+Trusted command execution requires a Linux host. Original cooperative process
+groups are observed and forced on deadline or cancellation; this is not
+cgroup containment. Independent nested groups and escaped descendants may
+survive abrupt enclosing-process loss, and registry/KMS effects may outlive a
+local process. Interrupted attempts retain their launch markers and workspace;
+new owner claims use different attempt directories. Do not delete quarantined
+workspaces until processes and external effects have been reconciled. Automatic
+post-settlement workspace cleanup is still outstanding.
+
 
 Under the accepted
 [module release rollback safety decision](../../../DECISIONS/2026-08-06-module-release-rollback-safety.md),

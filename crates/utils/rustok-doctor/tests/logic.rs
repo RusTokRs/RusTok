@@ -1478,3 +1478,192 @@ fn none_defaults(source: Id, target: Id, timeout_ms: u64) -> Result<(), Error> {
         .collect();
     assert_eq!(duplicates, [1]);
 }
+
+#[test]
+fn match_error_fallback_distinguishes_successful_absence_from_failure() {
+    let source = r#"async fn load() -> Result<Option<Record>, Error> {
+    let first = match repository.get(id).await {
+        Ok(record) => Ok(Some(record.into())),
+        Err(_) => Ok(None),
+    };
+    let second = match repository.find(name).await {
+        Err(_error) => { return Ok(None); }
+        Ok(record) => { return Ok(Some(record)); }
+    };
+    let classified = match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(Error::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    };
+    let guarded = match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(_) if allow_absence() => Ok(None),
+    };
+    let observed = match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(_) => { record_failure(); Ok(None) },
+    };
+    let unknown = match repository.get(id).await {
+        Ok(record) => convert(record),
+        Err(_) => Ok(None),
+    };
+    let bare = match parse(id) {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    };
+    let typed = match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(Error::NotFound) => Ok(None),
+    };
+    let timeout = match received {
+        Ok(result) => result?,
+        Err(_) => return Ok(None),
+    };
+    Ok(None)
+}
+#[cfg(test)]
+fn test_only() { match get() { Ok(value) => Ok(Some(value)), Err(_) => Ok(None) }; }
+"#;
+    for path in ["src/graphql.rs", "crates/another/src/service.rs"] {
+        let findings = scan_source(Path::new(path), source);
+        let hits: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-MATCH-ERROR-FALLBACK")
+            .collect();
+        assert_eq!(
+            hits.iter().map(|finding| finding.line).collect::<Vec<_>>(),
+            [4, 7],
+            "{hits:?}"
+        );
+        assert!(
+            hits.iter()
+                .all(|finding| finding.confidence == Confidence::Heuristic)
+        );
+        assert!(hits.iter().all(|finding| finding.rule_name == "Lookup Error Replaced With Successful Absence"));
+    }
+}
+
+#[test]
+fn match_error_fallback_covers_direct_and_adjacent_lookup_ok_absence() {
+    let source = r#"async fn lookup() -> Result<Option<Record>, Error> {
+    let product = service.get_product(id, locale).await.ok();
+    let Some(product) = product else { return Ok(None); };
+    let Some(record) = repo.find(id).await.ok() else { return Ok(None); };
+    let wrapped = Ok(load_record(id).ok());
+    let mut candidate = repo.fetch_record(id).await.ok();
+    let Some(candidate) = candidate else { return Ok(None); };
+    let deliberate = Uuid::parse_str(id).ok();
+    let Some(parsed) = deliberate else { return Ok(None); };
+    let Some(env) = env::var(name).ok() else { return Ok(None); };
+    let Some(classified) = repo.find_optional(id).await? else { return Ok(None); };
+    let mut unrelated = repo.get(id).await.ok();
+    unrelated = override_value;
+    let Some(unrelated) = unrelated else { return Ok(None); };
+    let observed = repo.get(id).await.ok();
+    let Some(observed) = observed else { record_failure(); return Ok(None); };
+    let first = repo.get(id).await.ok();
+    let Some(other) = independent else { return Ok(None); };
+    let Some(nonlookup) = repo.get_or_create(id).await.ok() else { return Ok(None); };
+    let Some(transformed) = repo.get(id).await.ok().filter(valid) else { return Ok(None); };
+    #[cfg(feature = "extra")]
+    let Some(conditional) = repo.get(id).await.ok() else { return Ok(None); };
+    let nested = repo.get(id).await.ok();
+    let Some(Some(inner)) = nested else { return Ok(None); };
+    let bare = repo.get(id).await.ok();
+    let Some(checked) = bare else { return Err(Error); };
+    let wrapped_parse = Ok(Uuid::parse_str(id).ok());
+    let wrapped_optional = Ok(unknown.ok());
+    Ok(Some(product))
+}
+async fn best_effort() -> Option<Record> { repo.get(id).await.ok() }
+#[cfg(test)]
+fn test_only() { let Some(record) = lookup(id).ok() else { return Ok(None); }; }
+"#;
+    for path in ["src/seo_targets.rs", "crates/other/src/reader.rs"] {
+        let findings = scan_source(Path::new(path), source);
+        let hits: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-MATCH-ERROR-FALLBACK")
+            .collect();
+        // Block-pair diagnostics precede expression visitation in scan_source;
+        // assert the occurrence set rather than depending on traversal order.
+        let mut lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, [3, 4, 5, 7], "{hits:?}");
+        assert!(
+            hits.iter()
+                .all(|finding| finding.confidence == Confidence::Heuristic)
+        );
+    }
+}
+
+#[test]
+fn operation_error_as_not_found_distinguishes_failure_from_concealment() {
+    let source = r#"async fn check(id: Id) -> Result<(), Error> {
+    if disabled || service.ensure_public_record_visible(id).await.is_err() {
+        return Err(Error::record_not_found(id));
+    }
+    if repository.get(id).await.is_err() { return Err(Error::NotFound); }
+    let record = repository.find(id).await.map_err(|_| Error::RecordNotFound(id))?;
+    let visible = service.require_access(id).await.map_err(|_| { Error::not_found(id) })?;
+    let path = path.canonicalize().map_err(|_| Error::NotFound { id })?;
+    let variable = std::env::var(key).map(Value::from).map_err(|_| Error::NotFound { id })?;
+    let file = std::fs::canonicalize(path).map_err(|_| Error::NotFound)?;
+    let _ = repository.get(id).await.map_err(|error| classify(error))?;
+    let _ = repository.get(id).await.map_err(|_cause| Error::NotFound(_cause))?;
+    let _ = release.validate().map_err(|_| Error::ReleaseNotFound)?;
+    let _ = owned_blob_path(blob, asset).map_err(|_| Error::NotFound)?;
+    let _ = Uuid::parse_str(id).map_err(|_| Error::NotFound)?;
+    let _ = repository.get(id).await.map_err(|_| { observe_failure(); Error::NotFound })?;
+    if disabled && repository.get(id).await.is_err() { return Err(Error::NotFound); }
+    if repository.get(id).await.is_err() { record_failure(); return Err(Error::NotFound); }
+    if repository.get(id).await.is_err() { return Err(Error::Unavailable); }
+    if owned_blob_path(blob, asset).is_err() { return Err(Error::NotFound); }
+    if repository.get(id).await.is_err() { return Err(not_found()); }
+    if let Err(Error::Forbidden) = authorize(id).await { return Err(Error::NotFound); }
+    match service.ensure_public_record_visible(id).await {
+        Ok(()) => {},
+        Err(Error::NotFound) => return Err(Error::NotFound),
+        Err(error) => return Err(error),
+    }
+    Ok(())
+}
+#[cfg(test)]
+fn fixture() { let _ = get(id).map_err(|_| Error::NotFound); }
+"#;
+    for path in ["src/service.rs", "crates/other/src/resolver.rs"] {
+        let findings = scan_source(Path::new(path), source);
+        let hits: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-OPERATION-ERROR-AS-NOT-FOUND")
+            .collect();
+        let mut lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, [2, 5, 6, 7, 8, 9, 10], "{hits:?}");
+        assert!(
+            hits.iter()
+                .all(|finding| finding.confidence == Confidence::Heuristic)
+        );
+    }
+}
+
+#[test]
+fn operational_not_found_preserves_original_access_denial_advisory() {
+    let source = r#"fn classify(error: Error) -> Result<(), Error> {
+    match error {
+        Error::Forbidden => Err(Error::NotFound),
+        other => Err(other),
+    }
+}"#;
+    let hits = scan_source(Path::new("src/service.rs"), source);
+    assert_eq!(
+        hits.iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-AUTH-ERROR-AS-NOT-FOUND")
+            .count(),
+        1
+    );
+    assert!(
+        hits.iter()
+            .all(|finding| finding.pattern_id != "P-RUST-OPERATION-ERROR-AS-NOT-FOUND")
+    );
+}

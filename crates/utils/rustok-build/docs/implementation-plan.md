@@ -67,8 +67,14 @@ both terminal writers read `running` and block on their updates; it checks that
 only one transition and event wins. It has not been run here and does not cover
 crash recovery, global admission, or same-status progress ordering.
 
-Actual execution still requires durable fencing, global admission and recovery
-for a lost or cancelled worker, including a process that outlives its task. Same-
+Local command execution now uses the shared native process owner and a
+two-hour per-command deadline. The workspace lock also retains an unresolved
+launch marker before spawn so cancellation, timeouts and uncertain settlement
+cannot silently permit the next cooperating command. Explicit recovery requires
+process/output reconciliation before truncating the existing locked inode.
+This local fence does not establish arbitrary descendant or cross-machine
+containment. Durable database fencing, global admission and recovery for a
+lost or cancelled worker remain required. Same-
 status progress updates are not version-fenced. Publication after a commit can
 fail, repeat or arrive out of order; transactional notification/outbox design and
 subscriber reconciliation are still needed. Database or failure-publication

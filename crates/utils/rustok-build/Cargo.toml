@@ -23,6 +23,7 @@ rustok-core.workspace = true
 rustok-api.workspace = true
 rustok-build-source.workspace = true
 rustok-events.workspace = true
+rustok-runtime.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true

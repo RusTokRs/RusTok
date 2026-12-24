@@ -26,7 +26,7 @@ Trusted CI executor and evidence publisher boundary for reviewed native module p
    - Generates SLSA Provenance v1 in-toto statement binding the builder, buildType, and parameter digests.
    - Publishes native binary and evidence referrers to the configured OCI registry with short-lived repository credentials.
    - Signs the published artifact digest using KMS-only Cosign without local raw keys.
-5. **Terminal Receipt & Cleanup**: Produces an immutable, digest-bound job receipt and promptly cleans up intermediate build workspaces.
+5. **Terminal Receipt & Settlement**: A create-only launcher admission marker precedes spawn. The worker accepts an immutable, digest-bound receipt only after timely clean exit and persists its exact digest for replay. Unsettled attempts retain their workspace; automatic cleanup after verified settlement remains pending.
 
 ## Minimum Contract Set
 
@@ -38,9 +38,9 @@ Trusted CI executor and evidence publisher boundary for reviewed native module p
 ### Domain Invariants
 - **Digest Pinning & Anti-Tamper**: Launcher, job configuration, toolchain, cargo, rustc, and publisher binaries must match their lowercase SHA-256 digests (`verify_file_digest`).
 - **Offline & Locked Pipeline**: Cargo commands must run with `--locked --offline` and closed standard streams and a cleared environment with fixed, image-owned linker search paths.
-- **Single Job Concurrency per Attempt**: `ActiveJobGuard` enforces in-process attempt exclusivity preventing concurrent execution of identical build IDs and attempt numbers.
-- **Fail-Closed Verification**: Any mismatch in generated file content, receipt digests, or timeout results in terminal error without retrying corrupted state.
-- **Workspace Isolation**: Derived workspaces are isolated per attempt and removed upon error or successful terminal publication.
+- **Single Job Concurrency per Attempt**: `ActiveJobGuard` serializes in-process staging; a create-only marker prevents another launcher invocation for the same claim/attempt across cooperating processes and restarts. The launcher itself records single-use execution before materializing.
+- **Fail-Closed Verification**: A mismatch, uncertain command settlement or launcher timeout is a reclaimable transport failure, not terminal evidence. A settled ordinary nonzero Cargo exit or confirmed Cargo deadline failure may produce a failed receipt.
+- **Workspace Isolation**: Derived workspaces are create-only per claim and attempt; materialization may clean up only its own successful creation before tools run. Interrupted workspaces are never automatically deleted or reused. Linux group observation is not whole-tree, host-failure or remote-side-effect proof.
 
 ### Events / Outbox Side Effects
 - Emits no direct database transactions; returns terminal receipts containing published OCI artifact and evidence digests to the orchestrator.

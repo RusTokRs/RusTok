@@ -493,8 +493,19 @@ impl NativeReadinessObserver {
                         let mut failure =
                             "managed Core did not expose a serving readiness response".into();
                         while Instant::now() < deadline {
-                            if !matches!(child.is_running(), Ok(true)) {
-                                return Err("managed Core process group is no longer live".into());
+                            match child.is_running() {
+                                Ok(true) => {}
+                                Ok(false) => {
+                                    return Err(
+                                        "managed Core process group is no longer live".into()
+                                    );
+                                }
+                                Err(error) => {
+                                    return Err(format!(
+                                        "managed Core ownership check failed ({:?})",
+                                        error.kind()
+                                    ));
+                                }
                             }
                             match exact_owned_listener(&mut child, &snapshot, port).await {
                                 Ok(before) => match probe(&self.http, port).await {

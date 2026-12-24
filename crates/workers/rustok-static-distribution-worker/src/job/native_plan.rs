@@ -61,7 +61,7 @@ pub(super) fn validate_native_server_plan(
     let effective = graph
         .effective_module_slugs(&roots)
         .map_err(|error| invalid(&error))?;
-    let omitted = graph.omitted_module_features(&effective, &installed);
+    let omitted = graph.omitted_module_features(&effective, installed);
     if !omitted.is_empty() {
         return Err(invalid(&format!(
             "reviewed native modules are missing from candidate features: {}",

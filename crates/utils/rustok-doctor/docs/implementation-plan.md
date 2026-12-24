@@ -121,7 +121,7 @@ scheduled workflow uses this exact pack or that its models cover RusToK.
 | D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
 | D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
 | D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
-| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL` (last three contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK`, `P-RUST-OPERATION-ERROR-AS-NOT-FOUND`, `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE`, `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` (last seven contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
 | D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
 
 Source inspection of the pinned Rust model pack found explicit Axum remote
@@ -1662,6 +1662,312 @@ authority, and confirm a unique diagnostic class before adding a rule.
 Continue D07.8 on reusable false-success and operational-error translation
 boundaries only with independent owner evidence. Preserve intentional public
 concealment and typed internal observability; no rule per historical defect.
+
+### D07.8: successful absence is not an operational failure — 2026-12-24
+
+- Extended the existing `P-RUST-MATCH-ERROR-FALLBACK` ID and classified
+  it as ErrorSecurity / ReviewCandidate (still ContractReview). Two-arm
+  Result matches with a direct `Ok(Some(...))` success and unconditional
+  `Ok(None)` from `Err(_)` or an underscore-prefixed binding are recognized,
+  including single-expression blocks and explicit returns. This is
+  distinct from a bare Result-to-Option conversion. Existing literal/default
+  findings retain their original identity, confidence and wording.
+  Explicit NotFound variants with typed propagation, guarded matches,
+  side-effecting recovery, and unknown return shapes remain outside the
+  new selector. Neither resolved types nor the actual concealment policy
+  are inferred; no new native rule or gate was introduced.
+- **Live evidence:** Alloy `src/graphql/query.rs:106` and `:134` (script by
+  ID and name) currently return successful absence for every storage
+  error. The SeaORM storage implementations separately return
+  `ScriptError::Storage` on query failure and `ScriptError::NotFound`
+  on absence. The neighboring `deleted_evidence_retention` resolver
+  already classifies the missing-entity case explicitly and is not
+  flagged. Isolated copies of both current adapters matched; copies with
+  an explicit missing-entity arm and other errors propagated matched zero.
+  The owner has not been changed here; these are source review candidates,
+  not a reproduced live outage or an authorization bypass.
+- The Rust 1.100.1 Result truth-table microtest proves that a completed
+  lookup and true NotFound are preserved by classification while the
+  wildcard adapter loses storage unavailability. Pinned standard Clippy
+  accepts both versions with warnings denied; this is an owner-contract
+  distinction, not a competing style/type lint. No CodeQL absence claim.
+- Verification: all 32 scoped logic tests, 13 security CLI tests,
+  Clippy and fmt. Inclusive before/after: 2,563 files across server,
+  Alloy, Auth, Blog, Forum, Modules, Outbox and Product, all 856 existing
+  finding records unchanged, exactly two new Alloy candidates, no AST
+  parse failures. Timeout-to-idle in Outbox remains outside the new
+  shape. Security inventory selects 51 IDs (50 source, one compiler),
+  default guard unchanged. As in the preceding checkpoint, temporary
+  local Cargo.lock regeneration was needed for unrelated
+  Accounting/Marketplace dependencies; not included in the change.
+  Concurrent main commit `8ae7ac5d` synchronized those lock edges;
+  scoped `cargo check --locked -p rustok-doctor` then passed on the refreshed
+  parent without a local lock delta. Full workspace/owner integration
+  and CodeQL remain unrun.
+
+Next D07.8: consider an equally narrow error-to-absence adapter using
+`.ok()` followed by an explicit successful absence return, with the
+Product SEO correction `c64d7834702cf3de89265d7714c5019c66e6ef96` as
+independent evidence. Compare actual tool coverage and require the visible
+absence boundary; do not flag every intentional Result-to-Option conversion.
+
+### D07.8: lookup error erased before successful absence — 2026-12-24
+
+- Extended `P-RUST-MATCH-ERROR-FALLBACK` without another rule ID or
+  changing its security profile. Detect direct conventional lookup-shaped
+  calls (get/load/lookup/find/fetch/read/query and underscore suffixes,
+  including await but excluding get-or-create-like operations) whose
+  `.ok()` conversion is consumed by a single-binding Some let-else with
+  an unconditional `return Ok(None)`, either directly or through one
+  immediately adjacent named local. Also detect the equivalent direct
+  `Ok(lookup(...).ok())` wrapper. The alias selector requires the exact
+  visible binding and no intervening statements; no arbitrary dataflow,
+  resolved return types or external policy inference. Bare Option results,
+  input parsing, environment defaults, optional presentation, classified
+  errors, recovery with an effect, nested patterns, unknown transformations
+  and intervening writes are not flagged by the new shape. All established
+  rule identities and default gate remain unchanged.
+- **Concrete regression evidence:** Product SEO correction
+  `c64d7834702cf3de89265d7714c5019c66e6ef96` replaced unclassified .ok()
+  followed by successful absence with a typed missing-product helper.
+  The old source in `src/seo_targets.rs` matched twice at lines 57 and
+  214, the corrected source matched zero. The pinned Rust 1.100.1
+  Result truth-table fixture preserves completed records and true absence
+  but distinguishes StorageUnavailable from NotFound after classification.
+  Pinned Clippy with warnings denied accepts both adapters, so the
+  advisory is an outcome-contract check rather than a competing lint.
+  No claim about CodeQL alerts.
+- Verification: 33 logic tests, 14 security CLI regressions, scoped Clippy
+  and fmt. Inclusive scans of server, Alloy, Auth, Blog, Forum, Modules,
+  Outbox, Product and Commerce: 2,907 files, all 1,055 prior findings
+  unchanged (including the two Alloy absence advisories), zero new current
+  findings and no AST parse failures. Current Commerce's explicitly
+  optional primary-brand presentation is outside the selector. Security
+  inventory stays at 51 IDs (50 source, one compiler); no new gate or
+  owner file changes. Full workspace/owner integration and CodeQL unrun.
+
+Next D07.8: distinguish explicit typed access concealment from a whole
+operational error being translated into NotFound. Evaluate the Blog
+visibility correction `d61f39e0d1107fe07b102b5e0b6f7e7de39129fc` and
+current negative controls before broadening any existing ID. Do not
+treat deliberate privacy concealment or every is_err guard as a defect.
+
+### D07.8: operational failure is not NotFound — 2026-12-24
+
+- Added `P-RUST-OPERATION-ERROR-AS-NOT-FOUND` (ContractReview,
+  ErrorSecurity, ReviewCandidate). Unlike the existing
+  `P-RUST-AUTH-ERROR-AS-NOT-FOUND` explicit classified access-denial
+  advisory, this reusable class concerns blanket translation of an
+  unclassified operational failure. A direct lookup/visibility/admission
+  call or recognized environment/path canonicalization operation maps
+  every error to a qualified NotFound-shaped variant or constructor
+  through a wildcard map_err closure. A single function-path Result::map
+  transform preserves the original error. Also recognize a direct is_err
+  check leading to a sole Err(NotFound-shaped) return, including an
+  independently sufficient OR alternative in a bounded walk. Named error
+  bindings, classified error mapping, ordinary input validation, unrelated
+  methods, AND guards, observed recovery and intentional concealment are
+  not inferred as unconditional loss. No general type/error-flow engine
+  and no default gate change.
+- **Current evidence:** `crates/utils/rustok-secrets/src/lib.rs:249`
+  converts any `std::env::var` error into `SecretError::NotFound` after
+  success-value conversion; line 296 translates every mounted-path
+  canonicalization error into the same variant. The owner defines a
+  distinct resolver-failure error. These are source review candidates,
+  not reproduced failures against deployed secrets. No secret values,
+  real mounted paths or resolver configuration were read or modified.
+- **Independent history:** the parent of Blog correction
+  `d61f39e0d1107fe07b102b5e0b6f7e7de39129fc` matched both the public
+  visibility is_err guard (line 362) and the unclassified channel lookup
+  map_err (line 762). The immediate correction removes the first signal
+  and leaves the separate channel mapping (line 767); current main
+  propagates typed channel availability failures and matches neither.
+  The original access-concealment advisory and deliberate Media
+  path-admission rejection and Modules release validation remain distinct.
+- **Comparison:** synthetic Rust 1.100.1 process fixtures exercise missing
+  versus non-Unicode environment values and missing path versus an
+  intermediate regular file (non-NotFound OS error). The wildcard
+  adapters classify both as NotFound; typed adapters preserve failures.
+  A visibility truth-table separately confirms that deliberate disabled
+  policy can remain NotFound without collapsing operational failure.
+  Pinned Clippy accepts both implementations with warnings denied.
+  This is not a competing lint or a claim about CodeQL alerts.
+- Verification: 35 scoped logic tests, 15 security CLI regressions,
+  Clippy and fmt. Inclusive before/after over server, Alloy, Auth, Blog,
+  Forum, Modules, Outbox, Product, Commerce, Media and Secrets: 2,983
+  files, all 1,072 earlier records unchanged, precisely two new Secrets
+  findings, no AST parse failures. Security inventory selects 52 IDs
+  (51 source, one compiler). No owner files or default gates changed;
+  full workspace/owner integration and CodeQL remain unrun.
+
+Next D07.8: evaluate public transport error messages versus internal
+diagnostics, comparing actual owner error contracts and the existing
+CodeQL/sensitive-information tooling. Do not flag every error-to-string
+conversion or duplicate established checks. Then reassess the remaining
+security families by evidence; dependency auditing remains independent.
+
+### D07.8: GraphQL internal classification is not redaction — 2026-12-24
+
+- Added `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` (ContractReview,
+  InformationExposure, PotentialVulnerability). The RusToK
+  `GraphQLError::internal_error` implementation places its supplied
+  message in `FieldError` plus a stable INTERNAL_ERROR extension.
+  Detect direct raw error binding / to_string forwarding to an identified
+  internal-error constructor in an error match or map_err. Standard
+  async-graphql Error/FieldError constructors are selected only with
+  visible conventional internal-error variant or SeaORM Entity read
+  provenance. Syntactic fully-qualified paths or file-level imports,
+  exact binding identity, bounded direct query chain, no unknown aliases
+  or general dataflow. Explicitly public validation variants, generic
+  unclassified owner-to-GraphQL adaptation without internal evidence,
+  static messages, safe mapping helpers, local imports/shadowing and test
+  scopes remain outside the selector. Default gate unchanged.
+- **Evidence:** the parent of `702985eed0f6e0386bda2909ae16c451e1261239`
+  (tenant name loader, direct SeaORM read) matched once, and the parent
+  of `d92cfb761b3899d5d4a373d3e301f40d8f041f67` (GraphQL mutations)
+  matched nine times; both corrected files matched zero. Current main
+  yields eight review candidates in Content and Content Orchestration
+  (Database/Core/Rich variants in both mappers) and SEO (Configuration
+  and Database). Content's Database and SEO's Database variants wrap
+  DbErr; RichError Display includes its diagnostic fields. The owner
+  files are unchanged here; the rule does not prove the presence of
+  sensitive values or reachable deployed error responses.
+- **Runtime/control comparison:** a small standalone crate using
+  async-graphql **7.2.1** and the unchanged RusToK GraphQLError helper
+  executes real GraphQL schema queries. A synthetic internal diagnostic
+  marker appears in the raw serialized error message with INTERNAL_ERROR;
+  a fixed public message preserves that code without the marker.
+  Both owner helper unit tests and the schema test passed (three tests),
+  and pinned Clippy accepted the fixture with warnings denied.
+  [Official CodeQL Rust query help](https://codeql.github.com/codeql-query-help/rust/)
+  documents separate sensitive logging/transmission checks; neither the
+  error code nor a generic type-erasure lint establishes the owner's
+  public message policy. This rule is a narrow owner-boundary check,
+  not generic sensitive-data taint analysis. No standalone CodeQL
+  owner scan or claim about absence of alerts.
+- Verification: targeted native source fixture covering both qualified
+  and imported symbols, binding mismatch, custom/shadowed constructors,
+  typed validation and generic owner sources; 16 security CLI
+  regressions, Clippy and fmt. Inclusive before/after over 16 scopes
+  (server, Alloy, Auth, Blog, Forum, Modules, Outbox, Product, Commerce,
+  Media, Secrets, Content, Content Orchestration, SEO, AI, Profiles):
+  3,277 files, all 1,175 earlier records unchanged, exactly eight new
+  GraphQL candidates, zero AST parse failures. Security inventory selects
+  53 IDs (52 source, one compiler). No owner file, default CI gate or
+  full workspace test changed. Full owner integration and CodeQL remain
+  unrun.
+
+Next D07.8: evaluate the analogous HTTP internal-response message
+boundary (e.g. historic installer correction
+`3e5ceb5d870bee17e28b7b4340995db7298caf59` and current explicit
+SEO HTTP error mapper). Require actual transport-specific error
+classification; do not turn every format!/error.to_string/log into
+an information-exposure rule.
+
+### D07.8: the canonical HTTP 500 message boundary — 2026-12-24
+
+- Added `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` (ContractReview,
+  InformationExposure, PotentialVulnerability). Recognize the canonical
+  `rustok_web::HttpError::internal` or `HttpError::new` with an identified
+  explicit HTTP 500 status and raw error binding, direct to_string, or
+  direct format! interpolation. A file-local one-argument helper is
+  recognized only when its visible body forwards that argument to the
+  canonical constructor, including the host's explicitly imported
+  `crate::error::http_error` conversion (IntoResponse delegates the
+  Http variant). Also recognize an immediately adjacent error.to_string
+  alias followed by a match on the same named failure, used directly in
+  a canonical 500 response. No arbitrary dataflow, type resolution,
+  inferred custom status variable, generic logging, non-500 validation
+  or conflict string rule. Replaced/shadowed aliases and intervening
+  operations are outside the selector. Format arguments and literal capture
+  inspection are bounded, and wrapper names are indexed rather than
+  repeatedly searched. GraphQL and HTTP share the
+  existing conventional typed-error pattern selector unchanged.
+- **Evidence:** parent of installer correction
+  `3e5ceb5d870bee17e28b7b4340995db7298caf59` matched all five raw HTTP
+  error forwarding sites (lines 109, 137, 317, 356, 510), corrected
+  file matched none. Current main yields eight review candidates:
+  two in Navigation `src/controllers.rs:314,325`; six in Pages
+  (`src/controllers/mod.rs:215,236,657`, `src/http.rs:220,230,254`).
+  Navigation Database wraps DbErr; the Pages mappers forward whole
+  error Display and two raw response-construction errors. The owner
+  sources are not changed; actual sensitive contents and reachable
+  failures require owner review. Code 500 alone is not evidence of a
+  leak: Index's controlled static AdminError wire tuple, Pages' static
+  preview error, and ordinary 400/409 responses are not selected.
+- **Runtime/complementary-tool control:** standalone fixture uses the
+  unchanged canonical HttpError and ErrorBody implementations from
+  rustok-web and pinned Axum **0.8.9**, Tokio **1.54.1**. A synthetic raw
+  diagnostic marker appears in the actual serialized JSON response at
+  HTTP 500 with the internal_error code; fixed public message preserves
+  status and code without the marker. The targeted response test passes
+  and pinned Clippy accepts both adapters with warnings denied. This is
+  a narrow transport contract, not a general sensitive-data taint or
+  logging checker. Existing ecosystem checks remain separate; no
+  standalone CodeQL owner-scan claim.
+- Verification: two native source fixtures (GraphQL regression and HTTP
+  source/control cases), 17 security CLI tests, scoped Clippy and fmt.
+  Inclusive scans over 19 scopes (server, Alloy, Auth, Blog, Forum,
+  Modules, Outbox, Product, Commerce, Media, Secrets, Content, Content
+  Orchestration, SEO, AI, Profiles, Pages, Navigation, Index): 3,737 files,
+  all 1,334 prior findings unchanged, exactly eight new candidates, no
+  AST parse failures. Security inventory now selects 54 IDs (53 source,
+  one compiler). No default gate, owner source or heavy CI changed;
+  full workspace/owner integration remains unrun.
+
+Next D07.8: review locally defined HTTP response carriers (the SEO
+`SeoHttpError` 500 constructor and IntoResponse envelope are concrete
+evidence) only when the visible forwarding/serialization contract is
+established. Do not classify an arbitrary function named internal_error
+or every 500-tuple formatting of a controlled public error.
+
+### D07.8: file-local HTTP response carriers — 2026-12-24
+
+- Extended the existing `P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE` ID,
+  keeping ContractReview / InformationExposure and default gates unchanged.
+  A local named-field error carrier must have a visible StatusCode status
+  and String message, a direct storing constructor (or one transparent
+  fixed-500 wrapper), and an identified Axum IntoResponse tuple converting
+  that status and raw message to the response. Support a direct message
+  body or Json of an explicitly derived Serde payload, including one
+  visible nonmutating envelope method. Only direct message projection
+  through local Serialize struct fields and bounded standard vec
+  expressions is modeled. Serialized-field custom attributes, unknown
+  serializer/macro imports, other constructors/transformations, static
+  sanitized bodies, ambiguous types and shadowing generics are not inferred.
+  Arbitrary IntoResponse wrappers, status variables and format strings
+  remain outside this limited proof. Local methods are indexed only
+  for candidate carriers; files without identified IntoResponse impls
+  skip local discovery.
+- **Live evidence:** SEO's local `SeoHttpError` retains a String message
+  in its direct constructor, fixes INTERNAL_SERVER_ERROR in its
+  internal_error method, and serializes the message via the local
+  envelope and Json into an Axum response. Three source candidates are
+  the artifact response builder error mapping (line 479), configuration
+  error mapping (607) and database error mapping (613) in
+  `crates/modules/rustok-seo/src/controllers/mod.rs`. The frontend or server-function presentation is not inferred. Non-500 status
+  constructors and deliberately static/filtered public messages remain
+  distinct. These are owner-review candidates, not proof of secrets in
+  a live response. No owner source was changed.
+- **Verification:** copied unchanged SEO carrier and the ErrorCode
+  definition into the isolated Axum 0.8.9 / Tokio 1.54.1 fixture.
+  A real serialized response contains the synthetic raw diagnostic with
+  the INTERNAL_ERROR extension; the bounded response retains the same
+  status/code without the marker. Three fixture tests (canonical and
+  local boundary behavior) and pinned Clippy pass. Three targeted source
+  tests (HTTP canonical/local and GraphQL preservation), eighteen
+  security CLI tests, Doctor Clippy and fmt. Inclusive comparison across
+  the same 19 scopes: 3,737 files, all 1,342 former finding records
+  preserved, three new SEO candidates and no AST parse failures.
+  Security coverage remains 54 IDs (53 source, one compiler).
+  Full package/owner integration and CodeQL remain unrun.
+
+Next: reconcile remaining D07.8 coverage and independent sensitive-data
+analysis with the now verified transport boundaries. D07.9 supply-chain
+checks remain independent; inspect actual configured tool evidence
+before proposing any additional native security class. D08 remains
+conditional on the prior CodeQL comparison; do not reopen a generic
+taint analyzer merely because owner-specific source checks exist.
 
 ### Verified state
 

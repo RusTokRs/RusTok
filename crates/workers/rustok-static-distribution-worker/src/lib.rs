@@ -1,6 +1,7 @@
 //! Trusted process boundary for native static-distribution CI execution.
 
 mod executor;
+mod fixed_process;
 mod job;
 mod publisher;
 

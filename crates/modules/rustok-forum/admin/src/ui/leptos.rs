@@ -3320,6 +3320,12 @@ fn render_reply_stack(
                     let is_busy = busy_key.is_some();
                     let is_pending = item.status == "pending";
                     let is_approved = item.status == "approved";
+                    // Each component child owns its translated label. Keep the
+                    // collection-level translations available for every reply.
+                    let approve_label = approve_label.clone();
+                    let reject_label = reject_label.clone();
+                    let delete_label = delete_label.clone();
+                    let restore_label = restore_label.clone();
                     view! {
                         <article class="rounded-[1.35rem] border border-border bg-background p-4">
                             <div class="flex items-center justify-between gap-3">

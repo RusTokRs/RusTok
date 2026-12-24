@@ -1,6 +1,6 @@
 //! A signal capability for exactly one retained native process. A watchdog
 //! may signal independently, but only the child owner may settle/reap.
-//! Force, final reap and abandonment are serialized: no numeric Linux
+//! Force, final reap and abandonment are serialized: no numeric Unix
 //! group is targeted after releasing the original waitable leader.
 
 use std::{
@@ -41,7 +41,7 @@ impl Drop for NativeEofEscalation {
 struct StopState {
     forced: bool,
     detached: bool,
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     group: libc::pid_t,
     #[cfg(windows)]
     process: OwnedHandle,
@@ -49,7 +49,7 @@ struct StopState {
 
 impl NativeStopHandle {
     pub(super) fn new(child: &Child) -> io::Result<Self> {
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         let group = super::group::exact_group_pid(super::group::child_pid(Some(child.id()))?)?;
         #[cfg(windows)]
         let process = child.as_handle().try_clone_to_owned()?;
@@ -57,7 +57,7 @@ impl NativeStopHandle {
             inner: Arc::new(Mutex::new(StopState {
                 forced: false,
                 detached: false,
-                #[cfg(target_os = "linux")]
+                #[cfg(unix)]
                 group,
                 #[cfg(windows)]
                 process,
@@ -74,6 +74,24 @@ impl NativeStopHandle {
     pub(super) fn permits_observation(&self) -> io::Result<bool> {
         let state = self.lock()?;
         Ok(!state.forced && !state.detached)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn exited_without_reaping(&self) -> io::Result<bool> {
+        use windows_sys::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+        let state = self.lock()?;
+        if state.forced || state.detached {
+            return Err(io::Error::other("native process forced or detached"));
+        }
+        // SAFETY: the owned duplicate is the exact process handle; zero-time
+        // observation cannot consume or replace the original child.
+        match unsafe { WaitForSingleObject(state.process.as_raw_handle(), 0) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            WAIT_FAILED => Err(io::Error::last_os_error()),
+            _ => Err(io::Error::other("unexpected native process wait result")),
+        }
     }
 
     /// Force intent is sticky before any signal, even if the signal fails.
@@ -169,7 +187,7 @@ impl StopState {
             return Ok(false);
         }
         self.forced = true;
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         super::group::signal_group(self.group)?;
         #[cfg(windows)]
         {

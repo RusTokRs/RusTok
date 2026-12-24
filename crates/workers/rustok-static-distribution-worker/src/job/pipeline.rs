@@ -1,6 +1,10 @@
-use std::{fs, path::Path, process::Stdio};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+};
 
-use tokio::{process::Command, time::timeout};
+use crate::fixed_process::{FixedCommandOutcome, run_fixed_command};
 
 use super::{
     MAX_CARGO_LOCK_BYTES, StaticDistributionJobConfig, StaticDistributionJobError,
@@ -46,7 +50,7 @@ impl<'a> StageContext<'a> {
         .await?
         {
             FixedCommandOutcome::Succeeded => Ok(true),
-            FixedCommandOutcome::Failed => {
+            FixedCommandOutcome::Failed(_) => {
                 write_terminal_receipt(
                     self.job_receipt_path,
                     self.request,
@@ -160,12 +164,6 @@ pub(super) async fn run_cargo_pipeline(
     }))
 }
 
-pub(super) enum FixedCommandOutcome {
-    Succeeded,
-    Failed,
-    TimedOut,
-}
-
 fn cargo_test_command(config: &StaticDistributionJobConfig) -> Vec<String> {
     vec![
         "test".to_string(),
@@ -220,8 +218,7 @@ pub(super) async fn run_fixed_cargo(
         .env("RUSTC", &config.rustc_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .stderr(Stdio::null());
     // Rustc invokes the system linker by name. Search only the immutable job
     // image's OS tool directories, never the worker's inherited PATH or cwd.
     #[cfg(unix)]
@@ -229,17 +226,9 @@ pub(super) async fn run_fixed_cargo(
     if let Some(path) = native_manifest {
         command.env("RUSTOK_MODULES_MANIFEST", path);
     }
-    let status = match timeout(config.command_timeout(), command.status()).await {
-        Ok(status) => {
-            status.map_err(|error| StaticDistributionJobError::Command(error.to_string()))?
-        }
-        Err(_) => return Ok(FixedCommandOutcome::TimedOut),
-    };
-    if status.success() {
-        Ok(FixedCommandOutcome::Succeeded)
-    } else {
-        Ok(FixedCommandOutcome::Failed)
-    }
+    run_fixed_command(&mut command, config.command_timeout())
+        .await
+        .map_err(StaticDistributionJobError::Command)
 }
 
 pub(super) fn validate_cargo_home(path: &Path) -> Result<(), StaticDistributionJobError> {

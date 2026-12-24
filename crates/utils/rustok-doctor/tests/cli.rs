@@ -8274,3 +8274,279 @@ async fn authenticate() -> Result<bool, Error> {
         "review_candidate"
     );
 }
+
+#[test]
+fn match_error_fallback_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/lookup.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"async fn lookup() -> Result<Option<Record>, Error> {
+    match repository.get(id).await {
+        Ok(record) => Ok(Some(record)),
+        Err(_SYNTHETIC_LOOKUP_ERROR_SENTINEL) => Ok(None),
+    }
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOOKUP_ERROR_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOOKUP_ERROR_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-MATCH-ERROR-FALLBACK";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "error_security");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "review_candidate"
+    );
+}
+
+#[test]
+fn lookup_ok_absence_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/lookup.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"async fn lookup() -> Result<Option<Record>, Error> {
+    let candidate = repository.get(id).await.ok();
+    let Some(SYNTHETIC_LOOKUP_OPTION_SENTINEL) = candidate else { return Ok(None); };
+    Ok(Some(SYNTHETIC_LOOKUP_OPTION_SENTINEL))
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(
+        String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOOKUP_OPTION_SENTINEL")
+    );
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOOKUP_OPTION_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-MATCH-ERROR-FALLBACK";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "error_security");
+}
+
+#[test]
+fn operation_error_as_not_found_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/lookup.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"async fn lookup() -> Result<Record, Error> {
+    repository.get(id).await.map_err(|_| Error::NotFound("SYNTHETIC_LOOKUP_FAILURE_SENTINEL"))
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(
+        String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOOKUP_FAILURE_SENTINEL")
+    );
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOOKUP_FAILURE_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-OPERATION-ERROR-AS-NOT-FOUND";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "error_security");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "review_candidate"
+    );
+}
+
+#[test]
+fn graphql_internal_error_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/graphql.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use async_graphql::FieldError;
+use rustok_api::graphql::GraphQLError;
+fn map_error(error: OwnerError) -> FieldError {
+    match error {
+        OwnerError::Database(SYNTHETIC_INTERNAL_SENTINEL) => <FieldError as GraphQLError>::internal_error(&SYNTHETIC_INTERNAL_SENTINEL.to_string()),
+        OwnerError::Validation(message) => FieldError::new(message),
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_INTERNAL_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_INTERNAL_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn http_internal_error_security_review_is_nonblocking_and_redacted() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/http.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use rustok_web::HttpError;
+async fn lookup() -> Result<Record, HttpError> {
+    repository.get(id).await.map_err(|SYNTHETIC_HTTP_SENTINEL| HttpError::internal(format!("failed: {SYNTHETIC_HTTP_SENTINEL}")))
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_HTTP_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_HTTP_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
+
+#[test]
+fn local_http_internal_error_security_review_preserves_redaction_and_gate() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/http.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(path), r#"use axum::{http::StatusCode, response::{IntoResponse, Response}};
+struct LocalError { status: StatusCode, message: String }
+impl LocalError {
+    fn internal_error(message: String) -> Self {
+        Self { status: StatusCode::INTERNAL_SERVER_ERROR, message }
+    }
+}
+impl IntoResponse for LocalError {
+    fn into_response(self) -> Response { (self.status, self.message).into_response() }
+}
+fn map_error(error: OwnerError) -> LocalError {
+    match error {
+        OwnerError::Database(SYNTHETIC_LOCAL_HTTP_SENTINEL) => LocalError::internal_error(SYNTHETIC_LOCAL_HTTP_SENTINEL.to_string()),
+        _ => LocalError::internal_error("fixed".to_string()),
+    }
+}
+"#).unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_LOCAL_HTTP_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_LOCAL_HTTP_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}
