@@ -368,8 +368,16 @@ imported diagnostics file. Report destinations named Cargo.toml, Cargo.lock,
 or ending in `.rs` (including aliases resolving to those paths) are refused,
 even if the file does not yet exist or is outside the selected scan. Paths
 within Git metadata are also refused, including the worktree's administrative
-directory, shared Git directory, and the .git pointer file. In a Git
-checkout, report destinations and resolved aliases tracked by its current
+directory, shared Git directory, and the .git pointer file. Resolve the
+active index and primary object directory using Git's path lookup, including
+`GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and filesystem aliases. The resolved
+index and its `.lock` path are protected even before either file exists;
+the primary object directory and its descendants are protected even when
+outside both administrative directories. An alternate index whose parent
+has not yet been created does not prevent a report in an existing, unrelated
+location. This guard is not a census of every other repository or external
+alternate object store. In a Git checkout, report destinations and resolved
+aliases tracked by its current
 index are also refused, including staged additions and missing tracked
 files. This protects non-Rust code, configuration and uncommitted
 documentation changes. Write reports to an untracked destination (existing

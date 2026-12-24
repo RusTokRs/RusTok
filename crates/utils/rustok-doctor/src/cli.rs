@@ -975,11 +975,22 @@ fn output_identity(path: &Path) -> Result<PathBuf, String> {
         .join(name))
 }
 
-// Normal repositories have a .git directory; linked worktrees and
-// separate-git-dir repositories have a pointer file instead. Resolve both
-// admin directories so a report cannot corrupt an index, ref or shared
-// config through a path outside the working tree.
-fn git_output_directories(root: &Path) -> Result<Vec<PathBuf>, String> {
+fn git_metadata_path(root: &Path, args: &[&str]) -> Result<PathBuf, String> {
+    let bytes = discovery::git(root, args)?;
+    let path = discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))?;
+    Ok(root.join(path))
+}
+
+fn index_lock_path(index: &Path) -> PathBuf {
+    let mut lock = index.as_os_str().to_owned();
+    lock.push(".lock");
+    lock.into()
+}
+
+// Resolve the worktree and shared administrative directories, the actual
+// object directory and index. Git can relocate the latter two independently
+// via environment variables or filesystem aliases, outside either admin dir.
+fn git_output_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
     match fs::symlink_metadata(root.join(".git")) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -989,18 +1000,45 @@ fn git_output_directories(root: &Path) -> Result<Vec<PathBuf>, String> {
         }
         Err(error) => return Err(format!("cannot inspect Git metadata: {error}")),
     }
-    [
+    let mut paths = Vec::new();
+    for args in [
         &["rev-parse", "--absolute-git-dir"][..],
         &["rev-parse", "--path-format=absolute", "--git-common-dir"][..],
-    ]
-    .into_iter()
-    .map(|args| {
-        let bytes = discovery::git(root, args)?;
-        let path = discovery::path_from_bytes(bytes.strip_suffix(b"\n").unwrap_or(&bytes))?;
-        fs::canonicalize(root.join(path))
-            .map_err(|error| format!("cannot resolve Git metadata: {error}"))
-    })
-    .collect()
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ][..],
+    ] {
+        let path = git_metadata_path(root, args)?;
+        paths.push(
+            fs::canonicalize(path)
+                .map_err(|error| format!("cannot resolve Git metadata: {error}"))?,
+        );
+    }
+    let index = git_metadata_path(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?;
+    // Git permits an empty alternate index in a not-yet-created directory.
+    // Neither it nor its lock can be an admitted output in that case: output
+    // validation also requires an existing, canonicalizable parent directory.
+    let parent = index
+        .parent()
+        .ok_or_else(|| format!("invalid Git index path: {}", index.display()))?;
+    match fs::metadata(parent) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(paths),
+        Err(error) => return Err(format!("cannot inspect Git index parent: {error}")),
+    }
+    // The alternate index and its lock need not exist yet. Git can also
+    // resolve a symlink before locking, so protect both lock spellings.
+    let identity = output_identity(&index)?;
+    paths.push(output_identity(&index_lock_path(&index))?);
+    paths.push(output_identity(&index_lock_path(&identity))?);
+    paths.push(identity);
+    Ok(paths)
 }
 
 fn validate_outputs(
@@ -1021,8 +1059,8 @@ fn validate_outputs(
     if let Some(path) = &options.cargo_diagnostics {
         sources.insert(output_identity(&root.join(path))?);
     }
-    let git_directories = git_output_directories(root)?;
-    let tracked_root = if git_directories.is_empty() {
+    let git_paths = git_output_paths(root)?;
+    let tracked_root = if git_paths.is_empty() {
         None
     } else {
         Some(fs::canonicalize(root).map_err(|error| format!("{}: {error}", root.display()))?)
@@ -1071,9 +1109,9 @@ fn validate_outputs(
         if [&destination, &identity].iter().any(|path| {
             path.components()
                 .any(|component| component.as_os_str().eq_ignore_ascii_case(".git"))
-        }) || git_directories
+        }) || git_paths
             .iter()
-            .any(|directory| identity.starts_with(directory))
+            .any(|protected| identity.starts_with(protected))
         {
             return Err(format!(
                 "output path conflicts with Git metadata: {}",

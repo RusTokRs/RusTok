@@ -3861,6 +3861,154 @@ fn report_outputs_cannot_replace_git_metadata() {
     git(root, &["status", "--short"]);
 }
 
+#[test]
+fn report_outputs_protect_relocated_git_index_lock_and_objects() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    let objects = dir.path().join("objects");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&objects).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    let run = |executable: &str, args: &[&str]| {
+        Command::new(executable)
+            .current_dir(&root)
+            .args(args)
+            .env("GIT_INDEX_FILE", "custom-index.csv")
+            .env("GIT_OBJECT_DIRECTORY", &objects)
+            .output()
+            .unwrap()
+    };
+    let added = run("git", &["add", "--", "source.rs"]);
+    assert!(added.status.success(), "{added:?}");
+    let hashed = run("git", &["hash-object", "source.rs"]);
+    assert!(hashed.status.success(), "{hashed:?}");
+    let oid = String::from_utf8(hashed.stdout).unwrap();
+    let oid = oid.trim();
+    let blob = objects.join(&oid[..2]).join(&oid[2..]);
+    let index = root.join("custom-index.csv");
+    let lock = root.join("custom-index.csv.lock");
+    let original_index = fs::read(&index).unwrap();
+    let original_blob = fs::read(&blob).unwrap();
+
+    for target in [
+        "custom-index.csv",
+        "custom-index.csv.lock",
+        blob.to_str().unwrap(),
+    ] {
+        for flag in ["--csv", "--markdown-report", "--patch"] {
+            let output = run(
+                env!("CARGO_BIN_EXE_rustok-doctor"),
+                &["--path", "source.rs", flag, target, "--json"],
+            );
+            assert_eq!(output.status.code(), Some(2), "{flag} {target}: {output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("Git metadata"),
+                "{output:?}"
+            );
+        }
+    }
+    assert_eq!(fs::read(&index).unwrap(), original_index);
+    assert_eq!(fs::read(&blob).unwrap(), original_blob);
+    assert!(!lock.exists());
+    let output = run(
+        env!("CARGO_BIN_EXE_rustok-doctor"),
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "report.csv",
+            "--patch",
+            "custom-index.csv.lock",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!root.join("report.csv").exists());
+    assert!(!lock.exists());
+    let output = run(
+        env!("CARGO_BIN_EXE_rustok-doctor"),
+        &["--path", "source.rs", "--csv", "report.csv"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(root.join("report.csv").exists());
+    assert!(run("git", &["ls-files", "--stage"]).status.success());
+    assert_eq!(
+        run("git", &["cat-file", "blob", oid]).stdout,
+        b"fn main() {}\n"
+    );
+}
+
+#[test]
+fn report_outputs_protect_missing_alternate_index_without_rejecting_normal_reports() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    let index = root.join("alternate/index.csv");
+    let run = |target: &str| {
+        Command::new(env!("CARGO_BIN_EXE_rustok-doctor"))
+            .current_dir(root)
+            .args(["--path", "source.rs", "--csv", target])
+            .env("GIT_INDEX_FILE", &index)
+            .output()
+            .unwrap()
+    };
+    let ordinary = run("report.csv");
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert!(root.join("report.csv").exists());
+    assert!(!index.exists());
+    fs::create_dir(root.join("alternate")).unwrap();
+    for target in ["alternate/index.csv", "alternate/index.csv.lock"] {
+        let output = run(target);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git metadata"));
+        assert!(!root.join(target).exists());
+    }
+    let ordinary = run("report.csv");
+    assert!(ordinary.status.success(), "{ordinary:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_protect_git_index_and_object_directory_symlink_targets() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn main() {}\n").unwrap();
+    git(&root, &["add", "--", "source.rs"]);
+    let index = dir.path().join("index.csv");
+    let objects = dir.path().join("objects");
+    fs::rename(root.join(".git/index"), &index).unwrap();
+    fs::rename(root.join(".git/objects"), &objects).unwrap();
+    symlink(&index, root.join(".git/index")).unwrap();
+    symlink(&objects, root.join(".git/objects")).unwrap();
+    let original = fs::read(&index).unwrap();
+    symlink(&index, root.join("index-alias.csv")).unwrap();
+    let lock = dir.path().join("index.csv.lock");
+    let object_report = objects.join("report.csv");
+    for target in [
+        "index-alias.csv",
+        index.to_str().unwrap(),
+        lock.to_str().unwrap(),
+        object_report.to_str().unwrap(),
+    ] {
+        let output = doctor(&root, &["--path", "source.rs", "--csv", target]);
+        assert_eq!(output.status.code(), Some(2), "{target}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Git metadata"),
+            "{output:?}"
+        );
+    }
+    assert_eq!(fs::read(&index).unwrap(), original);
+    assert!(!lock.exists());
+    assert!(!object_report.exists());
+    git(&root, &["ls-files", "--stage"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn report_outputs_cannot_replace_separate_git_metadata_or_lockfile_aliases() {

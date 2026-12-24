@@ -1672,6 +1672,57 @@ or owner edits/scans, no manual full CI, and no broader D09 completion.
 Main refreshed to `3bb797f236197c7b8fa81c0f09e272f36291a243`; Doctor,
 workspace manifests/lock, toolchain, xtask and CI inputs are unchanged.
 
+### D09: integrated #4928 and relocated Git metadata safety — 2026-12-24
+
+[PR #4928](https://github.com/RusTokRs/RusTok/pull/4928) is integrated as
+`e83f4ae82c28481c32df303af861403a5dfa63b5` (final PR head
+`8aacb91a1bc1096492924a84510ba386cdae1519`). The scalar-mutex compiler
+ownership, deep JSON clone and selected-field/array reviews, file-local
+sort/position reviews, and tracked-report protection are retained. The
+preceding direct-main hotspots streaming change is also present. At the
+start of this slice, automatic final-head CI run `51515500428` and
+integrated main CI run `51515543600` were pending. The earlier 644-test
+Doctor job remains prior-head evidence, not a test of this merge.
+
+On the integrated `e83f4ae8` standalone Debug binary, a selected-source
+report with `GIT_INDEX_FILE` set to an existing alternate index outside
+`.git` returned 0 and replaced its Git index bytes with CSV. With
+`GIT_OBJECT_DIRECTORY` pointing to a separate primary object store, a
+writable real loose blob in that store was likewise overwritten by CSV.
+A report to the alternate index's initially absent `.lock` path returned
+0 and created a bogus lock, which can prevent subsequent Git writes.
+These are isolated Git fixture replays, not changes to the real checkout.
+The earlier tracked-file and Git administrative-directory checks were
+insufficient because these paths need not be tracked or under `.git`.
+
+The shared report preflight now additionally resolves the actual index
+and primary object directory through `git rev-parse --path-format=absolute
+--git-path`. Protect the index identity and its `.lock` spelling, including
+missing files and resolved aliases, and all descendants of the actual
+primary object directory. A missing alternate index parent is allowed
+because a destination there cannot pass existing output-parent admission.
+An unrelated untracked report is still writable. This is a read-only
+metadata lookup, not an index/filesystem lock or a survey of other Git
+repositories and external alternate object stores. Existing report schema,
+source producers, catalog and all input selection remain unchanged.
+
+The same three isolated replays now exit 2 before stdout/reports: index
+and blob bytes preserved, no false lock created, original blob readable by
+Git. The ordinary untracked report exports byte-identical JSON, CSV,
+Markdown and patch; on the real Doctor src selection (48 files, 19 total
+findings, zero AST failures) all four formats remain byte-identical.
+The catalog output remains identical (832/218/12/602). Three new
+regressions cover relative/absolute relocated paths, object/index symlink
+aliases, absent locks and indexes, missing index parent, all output modes,
+preflight ordering and normal untracked control. All 13 filtered report
+output CLI tests passed (Rust 1.100.1 locked). Strict package Clippy,
+formatting, diff remediation and architecture checks passed. The
+strict only-new delta on two Rust files returned 0 with three baseline
+matches, no new findings or AST failures and equal JSON at requested
+workers 1/4 (small selection is serial). No new diagnostic IDs, owner or
+Product modifications/scans, nor full test or manual CI dispatch.
+Broader D09 remains open.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
