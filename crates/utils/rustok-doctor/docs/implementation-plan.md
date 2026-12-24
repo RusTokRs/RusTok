@@ -3825,6 +3825,47 @@ unchanged (56 IDs). Owner code, dependencies and default gates
 unchanged. Full workspace/runtime tests remain with maintainer.
 D07.8 remains evidence-led; D08 conditional on Rust CodeQL evidence.
 
+### D07.8: Brand native SSR raw error closures — 2026-12-25
+
+Input main `947c9260ac5fae03c9a3f9572bc1a2fcc26b762b`.
+The Brand admin native adapter at lines 89,146,257,301,326
+propagates list_brands, get_brand, create_brand, update_brand and
+delete_brand using .await.map_err(|e| ServerFnError::new(e.to_string()))?.
+The read endpoints construct the imported BrandService; command
+arms use the documented with_logo_provider and with_event_bus chain.
+The explicit canonical BrandPort trait is implemented for BrandService
+with BrandResult signatures, delegating to the owner methods. Those
+methods forward database read/write failures with ?. BrandError::Database
+formats the backing DbErr; the previously verified locked server_fn
+constructor and default HTTP encoder retain the supplied message.
+The public Brand port classifies Database and Outbox failures into
+fixed unavailable messages, unlike this native adapter.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Factor the Region
+local-service selector's immutable constructor/import and direct
+propagation checks into a shared local_service module rather than
+duplicate the proof. Brand admits only its exact owner file, canonical
+BrandService plus BrandPort imports, known explicit context/DTO imports,
+unique immutable local service and the reviewed basic constructor or
+type-preserving logo/event-bus builder chain. Require the exact
+BrandResult call/arity and a direct raw closure bound to the mapped
+error. Review command calls only in the visible returned unguarded
+Create/Update/Delete match arms, with corresponding method/arity.
+Unknown traits/owners/builders, other branches or deferred bodies,
+unpropagated results, custom codecs and safe message mappings are
+excluded. No general call graph or arbitrary type inference.
+
+**Verification:** two focused source hygiene tests (including Region
+regression) and 49 security CLI tests passed (51 targeted tests).
+Strict scoped Clippy, formatting, documentation, remediation gate
+and strict new-hygiene delta pass. Expanded corpus with Brand
+(39 files, 8 prior findings): 46 owner scopes, 5,022 Rust files,
+all 1,911 previous findings preserved plus five Brand candidates,
+zero AST parse failures. Security coverage JSON unchanged (56 IDs).
+No owner runtime code, dependencies, or gate changes. Full
+workspace/runtime tests remain with maintainer. D07.8 evidence-led;
+D08 conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

@@ -9808,3 +9808,33 @@ async fn create() -> Result<Payload, ServerFnError> {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn brand_native_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-brand/admin/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "brand/detail")]
+async fn detail() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_brand::{BrandPort, BrandService};
+        let service = BrandService::new(db);
+        let brand = service.get_brand(tenant, id, locale).await.map_err(|SYNTHETIC_BRAND_DB| ServerFnError::new(SYNTHETIC_BRAND_DB.to_string()))?;
+        Ok(payload(brand))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_BRAND_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

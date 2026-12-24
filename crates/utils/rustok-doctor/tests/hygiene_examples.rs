@@ -11697,3 +11697,106 @@ async fn list() -> Result<Payload, ServerFnError> {
         assert_eq!(selected(path, &replacement), expected, "{replacement}");
     }
 }
+
+#[test]
+fn brand_native_raw_error_closures_require_owner_port_constructor_and_visible_branch() {
+    let path = "crates/modules/rustok-brand/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "brand/detail")]
+async fn detail() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_brand::{BrandPort, BrandService};
+        let service = BrandService::new(db);
+        let brand = service.get_brand(tenant, id, locale).await.map_err(|e| ServerFnError::new(e.to_string()))?;
+        Ok(payload(brand))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+#[server(prefix = "/api/fn", endpoint = "brand/command")]
+async fn brand_command_native(command: BrandAdminCommand) -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_brand::{BrandPort, BrandService, CreateBrandInput, UpdateBrandInput};
+        let service = BrandService::new(db).with_logo_provider(images).with_event_bus(bus, actor);
+        match command {
+            BrandAdminCommand::Create { draft } => {
+                let item = service.create_brand(tenant, draft).await.map_err(|e| ServerFnError::new(e.to_string()))?;
+                Ok(payload(item))
+            }
+            BrandAdminCommand::Update { id, draft } => {
+                let item = service.update_brand(tenant, id, draft).await.map_err(|e| ServerFnError::new(e.to_string()))?;
+                Ok(payload(item))
+            }
+            BrandAdminCommand::Delete { id } => {
+                service.delete_brand(tenant, id).await.map_err(|e| ServerFnError::new(e.to_string()))?;
+                Ok(payload(()))
+            }
+        }
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [8, 22, 26, 30]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("e.to_string()", "\"unavailable\""),
+        source.replace("BrandPort,", "BrandPublicReadPort,"),
+        source.replace("rustok_brand::{", "other::{"),
+        source.replace("BrandService::new", "OtherService::new"),
+        source.replace("let service =", "let mut service ="),
+        source.replace(
+            "use rustok_brand::{",
+            "use other::UnknownTrait; use rustok_brand::{",
+        ),
+        source.replace(
+            "map_err(|e| ServerFnError::new(e.to_string()))?",
+            "map_err(|e| ServerFnError::new(e.to_string()))",
+        ),
+        format!("use other as rustok_brand;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    for (replacement, expected) in [
+        (
+            source.replace("get_brand(tenant, id, locale)", "get_brand(tenant, id)"),
+            vec![22, 26, 30],
+        ),
+        (
+            source.replace("with_event_bus(bus, actor)", "unknown_builder(bus, actor)"),
+            vec![8],
+        ),
+        (
+            source.replace(
+                "BrandAdminCommand::Create { draft }",
+                "BrandAdminCommand::Create { draft } if allowed",
+            ),
+            vec![8, 26, 30],
+        ),
+        (
+            source.replace(
+                "let item = service.update_brand",
+                "let service = other; let item = service.update_brand",
+            ),
+            vec![8],
+        ),
+        (
+            source.replace(
+                "endpoint = \"brand/command\"",
+                "endpoint = \"brand/command\", output = CustomCodec",
+            ),
+            vec![8],
+        ),
+    ] {
+        assert_eq!(selected(path, &replacement), expected, "{replacement}");
+    }
+}
