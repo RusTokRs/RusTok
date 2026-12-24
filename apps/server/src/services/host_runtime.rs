@@ -104,6 +104,15 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     } else {
         host
     };
+    let host =
+        if registry.contains("flex") || registry.contains("order") || registry.contains("forum") {
+            let read = ctx.shared_get_or_insert_with(flex::in_process_attached_values_read_port);
+            let transaction =
+                ctx.shared_get_or_insert_with(flex::in_process_attached_values_transaction_port);
+            host.with_shared_value(read).with_shared_value(transaction)
+        } else {
+            host
+        };
     let host = match ctx
         .shared_get::<Arc<super::event_transport_factory::EventRuntime>>()
         .and_then(|runtime| runtime.outbox_queue_observer(ctx.db()))

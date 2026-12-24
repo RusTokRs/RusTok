@@ -1,3 +1,12 @@
+use flex_ports::{
+    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort,
+    FlexHistoricalDonor, delete_verified_all_locales, read_verified_exact_locale,
+    read_verified_localized_batch, replace_verified_exact_locale,
+};
+use rustok_core::field_schema::attached_values::{
+    AttachedPayloadResolver, canonical_locale, merge_donor_flex_metadata,
+    prepare_attached_values_update_from_values, split_donor_metadata,
+};
 use sea_orm::QuerySelect;
 
 pub(crate) struct PreparedImportTopicInsert {
@@ -581,7 +590,8 @@ impl TopicService {
 
     /// Embedded owner read for attached values on the caller's snapshot.
     pub(crate) async fn read_flex_attached_values_on(
-        db: &impl ConnectionTrait,
+        db: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         topic_id: Uuid,
         preferred_locale: &str,
@@ -594,22 +604,34 @@ impl TopicService {
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?
             .ok_or(FlexError::NotFound(topic_id))?;
+        if Self::is_topic_deleted(db, tenant_id, topic_id)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?
+            != Some(false)
+        {
+            return Err(FlexError::NotFound(topic_id));
+        }
         let schema = load_topic_custom_fields_schema(db, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        resolve_attached_payload(
-            db,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: flex::TOPIC_ENTITY_TYPE,
-                entity_id: topic_id,
-            },
-            schema,
-            &topic.metadata,
-            preferred_locale,
-            tenant_default_locale,
-        )
-        .await
+        let scope = FlexAttachedBatchScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Topic,
+            entity_ids: vec![topic_id],
+        };
+        let resolver =
+            AttachedPayloadResolver::new(&schema, preferred_locale, tenant_default_locale);
+        if !schema
+            .active_definitions()
+            .iter()
+            .any(|definition| definition.is_localized)
+        {
+            return Ok(resolver.resolve(&topic.metadata, None));
+        }
+        let localized = read_verified_localized_batch(port, db, &scope)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(resolver.resolve(&topic.metadata, localized.get(&topic_id)))
     }
 
     /// Embedded transaction participant for Flex administration. The host
@@ -617,6 +639,7 @@ impl TopicService {
     /// and the mutation of its aggregate and locale-specific attached values.
     pub(crate) async fn update_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         topic_id: Uuid,
         locale: &str,
@@ -635,21 +658,24 @@ impl TopicService {
         let schema = load_topic_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let prepared = flex::prepare_attached_values_update(
-            txn,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: flex::TOPIC_ENTITY_TYPE,
-                entity_id: topic_id,
-            },
+        let scope = FlexAttachedValueScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Topic,
+            entity_id: topic_id,
+        };
+        let locale = canonical_locale(locale)?;
+        let exact = read_verified_exact_locale(port, txn, &scope, &locale)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let prepared = prepare_attached_values_update_from_values(
             schema.clone(),
-            locale,
+            &locale,
             &topic.metadata,
+            Value::Object(exact),
             payload,
-        )
-        .await?;
+        )?;
         let metadata = match prepared.metadata.as_ref() {
-            Some(values) => flex::merge_donor_flex_metadata(&schema, &topic.metadata, values),
+            Some(values) => merge_donor_flex_metadata(&schema, &topic.metadata, values),
             None => topic.metadata.clone(),
         };
         let mut active: forum_topic::ActiveModel = topic.into();
@@ -663,15 +689,9 @@ impl TopicService {
             prepared.locale.as_deref(),
             prepared.localized_values.as_ref(),
         ) {
-            flex::persist_localized_values(
-                txn,
-                tenant_id,
-                flex::TOPIC_ENTITY_TYPE,
-                topic_id,
-                locale,
-                values,
-            )
-            .await?;
+            replace_verified_exact_locale(port, txn, &scope, locale, values)
+                .await
+                .map_err(|error| FlexError::Database(error.to_string()))?;
         }
         Ok(())
     }
@@ -680,6 +700,7 @@ impl TopicService {
     /// Non-Flex operational metadata remains with the aggregate.
     pub(crate) async fn delete_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         topic_id: Uuid,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
@@ -696,7 +717,7 @@ impl TopicService {
         let schema = load_topic_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let (reserved, _) = flex::split_donor_metadata(&schema, &topic.metadata);
+        let (reserved, _) = split_donor_metadata(&schema, &topic.metadata);
         let mut active: forum_topic::ActiveModel = topic.into();
         active.metadata = Set(Value::Object(reserved));
         active.updated_at = Set(Utc::now().into());
@@ -704,8 +725,14 @@ impl TopicService {
             .update(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        flex::delete_attached_localized_values(txn, tenant_id, flex::TOPIC_ENTITY_TYPE, topic_id)
-            .await?;
+        let scope = FlexAttachedValueScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Topic,
+            entity_id: topic_id,
+        };
+        delete_verified_all_locales(port, txn, &scope)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
     }
 

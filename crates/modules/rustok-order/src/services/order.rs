@@ -3,7 +3,16 @@ use flex::{
     field_definition_from_source, impl_field_definition_source, persist_localized_values,
     prepare_attached_values_create, prepare_donor_attached_values_create, resolve_attached_payload,
 };
+use flex_ports::{
+    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort,
+    FlexHistoricalDonor, delete_verified_all_locales, read_verified_exact_locale,
+    read_verified_localized_batch, replace_verified_exact_locale,
+};
 use rust_decimal::Decimal;
+use rustok_core::field_schema::attached_values::{
+    AttachedPayloadResolver, canonical_locale, merge_donor_flex_metadata,
+    prepare_attached_values_update_from_values, split_donor_metadata,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -250,7 +259,8 @@ impl OrderService {
     /// Embedded owner read for attached Flex values on the caller's snapshot.
     /// The host supplies tenant, order and locale, never persistence models.
     pub async fn read_flex_attached_values_on(
-        db: &impl ConnectionTrait,
+        db: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         order_id: Uuid,
         preferred_locale: &str,
@@ -266,19 +276,24 @@ impl OrderService {
         let schema = load_order_custom_fields_schema(db, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        resolve_attached_payload(
-            db,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: flex::ORDER_ENTITY_TYPE,
-                entity_id: order_id,
-            },
-            schema,
-            &order.metadata,
-            preferred_locale,
-            tenant_default_locale,
-        )
-        .await
+        let scope = FlexAttachedBatchScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Order,
+            entity_ids: vec![order_id],
+        };
+        let resolver =
+            AttachedPayloadResolver::new(&schema, preferred_locale, tenant_default_locale);
+        if !schema
+            .active_definitions()
+            .iter()
+            .any(|definition| definition.is_localized)
+        {
+            return Ok(resolver.resolve(&order.metadata, None));
+        }
+        let localized = read_verified_localized_batch(port, db, &scope)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(resolver.resolve(&order.metadata, localized.get(&order_id)))
     }
 
     /// Embedded transaction participant for Flex administration. The host
@@ -286,6 +301,7 @@ impl OrderService {
     /// and the mutation of its aggregate and locale-specific attached values.
     pub async fn update_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         order_id: Uuid,
         locale: &str,
@@ -302,21 +318,24 @@ impl OrderService {
         let schema = load_order_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let prepared = flex::prepare_attached_values_update(
-            txn,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: flex::ORDER_ENTITY_TYPE,
-                entity_id: order_id,
-            },
+        let scope = FlexAttachedValueScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Order,
+            entity_id: order_id,
+        };
+        let locale = canonical_locale(locale)?;
+        let exact = read_verified_exact_locale(port, txn, &scope, &locale)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let prepared = prepare_attached_values_update_from_values(
             schema.clone(),
-            locale,
+            &locale,
             &order.metadata,
+            Value::Object(exact),
             payload,
-        )
-        .await?;
+        )?;
         let metadata = match prepared.metadata.as_ref() {
-            Some(values) => flex::merge_donor_flex_metadata(&schema, &order.metadata, values),
+            Some(values) => merge_donor_flex_metadata(&schema, &order.metadata, values),
             None => order.metadata.clone(),
         };
         let mut active: entities::order::ActiveModel = order.into();
@@ -330,15 +349,9 @@ impl OrderService {
             prepared.locale.as_deref(),
             prepared.localized_values.as_ref(),
         ) {
-            flex::persist_localized_values(
-                txn,
-                tenant_id,
-                flex::ORDER_ENTITY_TYPE,
-                order_id,
-                locale,
-                values,
-            )
-            .await?;
+            replace_verified_exact_locale(port, txn, &scope, locale, values)
+                .await
+                .map_err(|error| FlexError::Database(error.to_string()))?;
         }
         Ok(())
     }
@@ -347,6 +360,7 @@ impl OrderService {
     /// Non-Flex operational metadata remains with the aggregate.
     pub async fn delete_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         order_id: Uuid,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
@@ -361,7 +375,7 @@ impl OrderService {
         let schema = load_order_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let (reserved, _) = flex::split_donor_metadata(&schema, &order.metadata);
+        let (reserved, _) = split_donor_metadata(&schema, &order.metadata);
         let mut active: entities::order::ActiveModel = order.into();
         active.metadata = Set(Value::Object(reserved));
         active.updated_at = Set(Utc::now().into());
@@ -369,8 +383,14 @@ impl OrderService {
             .update(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        flex::delete_attached_localized_values(txn, tenant_id, flex::ORDER_ENTITY_TYPE, order_id)
-            .await?;
+        let scope = FlexAttachedValueScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Order,
+            entity_id: order_id,
+        };
+        delete_verified_all_locales(port, txn, &scope)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
     }
 

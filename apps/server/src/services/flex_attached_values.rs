@@ -1,6 +1,6 @@
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, QueryFilter, TransactionTrait,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -24,7 +24,18 @@ use flex::{
     prepare_generic_attached_values_update, record_flex_attached_translation_deleted_in_tx,
     resolve_attached_payload, resolve_generic_attached_values, split_donor_metadata,
 };
+use flex_ports::{FlexAttachedValuesTransactionPort, SharedFlexAttachedValuesTransactionPort};
 use rustok_core::field_schema::{CustomFieldsSchema, FlexError};
+type DonorValuesPort = SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>;
+
+fn selected_donor_port(
+    port: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+) -> ServerResult<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>> {
+    port.ok_or_else(|| {
+        Error::Message("Selected native Flex attached-value participant is unavailable".into())
+    })
+}
+
 #[cfg(feature = "mod-product")]
 use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
 #[cfg(feature = "mod-product")]
@@ -148,9 +159,11 @@ impl FlexAttachedValuesService {
             .begin(db, tenant_id, entity_type, entity_id)
             .await
             .map_err(map_flex_host_error)?;
+        let donor_values = flex::in_process_attached_values_transaction_port();
         Self::update_registered_generic_values_in_tx(
             txn,
             user,
+            Some(donor_values.as_ref()),
             tenant_id,
             entity_type,
             entity_id,
@@ -164,6 +177,7 @@ impl FlexAttachedValuesService {
     async fn update_registered_generic_values_in_tx(
         txn: sea_orm::DatabaseTransaction,
         user: Option<crate::models::users::Model>,
+        donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -212,7 +226,12 @@ impl FlexAttachedValuesService {
             #[cfg(feature = "mod-order")]
             ORDER_ENTITY_TYPE => {
                 rustok_order::services::OrderService::update_flex_attached_values_in_tx(
-                    &txn, tenant_id, entity_id, locale, payload,
+                    &txn,
+                    selected_donor_port(donor_values)?,
+                    tenant_id,
+                    entity_id,
+                    locale,
+                    payload,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
@@ -220,7 +239,12 @@ impl FlexAttachedValuesService {
             #[cfg(feature = "mod-forum")]
             TOPIC_ENTITY_TYPE => {
                 rustok_forum::services::TopicService::update_flex_attached_values_in_tx(
-                    &txn, tenant_id, entity_id, locale, payload,
+                    &txn,
+                    selected_donor_port(donor_values)?,
+                    tenant_id,
+                    entity_id,
+                    locale,
+                    payload,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
@@ -240,6 +264,7 @@ impl FlexAttachedValuesService {
         // after the original write has already committed.
         let values = Self::resolve_registered_generic_values_in(
             &txn,
+            donor_values,
             tenant_id,
             entity_type,
             entity_id,
@@ -259,10 +284,33 @@ impl FlexAttachedValuesService {
         preferred_locale: &str,
         tenant_default_locale: &str,
     ) -> ServerResult<Option<Value>> {
+        let donor_values = flex::in_process_attached_values_transaction_port();
+        Self::resolve_registered_generic_values_with_port(
+            db,
+            Some(donor_values.as_ref()),
+            tenant_id,
+            entity_type,
+            entity_id,
+            preferred_locale,
+            tenant_default_locale,
+        )
+        .await
+    }
+
+    async fn resolve_registered_generic_values_with_port(
+        db: &DatabaseConnection,
+        donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+        tenant_id: Uuid,
+        entity_type: &str,
+        entity_id: Uuid,
+        preferred_locale: &str,
+        tenant_default_locale: &str,
+    ) -> ServerResult<Option<Value>> {
         selected_local_donor_owner(entity_type).map_err(map_flex_host_error)?;
         let txn = super::read_snapshot::begin_read_snapshot(db).await?;
         let result = Self::resolve_registered_generic_values_in(
             &txn,
+            donor_values,
             tenant_id,
             entity_type,
             entity_id,
@@ -274,8 +322,9 @@ impl FlexAttachedValuesService {
         Ok(result)
     }
 
-    async fn resolve_registered_generic_values_in<C: ConnectionTrait>(
-        db: &C,
+    async fn resolve_registered_generic_values_in(
+        db: &DatabaseTransaction,
+        donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -307,6 +356,7 @@ impl FlexAttachedValuesService {
             ORDER_ENTITY_TYPE => {
                 rustok_order::services::OrderService::read_flex_attached_values_on(
                     db,
+                    selected_donor_port(donor_values)?,
                     tenant_id,
                     entity_id,
                     preferred_locale,
@@ -319,6 +369,7 @@ impl FlexAttachedValuesService {
             TOPIC_ENTITY_TYPE => {
                 rustok_forum::services::TopicService::read_flex_attached_values_on(
                     db,
+                    selected_donor_port(donor_values)?,
                     tenant_id,
                     entity_id,
                     preferred_locale,
@@ -383,13 +434,22 @@ impl FlexAttachedValuesService {
             .begin(db, tenant_id, entity_type, entity_id)
             .await
             .map_err(map_flex_host_error)?;
-        Self::delete_registered_generic_values_in_tx(txn, user, tenant_id, entity_type, entity_id)
-            .await
+        let donor_values = flex::in_process_attached_values_transaction_port();
+        Self::delete_registered_generic_values_in_tx(
+            txn,
+            user,
+            Some(donor_values.as_ref()),
+            tenant_id,
+            entity_type,
+            entity_id,
+        )
+        .await
     }
 
     async fn delete_registered_generic_values_in_tx(
         txn: sea_orm::DatabaseTransaction,
         user: Option<crate::models::users::Model>,
+        donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -415,7 +475,10 @@ impl FlexAttachedValuesService {
             #[cfg(feature = "mod-order")]
             ORDER_ENTITY_TYPE => {
                 rustok_order::services::OrderService::delete_flex_attached_values_in_tx(
-                    &txn, tenant_id, entity_id,
+                    &txn,
+                    selected_donor_port(donor_values)?,
+                    tenant_id,
+                    entity_id,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
@@ -425,7 +488,10 @@ impl FlexAttachedValuesService {
             #[cfg(feature = "mod-forum")]
             TOPIC_ENTITY_TYPE => {
                 rustok_forum::services::TopicService::delete_flex_attached_values_in_tx(
-                    &txn, tenant_id, entity_id,
+                    &txn,
+                    selected_donor_port(donor_values)?,
+                    tenant_id,
+                    entity_id,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
@@ -665,6 +731,7 @@ impl AttachedWriteAdmission {
 pub struct FlexAttachedValuesGraphqlAdapter {
     db: DatabaseConnection,
     write_admission: AttachedWriteAdmission,
+    donor_values: Option<DonorValuesPort>,
     #[cfg(feature = "mod-product")]
     product_read: Option<Arc<dyn ProductAttachedValuesReadPort>>,
     #[cfg(feature = "mod-product")]
@@ -682,6 +749,7 @@ impl FlexAttachedValuesGraphqlAdapter {
         Self {
             db,
             write_admission: AttachedWriteAdmission::Detached,
+            donor_values: Some(flex::in_process_attached_values_transaction_port()),
             #[cfg(feature = "mod-product")]
             product_read: None,
             #[cfg(feature = "mod-product")]
@@ -694,9 +762,19 @@ impl FlexAttachedValuesGraphqlAdapter {
         registry: Option<rustok_core::ModuleRegistry>,
     ) -> Self {
         Self {
+            db,
             write_admission: AttachedWriteAdmission::Serving(registry),
-            ..Self::new(db)
+            donor_values: None,
+            #[cfg(feature = "mod-product")]
+            product_read: None,
+            #[cfg(feature = "mod-product")]
+            product_write: None,
         }
+    }
+
+    pub fn with_donor_values_port(mut self, port: Option<DonorValuesPort>) -> Self {
+        self.donor_values = port;
+        self
     }
 
     #[cfg(feature = "mod-product")]
@@ -735,8 +813,9 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
                 .map_err(|error| map_product_attached_error(error, entity_id));
         }
         let tenant_id = attached_values_tenant(&context)?;
-        FlexAttachedValuesService::resolve_registered_generic_values(
+        FlexAttachedValuesService::resolve_registered_generic_values_with_port(
             &self.db,
+            self.donor_values.as_deref(),
             tenant_id,
             entity_type,
             entity_id,
@@ -794,6 +873,7 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
         FlexAttachedValuesService::update_registered_generic_values_in_tx(
             txn,
             user,
+            self.donor_values.as_deref(),
             tenant_id,
             entity_type,
             entity_id,
@@ -847,6 +927,7 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
         FlexAttachedValuesService::delete_registered_generic_values_in_tx(
             txn,
             user,
+            self.donor_values.as_deref(),
             tenant_id,
             entity_type,
             entity_id,

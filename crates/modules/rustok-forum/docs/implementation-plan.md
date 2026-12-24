@@ -26,8 +26,8 @@ last_reviewed: 2026-12-08
   and current source show import/ordinary create, edit, admin update/clear,
   single and batch read resolution, and exact-locale persistence. Topic
   metadata, admission, row lock and event publication belong to Forum.
-- Remaining: share the owner-selected native Flex transaction contract with
-  Order for locale preparation, read resolution, persist and delete. Preserve
+- The admitted host-admin read/update/clear operations now share the selected native Flex storage participant with Order. The donor row lock, schema and pure payload calculation remain owner-local; deleted topics are refused for all three operations.
+- Remaining: bind the same selected read/transaction participant into ordinary TopicService create/edit/import/list and host-owned composition. Keep the storage participant owner-local: transport, Starter and SEO consumers must receive selected Forum capabilities rather than a new Flex dependency. Move update preparation behind the topic fence so exact-locale read and write are on the same snapshot. Preserve
   import/create/update atomicity, bounded batch identity, no locale seeding from
   fallback, lifecycle refusal and unrelated reserved metadata. Keep distinct
   migration and serving features. This is not a completed FBA cutover.

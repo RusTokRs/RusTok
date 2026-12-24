@@ -1487,3 +1487,103 @@ fn graphql_schema_consumes_boot_published_host_runtime() {
     assert!(!router_runtime.contains("attach_commerce_provider_registries"));
     assert!(!router_runtime.contains("ModuleRuntimeExtensions>>()"));
 }
+
+#[test]
+fn historical_flex_donor_administration_uses_selected_transaction_storage_proofs() {
+    let repo = repo_root();
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).expect("boundary source");
+    let contract = read("crates/modules/flex/ports/src/attached_values.rs");
+    let manifest = read("crates/modules/flex/ports/Cargo.toml");
+    for forbidden in ["sea-orm", "rustok-core", "rustok-events", "rustok-runtime"] {
+        assert!(
+            !manifest.contains(forbidden),
+            "storage-neutral Flex package must not link {forbidden}"
+        );
+    }
+    for expected in [
+        "pub trait FlexAttachedValuesReadPort<C: Sync>",
+        "pub trait FlexAttachedValuesTransactionPort<T: Sync>",
+        "snapshot.verify_scope(scope, locale)?",
+        "snapshot.verify_scope(scope)?",
+        "verify_scope(scope, Some(locale))",
+        "verify_scope(scope, None)",
+        "MAX_ATTACHED_VALUES_BATCH: usize = 200",
+    ] {
+        assert!(
+            contract.contains(expected),
+            "missing scoped Flex proof: {expected}"
+        );
+    }
+    let native_source = read("crates/modules/flex/src/attached_values_port.rs");
+    let native = native_source.split("#[cfg(test)]").next().unwrap();
+    for expected in [
+        "load_exact_locale_values(",
+        "load_attached_translation_localized_values(",
+        "persist_localized_values(",
+        "delete_attached_localized_values(",
+    ] {
+        assert!(
+            native.contains(expected),
+            "native storage adapter must delegate to owner: {expected}"
+        );
+    }
+    assert!(!native.contains(".begin("));
+    assert!(!native.contains(".commit("));
+    assert!(!native.contains(".rollback("));
+    for (path, donor) in [
+        (
+            "crates/modules/rustok-order/src/services/order.rs",
+            "FlexHistoricalDonor::Order",
+        ),
+        (
+            "crates/modules/rustok-forum/src/services/topic.rs",
+            "FlexHistoricalDonor::Topic",
+        ),
+    ] {
+        let source = read(path);
+        let start = source
+            .find("async fn read_flex_attached_values_on(")
+            .unwrap();
+        let end = source[start..]
+            .find("delete_verified_all_locales(port, txn, &scope)")
+            .unwrap()
+            + start;
+        let selected =
+            &source[start..=end + "delete_verified_all_locales(port, txn, &scope)".len() - 1];
+        assert!(
+            !selected.contains("flex::"),
+            "{path}: native runtime calls bypass selected Flex proof"
+        );
+        assert!(
+            selected.contains("port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>")
+        );
+        assert!(selected.contains(donor));
+        assert!(selected.contains("read_verified_localized_batch(port, db, &scope)"));
+        assert!(selected.contains("read_verified_exact_locale(port, txn, &scope, &locale)"));
+        assert!(selected.contains("prepare_attached_values_update_from_values("));
+        assert!(
+            selected.contains("replace_verified_exact_locale(port, txn, &scope, locale, values)")
+        );
+        assert!(!selected.contains(".commit("));
+        let update = selected
+            .split("async fn update_flex_attached_values_in_tx(")
+            .nth(1)
+            .unwrap();
+        let lock = update
+            .find("find_")
+            .expect("donor lock before storage read");
+        let read = update.find("read_verified_exact_locale").unwrap();
+        let write = update.find(".update(txn)").unwrap();
+        let persist = update.find("replace_verified_exact_locale").unwrap();
+        assert!(lock < read && read < write && write < persist);
+    }
+    let host = read("apps/server/src/services/host_runtime.rs");
+    let schema = read("apps/server/src/graphql/schema.rs");
+    let adapter = read("apps/server/src/services/flex_attached_values.rs");
+    assert!(host.contains("flex::in_process_attached_values_transaction_port"));
+    assert!(host.contains("host.with_shared_value(read).with_shared_value(transaction)"));
+    assert!(schema.contains(".with_donor_values_port(graphql_runtime_inputs.shared_get())"));
+    assert!(adapter.contains("selected_donor_port(donor_values)?"));
+    assert!(adapter.contains("donor_values: None"));
+    assert!(adapter.contains("self.donor_values.as_deref()"));
+}

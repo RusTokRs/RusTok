@@ -4,7 +4,6 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, FromQueryResult, QueryFilter,
     QueryOrder, Statement, Value as SeaOrmValue,
 };
-use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use rustok_api::normalize_locale_tag;
@@ -16,9 +15,9 @@ use crate::{
     is_valid_flex_entity_type,
 };
 
-pub const MAX_ATTACHED_TRANSLATION_STORAGE_BATCH: usize = 200;
+pub use flex_ports::MAX_ATTACHED_VALUES_BATCH as MAX_ATTACHED_TRANSLATION_STORAGE_BATCH;
 
-pub type FlexAttachedLocalizedValuesByEntity = BTreeMap<Uuid, BTreeMap<String, Map<String, Value>>>;
+pub use flex_ports::FlexAttachedLocalizedValuesByEntity;
 pub type FlexAttachedTranslationResourceRevisionsByEntity = BTreeMap<Uuid, String>;
 
 #[derive(Debug, FromQueryResult)]

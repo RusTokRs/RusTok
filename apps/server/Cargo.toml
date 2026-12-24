@@ -191,6 +191,7 @@ mod-digiseller_connector = ["mod-digital_key", "dep:rustok-digiseller-connector"
 mod-automation = ["mod-workflow", "rustok-admin?/ui-automation", "dep:rustok-automation", "rustok-distribution/mod-automation"]
 
 [dependencies]
+flex-ports.workspace = true
 rustok-customer-ports = { workspace = true, optional = true }
 libc.workspace = true
 rustok-core = { workspace = true, features = ["redis-cache", "server"] }

@@ -554,9 +554,9 @@ Never regenerate over an existing owner to bring its code up to date.
 
 **Inventory on 2026-12-24, including Commerce, Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts, selected native UI Product readers and Product Taxonomy / Category Image, selected Product command/schema/Media and checkout public contracts.**
 The full inventory counts 70 native owners (including separately maintained
-Automation and Workflow), 39 nested ports packages, 83 import pairs targeting
+Automation and Workflow), 39 nested ports packages, 85 import pairs targeting
 ports and 35 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 38 ports packages, 82 public and 34 owner-root import pairs.
+owners: 68 owners, 38 ports packages, 84 public and 34 owner-root import pairs.
 The three historical Auth/Product/Commerce → Flex pairs are migration-only
 under the [MP-05 consolidation correction](../modules/module-presets-plan.md#mp-05-flex-owner-consolidation-correction-2026-12-08).
 Thus 31 other owner-root pairs remain for serving/composition/schema classification;
@@ -598,6 +598,31 @@ a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.
 
+Order and Forum now import the same portable Flex attached-value storage port
+for their host-admin native transactions. Exact locale and bounded batch reads
+and replacement/cleanup return scope proofs independently checked by the
+consumer. Existing pure payload logic remains in Core, donor admission and
+locking in Order/Forum, and localized SQL in Flex. The serving host selects and
+passes the native participant through GraphQL; no local serving fallback.
+This adds two public import pairs, while ordinary Order and Forum serving
+runtime imports remain and their strict classification is unchanged. Do not
+claim those owners converted until their ordinary CRUD and composition paths
+use the selected read/transaction bindings too.
+Scoped runtime evidence: 509 successful Rust tests (103 Flex, one portable
+contract, 351 Forum, two Forum tombstone fixtures, 21 Order unit, 29 Order
+service and two real PostgreSQL cases). The PostgreSQL Order case rolls both
+donor metadata and localized values back on a substituted proof. Native
+storage preserves tenant/donor/locale isolation, rejects duplicate exact leaves
+and non-object replacements, and verifies transactional delete/rollback.
+Both Forum tombstone fixtures initially lacked the canonical Flex generation
+singleton before their historical migrations; fixing the fixture prerequisite
+made both pass, including new refusal of deleted-topic reads. No production
+migration DDL changed. Static Flex multilingual/standalone, bounded Forum read
+model, two owner surface regressions, portable dependency graph and Cargo
+table/architecture guards pass. All 38 reviewed strict layouts were rerun. Locked server library check for the
+explicit `mod-order,mod-forum,mod-flex` profile (no default opt-ins) passed
+(9m38s). No full workspace or unrelated Automation/Workflow suite was run.
+
 The profile-aware strict layout inventory passes for 32 of 38 packages in
 the reviewed slice; six have a first blocker. Auth is the 32nd passing owner.
 Auth now publishes storage-neutral OAuth identity/directory and generic native
@@ -633,10 +658,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 8 | 0 | 2 | 6 |
-| Stock Optional | 47 | 24 | 44 | 67 | 28 |
+| Stock Optional | 47 | 24 | 44 | 69 | 28 |
 | Additional profile owners | 9 | 7 | 17 | 13 | 0 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **39** | **63** | **83** | **35** |
+| **Total** | **70** | **39** | **63** | **85** | **35** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -742,7 +767,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`finance`](../../crates/modules/rustok-finance/docs/implementation-plan.md) | [`FinanceSearchProjectionSource`](../../crates/modules/rustok-finance/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether financial records may enter public Search. Verify the approved scope or exclusion. |
 | [`flex`](../../crates/modules/flex/docs/implementation-plan.md) [ports](../../crates/modules/flex/ports/Cargo.toml) | [`FlexAttachedSchemaReadPort`](../../crates/modules/flex/ports/src/lib.rs) | — | — | Pass | Review | Keep attached values in the donor transaction and reject stale schemas. |
 | [`forms`](../../crates/modules/rustok-forms/docs/implementation-plan.md) | [Submission intake](../../crates/modules/rustok-forms/docs/README.md) | email | **P** email | No package | Review | Check persisted submission and Email retry without duplicate intake. |
-| [`forum`](../../crates/modules/rustok-forum/docs/implementation-plan.md) | [`ForumModerationReportPort`](../../crates/modules/rustok-forum/src/moderation_report.rs) | content, events, media, taxonomy | **P** channel, media, profiles, reactions, search / **R** flex, moderation, notifications | No package | Partial | Profiles mention contract, portable richtext/content and Reactions cutovers verified; Flex, Moderation and Notifications remain runtime imports; migration-only Forum selects only schema DDL, but its serving feature enables attached operations. Reversible deletion and visibility verified; remote evidence open. |
+| [`forum`](../../crates/modules/rustok-forum/docs/implementation-plan.md) | [`ForumModerationReportPort`](../../crates/modules/rustok-forum/src/moderation_report.rs) | content, events, media, taxonomy | **P** channel, flex, media, profiles, reactions, search / **R** flex, moderation, notifications | No package | Partial | Profiles mention contract, portable richtext/content and Reactions cutovers verified; Flex, Moderation and Notifications remain runtime imports; migration-only Forum selects only schema DDL, but its serving feature enables attached operations. Selected native Flex storage port now covers admitted admin read, update and clear; ordinary topic create/edit/import/list still use concrete Flex helpers. Reversible deletion and visibility verified; remote evidence open. |
 | [`fulfillment`](../../crates/modules/rustok-fulfillment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-fulfillment/ports/Cargo.toml) | [`ShippingOptionReadPort`](../../crates/modules/rustok-fulfillment/ports/src/lib.rs) | — | — | Pass | Partial | Cart consumes a selected shipping reader through the public contract; 108 scoped tests include missing owner, wrong scope/currency, timeout and rollback. Other Fulfillment consumers remain reviewable. |
 | [`groups`](../../crates/modules/rustok-groups/docs/implementation-plan.md) | [`GroupTaxonomyPort`](../../crates/modules/rustok-groups/src/ports/taxonomy.rs) | — | **R** moderation, notifications | No package | Queued | Category scope and direct tag-port rollback verified on SQLite; no group-level tag mutation claim. |
 | [`inventory`](../../crates/modules/rustok-inventory/docs/implementation-plan.md) [ports](../../crates/modules/rustok-inventory/ports/Cargo.toml) | [`ProductVariantInventoryReferenceReadPort`](../../crates/modules/rustok-product/ports/src/inventory_reference.rs) | events, product | **P** product | Pass | Partial | Selected public availability read and storefront identity port; nonlocking policy reads verify scope without Product tables. Selected native SKU lock for reservation/quantity and reverse stock lifecycle use public declarations. Deletion lock, baseline cursor, source parent proof and reverse stock reads now traverse the native reference contract; 170 scoped Rust tests, 46 source-contract cases and Commerce server/Inventory Admin SSR checks passed. Normal/build Cargo graph is now free of Product runtime; dev tests keep the real owner. Official strict owner layout passes; selected Commerce server, Inventory Admin SSR and Cart Storefront SSR compile, and Commerce and Distribution test targets and the two migration smoke targets type-check. No remote reservation claim. [Product CodeGraph inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): separate Inventory Admin SSR still constructs Product CatalogService for list/detail; root Inventory runtime cutover remains complete. |
@@ -752,7 +777,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`navigation`](../../crates/modules/rustok-navigation/docs/implementation-plan.md) | [Localized menu lookup](../../crates/modules/rustok-navigation/docs/README.md) | channel | **P** channel | No package | Review | Test slot resolution across tenants, channels and missing locales. |
 | [`newsletter`](../../crates/modules/rustok-newsletter/docs/implementation-plan.md) [ports](../../crates/modules/rustok-newsletter/ports/Cargo.toml) | [`NewsletterCampaignPort`](../../crates/modules/rustok-newsletter/ports/src/lib.rs) | email | — | Blocked | Review | Check subscription withdrawal and prevent duplicate campaign delivery. |
 | [`notifications`](../../crates/modules/rustok-notifications/docs/implementation-plan.md) | [`NotificationInboxStorefrontPort`](../../crates/modules/rustok-notifications/src/inbox_storefront_port.rs) | — | — | No package | Review | Verify recipient filtering before inbox counts and pagination. |
-| [`order`](../../crates/modules/rustok-order/docs/implementation-plan.md) [ports](../../crates/modules/rustok-order/ports/Cargo.toml) | [`TenantOrderStatusReadPort`](../../crates/modules/rustok-order/ports/src/tenant_status.rs) | — | **R** flex | Blocked | Queued | Disable AI enrichment and recheck tenant-wide Order read authority. Order Storefront completion now selects the public Product read port through Commerce orchestration; the UI package direct Product runtime edge is removed. |
+| [`order`](../../crates/modules/rustok-order/docs/implementation-plan.md) [ports](../../crates/modules/rustok-order/ports/Cargo.toml) | [`TenantOrderStatusReadPort`](../../crates/modules/rustok-order/ports/src/tenant_status.rs) | — | **P** flex / **R** flex | Blocked | Partial | Selected native Flex storage port now covers admitted admin read, update and clear; ordinary Order projections/create still use native Flex helpers. Disable AI enrichment and recheck tenant-wide Order read authority. Order Storefront completion now selects the public Product read port through Commerce orchestration; the UI package direct Product runtime edge is removed. |
 | [`page_builder`](../../crates/modules/rustok-page-builder/docs/implementation-plan.md) | [`PageBuilderPreviewRenderingPort`](../../crates/modules/rustok-page-builder/src/preview_port.rs) | — | — | No package | Review | Keep preview authorization separate from public rendering. |
 | [`pages`](../../crates/modules/rustok-pages/docs/implementation-plan.md) | [`PageCacheInvalidationPort`](../../crates/modules/rustok-pages/src/cache_invalidation.rs) | content, events, page_builder | **P** channel, search / **R** channel, content, page_builder, tenant | No package | Review | Verify published revisions after invalidation and reject expired previews. |
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |

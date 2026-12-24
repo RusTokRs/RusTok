@@ -100,17 +100,22 @@ digital order creation or historical reads. The canonical matrix is in
 
 - [x] Trace [Order's attached value commands](../src/services/order.rs) through
   the host (2026-12-24 CodeGraph callers, source and feature verification).
-  The read-only portable Flex schema/policy contracts do not yet cover
+  The earlier read-only portable Flex schema/policy contracts did not cover
   `resolve_attached_payload`, exact-locale preparation, persistence or cleanup.
   Create, regular reads, and host-admin update/delete all reach the shared
   attached-value store. Order owns its schema definitions, row lock and
   reserved metadata; Flex owns the localized-value persistence. Several
   preparation/merge functions are pure shared field-schema logic, not
   additional cross-owner commands.
-- [ ] Publish the missing owner-selected native transaction participant with
-  storage-neutral scope/DTO/error declarations and explicit host wiring;
-  read resolution and exact-locale writes retain the caller snapshot and
-  transaction, including receipt replay. Do not introduce a local Flex
+- [x] Publish the selected native Flex storage participant for the six admitted Order/Forum host-admin operations with storage-neutral scope/DTO/errors and explicit host wiring.
+- [ ] Bind the same selected read/transaction participant into ordinary Order service, public owner factories and Commerce composition.
+  Keep the Flex selection inside the Order owner at host composition. Commerce's
+  remaining concrete Order calls must reuse the selected Order read/admin/post-order
+  and checkout contracts instead of receiving a Flex dependency or constructing a
+  local Order/Flex provider. Inventory the detached compatibility callers separately.
+  Move create preparation and localized persistence into the admitted donor
+  transaction; keep metadata read resolution on one snapshot, including receipt
+  replay. Do not introduce a local Flex
   service fallback or place SeaORM in the portable package.
 - [ ] Keep the Order lock, metadata and localized writes in one admitted
   transaction. Test update, clear, rollback after a failed localized write,

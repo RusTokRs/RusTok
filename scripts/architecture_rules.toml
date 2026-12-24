@@ -14,6 +14,7 @@ allowed_internal_dep_exceptions = [
   # The registered Flex owner uses this package name. The host composes its
   # published GraphQL, REST and attached-field contracts (docs/modules/registry.md).
   "flex",
+  "flex-ports", # canonical Flex portable owner package (ADR 2026-11-11)
 ]
 
 [domain]
