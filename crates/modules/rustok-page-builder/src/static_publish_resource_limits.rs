@@ -1,5 +1,6 @@
 use fly::{ComponentChildren, ComponentNode, ProjectDocument};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{self, Write};
 
@@ -267,6 +268,11 @@ impl Write for BoundedByteCounter {
     }
 }
 
+enum ObservedComponent<'a> {
+    Typed(&'a ComponentNode),
+    Opaque(&'a Value),
+}
+
 fn component_observation(
     document: &ProjectDocument,
     limits: &PageBuilderStaticPublishResourceLimits,
@@ -278,7 +284,7 @@ fn component_observation(
         let Some(root) = page.component.as_ref() else {
             continue;
         };
-        let mut stack = vec![(root, 1usize)];
+        let mut stack = vec![(ObservedComponent::Typed(root), 1usize)];
         while let Some((node, depth)) = stack.pop() {
             component_count = component_count.saturating_add(1);
             max_component_depth = max_component_depth.max(depth);
@@ -287,12 +293,63 @@ fn component_observation(
             {
                 return (component_count, max_component_depth);
             }
-            if let ComponentNode::Object(component) = node
-                && let ComponentChildren::Nodes(children) = &component.components
-            {
-                for child in children.iter().rev() {
-                    stack.push((child, depth.saturating_add(1)));
+
+            // Match Fly's structural validator: an opaque node is still one
+            // component, and only its explicit components slot is traversed.
+            let child_depth = depth.saturating_add(1);
+            let remaining = limits
+                .max_components
+                .saturating_sub(component_count.saturating_add(stack.len()));
+            let raw_children = match node {
+                ObservedComponent::Typed(ComponentNode::Object(component)) => {
+                    match &component.components {
+                        ComponentChildren::Nodes(children) => {
+                            if children.len() > remaining {
+                                return (
+                                    limits.max_components.saturating_add(1),
+                                    max_component_depth.max(child_depth),
+                                );
+                            }
+                            stack.extend(
+                                children
+                                    .iter()
+                                    .rev()
+                                    .map(|child| (ObservedComponent::Typed(child), child_depth)),
+                            );
+                            None
+                        }
+                        ComponentChildren::Opaque(value) => Some(value),
+                    }
                 }
+                ObservedComponent::Typed(ComponentNode::Opaque(value))
+                | ObservedComponent::Opaque(value) => value.get("components"),
+            };
+
+            match raw_children {
+                Some(Value::Array(children)) => {
+                    if children.len() > remaining {
+                        return (
+                            limits.max_components.saturating_add(1),
+                            max_component_depth.max(child_depth),
+                        );
+                    }
+                    stack.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .map(|child| (ObservedComponent::Opaque(child), child_depth)),
+                    );
+                }
+                Some(value) if !value.is_null() => {
+                    if remaining == 0 {
+                        return (
+                            limits.max_components.saturating_add(1),
+                            max_component_depth.max(child_depth),
+                        );
+                    }
+                    stack.push((ObservedComponent::Opaque(value), child_depth));
+                }
+                _ => {}
             }
         }
     }
@@ -339,7 +396,7 @@ fn is_sha256(value: &str) -> bool {
 mod tests {
     use super::*;
     use fly::GrapesJsCodec;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn document(project: Value) -> ProjectDocument {
         GrapesJsCodec::decode_value(project).expect("project document")
@@ -369,6 +426,99 @@ mod tests {
         first
             .verify_integrity()
             .expect("resource evidence integrity");
+    }
+
+    #[test]
+    fn resource_observation_matches_fly_for_opaque_children() {
+        let document = document(json!({
+            "pages": [{
+                "id": "home",
+                "component": {
+                    "id": "root",
+                    "components": [
+                        {
+                            "id": "typed-parent",
+                            "components": {
+                                "id": "raw-child",
+                                "components": [
+                                    null,
+                                    {
+                                        "id": "raw-branch",
+                                        "components": {"id": "leaf"},
+                                        "providerMetadata": {
+                                            "components": [{"id": "not-a-component"}]
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                        {"id": 0, "components": [{"id": "opaque-node-child"}]},
+                        ["opaque-array-node"]
+                    ]
+                }
+            }]
+        }));
+        let fly = fly::validate_source_structure(&document, fly::ValidationLimits::default());
+        let evidence =
+            validate_static_publish_resource_limits(&document).expect("resource evidence");
+        assert_eq!(fly.node_count, 9);
+        assert_eq!(evidence.observed.component_count, fly.node_count);
+        // Fly reports zero-based depth; the publish budget is one-based.
+        assert_eq!(evidence.observed.max_component_depth, fly.maximum_depth + 1);
+        assert_eq!(evidence.observed.max_component_depth, 5);
+        evidence
+            .verify_integrity()
+            .expect("resource evidence integrity");
+    }
+
+    #[test]
+    fn resource_limits_reject_excess_opaque_component_count() {
+        let limit = PageBuilderStaticPublishResourceLimits::default().max_components;
+        let mut document = document(json!({
+            "pages": [{"id": "home", "component": {"id": "root"}}]
+        }));
+        let root = document.project_mut().pages[0]
+            .component
+            .as_mut()
+            .and_then(ComponentNode::as_object_mut)
+            .expect("root component");
+        // This runtime representation can contain a raw list of opaque
+        // children even though the codec normally decodes arrays as typed nodes.
+        root.components = ComponentChildren::Opaque(Value::Array(vec![Value::Null; limit]));
+        let error =
+            validate_static_publish_resource_limits(&document).expect_err("opaque count rejection");
+        assert!(
+            error
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code == "landing_component_count_exceeded")
+        );
+    }
+
+    #[test]
+    fn resource_limits_reject_excess_opaque_component_depth() {
+        let limit = PageBuilderStaticPublishResourceLimits::default().max_component_depth;
+        let mut document = document(json!({
+            "pages": [{"id": "home", "component": {"id": "root"}}]
+        }));
+        let root = document.project_mut().pages[0]
+            .component
+            .as_mut()
+            .and_then(ComponentNode::as_object_mut)
+            .expect("root component");
+        let mut nested = Value::Null;
+        for _ in 0..limit {
+            nested = Value::Object(serde_json::Map::from_iter([("components".into(), nested)]));
+        }
+        root.components = ComponentChildren::Opaque(nested);
+        let error =
+            validate_static_publish_resource_limits(&document).expect_err("opaque depth rejection");
+        assert!(
+            error
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code == "landing_component_depth_exceeded")
+        );
     }
 
     #[test]

@@ -30,7 +30,7 @@ The resource policy is implemented in:
 crates/modules/rustok-page-builder/src/static_publish_resource_limits.rs
 ```
 
-Component count and depth use a bounded iterative traversal of only the current `pages[].component` authority. Structural limits are evaluated before the bounded streaming JSON byte counter, so runtime-materialized trees are admitted before recursive serialization. Obsolete frame trees are not consulted or synchronized.
+Component count and depth use a bounded iterative traversal of only the current `pages[].component` authority. Typed and opaque nodes follow Fly's structural validation semantics: an opaque node counts once, its explicit `components` array or non-null child is traversed, and arbitrary provider metadata is not treated as a component tree. Depth in the publication budget is one-based. Pending children are bounded by the remaining node budget before expanding a wide subtree. Structural limits are evaluated before the bounded streaming JSON byte counter, so runtime-materialized trees are admitted before recursive serialization. Obsolete frame trees are not consulted or synchronized.
 
 The compiler applies the policy at three checkpoints:
 
