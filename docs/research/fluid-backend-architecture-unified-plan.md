@@ -571,7 +571,9 @@ blockers), with Auth now reporting its SeaORM port adapter and Product its
 standalone Events runtime. Both Flex contract source verifiers and the
 architecture/table guards pass. This is a tooling and classification checkpoint,
 not a new domain runtime or database verification; the numbered migrations and
-DDL are unchanged.
+DDL are unchanged. The additional Taxonomy–Flex source guard reports the existing
+category-delete cleanup call-shape mismatch on unchanged Taxonomy code; inspect
+that owner and its guard in the mandatory second CodeGraph pass.
 Tenant publishes its existing admission and locale-policy contracts in portable
 ports; Commerce no longer imports Tenant runtime. Legacy Shop routing selects
 the already-published module-control-plane settings reader.
