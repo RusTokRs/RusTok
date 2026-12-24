@@ -9,7 +9,7 @@ use rustok_blog::{BlogMutation, BlogQuery};
 use rustok_test_utils::response::GraphqlCheck;
 use sea_orm::{ConnectionTrait, Statement};
 use serde_json::{Value, json};
-use transport::{fixture, http, request_context, router};
+use transport::{fixture, http, request_context, router, seed_transport_actor};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -31,6 +31,11 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
     .json::<Uuid>()
     .unwrap();
     let path = format!("/api/blog/posts/{created}");
+    let original = http(app.clone(), "GET", &path, Value::Null, StatusCode::OK).await;
+    assert_eq!(original.check().json_at::<String>("/status").unwrap(), "draft");
+    assert_eq!(original.check().json_at::<String>("/title").unwrap(), "Original");
+    assert_eq!(original.check().json_at::<Uuid>("/tenant_id").unwrap(), tenant.id);
+    assert_eq!(original.check().json_at::<i32>("/version").unwrap(), 1);
     let mut patch = json!({
         "command_id": Uuid::new_v4(), "version": 1, "locale": "en",
         "title": "Edited", "excerpt": null,
@@ -42,14 +47,27 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
             .empty()
             .unwrap();
     }
-    let mut denied = auth;
+    let mut denied = auth.clone();
     denied.permissions.clear();
-    let denied_app = router(db.clone(), bus, tenant, Some(denied));
+    let denied_app = router(db.clone(), bus.clone(), tenant.clone(), Some(denied));
     http(denied_app, "PUT", &path, patch.clone(), StatusCode::FORBIDDEN)
         .await
         .check()
         .json::<rustok_web::ErrorBody>()
         .unwrap();
+    // Second authorized tenant, same database and same post ID; no fixture
+    // authority is ambient between mounted requests.
+    let (other_tenant, other_actor) = seed_transport_actor(&db).await;
+    let isolated = router(db.clone(), bus.clone(), other_tenant, Some(other_actor));
+    for (method, body) in [("GET", Value::Null), ("PUT", patch.clone())] {
+        let denied = http(isolated.clone(), method, &path, body, StatusCode::NOT_FOUND).await;
+        denied.check().json::<rustok_web::ErrorBody>().unwrap();
+        denied.check().json_missing("/title").unwrap();
+    }
+    let public = router(db.clone(), bus, tenant, None);
+    let anonymous = http(public, "GET", &path, Value::Null, StatusCode::UNAUTHORIZED).await;
+    assert!(!anonymous.check().text("text/plain").unwrap().is_empty());
+
     patch["title"] = json!("Rebound");
     http(app.clone(), "PUT", &path, patch.clone(), StatusCode::CONFLICT)
         .await
@@ -57,8 +75,11 @@ async fn rest_edit_requires_identity_and_replays_exact_patch() {
         .json::<rustok_web::ErrorBody>()
         .unwrap();
     patch.as_object_mut().unwrap().remove("command_id");
-    let malformed = http(app, "PUT", &path, patch, StatusCode::UNPROCESSABLE_ENTITY).await;
+    let malformed = http(app.clone(), "PUT", &path, patch, StatusCode::UNPROCESSABLE_ENTITY).await;
     assert!(!malformed.check().text("text/plain").unwrap().is_empty());
+    let current = http(app, "GET", &path, Value::Null, StatusCode::OK).await;
+    assert_eq!(current.check().json_at::<String>("/title").unwrap(), "Edited");
+    assert_eq!(current.check().json_at::<i32>("/version").unwrap(), 2);
     let row = db
         .query_one_raw(Statement::from_string(
             db.get_database_backend(),

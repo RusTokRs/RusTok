@@ -11,7 +11,10 @@ use rustok_api::{
     module_policy::{ModuleEffectivePolicyReader, ModuleEffectivePolicyReaderError},
 };
 use sea_orm::{ConnectionTrait, Database, Statement};
-use rustok_test_utils::response::axum::collect;
+use rustok_test_utils::{
+    calls::{CallRecorder, ExpectedCalls},
+    response::axum::collect,
+};
 use sea_orm_migration::SchemaManager;
 use tower::ServiceExt;
 
@@ -110,6 +113,52 @@ impl TestBridge {
     }
 }
 
+type AccountingCall = (rustok_api::PortContext, rustok_accounting_ports::PostingRuleRequest, Option<Uuid>);
+
+struct ExpectedAccounting {
+    calls: CallRecorder<AccountingCall, Result<Uuid, rustok_api::PortError>>,
+}
+
+#[async_trait::async_trait]
+impl rustok_accounting_ports::AccountingDocumentPostingPort for ExpectedAccounting {
+    async fn post_document(
+        &self,
+        context: rustok_api::PortContext,
+        request: rustok_accounting_ports::PostingRuleRequest,
+        initiated_by: Option<Uuid>,
+    ) -> Result<Uuid, rustok_api::PortError> {
+        self.calls.take(&(context, request, initiated_by))
+            .map_err(|error| rustok_api::PortError::validation("test.unexpected_call", error.to_string()))?
+    }
+
+    async fn post_linked_refund(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_accounting_ports::LinkedRefundRequest,
+        _: Option<Uuid>,
+    ) -> Result<Uuid, rustok_api::PortError> {
+        Err(rustok_api::PortError::validation("test.unexpected_call", self.calls.reject().to_string()))
+    }
+
+    async fn post_linked_chargeback(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_accounting_ports::LinkedChargebackRequest,
+        _: Option<Uuid>,
+    ) -> Result<Uuid, rustok_api::PortError> {
+        Err(rustok_api::PortError::validation("test.unexpected_call", self.calls.reject().to_string()))
+    }
+
+    async fn post_linked_settlement(
+        &self,
+        _: rustok_api::PortContext,
+        _: rustok_accounting_ports::LinkedSettlementRequest,
+        _: Option<Uuid>,
+    ) -> Result<Uuid, rustok_api::PortError> {
+        Err(rustok_api::PortError::validation("test.unexpected_call", self.calls.reject().to_string()))
+    }
+}
+
 async fn json_response(operation: &'static str, response: Response<Body>, limit: usize) -> serde_json::Value {
     collect(operation, StatusCode::OK, response, limit)
         .await.unwrap().check().json().unwrap()
@@ -133,6 +182,12 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     ))
     .await
     .unwrap();
+    let other_tenant = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id) VALUES ($1)",
+        [other_tenant.into()],
+    )).await.unwrap();
     for migration in DigitalKeyModule.migrations() {
         migration.up(&SchemaManager::new(&db)).await.unwrap();
     }
@@ -211,6 +266,46 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
     assert_eq!(accepted.status(), StatusCode::OK);
     let fact: serde_json::Value =
         json_response("digital keys response", accepted, 1024).await;
+    // The Accounting provider is injected only at the actual published port.
+    // Retry after an ambiguous provider timeout must retain the exact operation
+    // identity and payload. This proves call shape, not a committed journal.
+    let invoice_id = Uuid::parse_str(invoice["id"].as_str().unwrap()).unwrap();
+    let fact_id = Uuid::parse_str(fact["id"].as_str().unwrap()).unwrap();
+    let actor = Uuid::new_v4();
+    let journal_id = Uuid::new_v4();
+    let operation_key = format!("digital_key_financial:capture:{fact_id}");
+    let context = rustok_api::PortContext::new(
+        tenant.to_string(), rustok_api::PortActor::service("digital_key"), "en", &operation_key,
+    ).with_idempotency_key(operation_key).with_deadline(std::time::Duration::from_secs(5));
+    let request = rustok_accounting_ports::PostingRuleRequest {
+        document_type: "digital_key_financial".into(),
+        operation_type: "capture".into(),
+        document_id: fact_id,
+        amounts: vec![rustok_accounting_ports::PostingRuleAmount {
+            amount_minor: 1000,
+            currency_code: "USD".into(),
+            party_id: None,
+            contract_id: None,
+            item_id: None,
+            warehouse_id: None,
+        }],
+    };
+    let input = (context, request, Some(actor));
+    let expected = ExpectedCalls::new("Digital Keys Accounting capture", [
+        (input.clone(), Err(rustok_api::PortError::timeout("test.timeout", "synthetic timeout"))),
+        (input, Ok(journal_id)),
+    ]);
+    let accounting = ExpectedAccounting { calls: expected.recorder() };
+    let first = vault.post_financial_fact_to_accounting(
+        &accounting, tenant, invoice_id, fact_id, actor, "en"
+    ).await;
+    assert!(matches!(first, Err(AccountingPostingError::Owner(error)) if error.kind == rustok_api::PortErrorKind::Timeout));
+    let replay = vault.post_financial_fact_to_accounting(
+        &accounting, tenant, invoice_id, fact_id, actor, "en"
+    ).await;
+    assert!(matches!(replay, Ok(id) if id == journal_id));
+    expected.finish().unwrap();
+
     let fact_path = format!("{path}/{}", fact["id"].as_str().unwrap());
     let settlement_path = format!("{fact_path}/settlement");
     let settlement = r#"{"payout_id":"payout-25","payout_line":"row-1","settled_at":2000,"currency":"USD","gross_minor":1000,"provider_fee_minor":20,"marketplace_fee_minor":30,"net_minor":950}"#;
@@ -433,6 +528,19 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
         StatusCode::NOT_FOUND
     );
     let path = format!("/api/digital-keys/invoices/{receipt}/delivery");
+    let isolated = TestBridge {
+        app: bridge.app.clone(),
+        tenant: other_tenant,
+        client: bridge.client,
+        other_client: bridge.other_client,
+    };
+    for (target, body) in [(lookup, external_id), (path.as_str(), "{}")] {
+        let denied = isolated.request(bridge.client, target, body).await;
+        let denied = collect("cross-tenant invoice access", StatusCode::NOT_FOUND, denied, 1024).await.unwrap();
+        denied.check().json::<rustok_web::ErrorBody>().unwrap();
+        denied.check().json_missing("/id").unwrap();
+        denied.check().json_missing("/product_key").unwrap();
+    }
     let wrong = bridge.request(bridge.other_client, &path, "{}").await;
     assert_eq!(wrong.status(), StatusCode::NOT_FOUND);
     let owner = bridge.request(bridge.client, &path, "{}").await;

@@ -34,3 +34,15 @@ replication, or rotation within the same store. The helper does not provision
 the MAC root, call OpenSSL as an external process, or write private keys.
 It uses the same locked AWS-LC backend and PEM codec already present in the
 workspace. Source regressions are authored; execution remains pending.
+
+
+## Recipe for fixture-local port expectations
+
+At a demonstrated owner port, create an `ExpectedCalls` owner and give its
+recorder to a test-only adapter. Match the complete typed request and stable
+operation identity; inject timeout or success as required. Reject unsupported
+calls and call `finish()` after all test tasks complete. This only intercepts
+calls to that explicit adapter and does not prove an external commit. See the
+Digital Keys Accounting capture example in
+[controller tests](../../../modules/rustok-digital-key/src/controllers/tests.rs).
+This recipe is authored but must be verified before scaffold adoption.

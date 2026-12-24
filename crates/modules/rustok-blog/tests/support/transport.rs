@@ -35,10 +35,17 @@ pub async fn fixture_on(db: DatabaseConnection) -> Fixture {
         .up(&SchemaManager::new(&db))
         .await
         .unwrap();
+    let (tenant, auth) = seed_transport_actor(&db).await;
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    (db, bus, tenant, auth)
+}
+
+pub async fn seed_transport_actor(db: &DatabaseConnection) -> (TenantContext, AuthContext) {
+    let tenant_id = Uuid::new_v4();
     let tenant = TenantContext {
-        id: Uuid::new_v4(),
+        id: tenant_id,
         name: "Transport fixture".into(),
-        slug: "transport-fixture".into(),
+        slug: format!("transport-fixture-{tenant_id}"),
         domain: None,
         settings: json!({}),
         default_locale: "en".into(),
@@ -86,8 +93,7 @@ pub async fn fixture_on(db: DatabaseConnection) -> Fixture {
         scopes: vec![],
         grant_type: "direct".into(),
     };
-    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
-    (db, bus, tenant, auth)
+    (tenant, auth)
 }
 
 pub fn request_context(tenant: &TenantContext, auth: &AuthContext) -> RequestContext {

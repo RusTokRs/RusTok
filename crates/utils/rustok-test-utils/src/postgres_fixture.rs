@@ -209,7 +209,8 @@ where
         // A caller that dropped the future cannot receive the typed error.
         // Surface possible retained resources without logging URLs or payloads.
         if let Err(Err(error)) = reply.send(final_result)
-            && !error.cleanup.is_empty()
+            && (!error.cleanup.is_empty()
+                || matches!(&error.primary, Some(FixtureFailure::Create(_))))
         {
             eprintln!("{error}: inspect fixture ownership and cleanup before recovery");
         }

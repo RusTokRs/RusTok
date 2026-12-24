@@ -28,6 +28,12 @@
   cleanup while the Tokio runtime remains alive. Whole-process/runtime failure
   can leave resources for operator recovery; the error identifies the fixture
   by name. Never drop a database to make room for creation.
+- `calls::ExpectedCalls`: owner-local port expectations, exact typed input
+  and per-call result, shared cloneable recorder and fixture-local teardown.
+  Unmatched calls fail before yielding a result; unused required expectations
+  and ignored unmatched calls fail at teardown. Repeated identical inputs
+  consume expectations in order. Never treats a matched call as a durable
+  effect or intercepts clients that were not injected with the recorder.
 - `events`: Event bus mocking and assertion helpers.
   - `MockEventTransport`: Implements `rustok_core::EventTransport`.
   - `MockEventBus`: Implements `rustok_core::EventBus`.

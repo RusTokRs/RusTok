@@ -247,6 +247,24 @@ Fourth implementation pass (main base `9cc06e1be1b9aeda1a5978fe9ca647d99c3ab271`
   await the separate development-branch verification. Scaffold generation
   remains with its owner.
 
+Fifth implementation pass (main base `ffa88640f517fc64d54ba9b9b5672de786669a3c`):
+
+- Added fixture-local typed call expectations with exact input matching,
+  independent recorders, stable retry identity, and mandatory teardown
+  accounting. The Digital Keys capture path exercises the actual Accounting
+  published port with a synthetic timeout followed by replay. The port
+  response is simulated; it is not evidence of an Accounting journal commit.
+- Authored tenant isolation controls in the same database for Blog and Digital
+  Keys; Blog additionally reads draft state and the edited owner state through
+  its authorized REST entry point and checks denial after grants are removed.
+- The port and mounted recipes are documented for scaffold ownership review.
+  No generated code changed. The Outbox integration test already contains
+  explicit commit, rollback and non-transactional transport rejection cases;
+  run the latter without the test fallback feature and in its own invocation.
+- No Rust tests or CI re-runs initiated in this pass, in line with the
+  maintainer's instruction to verify later on a separate refreshed branch.
+  Unfinished or unproven acceptance items remain open.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
@@ -255,13 +273,13 @@ unavailable service leaves the corresponding check open.
 
 | When | Scoped checks |
 | --- | --- |
-| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures --test events`. |
+| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures --test events --test calls`. |
 | Feature isolation | `cargo test --locked -p rustok-test-utils --lib --features jwt`. Compare the default and opt-in dependency graphs. |
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |
 | Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
 | PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` on an explicitly disposable server only |
-| Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs. |
+| Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs: `cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact`. |
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every
 workspace consumer by package name and dependency kind, including renamed,

@@ -21,6 +21,7 @@
 //! }
 //! ```
 
+pub mod calls;
 pub mod db;
 pub mod events;
 pub mod fixtures;
