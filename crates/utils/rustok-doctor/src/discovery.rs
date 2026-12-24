@@ -251,7 +251,19 @@ fn commit_at(root: &Path, reference: &str) -> Result<String, String> {
 pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target>, String> {
     reject_unmerged(root)?;
     let commit = commit_at(root, reference.unwrap_or("HEAD"))?;
-    let mut files = git(
+    let mut selected = PathSelection::git();
+    // Consume each response independently: the per-command byte cap is
+    // not a cap on concatenated output or retained unique paths.
+    let mut admit = |files: Vec<u8>| -> Result<(), String> {
+        for bytes in nul_records(&files) {
+            let path = path_from_bytes(bytes)?;
+            if is_rust_file(&path) && is_working_file(root, &path)? {
+                selected.insert(&path)?;
+            }
+        }
+        Ok(())
+    };
+    admit(git(
         root,
         &[
             "diff",
@@ -261,27 +273,14 @@ pub(crate) fn changed(root: &Path, reference: Option<&str>) -> Result<Vec<Target
             &commit,
             "--",
         ],
-    )?;
+    )?)?;
     if reference.is_none() {
-        files.extend(git(
+        admit(git(
             root,
             &["ls-files", "--others", "--exclude-standard", "-z", "--"],
-        )?);
+        )?)?;
     }
-    let mut selected = BTreeSet::new();
-    for bytes in files
-        .split(|byte| *byte == 0)
-        .filter(|item| !item.is_empty())
-    {
-        let path = path_from_bytes(bytes)?;
-        if is_rust_file(&path) && is_working_file(root, &path)? {
-            selected.insert(path);
-        }
-    }
-    Ok(selected
-        .into_iter()
-        .map(|path| Target { path, blob: None })
-        .collect())
+    Ok(selected.into_targets())
 }
 
 pub(crate) struct Baseline {
@@ -325,38 +324,42 @@ fn select_working(
             "--",
         ],
     )?;
-    let mut records = nul_records(&changes);
-    let mut selected = BTreeSet::new();
+    let mut selected = PathSelection::git();
     let mut previous_paths = Vec::new();
     let mut manifests = BTreeSet::new();
 
-    while let Some(status) = records.next() {
-        let path = next_git_path(&mut records)?;
-        let current = if status.starts_with(b"R") {
-            next_git_path(&mut records)?
-        } else {
-            path.clone()
-        };
-        for manifest in [&path, &current] {
-            if manifest.ends_with("Cargo.toml") {
-                manifests.insert(manifest.clone());
+    {
+        let mut records = nul_records(&changes);
+        while let Some(status) = records.next() {
+            let path = next_git_path(&mut records)?;
+            let current = if status.starts_with(b"R") {
+                next_git_path(&mut records)?
+            } else {
+                path.clone()
+            };
+            for manifest in [&path, &current] {
+                if manifest.ends_with("Cargo.toml") {
+                    selected.insert_metadata_path(&mut manifests, manifest)?;
+                }
+            }
+            if status == b"D" || !is_rust_file(&current) {
+                continue;
+            }
+            if status == b"U" {
+                return Err(format!("Unmerged Rust file: {}", current.display()));
+            }
+            if !is_working_file(root, &current)? {
+                continue;
+            }
+            selected.insert(&current)?;
+            if compare_findings && status != b"A" && is_rust_file(&path) {
+                selected.reserve_pair(&current, &path)?;
+                previous_paths.push((current, path));
             }
         }
-        if status == b"D" || !is_rust_file(&current) {
-            continue;
-        }
-        if status == b"U" {
-            return Err(format!("Unmerged Rust file: {}", current.display()));
-        }
-        if !is_working_file(root, &current)? {
-            continue;
-        }
-        if compare_findings && status != b"A" && is_rust_file(&path) {
-            previous_paths.push((current.clone(), path));
-        }
-        selected.insert(current);
     }
-
+    // Retain only parsed selections while requesting the next Git stream.
+    drop(changes);
     if reference.is_none() {
         let untracked = git(
             root,
@@ -365,14 +368,15 @@ fn select_working(
         for path in nul_records(&untracked) {
             let path = path_from_bytes(path)?;
             if path.ends_with("Cargo.toml") {
-                manifests.insert(path);
+                selected.insert_metadata_path(&mut manifests, &path)?;
                 continue;
             }
             if is_rust_file(&path) && is_working_file(root, &path)? {
-                let newly_selected = selected.insert(path.clone());
+                let newly_selected = selected.insert(&path)?;
                 // A path removed from the index can be untracked again
                 // while still having a source in the comparison commit.
                 if newly_selected && compare_findings {
+                    selected.reserve_pair(&path, &path)?;
                     previous_paths.push((path.clone(), path));
                 }
             }
@@ -415,7 +419,7 @@ fn select_working(
         }
         for (path, target) in &tree {
             if is_rust_file(path)
-                && !selected.contains(path)
+                && !selected.paths.contains(path)
                 && path
                     .ancestors()
                     .skip(1)
@@ -423,20 +427,19 @@ fn select_working(
                     .is_some_and(|dir| affected.contains(dir))
                 && is_working_file(root, path)?
             {
+                selected.insert(path)?;
                 if compare_findings {
+                    selected.reserve_pair(path, &target.path)?;
+                    selected.reserve(target.blob.as_ref().map_or(0, String::len))?;
                     previous.insert(path.clone(), target.clone());
                 }
-                selected.insert(path.clone());
             }
         }
     }
 
     Ok(Baseline {
         commit,
-        current: selected
-            .into_iter()
-            .map(|path| Target { path, blob: None })
-            .collect(),
+        current: selected.into_targets(),
         previous,
         manifests: tree
             .into_iter()
@@ -619,46 +622,75 @@ fn is_working_file(root: &Path, path: &Path) -> Result<bool, String> {
 
 // Selection precedes source and report admission. Bound the accounted
 // retained path payloads even when every eventual source is tiny or empty.
-const MAX_FILESYSTEM_SELECTION_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PATH_SELECTION_BYTES: usize = 32 * 1024 * 1024;
 
-pub(crate) struct FilesystemSelection {
+pub(crate) struct PathSelection {
     paths: BTreeSet<PathBuf>,
+    kind: &'static str,
     limit: usize,
     remaining: usize,
 }
 
-impl Default for FilesystemSelection {
+impl Default for PathSelection {
     fn default() -> Self {
-        Self::new(MAX_FILESYSTEM_SELECTION_BYTES)
+        Self::new(MAX_PATH_SELECTION_BYTES, "filesystem")
     }
 }
 
-impl FilesystemSelection {
-    fn new(limit: usize) -> Self {
+impl PathSelection {
+    fn new(limit: usize, kind: &'static str) -> Self {
         Self {
             paths: BTreeSet::new(),
+            kind,
             limit,
             remaining: limit,
         }
+    }
+
+    fn git() -> Self {
+        Self::new(MAX_PATH_SELECTION_BYTES, "Git")
     }
 
     fn reserve(&mut self, bytes: usize) -> Result<(), String> {
         self.remaining = self
             .remaining
             .checked_sub(bytes)
-            .ok_or_else(|| format!("filesystem selection exceeds {} byte budget", self.limit))?;
+            .ok_or_else(|| format!("{} selection exceeds {} byte budget", self.kind, self.limit))?;
         Ok(())
     }
 
+    fn insert(&mut self, path: &Path) -> Result<bool, String> {
+        if self.paths.contains(path) {
+            return Ok(false);
+        }
+        // Account target slots, not just PathBuf, for the later Vec.
+        let bytes = std::mem::size_of::<Target>().saturating_add(path.as_os_str().len());
+        self.reserve(bytes)?;
+        self.paths.insert(path.to_path_buf());
+        Ok(true)
+    }
+
     fn select(&mut self, root: &Path, path: &Path) -> Result<(), String> {
-        let relative = path.strip_prefix(root).unwrap_or(path);
-        if !self.paths.contains(relative) {
-            // Account target slots, not just PathBuf, for the later Vec.
-            let bytes = std::mem::size_of::<Target>().saturating_add(relative.as_os_str().len());
-            self.reserve(bytes)?;
-            self.paths.insert(relative.to_path_buf());
+        self.insert(path.strip_prefix(root).unwrap_or(path))?;
+        Ok(())
+    }
+
+    fn insert_metadata_path(
+        &mut self,
+        paths: &mut BTreeSet<PathBuf>,
+        path: &Path,
+    ) -> Result<(), String> {
+        if !paths.contains(path) {
+            self.reserve(Self::pending_bytes(path))?;
+            paths.insert(path.to_path_buf());
         }
         Ok(())
+    }
+
+    // Initial baseline pairs own both paths in addition to the selected
+    // target. Retain their charge through the later baseline mapping.
+    fn reserve_pair(&mut self, current: &Path, previous: &Path) -> Result<(), String> {
+        self.reserve(Self::pending_bytes(current).saturating_add(Self::pending_bytes(previous)))
     }
 
     fn pending_bytes(path: &Path) -> usize {
@@ -673,11 +705,7 @@ impl FilesystemSelection {
     }
 }
 
-pub(crate) fn walk(
-    root: &Path,
-    path: &Path,
-    selection: &mut FilesystemSelection,
-) -> Result<(), String> {
+pub(crate) fn walk(root: &Path, path: &Path, selection: &mut PathSelection) -> Result<(), String> {
     if path.is_file() {
         if is_rust_file(path) {
             selection.select(root, path)?;
@@ -686,7 +714,7 @@ pub(crate) fn walk(
     }
     // Keep only pending paths, not a chain of live ReadDir/DirEntry
     // handles or recursive call frames. The selection set preserves order.
-    selection.reserve(FilesystemSelection::pending_bytes(path))?;
+    selection.reserve(PathSelection::pending_bytes(path))?;
     let mut pending = vec![path.to_path_buf()];
     while let Some(directory) = pending.pop() {
         let entries = fs::read_dir(&directory)
@@ -702,7 +730,7 @@ pub(crate) fn walk(
                     entry.file_name().to_str(),
                     Some("target" | "node_modules" | ".git")
                 ) {
-                    selection.reserve(FilesystemSelection::pending_bytes(&path))?;
+                    selection.reserve(PathSelection::pending_bytes(&path))?;
                     pending.push(path);
                 }
             } else if file_type.is_file() && is_rust_file(&path) {
@@ -711,7 +739,7 @@ pub(crate) fn walk(
         }
         // The current directory is still retained while its children are
         // enumerated; release its reservation only after enumeration ends.
-        selection.remaining += FilesystemSelection::pending_bytes(&directory);
+        selection.remaining += PathSelection::pending_bytes(&directory);
     }
     Ok(())
 }
@@ -1143,33 +1171,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn git_path_selection_shares_current_targets_and_initial_metadata() {
+        let path = Path::new("a.rs");
+        let other = Path::new("b.rs");
+        let manifest = Path::new("Cargo.toml");
+        let target_bytes = std::mem::size_of::<Target>() + path.as_os_str().len();
+        let pair_bytes = PathSelection::pending_bytes(path) + PathSelection::pending_bytes(other);
+        let manifest_bytes = PathSelection::pending_bytes(manifest);
+        let mut selection = PathSelection::new(target_bytes + pair_bytes + manifest_bytes, "Git");
+        let mut manifests = BTreeSet::new();
+        assert!(selection.insert(path).unwrap());
+        assert!(!selection.insert(path).unwrap());
+        selection.reserve_pair(path, other).unwrap();
+        selection
+            .insert_metadata_path(&mut manifests, manifest)
+            .unwrap();
+        selection
+            .insert_metadata_path(&mut manifests, manifest)
+            .unwrap();
+        assert_eq!(selection.remaining, 0);
+        assert!(
+            selection
+                .insert(other)
+                .unwrap_err()
+                .contains("Git selection exceeds")
+        );
+    }
+
+    #[test]
     fn filesystem_selection_budget_charges_unique_targets_and_pending_directories() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let file = root.join("a.rs");
         std::fs::write(&file, "").unwrap();
         let target_bytes = std::mem::size_of::<Target>() + "a.rs".len();
-        let directory_bytes = FilesystemSelection::pending_bytes(root);
-        let mut exact = FilesystemSelection::new(target_bytes + directory_bytes);
+        let directory_bytes = PathSelection::pending_bytes(root);
+        let mut exact = PathSelection::new(target_bytes + directory_bytes, "filesystem");
         walk(root, root, &mut exact).unwrap();
         assert_eq!(exact.remaining, directory_bytes);
         walk(root, &file, &mut exact).unwrap();
         assert_eq!(exact.remaining, directory_bytes);
         assert_eq!(exact.into_targets()[0].path, Path::new("a.rs"));
 
-        let mut insufficient = FilesystemSelection::new(target_bytes + directory_bytes - 1);
+        let mut insufficient = PathSelection::new(target_bytes + directory_bytes - 1, "filesystem");
         assert!(
             walk(root, root, &mut insufficient)
                 .unwrap_err()
                 .contains("filesystem selection exceeds")
         );
-        let mut too_small = FilesystemSelection::new(directory_bytes - 1);
+        let mut too_small = PathSelection::new(directory_bytes - 1, "filesystem");
         assert!(
             walk(root, root, &mut too_small)
                 .unwrap_err()
                 .contains("filesystem selection exceeds")
         );
-        let mut across_roots = FilesystemSelection::new(target_bytes);
+        let mut across_roots = PathSelection::new(target_bytes, "filesystem");
         walk(root, &file, &mut across_roots).unwrap();
         let second = root.join("b.rs");
         std::fs::write(&second, "").unwrap();

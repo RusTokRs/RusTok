@@ -2413,6 +2413,83 @@ fn git_snapshot_reports_keep_rule_batches_and_baselines_in_sync() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn working_git_selection_budget_is_shared_by_tracked_untracked_and_baseline_paths() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "core.preloadindex", "false"]);
+    git(root, &["config", "index.threads", "1"]);
+    let nested = root.join(vec!["d".repeat(245); 9].join("/"));
+    fs::create_dir_all(&nested).unwrap();
+    for i in 0..8000 {
+        fs::write(nested.join(format!("tracked_{i:05}.rs")), "fn clean() {}\n").unwrap();
+    }
+    git(root, &["add", "--all"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Doctor",
+            "-c",
+            "user.email=doctor@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    );
+    for i in 0..8000 {
+        fs::write(
+            nested.join(format!("tracked_{i:05}.rs")),
+            "fn clean() {}\n\n",
+        )
+        .unwrap();
+        fs::write(
+            nested.join(format!("untracked_{i:05}.rs")),
+            "fn clean() {}\n",
+        )
+        .unwrap();
+    }
+    // One Git response and its selected paths fit. Both responses together
+    // exceed the selected-path budget, as do the old/current path pairs
+    // for a baseline report on the tracked changes alone.
+    let single = doctor(
+        root,
+        &["hotspots", "--diff", "HEAD", "--top", "1", "--json"],
+    );
+    assert!(single.status.success(), "{single:?}");
+    let report: Value = serde_json::from_slice(&single.stdout).unwrap();
+    assert_eq!(report["selected_files"], 8000);
+    fs::write(root.join("report.csv"), "previous report\n").unwrap();
+    for args in [
+        &["hotspots", "--changed", "--json"][..],
+        &[
+            "--changed",
+            "--summary-only",
+            "--csv",
+            "report.csv",
+            "--markdown-report",
+            "report.md",
+        ][..],
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"][..],
+    ] {
+        let output = doctor(root, args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("Git selection exceeds 33554432 byte budget"),
+            "{output:?}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("report.csv")).unwrap(),
+        "previous report\n"
+    );
+    assert!(!root.join("report.md").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn staged_git_metadata_budget_rejects_large_index_output_before_report_writes() {
     use std::io::{BufWriter, Write};
     use std::process::Stdio;
