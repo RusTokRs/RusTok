@@ -2874,6 +2874,34 @@ pass. The package suite itself is intentionally left to the new CI run.
 Record the exact run/commit and actual test results after execution.
 Do not claim acceptance merely because this workflow exists.
 
+**Verified package result:** [Doctor Acceptance run 51566708103](https://github.com/RusTokRs/RusTok/actions/runs/51566708103/job/159375021829)
+completed successfully on exact checked-out main
+`b6dd566351fbab52c7b6035a821d64907cf34244` (2026-12-24).
+The normal locked package suite reports 367 library, 126 CLI, 162
+examples and 30 logic tests passed: **685 passed / 0 failed / 6
+ignored** in total. The explicitly invoked selected repository corpus
+then passed separately (1 passed in 21.09 s; 21 files), as did four
+PR-base selector tests. This is the Doctor package result, not full
+platform CI; the ignored historical replays, discovery and manual
+benchmark were not run by the normal suite. The corpus output
+remains observation-only: SQL interpolation (1 non-control shared
+positive) and ignored validation result (37) are ready for review;
+seven other families lack a non-control shared positive. No incomplete
+files, full-record handoff deltas, legacy-only or preview-only
+observations in the nine corpus summaries. This is not authorization
+to migrate producers or add a duplicate analyzer.
+
+The result resolves the deferred package-test evidence for D00.3 and
+the shipped quality-scope D09 acceptance at the tested revision.
+At documentation refresh `9c11a1d71f77359310ee7c8b3d55ece01ee6a467`,
+Doctor sources/tests, its workflow, root manifests and lockfile,
+catalog, PR-base scripts and the 21 corpus sources are unchanged.
+Other owners and their manifests have changed; the result is recorded
+only for the checked-out SHA, not as proof of later workspace changes.
+D09.1/D09.3/D09.5 remain open for the final stress/inventory
+reconciliation, concrete in-scope defects and the maintainer's
+release decision.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -3677,13 +3705,13 @@ Product scans or manually dispatched full CI.
 
 | Phase | Current status |
 | --- | --- |
-| D00 | D00.1, D00.2, D00.4 recorded. D00.3 integrated quality packet recorded at `0590131`; maintainer package test evidence outstanding, not a development blocker. |
+| D00 | Baseline and inventory recorded; D00.3 quality-scope benchmark, report parity and full package evidence now recorded in the [Doctor acceptance result](#d09-independent-package-acceptance-ci--2026-12-24). |
 | D01 / D02 | Binding and execution-root identity, source provenance, bounded CFG and reachability implementation slices exist and have package-test evidence. Complete phase/real-consumer acceptance is not recorded. |
 | D03 | Local definitions, May/Must facts, transfer, bounded fixpoint and evidence slices exist; package tests run, but general production replacement and the two-real-consumer exit are not accepted. |
 | D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
 | D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
 | D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
-| D09 | Substantial scoped performance, report safety and reliability improvements shipped. Quality acceptance evidence recorded; final package result deferred. Broader future-redesign stress/security checks are distinct. |
+| D09 | D09.2 and D09.4 quality scope accepted; full package and corpus passed at `b6dd566`. Final D09.1/D09.3/D09.5 inventory/stress reconciliation and release decision remain. Broader future-redesign stress/security checks are distinct. |
 
 ### Next actions, in order
 
@@ -3694,16 +3722,17 @@ Product scans or manually dispatched full CI.
 2. Keep the active quality rule set frozen for the recorded acceptance revision.
    The named, reproducible packet above already covers catalog and compiler
    overlap accounting;
-   scoped format/Clippy and remediation gate (maintainer package suite pending);
+   scoped format/Clippy and remediation gate (full Doctor package suite
+   passed at `b6dd566`);
    standalone/xtask/library and Git selector parity; JSON/CSV/Markdown/
    annotations/advisory-patch behavior, PR 0/1/2 outcomes, positive/negative
    controls, malformed and large-source cases, plus release wall time and peak
    RSS on representative non-Product inputs at 1/2/4 workers. Preserve evidence
    on matching inputs.
    Reuse existing fixtures, not the parked discovery sweeps.
-3. Record the deferred package result when available; do not hold up
-   ordinary maintenance or equate that result with the full redesign.
-   Stay in ordinary maintenance: only confirmed misses, false
+3. The deferred package result is recorded at `b6dd566`; reconcile
+   remaining stress/inventory coverage, without equating this result
+   with the full redesign. Stay in ordinary maintenance: only confirmed misses, false
    positives, reliability and measured performance cases; no duplicated
    rustc/Clippy/formatting checks or unproven domain assumptions.
 4. Resume D01–D03 common flow acceptance and specific D04/D05 migrations
@@ -6763,6 +6792,10 @@ native source coverage must not be inferred from imported or owner-only rules.
 
 ### D00.3 — Parity evidence still pending
 
+Historical initial status only; the [original D00 replay](#d09-replay-original-d00-and-close-delegated-clippy-profile-gap--2026-12-24)
+and [successful package result](#d09-independent-package-acceptance-ci--2026-12-24)
+now supply actual quality-scope evidence.
+
 Existing CLI fixtures cover baseline counts and renamed files, staged blobs and
 manifests, deterministic parallel reports, incomplete AST, patch application,
 compiler diagnostic path aliases, report destinations and exit codes.
@@ -6941,7 +6974,7 @@ analyzer or demand an external-result adapter.
   evidence, unsupported syntax, canonical ID, owning code, fixtures, and planned
   migration phase here or in a compact table in this plan. Inventory independent
   lexical rules separately; do not migrate syntax-only rules unnecessarily.
-- [ ] D00.3 — Capture deterministic JSON/CSV/Markdown/annotations/patch and
+- [x] D00.3 — Capture deterministic JSON/CSV/Markdown/annotations/patch and
   baseline/strict parity fixtures, including CLI/xtask paths, staged manifests,
   incomplete AST, and positive/negative owner exemptions. Capture a representative
   repository report without exposing secrets. Run the benchmark and record
