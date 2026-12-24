@@ -2533,6 +2533,90 @@ workspace-wide test run. D09 still requires measuring and bounding the
 aggregate active source/worker cost and final acceptance; do not
 generalize this selection budget into an RSS guarantee.
 
+### D09: bound read/wait source payload and measured worker ceiling — 2026-12-24
+
+Input main `d071ec83c8873fd526bed8607232b59c4fb2084e`. The existing
+512 KiB active lexical/AST weight is acquired only after reading a Rust
+source, so the previous 32-worker ceiling could leave 32 independently
+admitted 2 MiB buffers waiting outside that budget. The heavy lane confines
+AST allocations but does not control read buffers or every thread-local
+allocator/cache.
+
+Reuse the admission mutex/condition-variable mechanism for an independent
+read-buffer budget of four maximum bounded read envelopes (4 ×
+(2 MiB + one byte for detecting growth)). Reserve before opening a file
+or reading a Git blob, shrink to admitted source bytes with the existing
+16 KiB floor, and keep that reservation until the baseline buffer is
+discarded or the current source is discarded/handed to retained report
+accounting. Never hold a baseline source reservation during the current
+version's read. The active lexical/AST weights and single heavy lane are
+unchanged. An early skip/error or worker unwind releases by RAII, and no
+new diagnostic, input rejection or external dependency is added.
+
+Measured pinned locked release experiments on the same cloud machine:
+32 synthetic 1.5 MiB files (one short include finding each) plus eight
+small files; 24 copies of the actual Doctor rust-pattern source (248,381
+bytes) padded by a comment to 1.5 MiB plus twenty small files; and the
+Doctor's own source tree. Initial paired 1/4/8/16/32-worker runs retained
+byte-identical reports. The intermediate independently buffered
+implementation with the old 32-worker cap reduced the modeled waiting
+payload but did **not** reduce all actual RSS. In particular:
+
+| Fixture | Previous 32 peak KiB | Intermediate 32 peak KiB | Intermediate 8 peak KiB | Intermediate 4 peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Synthetic | 73,576 | 108,344 | 78,844 | 70,676 |
+| Skewed actual source | 79,616 | 105,796 | 87,472 | 76,420 |
+| Ordinary Doctor source | 119,368 | 125,312 | 76,312 | 59,916 |
+
+Intermediate 16-worker peaks were 94,024/99,948/92,400 KiB. The ordinary
+source wall observations at 4/8/16/32 were 0.251/0.202/0.254/0.381 s;
+the skewed case 2.243/2.645/2.513/2.600 s. These are individual
+measurements, not a universal speed/RSS prediction. Eight workers had a
+small ordinary-workload wall-time gain at extra retained memory, while
+four beat higher counts on the measured heavy input. Adopt a conservative
+four-worker ceiling for the current quality implementation: `--threads`
+remains an upper bound, and the separate buffer-payload budget is an
+invariant independent of the ceiling. Do not claim the first intermediate
+change improved RSS, or extrapolate this machine's throughput to all
+platforms. Revisit the ceiling using evidence on substantially different
+real workloads rather than silently increasing it.
+
+Final exact candidate replay, same pinned release build profile and
+same paired inputs (the Doctor-source input includes this slice, so
+compare within this final pair). Both binaries requested 32; effective
+worker counts are old up to 32 and new four:
+
+| Fixture | Old wall s / peak KiB | Final wall s / peak KiB |
+| --- | ---: | ---: |
+| Synthetic | 1.426 / 73,568 | 0.981 / 70,792 |
+| Skewed actual source | 2.495 / 80,512 | 3.591 / 76,504 |
+| Ordinary Doctor source | 0.705 / 111,956 | 0.239 / 59,008 |
+
+The final 1/4/32-request reports match the baseline byte-for-byte
+(16,180/17,428/9,509 JSON bytes respectively, not finding counts).
+At 4 explicitly requested workers the final skew wall observation
+was 2.915 s, so its wall cost is variable and there is a real
+memory/latency tradeoff; no universal acceleration is claimed.
+At 32 requested on the ordinary Doctor corpus peak RSS was about
+47% lower on this paired run. This is a per-process RSS observation,
+not a bound on child Git processes, thread stacks or allocator
+overhead.
+
+The new source-buffer reservation unit test verifies blocking before a
+fifth full reservation, shrinking, floor accounting, refusal to grow
+and RAII release. The worker-cap, active-weight/cleanup, high-request
+staged/changed-baseline parity, earliest target-error order, skew,
+oversized Git recovery and baseline/report/patch-order controls passed
+(9 targeted tests total). Locked warnings-denied Doctor Clippy,
+formatting, remediation/architecture checks and documentation passed.
+Strict delta of two Rust files at 1/32 requested workers matches:
+three baseline findings, zero new findings and zero AST failures.
+No new rule, dependency, owner/Product edit or full package/workspace
+tests. D09 remains open for measured transient baseline/current finding
+evidence and Git-reader/allocator costs, broader real-corpus release
+acceptance and any resulting concrete defects. The payload invariants
+are deliberately not an RSS guarantee.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

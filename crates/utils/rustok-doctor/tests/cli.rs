@@ -3965,6 +3965,7 @@ fn weighted_admission_preserves_heavy_index_and_baseline_reports() {
         };
         let serial = run("1");
         assert_eq!(serial, run("4"));
+        assert_eq!(serial, run("32"));
         let report: Value = serde_json::from_slice(&serial).unwrap();
         assert_eq!(report["scanned_files"], 28);
         assert_eq!(report["ast_parse_failures"], serde_json::json!([]));

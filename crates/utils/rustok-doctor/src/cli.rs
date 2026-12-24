@@ -620,26 +620,35 @@ fn scan_admitted_source(
 // worker waits and retains its own Git batch and admission permit.
 const HEAVY_SOURCE_BYTES: usize = 256 * 1024;
 
-fn scan_source_version<'a>(
+fn scan_source_version<'a, 'b>(
     reader: &mut discovery::SourceReader<'_>,
     target: &'a discovery::Target,
     dev_only: &'a BTreeSet<String>,
     baseline: bool,
     cargo_diagnostics: Option<&'a CargoDiagnostics>,
     admission: &ScanAdmission,
+    buffers: &'b ScanAdmission,
     heavy: Option<&mpsc::Sender<HeavyScanRequest<'a>>>,
-) -> Result<ScannedSource, String> {
+) -> Result<(ScannedSource, Option<ScanPermit<'b>>), String> {
+    // Reserve the bounded read envelope before opening the file or reading
+    // a Git blob. A file may grow after a metadata estimate; don't rely on
+    // one for admission. Shrink the reservation to admitted source bytes.
+    let mut buffer = buffers.acquire(SOURCE_READ_RESERVATION)?;
     match reader.read_rust(target)? {
-        discovery::Admission::Skipped(reason) => Ok(ScannedSource {
-            findings: Vec::new(),
-            source: None,
-            failure: Some(source_failure(target, baseline, reason, true)),
-        }),
+        discovery::Admission::Skipped(reason) => Ok((
+            ScannedSource {
+                findings: Vec::new(),
+                source: None,
+                failure: Some(source_failure(target, baseline, reason, true)),
+            },
+            None,
+        )),
         discovery::Admission::Admitted(source) => {
-            // Reserve against the actual admitted bytes, not a stale file
-            // size or a second Git query. Release before the other version.
+            buffer.shrink_to(source.len())?;
+            // The buffer reservation remains held throughout waiting and
+            // lexical/AST work. The existing active-work budget is separate.
             let _permit = admission.acquire(source.len())?;
-            if source.len() >= HEAVY_SOURCE_BYTES
+            let scanned = if source.len() >= HEAVY_SOURCE_BYTES
                 && let Some(heavy) = heavy
             {
                 let (response, result) = mpsc::channel();
@@ -658,7 +667,10 @@ fn scan_source_version<'a>(
                     .map_err(|_| "scanner heavy source result unavailable".to_owned())?
             } else {
                 scan_admitted_source(source, target, dev_only, baseline, cargo_diagnostics)
-            }
+            }?;
+            // Return the reservation with the owned source; the caller
+            // releases it after dropping the source or admitting the report.
+            Ok((scanned, Some(buffer)))
         }
     }
 }
@@ -707,9 +719,11 @@ struct JsonReport<'a> {
 }
 
 // A requested thread count is an upper bound, not a mandate to create
-// one OS thread/Git reader per selected file. Per-source input admission
-// bounds each worker; this ceiling also limits concurrent full-source work.
-const MAX_HYGIENE_WORKERS: usize = 32;
+// one OS thread/Git reader per selected file. D09 measurements at 1/4/8/16/32
+// workers found no gain at 32 on the measured ordinary source corpus and
+// higher allocator/cache retention on skewed heavy sources. Four workers
+// are the current conservative ceiling; a caller can request fewer.
+const MAX_HYGIENE_WORKERS: usize = 4;
 
 fn scan_worker_count(targets: usize, requested: usize) -> usize {
     if targets == 0 {
@@ -721,30 +735,48 @@ fn scan_worker_count(targets: usize, requested: usize) -> usize {
     }
 }
 
-// A byte-weighted admission budget for concurrent lexical/AST work, not
-// an RSS limit. Input buffers waiting for admission still have the existing
-// 2 MiB per-worker bound. Patch output may retain scanned source separately.
+// Separate bounded payloads: lexical/AST work is weighted by admitted
+// source length, while read/wait buffers are reserved before allocation.
+// Neither model is a process RSS limit or a budget for retained findings.
 const ACTIVE_SOURCE_BUDGET: usize = 512 * 1024;
 const MIN_SOURCE_WEIGHT: usize = 16 * 1024;
+const SOURCE_READ_RESERVATION: usize = crate::source::MAX_RUST_SOURCE_BYTES as usize + 1;
+// Four maximum-size reads, with the extra byte used for rejecting growth.
+// Small successful reads release their unused reservation immediately.
+const BUFFERED_SOURCE_BUDGET: usize = 4 * SOURCE_READ_RESERVATION;
 
-#[derive(Default)]
 struct ScanAdmission {
+    limit: usize,
     used: Mutex<usize>,
     available: Condvar,
 }
 
+impl Default for ScanAdmission {
+    fn default() -> Self {
+        Self::new(ACTIVE_SOURCE_BUDGET)
+    }
+}
+
 impl ScanAdmission {
-    fn weight(bytes: usize) -> usize {
-        bytes.clamp(MIN_SOURCE_WEIGHT, ACTIVE_SOURCE_BUDGET)
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            used: Mutex::default(),
+            available: Condvar::new(),
+        }
+    }
+
+    fn weight(&self, bytes: usize) -> usize {
+        bytes.max(MIN_SOURCE_WEIGHT).min(self.limit)
     }
 
     fn acquire(&self, bytes: usize) -> Result<ScanPermit<'_>, String> {
-        let weight = Self::weight(bytes);
+        let weight = self.weight(bytes);
         let poisoned = |_| "scanner source admission lock poisoned".to_owned();
         let used = self.used.lock().map_err(poisoned)?;
         let mut used = self
             .available
-            .wait_while(used, |used| *used > ACTIVE_SOURCE_BUDGET - weight)
+            .wait_while(used, |used| *used > self.limit - weight)
             .map_err(poisoned)?;
         *used += weight;
         Ok(ScanPermit {
@@ -757,6 +789,28 @@ impl ScanAdmission {
 struct ScanPermit<'a> {
     admission: &'a ScanAdmission,
     weight: usize,
+}
+
+impl ScanPermit<'_> {
+    fn shrink_to(&mut self, bytes: usize) -> Result<(), String> {
+        let weight = self.admission.weight(bytes);
+        let released = self
+            .weight
+            .checked_sub(weight)
+            .ok_or("scanner source reservation cannot grow after admission")?;
+        if released != 0 {
+            let mut used = self
+                .admission
+                .used
+                .lock()
+                .map_err(|_| "scanner source admission lock poisoned")?;
+            *used -= released;
+            self.weight = weight;
+            drop(used);
+            self.admission.available.notify_all();
+        }
+        Ok(())
+    }
 }
 
 impl Drop for ScanPermit<'_> {
@@ -805,6 +859,7 @@ fn scan(
     let next = AtomicUsize::new(0);
     let cutoff = AtomicUsize::new(targets.len());
     let admission = ScanAdmission::default();
+    let buffers = ScanAdmission::new(BUFFERED_SOURCE_BUDGET);
     let retention = ReportRetention::new(MAX_RETAINED_REPORT_BYTES);
     std::thread::scope(|scope| {
         let manifests_ref = &manifests;
@@ -813,6 +868,7 @@ fn scan(
         let next_ref = &next;
         let cutoff_ref = &cutoff;
         let admission_ref = &admission;
+        let buffers_ref = &buffers;
         let retention_ref = &retention;
         let (heavy_sender, heavy_handle) = if workers > 1 {
             let (sender, receiver) = mpsc::channel::<HeavyScanRequest<'_>>();
@@ -857,26 +913,32 @@ fn scan(
                         break;
                     }
                     let target = &targets[index];
-                    let result = (|| -> Result<ScannedFile, String> {
+                    let result = (|| -> Result<(ScannedFile, Option<ScanPermit<'_>>), String> {
                         let (previous, baseline_error) = if let Some(previous) =
                             baseline.and_then(|base| base.previous.get(&target.path))
                         {
                             let dev_only =
                                 dev_only_crates_for_target(&previous.path, baseline_manifests_ref)
                                     .unwrap_or(empty_ref);
-                            let ScannedSource {
-                                mut findings,
-                                failure,
-                                ..
-                            } = scan_source_version(
+                            let (scanned, source_buffer) = scan_source_version(
                                 &mut reader,
                                 previous,
                                 dev_only,
                                 true,
                                 None,
                                 admission_ref,
+                                buffers_ref,
                                 heavy.as_ref(),
                             )?;
+                            let ScannedSource {
+                                mut findings,
+                                source,
+                                failure,
+                            } = scanned;
+                            drop(source);
+                            // Do not hold a baseline source buffer while
+                            // reserving the current version's input.
+                            drop(source_buffer);
                             findings.retain(|finding| in_report_scope(options, finding));
                             (findings, failure)
                         } else {
@@ -884,19 +946,21 @@ fn scan(
                         };
                         let dev_only = dev_only_crates_for_target(&target.path, manifests_ref)
                             .unwrap_or(empty_ref);
-                        let ScannedSource {
-                            mut findings,
-                            source,
-                            failure: ast_error,
-                        } = scan_source_version(
+                        let (scanned, source_buffer) = scan_source_version(
                             &mut reader,
                             target,
                             dev_only,
                             false,
                             cargo_diagnostics,
                             admission_ref,
+                            buffers_ref,
                             heavy.as_ref(),
                         )?;
+                        let ScannedSource {
+                            mut findings,
+                            source,
+                            failure: ast_error,
+                        } = scanned;
                         // Compare like scopes before counting or canceling baseline matches.
                         findings.retain(|finding| in_report_scope(options, finding));
                         let existing_findings = remove_existing(&mut findings, &previous);
@@ -910,16 +974,21 @@ fn scan(
                                     .iter()
                                     .any(|finding| finding.suggested_fix.is_some())
                         });
-                        Ok(ScannedFile {
-                            findings,
-                            source,
-                            ast_error,
-                            baseline_error,
-                            existing_findings,
-                        })
+                        Ok((
+                            ScannedFile {
+                                findings,
+                                source,
+                                ast_error,
+                                baseline_error,
+                                existing_findings,
+                            },
+                            source_buffer,
+                        ))
                     })();
                     match result {
-                        Ok(item) => {
+                        Ok((item, _source_buffer)) => {
+                            // Keep the buffer reservation until the source
+                            // is discarded or transferred to report retention.
                             if !retention_ref.exhausted()
                                 && retention_ref.admit(item.accounted_bytes(&target.path))
                             {
@@ -1621,8 +1690,8 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod scan_worker_tests {
     use super::{
-        ACTIVE_SOURCE_BUDGET, MAX_HYGIENE_WORKERS, MIN_SOURCE_WEIGHT, ScanAdmission,
-        scan_worker_count,
+        ACTIVE_SOURCE_BUDGET, BUFFERED_SOURCE_BUDGET, MAX_HYGIENE_WORKERS, MIN_SOURCE_WEIGHT,
+        SOURCE_READ_RESERVATION, ScanAdmission, scan_worker_count,
     };
 
     #[test]
@@ -1778,10 +1847,10 @@ mod scan_worker_tests {
 
     #[test]
     fn source_weights_allow_small_work_and_admit_large_source_exclusively() {
-        assert_eq!(ScanAdmission::weight(0), MIN_SOURCE_WEIGHT);
-        assert_eq!(ScanAdmission::weight(430_918), 430_918);
-        assert_eq!(ScanAdmission::weight(usize::MAX), ACTIVE_SOURCE_BUDGET);
         let admission = ScanAdmission::default();
+        assert_eq!(admission.weight(0), MIN_SOURCE_WEIGHT);
+        assert_eq!(admission.weight(430_918), 430_918);
+        assert_eq!(admission.weight(usize::MAX), ACTIVE_SOURCE_BUDGET);
         let heavy = admission.acquire(430_918).unwrap();
         let small = admission.acquire(20_000).unwrap();
         assert_eq!(*admission.used.lock().unwrap(), 450_918);
@@ -1825,11 +1894,56 @@ mod scan_worker_tests {
     }
 
     #[test]
+    fn buffered_source_admission_reserves_before_read_and_releases_unused_payload() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let buffers = ScanAdmission::new(BUFFERED_SOURCE_BUDGET);
+        let mut first = buffers.acquire(SOURCE_READ_RESERVATION).unwrap();
+        let mut second = buffers.acquire(SOURCE_READ_RESERVATION).unwrap();
+        let third = buffers.acquire(SOURCE_READ_RESERVATION).unwrap();
+        let fourth = buffers.acquire(SOURCE_READ_RESERVATION).unwrap();
+        assert_eq!(*buffers.used.lock().unwrap(), BUFFERED_SOURCE_BUDGET);
+
+        std::thread::scope(|scope| {
+            let (started_tx, started_rx) = mpsc::channel();
+            let (admitted_tx, admitted_rx) = mpsc::channel();
+            let buffers = &buffers;
+            let worker = scope.spawn(move || {
+                started_tx.send(()).unwrap();
+                let _buffer = buffers.acquire(SOURCE_READ_RESERVATION).unwrap();
+                admitted_tx.send(()).unwrap();
+            });
+            started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(
+                admitted_rx.recv_timeout(Duration::from_millis(50)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            );
+            first.shrink_to(0).unwrap();
+            // One shrunken buffer still retains its floor weight.
+            assert_eq!(
+                admitted_rx.recv_timeout(Duration::from_millis(50)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            );
+            second.shrink_to(0).unwrap();
+            admitted_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            worker.join().unwrap();
+        });
+        assert_eq!(
+            *buffers.used.lock().unwrap(),
+            2 * SOURCE_READ_RESERVATION + 2 * MIN_SOURCE_WEIGHT
+        );
+        assert!(first.shrink_to(SOURCE_READ_RESERVATION).is_err());
+        drop((first, second, third, fourth));
+        assert_eq!(*buffers.used.lock().unwrap(), 0);
+    }
+
+    #[test]
     fn worker_count_keeps_small_scans_serial_and_bounds_large_requests() {
         assert_eq!(scan_worker_count(0, usize::MAX), 0);
         assert_eq!(scan_worker_count(20, 32), 1);
         assert_eq!(scan_worker_count(21, 4), 4);
-        assert_eq!(scan_worker_count(21, usize::MAX), 21);
+        assert_eq!(scan_worker_count(21, usize::MAX), MAX_HYGIENE_WORKERS);
         assert_eq!(scan_worker_count(2000, usize::MAX), MAX_HYGIENE_WORKERS);
         assert_eq!(scan_worker_count(2000, 0), 1);
     }

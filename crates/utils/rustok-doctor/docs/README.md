@@ -60,15 +60,28 @@ batch reader per worker and thread-local cloned regex handles that share
 compiled read-only patterns but avoid contended search state. Reports preserve the selected target order, and
 a target-specific failure is chosen by that order rather than completion
 timing. Up to 20 files are scanned serially; larger selections use at most
-the requested `--threads N` and a 32-worker ceiling. Actual admitted byte
+the requested `--threads N` and a four-worker ceiling. Actual admitted byte
 length chooses the active source weight (minimum 16 KiB, total budget
 512 KiB; larger sources occupy it exclusively). Versions at least 256 KiB
 use a single persistent heavy AST lane in parallel mode; the requesting
 worker remains blocked on that result. This limits simultaneous lexical/AST
 work and confines heavy thread-local allocations without extra Git size
-queries. It is not a hard process-memory ceiling: bounded waiting source
-buffers, cached regex state, retained findings and patch data remain separate.
-Serial mode does not create a heavy lane.
+queries. An independent shared buffer-payload budget reserves four maximum
+bounded source reads (4 × (2 MiB + 1 byte)) before any worker opens a file or
+reads a Git blob. Successful reads shrink their reservation to the admitted
+source length with a 16 KiB floor. The reservation remains held while
+waiting for AST admission, scanning and handing off a result; the baseline
+buffer is discarded before reading the current version, and any retained
+patch source transfers to the separate report-retention budget before
+releasing its buffer reservation. Skipped inputs and errors release by RAII.
+The active AST admission is unchanged; small reads can release unused
+capacity immediately. D09 measured higher per-thread memory at 8/16/32
+workers and selected the conservative four-worker ceiling for this
+quality-scope implementation. A requested count is an upper bound. These are payload/work
+bounds, not a hard process-memory ceiling: allocator capacity, regex caches,
+Git child processes, thread stacks, transient findings during baseline
+comparison and retained report evidence remain separate costs. Serial mode
+does not create a heavy lane.
 Target options are mutually exclusive: combining selectors returns exit code 2
 instead of silently choosing one. `--strict` and `--fail-on` are also exclusive.
 
