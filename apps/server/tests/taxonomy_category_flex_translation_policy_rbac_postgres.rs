@@ -31,8 +31,9 @@ use rustok_taxonomy::{
     CreateTaxonomyTermInput, TaxonomyModule, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
 };
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url,
+    postgres_fixture::{PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueRevision, OwnerSlug, ReadTranslationResourceRequest,
@@ -67,31 +68,24 @@ impl FieldDefinitionCachePort for UncachedFieldDefinitions {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "requires PostgreSQL admin access"]
+#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]
 async fn taxonomy_category_flex_attached_policy_rbac_evidence_postgres() -> TestResult<()> {
-    let admin_url = std::env::var(ADMIN_URL_ENV)
-        .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/postgres".to_string());
+    let admin_url = std::env::var(ADMIN_URL_ENV).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("set {ADMIN_URL_ENV} explicitly to a disposable PostgreSQL admin URL"),
+        )
+    })?;
     assert_postgres_url(&admin_url);
 
     let database_name = unique_postgres_database_name("rustok_flex_attached_policy_rbac_evidence");
-    let database_url = postgres_database_url(&admin_url, &database_name);
-    let admin = connect_postgres(&admin_url).await.map_err(|error| {
-        test_error(format!(
-            "PostgreSQL admin database must be reachable: {error}"
-        ))
-    })?;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    create_postgres_database(&admin, &database_name).await?;
-
-    let result = run_contract(&database_url).await;
-    drop_postgres_database_if_exists(&admin, &database_name).await?;
-    admin.close().await?;
-    result
+    with_postgres_database(&admin_url, &database_name, run_contract).await?;
+    Ok(())
 }
 
-async fn run_contract(database_url: &str) -> TestResult<()> {
+async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
     let auth_config = test_auth_config();
-    let db = connect_postgres(database_url).await?;
+    let db = database.connection();
     Migrator::up(&db, None).await?;
 
     let tenant_id = Uuid::new_v4();
@@ -361,8 +355,6 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     }
 
     drop(provider);
-    db.close().await?;
-    tokio::time::sleep(Duration::from_millis(200)).await;
     Ok(())
 }
 

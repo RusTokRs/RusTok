@@ -30,6 +30,7 @@ const files = {
   generation: "crates/modules/rustok-rbac/src/invalidation_generation.rs",
   staticGeneration: "crates/modules/rustok-rbac/src/m20261127_000207_couple_static_relation_generation.rs",
   testDb: "crates/utils/rustok-test-utils/src/db.rs",
+  fixture: "crates/utils/rustok-test-utils/src/postgres_fixture.rs",
   evidence:
     "crates/modules/rustok-rbac/contracts/evidence/rbac-postgres-concurrency-source.json",
   docs: "crates/modules/rustok-rbac/docs/postgres-concurrency-evidence.md",
@@ -41,16 +42,21 @@ const sources = Object.fromEntries(
 );
 
 for (const marker of [
-  '#[ignore = "requires PostgreSQL admin access"]',
+  '#[ignore = "requires explicit RUSTOK_MIGRATION_SMOKE_ADMIN_URL and disposable PostgreSQL admin access"]',
   "concurrent_role_replacement_serializes_one_target_and_advances_two_generations",
   "concurrent_super_admin_demotions_preserve_one_active_super_admin",
   "concurrent_generation_reservations_are_unique_contiguous_and_committed",
   'const RBAC_POSTGRES_ADMIN_URL_ENV: &str = "RUSTOK_MIGRATION_SMOKE_ADMIN_URL"',
   "unique_postgres_database_name(prefix)",
-  "create_postgres_database(&admin, &database_name)",
-  "drop_postgres_database_if_exists(&admin, &database_name)",
+  "std::env::var(RBAC_POSTGRES_ADMIN_URL_ENV).map_err(",
+  "with_postgres_database(&admin_url, &database_name",
+  "let db_a = database.connection()",
   "Migrator::up(&db_a, None).await?",
-  "let db_b = connect_postgres(&target_url).await?",
+  "let db_b = database.connect().await?",
+  "tokio::join!(task_a, task_b)",
+  "tokio::join!(first, second)",
+  "futures_util::future::join_all(tasks).await",
+  "tokio::select!",
   "Barrier::new(2)",
   "Barrier::new(8)",
   "barrier_a.wait().await",
@@ -75,6 +81,11 @@ for (const marker of [
 
 for (const forbidden of [
   "sqlite:",
+  "create_postgres_database(",
+  "drop_postgres_database_if_exists(",
+  "tokio::spawn(",
+  "tokio::task::spawn(",
+  "spawn_blocking(",
   "setup_test_db_with_migrations",
   "UPDATE rbac_invalidation_state",
   "SELECT FOR UPDATE",
@@ -135,6 +146,15 @@ for (const marker of [
   "pub fn postgres_database_url",
   "pub fn unique_postgres_database_name",
 ]) requireText(sources.testDb, marker, `${files.testDb}: isolated database helper`);
+
+for (const marker of [
+  "pub async fn with_postgres_database",
+  "create_postgres_database(&admin, &name).await",
+  "worker.abort()",
+  "worker.await",
+  "close_connection(pool).await",
+  "drop_postgres_database_if_exists(&admin, &name)",
+]) requireText(sources.fixture, marker, `${files.fixture}: supervised isolated fixture ownership`);
 
 const evidence = JSON.parse(sources.evidence);
 const evidenceChecks = [

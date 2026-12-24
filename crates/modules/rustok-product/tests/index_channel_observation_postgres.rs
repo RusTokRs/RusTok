@@ -12,13 +12,16 @@ use uuid::Uuid;
 #[path = "support/postgres.rs"]
 mod postgres;
 
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::test]
 #[ignore = "requires a disposable PostgreSQL database"]
 async fn commits_only_current_channel_observations_and_rolls_back_the_graph_on_failure()
 -> TestResult {
-    postgres::with_product_postgres_database("product_channel_observation", verify).await
+    postgres::with_product_postgres_databases(["product_channel_observation"], |[fixture]| {
+        verify(fixture.connection())
+    })
+    .await
 }
 
 async fn verify(db: DatabaseConnection) -> TestResult {

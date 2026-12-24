@@ -24,6 +24,14 @@ control in the shared crate also passed. Nine Blog tests passed (creation
 explicitly ignored. This is native schema and mounted owner REST coverage,
 not installed host GraphQL/authentication middleware evidence.
 
+The two opt-in PostgreSQL creation and widget-owner preview scenarios now
+use the shared exclusive fixture supervisor, keeping their existing migration
+and business assertions. An explicit disposable job-local PostgreSQL service
+runs each test by its exact name in the scoped workflow; the default suite
+still ignores these tests. The new owner run is pending, and does not provide
+installed host authentication evidence.
+
+
 ## Reference readiness review (2026-11-05)
 
 Blog is enrolled as the physical source reference for the native scaffold.

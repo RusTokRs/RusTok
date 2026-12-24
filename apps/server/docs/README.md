@@ -3033,11 +3033,74 @@ the frame path and uses the frame CSP, `X-Frame-Options: SAMEORIGIN`,
 `no-referrer`, and disabled browser capabilities. It does not create a second
 editor bundle or pass auth, tenant, locale, or document data to the frame URL.
 
+## Concurrent PostgreSQL fixture ownership (2026-12-24)
+
+The ignored Blog Comments schedule audit and RBAC concurrency server
+targets use the shared owned PostgreSQL fixture. They require explicit
+disposable RUSTOK_MIGRATION_SMOKE_ADMIN_URL, service migrations run on the
+owned primary, and the independent second pool is registered before
+the owner test starts. The schedule CAS races still use two real blocking
+workers with a barrier, now joined in a synchronous thread scope before
+the fixture can clean up. RBAC races poll all independent transaction
+futures together (including eight generation reservations), preserving the
+barriers, lock waits and timeouts without detached tasks. The ordered role
+lock test polls the writer and observation together and retains early
+completion as a failure, then rolls back the holder before awaiting the
+writer completion.
+
+Source migration only: PostgreSQL runtime evidence is pending. The
+existing RBAC runtime evidence workflow includes the RBAC concurrency
+target; Blog schedule audit can be selected separately with the explicit
+database configuration. The subprocess fault, durable recovery and Redis
+restart harnesses are separate remaining migrations; their external
+process/proxy cleanup requires additional ownership treatment.
+
 ## Health and runtime guardrails
 
 - [health.md](./health.md) is the canonical document for readiness, runtime guardrails, `registry_only` smoke, and rollout evidence.
 - `apps/server` must explicitly distinguish between `DeploymentProfile` and `settings.rustok.runtime.host_mode`.
 - For reduced hosts, the health/runtime surface must describe the actually deployed runtime, not the full monolith by default.
+
+## Platform Translation PostgreSQL fixture ownership (2026-12-24)
+
+Eight server contracts in the Alloy, Flex, OAuth, SEO and Taxonomy families
+use the [shared exclusive PostgreSQL fixture](../../../crates/utils/rustok-test-utils/docs/implementation-plan.md#database-isolation).
+The tests require an explicit disposable `RUSTOK_MIGRATION_SMOKE_ADMIN_URL`,
+reuse the owned primary, and register every independent replica, observer,
+recovery and deletion pool. Flex and Taxonomy phase-boundary pool closures
+remain explicit: observations must occur after the preceding replicas have
+closed. The supervisor still tracks these pools (closing a closed SQLx pool
+is safe) and handles early failures and terminal cleanup. Former post-close
+teardown sleeps are removed; controlled race deadlines and polling are
+unchanged. The separate Flex selected-journal logical WAL/replication-slot
+scenario originally already created exclusively but could leak resources
+on panic or cancellation. The follow-up now uses the same supervisor. On
+PostgreSQL 16, database deletion removes its inactive database-specific logical
+slots under the database lock, but refuses an active slot
+([PostgreSQL 16.16 drop implementation](https://github.com/postgres/postgres/blob/REL_16_16/src/backend/commands/dbcommands.c)).
+No global slot-name drop is needed. The selected-journal test checks the slot
+is absent after cleanup; a new disposable logical WAL case proves a duplicate
+slot in a different database fails with SQLSTATE 42710, that cancellation
+removes the owned inactive slot and database, and that an independent sentinel
+slot survives both paths. No live publisher or broker is started; production
+journal, checkpoint admission, and Flex assertions remain unchanged.
+
+Owner evidence is pending. Use the existing scoped workflows, or the
+following targets with `cargo test --locked -p rustok-server --no-default-features`, their stated `--features`, and `-- --ignored`:
+
+| Feature profile | Integration target |
+| --- | --- |
+| mod-alloy | alloy_script_presentation_translation_target_postgres |
+| mod-flex | flex_schema_translation_target_postgres |
+| mod-flex | flex_standalone_translation_policy_rbac_postgres |
+| mod-flex | flex_standalone_translation_target_postgres (all three ignored tests require explicit disposable PostgreSQL with logical WAL; existing owner workflow enables it) |
+| mod-translation | oauth_app_translation_target_postgres |
+| mod-seo,mod-translation | seo_translation_target_postgres |
+| mod-taxonomy,mod-flex | taxonomy_category_flex_translation_policy_rbac_postgres |
+| mod-taxonomy,mod-flex | taxonomy_category_flex_translation_target_postgres |
+
+Record actual executed counts and the tested revision per owner; do not
+treat skipped or unexecuted tests as evidence.
 
 ## Verification
 
@@ -3049,6 +3112,35 @@ Minimum local verification path for changes in `apps/server`:
 - targeted contract checks for GraphQL, REST, server functions, and health/runtime surface;
 - separate check of health/runtime paths if deployment profile, `host_mode`, or remote executor/runtime guardrails are affected.
 - export API contracts via `node scripts/verify/export-reference-artifacts.mjs artifacts/reference`; the Bash wrapper `scripts/verify/export-reference-artifacts.sh` is intended for CI and Unix environments.
+
+### Commerce-family Translation PostgreSQL fixture ownership (2026-12-24)
+
+The six server composition tests for Commerce Collection, Fulfillment Shipping
+Option, Inventory Stock Location, Marketplace Seller, Pricing Price List and
+Region use the [shared owned PostgreSQL fixture](../../../crates/utils/rustok-test-utils/docs/implementation-plan.md#database-isolation).
+The supervisor exclusively creates the database, registers the primary and
+two independently opened replica pools, and performs cleanup after the work.
+Four former post-close teardown sleeps are removed; cleanup awaits the pools
+and the database drop instead. Each ignored test requires an explicit disposable
+`RUSTOK_MIGRATION_SMOKE_ADMIN_URL`; there is no implicit localhost fallback.
+The registered owner provider, migrations, tenant and revision isolation,
+race, replay and cursor assertions are unchanged.
+
+Scoped owner evidence is pending. Use the existing feature-sliced
+PostgreSQL Evidence workflows or the following exact targets (each with
+`--locked -p rustok-server --no-default-features` and `-- --ignored`):
+
+| Cargo feature | Integration target |
+| --- | --- |
+| `mod-commerce` | `commerce_collection_translation_target_postgres` |
+| `mod-fulfillment` | `fulfillment_shipping_option_translation_target_postgres` |
+| `mod-inventory` | `inventory_stock_location_translation_target_postgres` |
+| `mod-marketplace_seller` | `marketplace_seller_translation_target_postgres` |
+| `mod-pricing` | `pricing_price_list_translation_target_postgres` |
+| `mod-region` | `region_translation_target_postgres` |
+
+Record the checked-out revision and executed test count for every owner.
+A build or a zero-test run is not runtime evidence.
 
 ## Related documents
 

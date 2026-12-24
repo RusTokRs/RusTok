@@ -362,34 +362,26 @@ async fn sqlite_media_reference_transaction_and_backfill_protocol() {
     exercise(rustok_test_utils::db::setup_test_db().await).await;
 }
 #[tokio::test]
-#[ignore = "requires RUSTOK_MIGRATION_SMOKE_ADMIN_URL PostgreSQL admin access"]
+#[ignore = "requires explicit disposable RUSTOK_MIGRATION_SMOKE_ADMIN_URL"]
 async fn postgres_media_reference_transaction_and_backfill_protocol() {
     use rustok_test_utils::{
-        assert_postgres_url, connect_postgres, create_postgres_database,
-        drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+        assert_postgres_url, postgres_fixture::with_postgres_database,
+        unique_postgres_database_name,
     };
     let url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")
-        .expect("PostgreSQL admin URL is required");
+        .expect("explicit disposable PostgreSQL admin URL is required");
     assert_postgres_url(&url);
-    let admin = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name("product_media_protocol");
-    create_postgres_database(&admin, &name).await.unwrap();
-    let db = connect_postgres(&postgres_database_url(&url, &name))
-        .await
-        .unwrap();
-    let test_db = db.clone();
-    let result = tokio::spawn(async move {
-        exercise(test_db.clone()).await;
-        exercise_batch_race(test_db.clone(), false).await;
-        exercise_batch_race(test_db.clone(), true).await;
-        exercise_stale_backfill_page(test_db).await;
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
+        exercise(db.clone()).await;
+        exercise_batch_race(db.clone(), false).await;
+        exercise_batch_race(db.clone(), true).await;
+        exercise_stale_backfill_page(db).await;
+        Ok::<_, ()>(())
     })
-    .await;
-    db.close().await.unwrap();
-    drop_postgres_database_if_exists(&admin, &name)
-        .await
-        .unwrap();
-    result.unwrap();
+    .await
+    .unwrap_or_else(|error| panic!("Product Media reference PostgreSQL evidence failed: {error}"));
 }
 
 /// Deterministically interleave a successful acknowledgement by another replica
