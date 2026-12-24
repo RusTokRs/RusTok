@@ -1759,8 +1759,9 @@ impl NativeReadinessObserver {
             return Err("successor dispatch or local hold expired before process creation".into());
         }
         let work = &grant.work;
-        let child = crate::native_process::command(&snapshot)
-            .map_err(|_| "could not initialize the managed successor command")?
+        let mut command = crate::native_process::command(&snapshot)
+            .map_err(|_| "could not initialize the managed successor command")?;
+        command
             .arg(if grant.recovery {
                 MANAGED_CORE_RECOVERY_COMMAND
             } else {
@@ -1795,10 +1796,10 @@ impl NativeReadinessObserver {
             .env("RUSTOK_PORT", config.loopback_port.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "could not start the managed successor process")?;
-        fence.child_started = true;
+            .stderr(Stdio::null());
+        let child = fence
+            .spawn(&mut command)
+            .map_err(|_| "managed successor spawn unconfirmed; local fence retained")?;
         let mut child = OwnedNativeChild::from_spawned(child)
             .map_err(|_| "could not own the managed successor process group".to_string())?;
         let control = match child

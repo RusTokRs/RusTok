@@ -9,6 +9,8 @@ pub(crate) const NATIVE_DRAIN_GRACE: std::time::Duration = std::time::Duration::
 
 #[cfg(target_os = "linux")]
 mod group;
+#[cfg(target_os = "linux")]
+mod parent_death;
 
 mod stop_guard;
 pub(crate) use stop_guard::{NativeEofEscalation, NativeStopHandle};
@@ -226,14 +228,24 @@ pub(crate) fn signal_abandoned_child(child: &mut Child) {
 }
 
 pub(crate) fn command(snapshot: &NativeRoleProbeSnapshot) -> io::Result<Command> {
-    let mut command = Command::new(snapshot.executable());
+    command_for_paths(snapshot.executable(), snapshot.working_directory())
+}
+
+fn command_for_paths(
+    executable: &std::path::Path,
+    working_directory: &std::path::Path,
+) -> io::Result<Command> {
+    let mut command = Command::new(executable);
     command
-        .current_dir(snapshot.working_directory())
+        .current_dir(working_directory)
         .env_clear()
         .stdin(Stdio::null())
         .kill_on_drop(true);
     #[cfg(target_os = "linux")]
-    command.process_group(0);
+    {
+        command.process_group(0);
+        parent_death::configure(&mut command);
+    }
     #[cfg(windows)]
     command.env("SystemRoot", system_root()?);
     Ok(command)

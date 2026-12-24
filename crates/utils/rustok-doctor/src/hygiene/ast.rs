@@ -16,6 +16,7 @@ pub(super) use rust_patterns::{stale_validation_pair, validation_result_replacem
 pub(super) mod artifact_http;
 pub(super) mod auth_crypto;
 pub(super) mod channel_auth;
+pub(super) mod http_body_owner;
 pub(super) mod mounted_secret;
 pub(super) mod rbac_scope;
 pub(super) mod secret_debug;

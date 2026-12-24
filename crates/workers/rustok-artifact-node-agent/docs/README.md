@@ -172,7 +172,25 @@ exit. A synchronous guard serializes force intent, final nonblocking reap,
 and handle abandonment. Even a zero-status leader cannot acquire clean
 evidence after force intent. Only the owner can certify the observed exit;
 there is no guarantee during whole-runtime/host freeze or of external
-effect quiescence.
+effect quiescence. All stock Linux native launches (offline, diagnostic,
+first-install, Update and Recovery) additionally install
+`PR_SET_PDEATHSIG(SIGKILL)` before exec via the shared command builder.
+The pre-exec hook checks the original parent PID after setting the signal,
+so a role cannot execute after reparenting before installation. If either
+check fails, launch fails closed. Linux delivers this signal upon death of
+the spawning thread, including abrupt agent death without an EOF watchdog
+or Rust Drop. A normal role exit remains possible while the parent lives.
+The setting is not inherited by forked descendants and can be cleared by
+privileged exec or credential changes; trusted stock roles must not do so
+or explicitly clear it. This direct-role fail-stop is neither kernel
+process-tree containment nor a clean exit receipt.
+The shared managed launch fence latches the attempt before calling Tokio
+spawn. Tokio can start a standard child but return an error while adapting
+pipes or registering its reaper. A returned error is therefore not proof
+of absence; preserve the durable file even for an apparently early spawn
+failure and prohibit another spawn with the same fence. A deliberate
+reconciliation must establish quiescence before releasing it. Exact
+settlement of a child lost during Tokio registration remains open.
 On intentional shutdown it closes ingress, obtains a live explicit EOF
 acknowledgement, drains the exact child, and records the stopped assignment
 under the retained lease. Ingress withdrawal is terminal: the listener is
@@ -199,9 +217,11 @@ future and explicitly reap it on lease loss. Drop requests Linux group
 termination before releasing the leader handle, but it cannot wait.
 Trusted roles must not escape the group, change UID to evade proc visibility,
 or run an independent reaper. This is bounded group observation, not an
-atomic kernel cgroup membership proof. Abrupt agent/host death, escaped
-descendants and externally committed operations require separate host evidence. A controller outage or ambiguous exit can leave
-the owner state requiring reconciliation. Do not automatically restart this
+atomic kernel cgroup membership proof. The Linux direct-role parent-death
+signal is not evidence of group quiescence after abrupt agent/host death.
+Escaped descendants and externally committed operations require separate
+host evidence. A controller outage or ambiguous exit can leave the owner
+state requiring reconciliation. Do not automatically restart this
 first-install mode or clear a quarantined lock. Use a separate deliberate
 recovery operation.
 

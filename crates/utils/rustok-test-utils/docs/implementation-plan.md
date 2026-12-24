@@ -626,6 +626,21 @@ replay registers the standalone Product child before readiness. The scoped
 CI runs one exact real PostgreSQL federation case and compiles the external
 replay harness without launching its binary. Fresh CI pending.
 
+Inventory's combined baseline-to-Index channel projection fixture now
+acquires the source and destination databases under one exclusive group,
+retains the source's generated schema and registered single-session pools
+for lock contenders, and does not manually delete either database.
+The isolated migration writer retry test also adopts exclusive ownership
+without changing StepRunner's independent advisory-lock session or
+published migration/rollback policy. Scoped CI adds its exact PostgreSQL
+case without full composition and compiles the Inventory lifecycle library
+harness without running the heavy scenario. The existing Inventory source
+guard currently reports identical preexisting host-authority and historical
+fingerprint drift before/after this change; no historical evidence is rewritten.
+The i18n source guard now follows the canonical Tenant portable ports package
+and requires an exact read-only locale method plus native reexport. Both
+i18n/Fly source verifiers and three negative controls passed.
+
 
 ## Verification
 

@@ -7924,3 +7924,103 @@ impl SecretResolver for KubernetesSecretResolver {
         .is_empty()
     );
 }
+
+#[test]
+fn owner_http_stored_response_review_reuses_the_whole_body_rule() {
+    let stripe = "crates/modules/rustok-payment/src/stripe_provider.rs";
+    let artifact = "crates/modules/rustok-modules/src/capability_http.rs";
+    let workflow = "crates/modules/rustok-automation/src/steps/http.rs";
+    let select = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-FULL-BODY-BUFFER")
+            .collect::<Vec<_>>()
+    };
+    let direct = r#"impl StripePaymentProvider {
+    async fn post_form<T>(&self) -> PaymentResult<T> {
+        let mut request = self.client.post(url).bearer_auth(token).form(form);
+        if let Some(key) = key { request = request.header("Idempotency-Key", key); }
+        let response = request.send().await.map_err(error)?;
+        let status = response.status();
+        if !status.is_success() { return Err(error()); }
+        response.json::<T>().await.map_err(error)
+    }
+}"#;
+    let hits = select(stripe, direct);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].line, 8);
+    assert_eq!(hits[0].confidence, rustok_doctor::Confidence::Heuristic);
+    assert!(select("src/stripe_provider.rs", direct).is_empty());
+    for replacement in [
+        direct.replace("post_form", "other_method"),
+        direct.replace(
+            "self.client.post(url).bearer_auth(token).form(form)",
+            "other_request()",
+        ),
+        direct.replace(
+            "        response.json",
+            "        let response = bounded(response);\n        response.json",
+        ),
+        direct.replace(
+            "        response.json",
+            "        inspect(&mut response);\n        response.json",
+        ),
+        direct.replace(
+            "        response.json",
+            "        observe!(response);\n        response.json",
+        ),
+        direct.replace(
+            "response.json::<T>().await.map_err(error)",
+            "read_bounded(response).await",
+        ),
+    ] {
+        assert!(select(stripe, &replacement).is_empty(), "{replacement}");
+    }
+
+    let broker = r#"impl CapabilityBroker for ArtifactHttpCapabilityBroker {
+    async fn invoke(&self) -> SandboxResult<()> {
+        let mut request_builder = self.client.request(method, url).timeout(timeout);
+        let response = request_builder.send().await.map_err(error)?;
+        let status = response.status().as_u16();
+        if response.content_length().is_some_and(|len| len > limit) {
+            let length = response.content_length().unwrap_or_default();
+            return Err(error(length));
+        }
+        for (key, value) in response.headers() { record(key, value); }
+        let bytes = response.bytes().await.map_err(error)?;
+        if bytes.len() > limit { return Err(error()); }
+        Ok(())
+    }
+}"#;
+    assert_eq!(select(artifact, broker).len(), 1);
+    let execute = broker.replace("let response = request_builder.send().await.map_err(error)?;",
+        "let request = request_builder.build().map_err(error)?;\n        let mut response = match client.execute(request).await { Ok(response) => response, Err(_) => return Err(error()) };");
+    assert_eq!(select(artifact, &execute).len(), 1);
+    let chunked = broker.replace("let bytes = response.bytes().await.map_err(error)?;",
+        "let mut bytes = Vec::new();\n        while let Some(chunk) = response.chunk().await? { if bytes.len().saturating_add(chunk.len()) > limit { return Err(error()); } bytes.extend_from_slice(&chunk); }");
+    assert!(select(artifact, &chunked).is_empty());
+    let workflow_source = r#"impl WorkflowStep for HttpStep {
+    async fn execute(&self) -> WorkflowResult<()> {
+        let mut req = match method.as_str() {
+            "GET" => self.client.get(url),
+            "POST" => self.client.post(url),
+            _ => { return Err(error()); }
+        };
+        let resp = req.send().await.map_err(error)?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        Ok(())
+    }
+}"#;
+    assert_eq!(select(workflow, workflow_source).len(), 1);
+    assert!(
+        select(
+            workflow,
+            &workflow_source.replace(
+                "resp.json().await.unwrap_or(Value::Null)",
+                "bounded_json(resp).await?"
+            )
+        )
+        .is_empty()
+    );
+}

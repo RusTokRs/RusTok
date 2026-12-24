@@ -9,10 +9,7 @@ use rustok_inventory::source_history::{
     InventoryChannelBackfill, InventoryChannelBackfillKey, InventoryChannelBackfillState,
 };
 use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
-use rustok_test_utils::{
-    create_postgres_database, drop_postgres_database_if_exists, postgres_database_url,
-    unique_postgres_database_name,
-};
+use rustok_test_utils::postgres_fixture::PostgresDatabase;
 
 use crate::inventory_index::backfill_worker::{BackfillRegistration, BackfillTarget};
 
@@ -20,6 +17,8 @@ use super::*;
 
 pub(super) async fn exercise(
     fixture: &Fixture,
+    owner_fixture: &PostgresDatabase,
+    target: &DatabaseConnection,
     history: &InventorySourceHistory,
     owner: &PortContext,
     events: &TransactionalEventBus,
@@ -202,9 +201,7 @@ pub(super) async fn exercise(
         .await?
         .ok_or("missing stand schema")?
         .try_get::<String>("", "name")?;
-    let mut options = ConnectOptions::new(std::env::var("RUSTOK_INVENTORY_INDEX_DATABASE_URL")?);
-    options.max_connections(1);
-    let other = Database::connect(options).await?;
+    let other = owner_fixture.connect_single_session().await?;
     // The schema is a fixture-generated name from this connection, not external input.
     other
         .execute_unprepared(&format!("SET search_path TO \"{selected_schema}\""))
@@ -379,50 +376,15 @@ pub(super) async fn exercise(
     );
     assert_channel(&raw, beta, "beta", Some(0)).await?;
     assert_channel(&admitted, beta, "beta", None).await?;
-    separate_destination(
+    exercise_separate_target(
         fixture,
-        history,
-        owner,
-        events,
+        target,
+        (history, owner, events),
         location,
         &request(alpha, "alpha"),
         available,
     )
     .await
-}
-
-async fn separate_destination(
-    fixture: &Fixture,
-    history: &InventorySourceHistory,
-    owner: &PortContext,
-    events: &TransactionalEventBus,
-    location: Uuid,
-    request: &ChannelStockRefresh,
-    available: i64,
-) -> TestResult<()> {
-    let url = std::env::var("RUSTOK_INVENTORY_INDEX_DATABASE_URL")?;
-    let control = Database::connect(url.as_str()).await?;
-    let name = unique_postgres_database_name("m8_stock_index");
-    create_postgres_database(&control, &name).await?;
-    let outcome = async {
-        let target = Database::connect(postgres_database_url(&url, &name)).await?;
-        let outcome = exercise_separate_target(
-            fixture,
-            &target,
-            (history, owner, events),
-            location,
-            request,
-            available,
-        )
-        .await;
-        target.close().await?;
-        outcome
-    }
-    .await;
-    let cleanup = drop_postgres_database_if_exists(&control, &name).await;
-    outcome?;
-    cleanup?;
-    Ok(())
 }
 
 async fn exercise_separate_target(

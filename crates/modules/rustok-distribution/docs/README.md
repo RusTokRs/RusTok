@@ -140,3 +140,11 @@ gRPC server; standalone replay registers the direct Product process before
 readiness. The scoped Test utilities workflow executes the exact in-process
 gRPC federation case and compiles the replay harness. Live separate-process
 Variant replay remains maintainer evidence.
+
+
+The ignored Inventory owner baseline/replay and channel projection lifecycle
+uses two exclusively owned databases in one group. The source preserves its
+generated schema and one-session connection; separate lock contenders use
+registered independent pools on that database, and the destination is
+provisioned only in the owned Index database. The scoped CI compiles this
+combined owner harness without running the heavy lifecycle scenario.
