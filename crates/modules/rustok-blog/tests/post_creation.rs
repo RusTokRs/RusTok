@@ -1,6 +1,6 @@
-mod support;
 #[path = "support/postgres.rs"]
 mod postgres_support;
+mod support;
 #[path = "support/transport.rs"]
 mod transport;
 
@@ -209,17 +209,18 @@ async fn selected_channel_writer_reaches_rest_and_graphql_creation() {
         "tags": [], "channel_slugs": ["web"]
     });
     let absent = router(db.clone(), bus.clone(), tenant.clone(), Some(auth.clone()));
-    http(
+    let unavailable = http(
         absent,
         "POST",
         "/api/blog/posts",
         rest_input.clone(),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .check()
     .json::<rustok_web::ErrorBody>()
     .unwrap();
+    assert_eq!(unavailable.code, "blog.channel_write_provider_unavailable");
     let selected = transport::router_with_channel(
         db.clone(),
         bus.clone(),

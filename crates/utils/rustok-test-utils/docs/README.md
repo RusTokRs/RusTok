@@ -11,8 +11,33 @@ is being implemented. The mounted fixture syntax is still planned.
 
 For existing consumers, the transport-neutral `response::ResponseCheck`
 validates supplied status, content type and bounded collected bytes before
-decoding; it does not execute routes or authenticate requests. `response::GraphqlCheck` checks a supplied serialized
-GraphQL envelope, separating errors from data and null from absence.
+decoding; it does not execute routes or authenticate requests. Status mismatch
+diagnostics include the expected and actual numeric status, not payloads.
+`response::GraphqlCheck` checks a supplied serialized GraphQL envelope,
+separating errors from data and null from absence.
+
+### Mounted consumer recipe
+
+Enable the shared crate's `axum` feature only as a dev dependency when the
+owner test uses an already-mounted router. The owner fixture supplies the
+actor, tenant, providers and request; assert the exact status and body contract:
+
+```rust,ignore
+let response = router.oneshot(request).await.unwrap();
+let collected = rustok_test_utils::response::axum::collect(
+    "create record", axum::http::StatusCode::CREATED, response, 1024,
+).await.unwrap();
+let id = collected.check().json::<uuid::Uuid>().unwrap();
+```
+
+For updates with no body, require `collected.check().empty()`; do not treat
+invalid JSON as text. For native schema results, serialize the owner response
+and separately use `GraphqlCheck::assert_no_errors()` and `data_at()`.
+A mounted router with an injected auth context proves the owner transport,
+not host authentication middleware. See the Blog
+[edit tests](../../../modules/rustok-blog/tests/post_edit_transport.rs)
+and Digital Keys [bridge tests](../../../modules/rustok-digital-key/src/controllers/tests.rs)
+for actual fixture composition.
 
 `db` also owns bounded PostgreSQL connections plus validated isolated-database
 name, URL, create, force-drop, and information-schema assertion helpers for

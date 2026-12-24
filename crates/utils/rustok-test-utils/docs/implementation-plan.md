@@ -327,6 +327,31 @@ This evidence applies to the checked-out SHA, not to subsequent branch
 commits. A fresh scoped run after integration of the current main and the
 Blog correction is required before closing the PR verification gates.
 
+### Second scoped CI run on the development branch
+
+[Run 51524362235](https://github.com/RusTokRs/RusTok/actions/runs/51524362235)
+checked out exactly `727ae2895cec8530562c50bb04926ee65156e594`. The shared,
+Digital Keys, Outbox and disposable PostgreSQL jobs passed again with
+the same executed counts and explicitly ignored/filtered cases as the
+first run. Blog compiled successfully. Its creation target ran four
+cases: two passed, one failed, and the explicitly opt-in PostgreSQL case
+was ignored. Subsequent Blog targets were not executed after that failure.
+
+The failure was an incorrect exact HTTP expectation introduced when
+the previous broad server-error assertion was migrated: the missing
+Channel write provider is a canonical `ExternalService` error (503),
+not an internal 500. The corrected owner test checks 503 and the exact
+`blog.channel_write_provider_unavailable` error code. The shared response
+diagnostic now includes the expected and actual status numbers without
+including response bodies or headers; both value and mounted adapter
+negative controls cover redaction.
+
+The next pass also converts the three explicitly ignored helper doc examples
+(migration setup, borrowed transaction, and controlled-time polling) to
+runnable synthetic examples. Their execution remains unverified until the
+next scoped run. The scaffold recipe uses verified public helpers rather
+than proposed fluent fixture syntax.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

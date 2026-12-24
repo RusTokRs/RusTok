@@ -67,15 +67,39 @@ fn in_memory_sqlite_options(max_connections: u32) -> ConnectOptions {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust
 /// use rustok_test_utils::db::setup_test_db_with_migrations;
-/// use rustok_content::migrations::Migrator;
+/// use sea_orm::{ConnectionTrait, DbErr};
+/// use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager};
 ///
-/// #[tokio::test]
-/// async fn test_content_module() {
-///     let db = setup_test_db_with_migrations::<Migrator>().await;
-///     // Test with content migrations only...
+/// struct CreateFixture;
+/// impl MigrationName for CreateFixture {
+///     fn name(&self) -> &str { "create_fixture" }
 /// }
+/// #[async_trait::async_trait]
+/// impl MigrationTrait for CreateFixture {
+///     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+///         manager.get_connection().execute_unprepared(
+///             "CREATE TABLE fixture (id INTEGER)"
+///         ).await?;
+///         Ok(())
+///     }
+/// }
+/// struct FixtureMigrator;
+/// #[async_trait::async_trait]
+/// impl MigratorTrait for FixtureMigrator {
+///     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+///         vec![Box::new(CreateFixture)]
+///     }
+/// }
+///
+/// # fn main() {
+/// # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+/// let db = setup_test_db_with_migrations::<FixtureMigrator>().await;
+/// db.execute_unprepared("INSERT INTO fixture VALUES (1)").await.unwrap();
+/// db.execute_unprepared("SELECT id FROM fixture").await.unwrap();
+/// # });
+/// # }
 /// ```
 pub async fn setup_test_db_with_migrations<M>() -> DatabaseConnection
 where
@@ -326,16 +350,20 @@ fn quoted_identifier(identifier: &str) -> String {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust
 /// use rustok_test_utils::db::with_test_transaction;
+/// use sea_orm::ConnectionTrait;
 ///
-/// #[tokio::test]
-/// async fn test_with_transaction() {
-///     with_test_transaction(async |txn| {
-///         use sea_orm::ConnectionTrait;
-///         txn.execute_unprepared("CREATE TABLE example (id INTEGER)").await.unwrap();
-///     }).await;
-/// }
+/// # fn main() {
+/// # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+/// let inserted = with_test_transaction(async |txn| {
+///     txn.execute_unprepared("CREATE TABLE example (id INTEGER)").await.unwrap();
+///     txn.execute_unprepared("INSERT INTO example VALUES (1)")
+///         .await.unwrap().rows_affected()
+/// }).await;
+/// assert_eq!(inserted, 1);
+/// # });
+/// # }
 /// ```
 pub async fn with_test_transaction<F, R>(f: F) -> R
 where

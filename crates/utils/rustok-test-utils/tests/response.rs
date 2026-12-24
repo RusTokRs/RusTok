@@ -95,11 +95,11 @@ fn status_body_limit_and_collection_fail_closed() {
             .json::<bool>()
             .unwrap()
     );
-    failure(
-        check(201, Ok(b"true".as_slice()), 4).err().unwrap(),
-        "unexpected HTTP status",
-        None,
-    );
+    let mismatch = check(201, Ok(b"SYNTHETIC_SECRET".as_slice()), 4)
+        .err()
+        .unwrap();
+    assert!(mismatch.to_string().contains("expected 200, actual 201"));
+    failure(mismatch, "unexpected HTTP status", None);
     failure(
         check(200, Ok(b"true ".as_slice()), 4).err().unwrap(),
         "body exceeds byte limit",
@@ -239,6 +239,17 @@ async fn mounted_adapter_rejects_invalid_json_and_stream_failures() {
             .body(body)
             .unwrap()
     };
+    let mismatch = collect(
+        "edit post",
+        StatusCode::CREATED,
+        response(Body::from("SYNTHETIC_SECRET")),
+        4,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(mismatch.to_string().contains("expected 201, actual 200"));
+    failure(mismatch, "unexpected HTTP status", None);
     let exact = collect("edit post", StatusCode::OK, response(Body::from("true")), 4)
         .await
         .unwrap();

@@ -13,6 +13,7 @@ pub struct ResponseError {
     operation: &'static str,
     assertion: &'static str,
     path: Option<&'static str>,
+    status: Option<(u16, u16)>,
 }
 
 impl fmt::Display for ResponseError {
@@ -20,6 +21,9 @@ impl fmt::Display for ResponseError {
         write!(f, "{}: {}", self.operation, self.assertion)?;
         if let Some(path) = self.path {
             write!(f, " at JSON pointer {path}")?;
+        }
+        if let Some((expected, actual)) = self.status {
+            write!(f, " (expected {expected}, actual {actual})")?;
         }
         Ok(())
     }
@@ -51,9 +55,10 @@ impl<'a> ResponseCheck<'a> {
             operation,
             assertion,
             path: None,
+            status: None,
         };
         if expected_status != actual_status {
-            return Err(fail("unexpected HTTP status"));
+            return Err(status_error(operation, expected_status, actual_status));
         }
         let body = body.map_err(|_| fail("body collection failed"))?;
         if body.len() > limit {
@@ -71,6 +76,7 @@ impl<'a> ResponseCheck<'a> {
             operation: self.operation,
             assertion,
             path,
+            status: None,
         }
     }
 
@@ -146,6 +152,16 @@ fn error(
         operation,
         assertion,
         path,
+        status: None,
+    }
+}
+
+fn status_error(operation: &'static str, expected: u16, actual: u16) -> ResponseError {
+    ResponseError {
+        operation,
+        assertion: "unexpected HTTP status",
+        path: None,
+        status: Some((expected, actual)),
     }
 }
 
@@ -342,7 +358,7 @@ impl<'a> GraphqlCheck<'a> {
 /// limit before exposing the transport-neutral assertions.
 #[cfg(feature = "axum")]
 pub mod axum {
-    use super::{ResponseCheck, ResponseError, error};
+    use super::{ResponseCheck, ResponseError, error, status_error};
     use ::axum::{
         body::{Body, Bytes, to_bytes},
         http::{HeaderMap, HeaderName, StatusCode, header::CONTENT_TYPE},
@@ -395,7 +411,11 @@ pub mod axum {
     ) -> Result<CollectedResponse, ResponseError> {
         let (parts, body) = response.into_parts();
         if parts.status != expected_status {
-            return Err(error(operation, "unexpected HTTP status", None));
+            return Err(status_error(
+                operation,
+                expected_status.as_u16(),
+                parts.status.as_u16(),
+            ));
         }
         let body = to_bytes(body, limit)
             .await
