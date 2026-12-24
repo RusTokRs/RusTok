@@ -2853,6 +2853,27 @@ result, the broader stress/inventory checklist and any resulting
 in-scope defects. Independent scheduled Clippy and CodeQL results
 are separate; no manual full tests or CI dispatch were made.
 
+### D09: independent package acceptance CI — 2026-12-24
+
+Input main `71694c88c08a5360a246d8048c392b94f41eb443`. The maintainer
+authorized the outstanding full Doctor package verification in CI
+without running the full workspace. Extract the existing Doctor job
+from aggregate CI into
+[Doctor Acceptance](../../../../.github/workflows/doctor-acceptance.yml).
+It runs the entire locked package suite with the same pinned Rust
+toolchain and warnings-denied environment; the observation-only corpus
+runs on main and the PR-base tests remain required. Aggregate CI calls
+the same implementation and its `needs.doctor.result` success gate
+is unchanged. Standalone manual dispatch is available, and a change to
+the new workflow definition on main validates the workflow itself;
+ordinary source pushes and PRs do not start the package suite. The
+separate new-finding PR hygiene gate is unchanged. Pinned Actionlint,
+action-pin verifier (three tests and repository check), four PR-base
+microtests, remediation/architecture gate, and documentation verification
+pass. The package suite itself is intentionally left to the new CI run.
+Record the exact run/commit and actual test results after execution.
+Do not claim acceptance merely because this workflow exists.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

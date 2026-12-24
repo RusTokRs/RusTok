@@ -677,6 +677,12 @@ The ranking is advisory and exits with 0 on successful inspection.
 
 ## Verification
 
+The [Doctor Acceptance workflow](../../../../.github/workflows/doctor-acceptance.yml)
+runs the full locked package tests, selected repository corpus on main, and
+PR-base selector tests independently of the platform CI. Use manual dispatch
+on main for release acceptance; ordinary source commits and PRs do not start
+this package suite. Full scheduled CI calls the same workflow.
+
 ```text
 cargo test -p rustok-doctor
 cargo xtask doctor hygiene --path crates/modules/rustok-product/src

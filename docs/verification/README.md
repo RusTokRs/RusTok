@@ -252,10 +252,16 @@ workflows run on relevant main-branch and PR file changes or manual dispatch:
   scripts change.
 
 The same jobs run within full CI through `workflow_call`, without duplicating
-their commands. Doctor's observation-only selected repository corpus runs on
-scheduled or manually dispatched main CI. Its focused
-[Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate is separate
-from full CI and only evaluates new findings on relevant Rust/manifest PRs;
+their commands. [Doctor Acceptance](../../.github/workflows/doctor-acceptance.yml)
+can also be dispatched independently (Actions → RusToK Doctor Acceptance
+→ Run workflow, main). It runs the complete locked Doctor package tests,
+the observation-only selected repository corpus on main, and the PR-base
+selector tests; it does not start the rest of platform CI. Full CI calls
+the same workflow and still requires its success. The standalone workflow
+also runs when its own definition changes on main, not on ordinary source
+pushes or PRs. The focused
+[Doctor PR Hygiene](../../.github/workflows/doctor-pr.yml) gate remains
+separate and only evaluates new findings on relevant Rust/manifest PRs;
 the full Doctor test suite is not repeated on the PR gate.
 [Repository Hardening](../../.github/workflows/hardening-gates.yml),
 [Ecommerce Hardening](../../.github/workflows/ecommerce-hardening.yml),
