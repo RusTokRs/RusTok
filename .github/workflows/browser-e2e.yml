@@ -107,6 +107,10 @@ jobs:
           packages/rustok-pages/src/landing-bridge.test.mjs
           packages/rustok-forum/src/components/storefront-navigation.test.mjs
           packages/rustok-forum/src/components/composer-preview.test.mjs
+      - name: Verify canonical Forum reply-anchor route contract
+        run: node ../../scripts/verify/verify-forum-reply-anchor-consumer.mjs
+      - name: Verify canonical Fly runtime boundary
+        run: node --test ../../crates/ui/fly/browser/tests/action_runtime.test.mjs
       - name: Verify canonical Fly action asset parity
         run: npm run verify:fly-actions-parity
       - name: Verify published home and owner section navigation

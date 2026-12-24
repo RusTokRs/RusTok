@@ -127,7 +127,11 @@ const badge = read("apps/next-frontend/packages/rustok-forum/src/components/acce
 requireText(badge, "if (!accepted) return null", "regular replies have no badge");
 
 const feed = read(paths.feed);
-requireText(feed, "/forum/t/${topic.id}", "topic feed links use the canonical route prefix");
+requireText(feed, "forumTopicHref(topic)", "topic feed uses the canonical owner locale and route");
+requireText(feed, "forumTopicFeedHref(topicRoute, feedContext)", "topic feed preserves the return filters");
+const categoryRoute = read("apps/next-frontend/packages/rustok-forum/src/components/category-route.ts");
+requireText(categoryRoute, "/${effectiveLocale}/forum/t/${shortId}/${slug}", "shared topic URL uses owner locale, short identity and slug");
+forbidText(feed, "/forum/t/${topic.id}", "new topic feed links must not use the UUID compatibility route");
 forbidText(feed, "modules/forum/t/", "topic feed must not link a prefix the owner does not publish");
 
 const sectionPage = read(paths.sectionPage);
