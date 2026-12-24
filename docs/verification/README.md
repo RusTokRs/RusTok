@@ -232,6 +232,72 @@ retains the exact scope and limits. The canonical documentation gate was also at
 on wider ADR-registry/topology/missing-link drift outside this context slice; the 336 scoped local
 links and 24 new source-heading references resolve. Neither global governance gate is called passed.
 
+## Independent Rust, dependency and workflow checks
+
+RusToK uses established tools independently; Doctor supplements them with
+repository-specific checks rather than replacing their analyses. The central
+[CI workflow](../../.github/workflows/ci.yml) preserves separate formatting,
+Clippy, compile, documentation, test/coverage, dependency, workflow and
+Doctor jobs. The required aggregate CI status includes the workflow-quality
+job as well as the existing jobs. These are reproducible local commands with
+the pinned workspace toolchain:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+cargo check --locked --workspace --all-targets --all-features
+cargo doc --locked --workspace --all-features --no-deps
+cargo audit
+cargo deny --locked --all-features check
+rustup toolchain install nightly-2026-11-28 --profile minimal --no-self-update
+cargo +nightly-2026-11-28 udeps --workspace --all-targets --all-features --locked
+node --test scripts/verify/verify-workflow-action-pins.test.mjs
+npm run verify:workflow-action-pins
+actionlint -shellcheck='' -pyflakes=''
+```
+
+Use cargo-audit 0.22.2, cargo-deny 0.22.2, cargo-udeps 0.1.61 and
+actionlint 1.7.12 for matching CI tool versions. The pinned GitHub action
+references remain checked even for subdirectory actions. The structural
+actionlint gate does not yet imply complete shell/Python script lint
+coverage. The scheduled [dependency workflow](../../.github/workflows/dependencies.yml)
+runs RustSec, dependency-policy checks, the exception-expiry verifier and
+outdated dependency reporting independently. Do not suppress advisory
+reports without documented evidence in the existing
+[exception register](../security/advisory-exceptions.md).
+
+The [npm Dependency Audit workflow](../../.github/workflows/npm-dependencies.yml)
+discovers tracked package-lock.json roots, then audits each without
+installation or package lifecycle scripts. It runs when manifests or
+lockfiles change and on a weekly schedule. Locally, run in each lockfile
+directory:
+
+```bash
+npm audit --package-lock-only --ignore-scripts --include=dev --audit-level=high
+```
+
+The audit reports all severity levels; high or critical findings make the
+job fail. It does not run automatic dependency fixes. Results are distinct
+from application compile/test or exploitability evidence.
+
+GitHub-managed CodeQL default setup is the independent SAST entry point.
+Keep GitHub Actions scanning and select Rust and JavaScript/TypeScript
+(where supported) in the repository's
+[Code security settings](https://github.com/RusTokRs/RusTok/settings/security_analysis).
+Use GitHub's [default setup editing instructions](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/manage-your-configuration/edit-default-setup).
+Check actual language jobs and coverage in Code scanning Tool status, not
+just a green CodeQL workflow. Do not create a competing advanced workflow
+while default setup is enabled. Configuration changes that require
+repository-admin access remain explicit in the
+[quality verification plan](platform-quality-operations-verification-plan.md).
+
+The following are not established by enabling a scanner: coverage of all
+feature combinations, clean advisory results, proof of unsafe-code
+correctness, or complete security coverage. Keep owner-specific test
+evidence and prospective Miri/Kani or additional scanner work separate
+from the shipped baseline, and select additional tools only for
+demonstrated coverage gaps.
+
 ## Documentation & ADR Governance Verification
 
 Platform documentation currency, links, metadata, and ADR governance are checked with:
