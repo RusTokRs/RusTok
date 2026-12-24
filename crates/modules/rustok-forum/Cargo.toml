@@ -72,6 +72,7 @@ tower.workspace = true
 default = ["server"]
 migrations = ["dep:async-trait", "dep:flex", "dep:rustok-api", "dep:serde", "dep:uuid", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
+    "dep:tokio",
     "dep:rustok-search-ports",
     "migrations",
     "flex/attached",

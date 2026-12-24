@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, Statement, TransactionTrait, Value};
 
 use super::helpers::*;
 use super::mapping::*;
-use super::receipts::current_publication_stage_sql;
+use super::receipts::{current_publication_stage_sql, require_publication_stage_witness};
 use super::staging_alloy::*;
 use super::staging_external::*;
 use super::validation_evidence::*;
@@ -174,6 +174,11 @@ impl SeaOrmModuleGovernanceService {
                     && (platform_build_staged
                         || external_supply_chain_evidence_current
                         || alloy_supply_chain_evidence_current);
+                let witness = if initially_passed {
+                    Some(require_publication_stage_witness(&tx, backend, &request_id).await?)
+                } else {
+                    None
+                };
                 let status = if initially_passed { "passed" } else { "queued" };
                 let (detail, pass_reason_code) = match (
                     artifact_origin,
@@ -245,7 +250,7 @@ impl SeaOrmModuleGovernanceService {
                     format!("INSERT INTO registry_validation_stages (id, request_id, slug, version, stage_key, status, triggered_by, queue_reason, attempt_number, detail, started_at, finished_at, last_error, claim_id, claimed_by, claim_expires_at, last_heartbeat_at, runner_kind, created_at, updated_at) VALUES ({}, {}, {}, {}, {}, {}, {}, 'validation_passed', {}, {}, {started_at}, {finished_at}, NULL, NULL, NULL, NULL, NULL, {}, {now}, {now})", mark(1), mark(2), mark(3), mark(4), mark(5), mark(6), mark(7), mark(8), mark(9), mark(10)),
                     vec![stage_id.clone().into(), request_id.clone().into(), slug.clone().into(), version.clone().into(), stage_key.into(), status.into(), actor.clone().into(), attempt_number.into(), detail.clone().into(), runner_kind.into()],
                 )).await.map_err(|e| ModuleGovernanceError::Store(e.to_string()))?;
-                let stage_value = serde_json::json!({"stage_id":stage_id,"stage_key":stage_key,"status":status,"detail":detail,"attempt_number":attempt_number,"queue_reason":"validation_passed","runner_kind":stage.runner_kind,"started_at":serde_json::Value::Null,"finished_at":serde_json::Value::Null});
+                let stage_value = serde_json::json!({"stage_id":stage_id,"stage_key":stage_key,"status":status,"detail":detail,"attempt_number":attempt_number,"queue_reason":"validation_passed","runner_kind":stage.runner_kind,"started_at":serde_json::Value::Null,"finished_at":serde_json::Value::Null,"attachment_revision":witness.map(|w| w.attachment_revision),"stage_revision":witness.map(|w| w.stage_revision)});
                 stage_details.push(stage_value.clone());
                 let stage_event_type = if initially_passed {
                     "validation_stage_passed"
@@ -267,15 +272,17 @@ impl SeaOrmModuleGovernanceService {
                     "status": gate_status,
                     "detail": detail,
                     "runner_kind": stage.runner_kind,
+                    "attachment_revision": witness.map(|w| w.attachment_revision),
+                    "stage_revision": witness.map(|w| w.stage_revision),
                 }));
                 for (event_type, details) in [
                     (
                         stage_event_type,
-                        serde_json::json!({"stage_id":stage_id,"stage_key":stage_key,"status":status,"detail":detail,"attempt_number":attempt_number,"queue_reason":"validation_passed","request_status":"approved","version":version,"runner_kind":stage.runner_kind,"reason_code":pass_reason_code,"started_at":serde_json::Value::Null,"finished_at":serde_json::Value::Null}),
+                        serde_json::json!({"stage_id":stage_id,"stage_key":stage_key,"status":status,"detail":detail,"attempt_number":attempt_number,"queue_reason":"validation_passed","request_status":"approved","version":version,"runner_kind":stage.runner_kind,"reason_code":pass_reason_code,"attachment_revision":witness.map(|w| w.attachment_revision),"stage_revision":witness.map(|w| w.stage_revision),"started_at":serde_json::Value::Null,"finished_at":serde_json::Value::Null}),
                     ),
                     (
                         gate_event_type,
-                        serde_json::json!({"stage_key":stage_key,"status":gate_status,"detail":detail,"reason_code":pass_reason_code}),
+                        serde_json::json!({"stage_key":stage_key,"status":gate_status,"detail":detail,"reason_code":pass_reason_code,"attachment_revision":witness.map(|w| w.attachment_revision),"stage_revision":witness.map(|w| w.stage_revision)}),
                     ),
                 ] {
                     tx.execute_raw(Statement::from_sql_and_values(

@@ -492,7 +492,14 @@ mod tests {
         let reconstructed: rustok_manifest::ModulesManifest = toml::from_str(&exported).unwrap();
         rustok_manifest::validate_modules_manifest(&reconstructed).unwrap();
         assert!(reconstructed.modules.keys().eq(core.modules.keys()));
-        assert!(reconstructed.settings.unwrap().default_enabled.unwrap().is_empty());
+        assert!(
+            reconstructed
+                .settings
+                .unwrap()
+                .default_enabled
+                .unwrap()
+                .is_empty()
+        );
         assert!(core.modules.values().all(|spec| spec.required));
 
         selection

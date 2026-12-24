@@ -366,10 +366,12 @@ mod tests {
         let decoded: InstallPlan = serde_json::from_value(legacy_json).unwrap();
         assert!(!decoded.requests_demo_data());
         assert!(!plan.requests_demo_data());
-        assert!(!evaluate_preflight(&plan)
-            .issues
-            .iter()
-            .any(|issue| issue.code == "demo_content_production"));
+        assert!(
+            !evaluate_preflight(&plan)
+                .issues
+                .iter()
+                .any(|issue| issue.code == "demo_content_production")
+        );
         let clean_checksum = crate::checksum_json(&crate::redact_install_plan(&plan)).unwrap();
 
         plan.import_demo_data = true;
@@ -377,10 +379,12 @@ mod tests {
         assert_eq!(plan.seed_profile, SeedProfile::Minimal);
         let report = evaluate_preflight(&plan);
         assert!(report.passed());
-        assert!(report
-            .issues
-            .iter()
-            .any(|issue| issue.code == "demo_content_production"));
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|issue| issue.code == "demo_content_production")
+        );
         assert_ne!(
             clean_checksum,
             crate::checksum_json(&crate::redact_install_plan(&plan)).unwrap()
@@ -388,10 +392,12 @@ mod tests {
 
         plan.seed_profile = SeedProfile::Dev;
         assert!(!evaluate_preflight(&plan).passed());
-        assert!(evaluate_preflight(&plan)
-            .issues
-            .iter()
-            .any(|issue| issue.code == "dev_seed_production"));
+        assert!(
+            evaluate_preflight(&plan)
+                .issues
+                .iter()
+                .any(|issue| issue.code == "dev_seed_production")
+        );
     }
 
     #[test]

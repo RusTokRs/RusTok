@@ -1,6 +1,6 @@
-mod support;
 #[path = "support/postgres.rs"]
 mod postgres_support;
+mod support;
 
 use std::{env, error::Error, io, process::Command, sync::Arc};
 

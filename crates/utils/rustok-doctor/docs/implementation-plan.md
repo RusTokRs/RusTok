@@ -2745,6 +2745,163 @@ callers (graph index unavailable). No new rule, dependency, owner change
 or full package/workspace tests. D09 remains open for real-corpus
 final acceptance and any defects revealed there.
 
+### D09: replay original D00 and close delegated Clippy profile gap — 2026-12-24
+
+Input main `81d215e7c25e5e25f818f99af9d8fc3e4c873914`. The original
+D00 source `f515659394bbe869b49c595f04a0a37f1c10cf9c` now has an actual
+locked release build on the same Linux x86_64 cloud machine and Rust
+1.100.1 as the input-main release build. Each binary uses its own
+revision's lockfile (not an artificial dependency substitution); the
+actual source inputs are identical in every run. The seven historical
+non-Product owner selections (Modules, Page Builder, Pages, Blog,
+Sandbox, Installer, Docs) now contain **1,176** Rust files as the owners
+have evolved. The separate skew fixture uses 12 copies of the actual
+Doctor rust-pattern source padded by a comment to about 1.5 MiB, plus
+36 tiny clean files. No owner changes or Product scan.
+
+The historical D00 default contains legacy contract-review rules.
+Compare its output to current inclusive scope, and separately record
+current default quality scope. Sum wall and CPU seconds for each
+seven-process real run; peak RSS is the highest individual Doctor
+process (excludes Git children). One observation per mode/count,
+without concurrent compiler jobs; order alternates between old and
+inclusive for two workers. These are measured tradeoffs, not a
+throughput guarantee or regression threshold.
+
+| Corpus / scope | Workers | Wall s | CPU s | Peak KiB | Files / findings |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Real D00 default | 1 | 5.265 | 5.187 | 40,504 | 1,176 / 487 |
+| Real D00 default | 2 | 3.261 | 5.297 | 56,376 | 1,176 / 487 |
+| Real D00 default | 4 | 2.511 | 5.689 | 71,772 | 1,176 / 487 |
+| Real current inclusive | 1 | 5.068 | 5.007 | 42,096 | 1,176 / 369 |
+| Real current inclusive | 2 | 3.507 | 6.499 | 71,804 | 1,176 / 369 |
+| Real current inclusive | 4 | 2.077 | 7.063 | 90,680 | 1,176 / 369 |
+| Real current quality | 1 | 5.125 | 5.065 | 42,200 | 1,176 / 319 |
+| Real current quality | 2 | 2.396 | 4.417 | 71,372 | 1,176 / 319 |
+| Real current quality | 4 | 1.527 | 5.207 | 90,464 | 1,176 / 319 |
+| Skew D00 default | 1 | 1.028 | 1.014 | 49,184 | 48 / 12 |
+| Skew D00 default | 2 | 1.025 | 1.031 | 50,152 | 48 / 12 |
+| Skew D00 default | 4 | 1.096 | 1.101 | 51,796 | 48 / 12 |
+| Skew current inclusive | 1 | 1.356 | 1.350 | 52,596 | 48 / 12 |
+| Skew current inclusive | 2 | 1.055 | 1.068 | 54,020 | 48 / 12 |
+| Skew current inclusive | 4 | 0.999 | 1.017 | 56,932 | 48 / 12 |
+| Skew current quality | 1 | 1.122 | 1.115 | 52,860 | 48 / 12 |
+| Skew current quality | 2 | 1.150 | 1.164 | 54,332 | 48 / 12 |
+| Skew current quality | 4 | 1.037 | 1.039 | 57,148 | 48 / 12 |
+
+Every process exits 0, every report has zero AST failures, and within
+each mode the report bytes are identical across 1/2/4 workers on
+each selection. The cross-version counts are **not** identical by
+design. Current inclusive has 118 fewer observations: two
+compiler-owned native families disappeared (228
+`P-RUST-ERROR-CAUSE-DISCARDED`, 25
+`P-RUST-STRING-FORMAT-ALLOCATION`), while other native patterns net 135
+additional observations, principally intermediate collect (+44),
+zero-copy (+40), char-count limits (+18) and blocking I/O (+17).
+These are occurrence counts, not validated defects; current quality
+excludes 50 legacy advisory occurrences. All other old pattern
+totals are equal or higher on the same inputs. The earlier recorded
+compiler ownership decisions explain the two reductions; no rule is
+silently restored to inflate counts.
+
+This replay exposed an independent coverage gap: the scheduled
+`scripts/ci/clippy-review.sh` had 13 review flags but omitted the
+opt-in Clippy checks which own several native-retired shapes. Enable
+six already-verified delegated lints in the existing scheduled/manual
+review profile: `map_err_ignore`, `format_push_string`,
+`mutex_atomic`, `mutex_integer`, `or_fun_call`, `needless_collect`.
+No new workflow, event trigger, strict policy downgrade, mandatory
+merged evidence or native rule. Keep these as individually selected
+warnings, not unconditional fixes; intentional redaction and
+synchronization require code-owner review. Broad `unused_results`
+and `let_underscore_must_use` remain explicit opt-in rather than
+workspace-wide review noise. The pinned typed microfixture exercised
+all 19 flags from the actual script: default strict profile passed
+without the six opt-in warnings; expanded profile emitted all six
+without failing; a separate unrelated `result_unit_err` still failed.
+Full scheduled workspace review is not manually dispatched, and the
+old 253 observations are not claimed as current Clippy results.
+
+Historical D00 standalone now also has an actual parallel report
+matrix on 30 tracked changed Rust files (and one untracked): staged,
+diff, changed, diff-only-new and changed-only-new, JSON/CSV/Markdown/
+annotations/patch byte-identical across 1/2/4 workers; finding counts
+60/90/91/60/61 with 30 baseline matches in both new-only modes.
+Current locked Debug xtask and locked Release standalone replay the
+same five cases at 1/2/4 workers: identical JSON/CSV/Markdown/
+annotations/patch in all 30 invocations and identical finding and
+baseline counts to the historical fixture. Staged hotspots and
+inclusive changed JSON agree. Both entry points return 0/1/2 and
+identical strict JSON for clean/new high-confidence/malformed source.
+Source and Git index hashes remain unchanged. Coverage runs at each
+revision's own repository root: D00 798 entries (217 source, 7 compiler,
+574 owner review); current 833 (218 source, 12 compiler, 603 owner
+review; 70 native contract-review). Current standalone and xtask
+coverage JSON match. Eight focused CLI tests (the four delegated
+import families, compiler join, recursive failure, packed delta,
+relocated Git output protection) and two focused library tests
+(baseline multiplicity, batch recovery) pass; locked scoped Clippy,
+shell syntax, remediation/architecture and documentation checks pass.
+No Rust code, rule IDs, dependency or workflow trigger changed.
+This establishes the original D00-equivalent benchmark and current
+quality-scope report/entrypoint parity. D09.2 and D09.4 now have
+recorded acceptance evidence; do not retroactively call the
+source-only D00 record a successful test run or set an unapproved
+RSS budget. Remaining D09 acceptance is deliberately not marked
+complete: reconcile the maintainer's actual full Doctor package
+result, the broader stress/inventory checklist and any resulting
+in-scope defects. Independent scheduled Clippy and CodeQL results
+are separate; no manual full tests or CI dispatch were made.
+
+### D09: independent package acceptance CI — 2026-12-24
+
+Input main `71694c88c08a5360a246d8048c392b94f41eb443`. The maintainer
+authorized the outstanding full Doctor package verification in CI
+without running the full workspace. Extract the existing Doctor job
+from aggregate CI into
+[Doctor Acceptance](../../../../.github/workflows/doctor-acceptance.yml).
+It runs the entire locked package suite with the same pinned Rust
+toolchain and warnings-denied environment; the observation-only corpus
+runs on main and the PR-base tests remain required. Aggregate CI calls
+the same implementation and its `needs.doctor.result` success gate
+is unchanged. Standalone manual dispatch is available, and a change to
+the new workflow definition on main validates the workflow itself;
+ordinary source pushes and PRs do not start the package suite. The
+separate new-finding PR hygiene gate is unchanged. Pinned Actionlint,
+action-pin verifier (three tests and repository check), four PR-base
+microtests, remediation/architecture gate, and documentation verification
+pass. The package suite itself is intentionally left to the new CI run.
+Record the exact run/commit and actual test results after execution.
+Do not claim acceptance merely because this workflow exists.
+
+**Verified package result:** [Doctor Acceptance run 51566708103](https://github.com/RusTokRs/RusTok/actions/runs/51566708103/job/159375021829)
+completed successfully on exact checked-out main
+`b6dd566351fbab52c7b6035a821d64907cf34244` (2026-12-24).
+The normal locked package suite reports 367 library, 126 CLI, 162
+examples and 30 logic tests passed: **685 passed / 0 failed / 6
+ignored** in total. The explicitly invoked selected repository corpus
+then passed separately (1 passed in 21.09 s; 21 files), as did four
+PR-base selector tests. This is the Doctor package result, not full
+platform CI; the ignored historical replays, discovery and manual
+benchmark were not run by the normal suite. The corpus output
+remains observation-only: SQL interpolation (1 non-control shared
+positive) and ignored validation result (37) are ready for review;
+seven other families lack a non-control shared positive. No incomplete
+files, full-record handoff deltas, legacy-only or preview-only
+observations in the nine corpus summaries. This is not authorization
+to migrate producers or add a duplicate analyzer.
+
+The result resolves the deferred package-test evidence for D00.3 and
+the shipped quality-scope D09 acceptance at the tested revision.
+At documentation refresh `9c11a1d71f77359310ee7c8b3d55ece01ee6a467`,
+Doctor sources/tests, its workflow, root manifests and lockfile,
+catalog, PR-base scripts and the 21 corpus sources are unchanged.
+Other owners and their manifests have changed; the result is recorded
+only for the checked-out SHA, not as proof of later workspace changes.
+D09.1/D09.3/D09.5 remain open for the final stress/inventory
+reconciliation, concrete in-scope defects and the maintainer's
+release decision.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged
@@ -3548,13 +3705,13 @@ Product scans or manually dispatched full CI.
 
 | Phase | Current status |
 | --- | --- |
-| D00 | D00.1, D00.2, D00.4 recorded. D00.3 integrated quality packet recorded at `0590131`; maintainer package test evidence outstanding, not a development blocker. |
+| D00 | Baseline and inventory recorded; D00.3 quality-scope benchmark, report parity and full package evidence now recorded in the [Doctor acceptance result](#d09-independent-package-acceptance-ci--2026-12-24). |
 | D01 / D02 | Binding and execution-root identity, source provenance, bounded CFG and reachability implementation slices exist and have package-test evidence. Complete phase/real-consumer acceptance is not recorded. |
 | D03 | Local definitions, May/Must facts, transfer, bounded fixpoint and evidence slices exist; package tests run, but general production replacement and the two-real-consumer exit are not accepted. |
 | D04 | SQL/validation previews and comparisons exist; recorded corpus found no confirmed new defect. Park the migrations rather than replaying the same inputs or switching producers without evidence. |
 | D05 | Existing source-quality checks maintained in production; broader semantic migration and event/cache/authority experiments deferred pending real owner evidence and stabilized contracts. |
 | D06–D08 | Separate Code Security classification, family coverage and taint analysis initiative; not enabled as a new production scanner. |
-| D09 | Substantial scoped performance, report safety and reliability improvements shipped. Quality acceptance evidence recorded; final package result deferred. Broader future-redesign stress/security checks are distinct. |
+| D09 | D09.2 and D09.4 quality scope accepted; full package and corpus passed at `b6dd566`. Final D09.1/D09.3/D09.5 inventory/stress reconciliation and release decision remain. Broader future-redesign stress/security checks are distinct. |
 
 ### Next actions, in order
 
@@ -3565,16 +3722,17 @@ Product scans or manually dispatched full CI.
 2. Keep the active quality rule set frozen for the recorded acceptance revision.
    The named, reproducible packet above already covers catalog and compiler
    overlap accounting;
-   scoped format/Clippy and remediation gate (maintainer package suite pending);
+   scoped format/Clippy and remediation gate (full Doctor package suite
+   passed at `b6dd566`);
    standalone/xtask/library and Git selector parity; JSON/CSV/Markdown/
    annotations/advisory-patch behavior, PR 0/1/2 outcomes, positive/negative
    controls, malformed and large-source cases, plus release wall time and peak
    RSS on representative non-Product inputs at 1/2/4 workers. Preserve evidence
    on matching inputs.
    Reuse existing fixtures, not the parked discovery sweeps.
-3. Record the deferred package result when available; do not hold up
-   ordinary maintenance or equate that result with the full redesign.
-   Stay in ordinary maintenance: only confirmed misses, false
+3. The deferred package result is recorded at `b6dd566`; reconcile
+   remaining stress/inventory coverage, without equating this result
+   with the full redesign. Stay in ordinary maintenance: only confirmed misses, false
    positives, reliability and measured performance cases; no duplicated
    rustc/Clippy/formatting checks or unproven domain assumptions.
 4. Resume D01–D03 common flow acceptance and specific D04/D05 migrations
@@ -6634,6 +6792,10 @@ native source coverage must not be inferred from imported or owner-only rules.
 
 ### D00.3 — Parity evidence still pending
 
+Historical initial status only; the [original D00 replay](#d09-replay-original-d00-and-close-delegated-clippy-profile-gap--2026-12-24)
+and [successful package result](#d09-independent-package-acceptance-ci--2026-12-24)
+now supply actual quality-scope evidence.
+
 Existing CLI fixtures cover baseline counts and renamed files, staged blobs and
 manifests, deterministic parallel reports, incomplete AST, patch application,
 compiler diagnostic path aliases, report destinations and exit codes.
@@ -6812,7 +6974,7 @@ analyzer or demand an external-result adapter.
   evidence, unsupported syntax, canonical ID, owning code, fixtures, and planned
   migration phase here or in a compact table in this plan. Inventory independent
   lexical rules separately; do not migrate syntax-only rules unnecessarily.
-- [ ] D00.3 — Capture deterministic JSON/CSV/Markdown/annotations/patch and
+- [x] D00.3 — Capture deterministic JSON/CSV/Markdown/annotations/patch and
   baseline/strict parity fixtures, including CLI/xtask paths, staged manifests,
   incomplete AST, and positive/negative owner exemptions. Capture a representative
   repository report without exposing secrets. Run the benchmark and record
@@ -7685,19 +7847,22 @@ auditable evidence, negative fixtures, and no whole-program proof claims.
   scans, duplicate source/graph buffers, excessive fact clones, pathological
   regular expressions, unbounded recursion and resource exhaustion. Fix
   concrete defects; preserve precision when removing redundant work.
-- [ ] D09.2 — Measure synthetic and real-repository release workloads against
+- [x] D09.2 — Measure synthetic and real-repository release workloads against
   D00 with the same inputs, build profile and machine. Record one/two/four
   workers (and meaningful additional counts), throughput, wall time and peak
-  RSS. Agree evidence-based budget before making it a regression threshold.
+  RSS. The [original D00 replay](#d09-replay-original-d00-and-close-delegated-clippy-profile-gap--2026-12-24)
+  records this for the quality scope; no regression threshold is approved.
 - [ ] D09.3 — Add stress fixtures for large functions, deeply nested/malformed
   source, dense CFGs, loops and branching, Unicode, generated/vendor exclusions,
   mixed feature cfg, and many findings. Check bounded failure/unknown handling
   and no panics on supported inputs.
-- [ ] D09.4 — Re-run CLI/library/xtask parity, all report and baseline formats,
+- [x] D09.4 — Re-run CLI/library/xtask parity, all report and baseline formats,
   security-only results only if a Doctor security mode is actually shipped,
   inclusive hygiene results, all Git selectors and deterministic output
   across worker counts. Review report redaction and
   input/output safety. Verify optional compiler/external evidence semantics.
+  Accepted for the shipped quality scope by the recorded report matrix and
+  focused controls; no new security mode is shipped.
 - [ ] D09.5 — Run scoped verification, catalog coverage and remediation gate.
   Resolve all known in-scope defects, record actual verification gaps rather
   than mark complete. Update local README and owner contract to match code,

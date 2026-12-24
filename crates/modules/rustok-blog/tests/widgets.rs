@@ -1,6 +1,6 @@
-mod support;
 #[path = "support/postgres.rs"]
 mod postgres_support;
+mod support;
 #[path = "support/transport.rs"]
 mod transport;
 use transport::{Fixture, fixture, fixture_on, http, request_context, router};

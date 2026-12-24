@@ -370,9 +370,9 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                     DbBackend::Sqlite,
                     "INSERT INTO registry_publication_evidence \
                      (id, request_id, authority, subject_digest_sha256, evidence_reference, \
-                      signature_digest_sha256, evidence_digest_sha256, created_at, attachment_revision) \
+                      signature_digest_sha256, evidence_digest_sha256, created_at, attachment_revision, stage_revision, recorded_request_revision) \
                      VALUES (?, 'request-fork', ?, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', \
-                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'), CASE WHEN ? = 'author_signature' THEN 2 ELSE NULL END)"
+                             'evidence://publication', CASE WHEN ? = 'author_signature' THEN ? ELSE NULL END, ?, datetime('now'), 2, CASE WHEN ? = 'marketplace_approval' THEN 3 ELSE NULL END, CASE WHEN ? = 'marketplace_approval' THEN 5 ELSE NULL END)"
                         .to_string(),
                     vec![
                         format!("evidence-{authority}").into(),
@@ -380,6 +380,7 @@ async fn imported_alloy_fork_stage_and_published_contract_preserve_parent_lineag
                         authority.into(),
                         "f".repeat(64).into(),
                         marker.to_string().repeat(64).into(),
+                        authority.into(),
                         authority.into(),
                     ],
                 ))
