@@ -18,7 +18,7 @@ workspace = true
 [[bin]]
 name = "rustok-migrate"
 path = "src/bin/rustok_migrate.rs"
-required-features = ["composition"]
+required-features = ["composition-base"]
 
 [[bin]]
 name = "export-migration-plan"

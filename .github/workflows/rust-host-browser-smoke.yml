@@ -104,24 +104,37 @@ jobs:
             --set ON_ERROR_STOP=1 \
             --command "CREATE ROLE ${RUSTOK_BROWSER_DATABASE_ROLE} LOGIN PASSWORD '${RUSTOK_BROWSER_DATABASE_PASSWORD}' CREATEDB NOSUPERUSER NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 12"
 
-      - name: Apply migrations and preserve browser database
+      - name: Resolve exact host and migration composition
+        env:
+          RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
+        run: |
+          set -euo pipefail
+          repo_root="$GITHUB_WORKSPACE"
+          source "$repo_root/scripts/build/release-composition-input.sh"
+          resolve_release_composition_input
+          server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
+          cargo tree --locked -p rustok-server --no-default-features --features "$server_features" \
+            --edges normal,build --prefix none --format '{p}|{f}' > "$RUNNER_TEMP/browser-server-features.log"
+          mapfile -t plans < <(awk -F'|' '$1 ~ /^rustok-migrations v/ { sub(/ \(\*\)$/, "", $2); print $2 }' "$RUNNER_TEMP/browser-server-features.log" | sort -u)
+          if [[ "${#plans[@]}" != 1 || ",${plans[0]}," != *,composition-base,* ]]; then
+            echo "Could not resolve the exact compiled migration composition" >&2
+            exit 1
+          fi
+          printf 'RUSTOK_BROWSER_SERVER_FEATURES=%s\n' "$server_features" >> "$GITHUB_ENV"
+          printf 'RUSTOK_BROWSER_MIGRATION_FEATURES=%s\n' "${plans[0]}" >> "$GITHUB_ENV"
+
+      - name: Apply exact selected migrations and preserve browser database
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-migrations
-          RUSTOK_MIGRATION_SMOKE_ADMIN_URL: postgres://${{ env.RUSTOK_BROWSER_DATABASE_ROLE }}:${{ env.RUSTOK_BROWSER_DATABASE_PASSWORD }}@127.0.0.1:5432/postgres
-          RUSTOK_MIGRATION_SMOKE_DB_NAME: ${{ env.RUSTOK_BROWSER_DATABASE }}
-          RUSTOK_MIGRATION_SMOKE_INCREMENTAL: "0"
-          RUSTOK_MIGRATION_SMOKE_ROLLBACK_LATEST: "0"
-          RUSTOK_MIGRATION_SMOKE_KEEP_DB: "1"
-          RUSTOK_MIGRATION_SMOKE_REUSE_DB: "0"
-        run: >-
-          cargo test
-          --locked
-          -p rustok-migrations
-          --test postgres_zero_migration_smoke
-          postgres_zero_migration_smoke_applies_from_empty_database
-          --
-          --ignored
-          --nocapture
+          PGPASSWORD: ${{ env.RUSTOK_BROWSER_DATABASE_PASSWORD }}
+          DATABASE_URL: postgres://${{ env.RUSTOK_BROWSER_DATABASE_ROLE }}:${{ env.RUSTOK_BROWSER_DATABASE_PASSWORD }}@127.0.0.1:5432/${{ env.RUSTOK_BROWSER_DATABASE }}
+        run: |
+          set -euo pipefail
+          createdb --host localhost --port 5432 --username "$RUSTOK_BROWSER_DATABASE_ROLE" "$RUSTOK_BROWSER_DATABASE"
+          cargo run --locked -p rustok-migrations --no-default-features \
+            --features "$RUSTOK_BROWSER_MIGRATION_FEATURES" --bin rustok-migrate -- up
+          cargo run --locked -p rustok-migrations --no-default-features \
+            --features "$RUSTOK_BROWSER_MIGRATION_FEATURES" --bin rustok-migrate -- status
 
       - name: Build embedded admin assets
         run: >-
@@ -141,12 +154,8 @@ jobs:
           RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
         run: |
           set -euo pipefail
-          repo_root="$GITHUB_WORKSPACE"
-          source "$repo_root/scripts/build/release-composition-input.sh"
-          resolve_release_composition_input
-          server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
           cargo build --locked -p rustok-server --bin rustok-server \
-            --no-default-features --features "$server_features"
+            --no-default-features --features "$RUSTOK_BROWSER_SERVER_FEATURES"
 
       - name: Provision disposable browser login
         run: |
