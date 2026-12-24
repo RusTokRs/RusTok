@@ -14,11 +14,13 @@ use flex::{
     persist_localized_values, validate_flex_attached_translation_locale_pair,
     validate_flex_attached_translation_resource_page,
 };
-use rustok_api::PortError;
+use rustok_api::{PortError, PortErrorKind};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition, FlexError};
 use rustok_events::DomainEvent;
 use rustok_events_module::owner_operation_receipts as idempotency;
+use rustok_taxonomy_ports::{SharedTaxonomyCategoryRevisionPort, verify_category_revision_batch};
+use sea_orm::DatabaseTransaction;
 use sea_orm::{AccessMode, DatabaseConnection, IsolationLevel, TransactionTrait};
 use serde::Serialize;
 use serde_json::{Map, Value as JsonValue};
@@ -49,11 +51,28 @@ struct OwnerApplyRequestHash<'a> {
 pub struct ServerFlexTaxonomyCategoryTranslationOwner {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    category_owner: SharedTaxonomyCategoryRevisionPort<DatabaseTransaction>,
 }
 
 impl ServerFlexTaxonomyCategoryTranslationOwner {
+    /// Explicit detached fixture; serving composition supplies its selected owner.
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self { db, event_bus }
+        Self::with_owner(
+            db,
+            event_bus,
+            rustok_taxonomy::in_process_taxonomy_category_revision_port(),
+        )
+    }
+    pub fn with_owner(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        category_owner: SharedTaxonomyCategoryRevisionPort<DatabaseTransaction>,
+    ) -> Self {
+        Self {
+            db,
+            event_bus,
+            category_owner,
+        }
     }
 
     async fn apply_under_lease(
@@ -73,8 +92,13 @@ impl ServerFlexTaxonomyCategoryTranslationOwner {
                 .await
                 .map_err(flex_storage_error)?
                 .schema;
-        let owner = rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
+        let owner = self
+            .category_owner
+            .lock_in_tx(&txn, tenant_id, entity_id)
             .await
+            .map_err(|error| taxonomy_owner_error(error, entity_id))?;
+        owner
+            .verify(tenant_id, entity_id)
             .map_err(|error| taxonomy_owner_error(error, entity_id))?;
         let before_values = load_attached_translation_localized_values(
             &txn,
@@ -169,14 +193,12 @@ impl ServerFlexTaxonomyCategoryTranslationOwner {
             )
             .await
             .map_err(flex_storage_error)?;
-            rustok_taxonomy::advance_category_owner_revision_in_tx(
-                &txn,
-                tenant_id,
-                entity_id,
-                owner.revision,
-            )
-            .await
-            .map_err(|error| taxonomy_owner_error(error, entity_id))?;
+            self.category_owner
+                .advance_in_tx(&txn, tenant_id, entity_id, owner.revision)
+                .await
+                .map_err(|error| taxonomy_owner_error(error, entity_id))?
+                .verify_advanced(tenant_id, entity_id, owner.revision)
+                .map_err(|error| taxonomy_owner_error(error, entity_id))?;
         }
 
         let after_values = load_attached_translation_localized_values(
@@ -312,8 +334,12 @@ impl FlexAttachedTranslationOwnerPort for ServerFlexTaxonomyCategoryTranslationO
             load_attached_translation_schema_in(&txn, tenant_id, TAXONOMY_CATEGORY_ENTITY_TYPE)
                 .await
                 .map_err(flex_storage_error)?;
-        let page = rustok_taxonomy::list_category_owner_revisions_in(&txn, tenant_id, after, limit)
+        let page = self
+            .category_owner
+            .list_on(&txn, tenant_id, after, limit)
             .await
+            .map_err(taxonomy_inventory_error)?;
+        page.verify(tenant_id, after, limit)
             .map_err(taxonomy_inventory_error)?;
         let ids = page
             .categories
@@ -380,13 +406,14 @@ impl FlexAttachedTranslationOwnerPort for ServerFlexTaxonomyCategoryTranslationO
             )
             .await
             .map_err(database_error)?;
-        let exists =
-            rustok_taxonomy::load_category_owner_revisions_in(&txn, tenant_id, &[entity_id])
-                .await
-                .map_err(taxonomy_inventory_error)?
-                .into_iter()
-                .next()
-                .is_some();
+        let rows = self
+            .category_owner
+            .read_on(&txn, tenant_id, &[entity_id])
+            .await
+            .map_err(taxonomy_inventory_error)?;
+        verify_category_revision_batch(tenant_id, &[entity_id], &rows)
+            .map_err(taxonomy_inventory_error)?;
+        let exists = rows.len() == 1;
         if !exists {
             return Err(FlexAttachedTranslationError::EntityNotFound {
                 entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE.to_string(),
@@ -750,38 +777,33 @@ fn decode_receipt(
     Ok(receipt)
 }
 
-fn taxonomy_inventory_error(error: rustok_taxonomy::TaxonomyError) -> FlexAttachedTranslationError {
-    match error {
-        rustok_taxonomy::TaxonomyError::Database(error) => {
-            FlexAttachedTranslationError::Storage(error.to_string())
+fn taxonomy_inventory_error(error: PortError) -> FlexAttachedTranslationError {
+    match error.kind {
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => {
+            FlexAttachedTranslationError::Storage(error.code)
         }
-        error => FlexAttachedTranslationError::OwnerInvariant(format!(
-            "Taxonomy Category inventory violates attached owner contract: {error}"
+        _ => FlexAttachedTranslationError::OwnerInvariant(format!(
+            "Taxonomy Category inventory violates attached owner contract: {}",
+            error.code
         )),
     }
 }
 
-fn taxonomy_owner_error(
-    error: rustok_taxonomy::TaxonomyError,
-    entity_id: Uuid,
-) -> FlexAttachedTranslationError {
-    match error {
-        rustok_taxonomy::TaxonomyError::TermNotFound(_) => {
-            FlexAttachedTranslationError::EntityNotFound {
-                entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE.to_string(),
-                entity_id,
-            }
+fn taxonomy_owner_error(error: PortError, entity_id: Uuid) -> FlexAttachedTranslationError {
+    match error.kind {
+        PortErrorKind::NotFound => FlexAttachedTranslationError::EntityNotFound {
+            entity_type: TAXONOMY_CATEGORY_ENTITY_TYPE.to_string(),
+            entity_id,
+        },
+        PortErrorKind::Conflict => FlexAttachedTranslationError::RevisionConflict {
+            revision: "resource",
+        },
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => {
+            FlexAttachedTranslationError::Storage(error.code)
         }
-        rustok_taxonomy::TaxonomyError::Conflict(_) => {
-            FlexAttachedTranslationError::RevisionConflict {
-                revision: "resource",
-            }
-        }
-        rustok_taxonomy::TaxonomyError::Database(error) => {
-            FlexAttachedTranslationError::Storage(error.to_string())
-        }
-        error => FlexAttachedTranslationError::OwnerInvariant(format!(
-            "Taxonomy Category owner mutation violates attached contract: {error}"
+        _ => FlexAttachedTranslationError::OwnerInvariant(format!(
+            "Taxonomy Category owner mutation violates attached contract: {}",
+            error.code
         )),
     }
 }

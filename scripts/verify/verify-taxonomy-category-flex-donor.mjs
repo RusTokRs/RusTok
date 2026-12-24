@@ -29,7 +29,7 @@ function rustFiles(root) {
 }
 
 requireAll('crates/modules/flex/src/entity_type.rs', [
-  'pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";',
+  'pub use flex_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;',
   "value.split('.').all(is_valid_field_key)",
 ]);
 
@@ -85,11 +85,11 @@ requireAll('crates/modules/rustok-taxonomy/src/owner_identity.rs', [
 ]);
 
 requireAll('crates/modules/rustok-taxonomy/src/category_delete.rs', [
-  'pub trait TaxonomyCategoryDeleteCleanupPort',
+  'pub use rustok_taxonomy_ports::TaxonomyCategoryDeleteCleanupPort;',
   'pub async fn delete_category_with_cleanup(',
-  'cleanup.cleanup_in_tx(&txn, tenant_id, category_id).await?;',
+  'cleanup.cleanup_in_tx(txn, tenant_id, category_id).await?;',
   'TaxonomyTermKind::Category',
-  'txn.commit().await?;',
+  'txn.commit().await.map_err(TaxonomyError::from)?;',
 ]);
 
 requireAll('apps/server/src/services/field_definition_registry_bootstrap.rs', [
@@ -99,27 +99,108 @@ requireAll('apps/server/src/services/field_definition_registry_bootstrap.rs', [
   'registry_bootstrap_registers_taxonomy_category_reference_donor',
 ]);
 
-requireAll('apps/server/src/services/flex_attached_values.rs', [
-  'update_registered_generic_values',
-  'resolve_registered_generic_values',
-  'delete_registered_generic_values',
+requireAll('crates/modules/flex/ports/src/generic_attached.rs', [
+  'pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";',
+  'pub trait FlexGenericAttachedValuesTransactionPort',
+  'pub struct FlexGenericSchemaFence',
+  'pub struct FlexGenericWriteProof',
+  'DeleteDonor',
+]);
+
+const genericNative = requireAll('crates/modules/flex/src/generic_attached_port.rs', [
+  'lock_field_definition_generation_in_tx',
+  'persist_prepared_generic_attached_values',
+  'record_flex_attached_translation_deleted_in_tx',
+  'ensure_empty(tx, scope)',
+]);
+for (const marker of ['.begin(', '.commit(', '.rollback(']) {
+  if (genericNative.includes(marker)) throw new Error(`native generic provider owns an independent transaction: ${marker}`);
+}
+
+requireAll('crates/modules/rustok-taxonomy/ports/src/category_owner.rs', [
+  'pub trait TaxonomyCategoryDeleteCleanupPort<T: Sync, E>',
+  'pub trait TaxonomyCategoryRevisionPort<T: Sync>',
+  'verify_category_revision_batch',
+  'verify_advanced',
+]);
+
+requireAll('crates/modules/rustok-taxonomy/src/services.rs', [
+  'Category deletion requires the selected attached-capability cleanup command',
+]);
+requireAll('crates/modules/rustok-taxonomy/src/module_term_mutation.rs', [
+  'Module Category deletion requires the selected attached-capability cleanup command',
+]);
+
+const selected = requireAll('apps/server/src/services/flex_attached_values.rs', [
+  'update_registered_generic_values_in_tx',
+  'resolve_registered_generic_values_with_port',
+  'delete_registered_generic_values_in_tx',
   'pub struct FlexAttachedValuesGraphqlAdapter',
-  'impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapter',
   'pub struct FlexTaxonomyCategoryDeleteCleanup',
-  'impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for FlexTaxonomyCategoryDeleteCleanup',
-  'delete_generic_attached_values(',
-  'rustok_taxonomy::taxonomy_term_identity_exists',
-  'rustok_taxonomy::TaxonomyTermKind::Category',
-  'let txn = db.begin().await?;',
-  'persist_prepared_generic_attached_values(',
+  'pub struct CategoryFlexRuntime',
+  'lock_schema_in_tx',
+  'verify_category_revision_batch',
+  'FlexGenericWriteKind::Update',
+  'FlexGenericWriteKind::Clear',
+  'FlexGenericWriteKind::DeleteDonor',
+  'verify_advanced',
   'txn.commit().await?;',
   'Err(Error::NotFound)',
 ]);
+for (const marker of ['delete_generic_attached_values(', 'persist_prepared_generic_attached_values(', 'rustok_taxonomy::lock_category_owner_revision_in_tx(']) {
+  if (selected.includes(marker)) throw new Error(`host Category storage/revision bypass: ${marker}`);
+}
 
 requireAll('apps/server/src/graphql/schema.rs', [
-  'FlexAttachedValuesGraphqlAdapter',
-  'FlexAttachedValuesGraphqlAdapter::new(db.clone())',
+  'FlexAttachedValuesGraphqlAdapter::new_governed(',
+  '.with_category_runtime(graphql_runtime_inputs.shared_get())',
   'Arc::new(attached_values)',
+]);
+requireAll('apps/server/src/services/module_event_dispatcher.rs', [
+  'in_process_generic_attached_values_transaction_port',
+  'in_process_taxonomy_category_revision_port',
+  'FlexTaxonomyCategoryDeleteCleanup::new(',
+  'storage.clone()',
+  'in_process_product_taxonomy_port_with_cleanup',
+]);
+requireAll('apps/server/src/services/mod.rs', [
+  'blog_category_delete_cleanup(',
+  'cleanup,',
+  'ServerFlexTaxonomyCategoryTranslationOwner::with_owner',
+  'ServerFlexTaxonomyCategoryTranslationProgressOwner::with_owner',
+]);
+const distribution = read('crates/modules/rustok-distribution/src/lib.rs');
+if (distribution.includes('extensions.insert(rustok_product::ports::ProductTaxonomyPortFactory(')) {
+  throw new Error('Declaration-only Product factory must not bypass selected Category cleanup');
+}
+requireAll('apps/server/src/services/commerce_provider_runtime.rs', [
+  'SharedProductTaxonomyPort', 'in_process_product_taxonomy_port_with_cleanup',
+  'SharedTaxonomyCategoryDeleteCleanupPort',
+]);
+const product = requireAll('crates/modules/rustok-distribution/src/product_taxonomy_port.rs', [
+  'category_cleanup',
+  'selected Category cleanup participant is unavailable',
+  'delete_module_leaf_category_in_tx',
+]);
+for (const marker of ['ProductCategoryFlexCleanup', 'flex::delete_generic_attached_values', 'flex::record_flex_attached_translation_deleted_in_tx']) {
+  if (product.includes(marker)) throw new Error(`Product Category cleanup bypass: ${marker}`);
+}
+requireAll('apps/server/src/services/flex_attached_translation_owner.rs', [
+  'category_owner',
+  'verify_category_revision_batch',
+  'verify_advanced',
+]);
+requireAll('apps/server/src/services/flex_attached_translation_progress_owner.rs', [
+  'category_owner',
+  'page.verify',
+]);
+requireAll('crates/modules/flex/tests/category_selected_contract.rs', [
+  'selected_category_contract_sqlite',
+  'selected_category_contract_postgres',
+  'delete_module_leaf_category_in_tx',
+  'delete_module_category_with_cleanup',
+  'corrupt: true',
+  "lifecycle='deleted'",
 ]);
 
 requireAll('apps/server/tests/taxonomy_category_flex_attached_postgres.rs', [

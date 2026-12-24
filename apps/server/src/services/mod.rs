@@ -299,20 +299,20 @@ pub mod module_event_dispatcher {
             .map(rustok_blog::BlogChannelAvailability::from_port)
             .unwrap_or_default();
 
-        #[cfg(feature = "mod-taxonomy")]
-        {
-            let cleanup: Arc<dyn rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort> =
-                Arc::new(super::flex_attached_values::FlexTaxonomyCategoryDeleteCleanup);
-            #[cfg(feature = "mod-blog")]
-            {
-                extensions.insert(rustok_content_orchestration::in_process_blog_taxonomy_port(
-                    db.clone(),
-                ));
-                extensions.insert(rustok_content_orchestration::blog_category_delete_cleanup(
-                    cleanup.clone(),
-                ));
-            }
-            extensions.insert(cleanup);
+        #[cfg(all(feature = "mod-taxonomy", feature = "mod-blog"))]
+        if registry.contains("taxonomy") && registry.contains("blog") {
+            let cleanup = extensions
+                .get::<rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort>()
+                .cloned()
+                .ok_or_else(|| {
+                    Error::Message("Selected Category cleanup participant is unavailable".into())
+                })?;
+            extensions.insert(rustok_content_orchestration::in_process_blog_taxonomy_port(
+                db.clone(),
+            ));
+            extensions.insert(rustok_content_orchestration::blog_category_delete_cleanup(
+                cleanup,
+            ));
         }
 
         #[cfg(feature = "mod-comments")]
@@ -526,15 +526,24 @@ pub mod module_event_dispatcher {
             if registry.contains("taxonomy") {
                 let event_bus =
                     crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
+                let category_owner = extensions
+                    .get::<rustok_taxonomy_ports::SharedTaxonomyCategoryRevisionPort<
+                        sea_orm::DatabaseTransaction,
+                    >>()
+                    .cloned()
+                    .ok_or_else(|| {
+                        Error::Message(
+                            "Selected Taxonomy Category revision participant unavailable".into(),
+                        )
+                    })?;
                 let owner = Arc::new(
-                    super::flex_attached_translation_owner::ServerFlexTaxonomyCategoryTranslationOwner::new(
-                        db.clone(),
-                        event_bus,
+                    super::flex_attached_translation_owner::ServerFlexTaxonomyCategoryTranslationOwner::with_owner(
+                        db.clone(), event_bus, category_owner.clone(),
                     ),
                 );
                 let progress = Arc::new(
-                    super::flex_attached_translation_progress_owner::ServerFlexTaxonomyCategoryTranslationProgressOwner::new(
-                        db.clone(),
+                    super::flex_attached_translation_progress_owner::ServerFlexTaxonomyCategoryTranslationProgressOwner::with_owner(
+                        db.clone(), category_owner,
                     ),
                 );
                 let changes = Arc::new(

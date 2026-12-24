@@ -2,6 +2,7 @@
 
 mod attached_values;
 mod definitions;
+mod generic_attached;
 mod policy;
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
@@ -16,6 +17,7 @@ use uuid::Uuid;
 
 pub use attached_values::*;
 pub use definitions::{FieldDefinitionView, FieldDefinitionViewSource};
+pub use generic_attached::*;
 pub use policy::{
     FlexAttachedFieldPolicy, FlexAttachedFieldPolicyError, FlexAttachedFieldPolicyResolution,
     FlexAttachedFieldPolicyResult, FlexDataClassification,

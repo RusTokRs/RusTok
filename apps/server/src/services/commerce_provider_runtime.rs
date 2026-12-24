@@ -775,11 +775,18 @@ pub fn attach_commerce_provider_registries(
 
     #[cfg(feature = "mod-product")]
     let product_taxonomy = Some(
-        host.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
-            .or_else(|| server.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>())
-            .map(|factory| (factory.0)(server.db_clone()))
+        host.shared_get::<rustok_product::ports::SharedProductTaxonomyPort>()
+            .or_else(|| host.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+                .map(|factory| (factory.0)(server.db_clone())))
+            .or_else(|| server.shared_get::<rustok_product::ports::SharedProductTaxonomyPort>())
+            .or_else(|| server.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+                .map(|factory| (factory.0)(server.db_clone())))
             .unwrap_or_else(|| {
-                rustok_distribution::in_process_product_taxonomy_port(server.db_clone())
+                rustok_distribution::in_process_product_taxonomy_port_with_cleanup(
+                    server.db_clone(),
+                    host.shared_get::<rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort>()
+                        .or_else(|| server.shared_get::<rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort>()),
+                )
             }),
     );
 

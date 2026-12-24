@@ -3,7 +3,7 @@ use rustok_core::field_schema::is_valid_field_key;
 pub const MAX_FLEX_ENTITY_TYPE_BYTES: usize = 64;
 pub use flex_ports::{ORDER_ENTITY_TYPE, PRODUCT_ENTITY_TYPE, TOPIC_ENTITY_TYPE, USER_ENTITY_TYPE};
 pub const ACCOUNTING_DOCUMENT_ENTITY_TYPE: &str = "accounting.document";
-pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";
+pub use flex_ports::TAXONOMY_CATEGORY_ENTITY_TYPE;
 
 /// Explicit product donor identity to owning module, not a prefix heuristic.
 /// A new attached donor must declare its owner as well as register its adapter.

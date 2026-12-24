@@ -29,3 +29,16 @@ the donor operation. The generic connection/transaction is the admitted
 caller's snapshot, never opened or committed by the selected Flex provider.
 The aggregate owner keeps schema, metadata and pure validation. No ORM, Core
 runtime or gRPC transaction implementation is imported into this package.
+
+The selected native **generic attached storage** contract
+(`FlexGenericAttachedValuesTransactionPort<T>`) applies to the registered
+`taxonomy.category` donor, whose shared values and exact-locale values both
+belong to Flex. It is separate from the historical donor metadata contract.
+The caller obtains a scoped schema-generation fence before locking the
+canonical Category owner, then verifies scoped update/read/clear evidence.
+Semantic change controls the Taxonomy owner's revision. Hard deletion uses
+a distinct operation that removes all capability rows and records the final
+Translation tombstone when prior resource state exists; field clear retains
+the donor and does not emit a hard-delete tombstone. Cleanup works regardless
+of tenant Flex enablement and must fail closed if the selected participant or
+installed storage is unavailable. All operations use the caller transaction.

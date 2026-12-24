@@ -522,6 +522,7 @@ impl User {
         let fields = FlexAttachedValuesService::resolve_registered_generic_values_with_port(
             db,
             selected.as_deref(),
+            None,
             self.tenant_id,
             "user",
             self.id,

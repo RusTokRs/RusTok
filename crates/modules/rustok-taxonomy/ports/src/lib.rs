@@ -1,5 +1,8 @@
 //! Published Taxonomy contracts for owner-scoped vocabulary reads.
 
+mod category_owner;
+pub use category_owner::*;
+
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;

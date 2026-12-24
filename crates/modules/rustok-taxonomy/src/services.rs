@@ -467,20 +467,11 @@ impl TaxonomyService {
                 "Module-owned Taxonomy terms must be deleted by their owning module",
             ));
         }
-        let media_deletion = if term.kind == TaxonomyTermKind::Category {
-            Some(
-                crate::category_presentation::CategoryMediaDeletion::capture_in_tx(
-                    &txn,
-                    tenant_id,
-                    term_id,
-                    security.user_id,
-                    self.event_bus(),
-                )
-                .await?,
-            )
-        } else {
-            None
-        };
+        if term.kind == TaxonomyTermKind::Category {
+            return Err(TaxonomyError::conflict(
+                "Category deletion requires the selected attached-capability cleanup command",
+            ));
+        }
         let translations = taxonomy_term_translation::Entity::find()
             .filter(taxonomy_term_translation::Column::TermId.eq(term_id))
             .filter(taxonomy_term_translation::Column::TenantId.eq(tenant_id))
@@ -522,9 +513,6 @@ impl TaxonomyService {
             return Err(TaxonomyError::conflict(
                 "taxonomy term changed before deletion could commit",
             ));
-        }
-        if let Some(media_deletion) = media_deletion {
-            media_deletion.finish_in_tx(&txn).await?;
         }
         txn.commit().await?;
         Ok(())

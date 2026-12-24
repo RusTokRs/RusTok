@@ -111,7 +111,8 @@ pub use generation::{
 pub use product_taxonomy_port::in_process_retained_product_taxonomy_port;
 #[cfg(feature = "mod-product")]
 pub use product_taxonomy_port::{
-    in_process_product_taxonomy_port, product_category_image_media_validator,
+    in_process_product_taxonomy_port, in_process_product_taxonomy_port_with_cleanup,
+    product_category_image_media_validator,
 };
 
 fn register_runtime_bridges(_extensions: &mut ModuleRuntimeExtensions) -> rustok_core::Result<()> {
@@ -200,15 +201,10 @@ pub fn build_runtime_extensions(
             groups_taxonomy_port::in_process_group_taxonomy_port,
         ));
     }
-    #[cfg(feature = "mod-product")]
-    if registry.contains("product")
-        && registry.contains("taxonomy")
-        && !extensions.contains::<rustok_product::ports::ProductTaxonomyPortFactory>()
-    {
-        extensions.insert(rustok_product::ports::ProductTaxonomyPortFactory(
-            product_taxonomy_port::in_process_product_taxonomy_port,
-        ));
-    }
+    // Product Category deletion requires a selected capability cleanup. A
+    // declaration-only factory cannot capture it; the host materializes the
+    // native Product Taxonomy provider after composing the cleanup participant.
+    // Explicit configured factories remain in the extension generation.
     register_selected_index_bridges(&mut extensions)?;
     materialize_index_schema_sources(&mut extensions)?;
     Ok(extensions)

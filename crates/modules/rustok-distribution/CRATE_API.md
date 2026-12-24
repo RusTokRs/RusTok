@@ -32,7 +32,7 @@
 
 - Registers selected platform domain modules into the registry. Social Graph is gated by `mod-social_graph` (required by Profiles); Flex by `mod-flex` (required by Docs); Forum selects Media without forcing Page Builder.
 - Bridges product indices when `mod-product` feature is enabled.
-- Publishes the Product Taxonomy port factory when Product and Taxonomy are both selected, while retaining an explicitly registered host factory.
+- Retains explicitly registered Product Taxonomy factories; the serving host materializes the default selected Product Taxonomy binding after Category lifecycle cleanup is composed. Declaration-only distribution does not publish a cleanup-less native factory.
 - Bridges inventory stock index when `mod-inventory` feature is enabled.
 - Bridges AI translation factories when `ai-translation` feature is enabled.
 

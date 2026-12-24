@@ -6,6 +6,9 @@ use flex::{
     load_attached_translation_resource_revisions, load_attached_translation_schema_in,
     validate_flex_attached_translation_locale_pair,
 };
+use rustok_api::{PortError, PortErrorKind};
+use rustok_taxonomy_ports::SharedTaxonomyCategoryRevisionPort;
+use sea_orm::DatabaseTransaction;
 use sea_orm::{AccessMode, DatabaseBackend, DatabaseConnection, IsolationLevel, TransactionTrait};
 use uuid::Uuid;
 
@@ -16,11 +19,22 @@ const PROGRESS_PAGE_SIZE: u16 = 200;
 #[derive(Clone)]
 pub struct ServerFlexTaxonomyCategoryTranslationProgressOwner {
     db: DatabaseConnection,
+    category_owner: SharedTaxonomyCategoryRevisionPort<DatabaseTransaction>,
 }
 
 impl ServerFlexTaxonomyCategoryTranslationProgressOwner {
+    /// Explicit detached fixture.
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self::with_owner(
+            db,
+            rustok_taxonomy::in_process_taxonomy_category_revision_port(),
+        )
+    }
+    pub fn with_owner(
+        db: DatabaseConnection,
+        category_owner: SharedTaxonomyCategoryRevisionPort<DatabaseTransaction>,
+    ) -> Self {
+        Self { db, category_owner }
     }
 }
 
@@ -67,14 +81,13 @@ impl FlexAttachedTranslationProgressOwnerPort
         let mut after = None;
 
         loop {
-            let page = rustok_taxonomy::list_category_owner_revisions_in(
-                &txn,
-                tenant_id,
-                after,
-                PROGRESS_PAGE_SIZE,
-            )
-            .await
-            .map_err(taxonomy_inventory_error)?;
+            let page = self
+                .category_owner
+                .list_on(&txn, tenant_id, after, PROGRESS_PAGE_SIZE)
+                .await
+                .map_err(taxonomy_inventory_error)?;
+            page.verify(tenant_id, after, PROGRESS_PAGE_SIZE)
+                .map_err(taxonomy_inventory_error)?;
             if page.categories.is_empty() {
                 break;
             }
@@ -175,13 +188,14 @@ fn validate_uuid(value: Uuid, label: &str) -> FlexAttachedTranslationResult<()> 
     Ok(())
 }
 
-fn taxonomy_inventory_error(error: rustok_taxonomy::TaxonomyError) -> FlexAttachedTranslationError {
-    match error {
-        rustok_taxonomy::TaxonomyError::Database(error) => {
-            FlexAttachedTranslationError::Storage(error.to_string())
+fn taxonomy_inventory_error(error: PortError) -> FlexAttachedTranslationError {
+    match error.kind {
+        PortErrorKind::Unavailable | PortErrorKind::Timeout => {
+            FlexAttachedTranslationError::Storage(error.code)
         }
-        error => FlexAttachedTranslationError::OwnerInvariant(format!(
-            "Taxonomy Category progress inventory violates attached owner contract: {error}"
+        _ => FlexAttachedTranslationError::OwnerInvariant(format!(
+            "Taxonomy Category progress inventory violates attached owner contract: {}",
+            error.code
         )),
     }
 }

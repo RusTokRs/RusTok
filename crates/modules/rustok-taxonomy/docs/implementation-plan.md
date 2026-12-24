@@ -1,5 +1,33 @@
 # Implementation plan for `rustok-taxonomy`
 
+## Selected Category/Flex lifecycle checkpoint (2026-12-25)
+
+Category uses the portable `TaxonomyCategoryRevisionPort<T>` for scoped identity,
+revision locking, compare-and-swap advance and bounded inventory; host Flex
+GraphQL values and attached Translation owner/progress use the same selected
+native Taxonomy participant. Flex's generic storage port owns schema fencing,
+shared and localized values, clear and hard-delete/tombstone semantics. Updates
+acquire the schema generation fence before the Category lock; deletes clean all
+capability data under the owner lock without acquiring a new schema lock. The
+owner transaction commits or rolls back values, revisions, cleanup and deletion
+as one operation.
+
+The published generic `TaxonomyCategoryDeleteCleanupPort<T,E>` is injected
+by host composition into Product's revision-checked leaf deletion and Blog's
+module Category deletion; Distribution no longer publishes an unbound default
+Product factory. Both host and background Product composition reuse the
+selected native instance. Explicit host-provided overrides remain supported;
+missing cleanup fails closed. Generic `delete_term` and `delete_module_term_in_tx` refuse Category, including
+unprotected global Categories, and leave Tag deletion unchanged.
+
+Evidence: real SQLite/PostgreSQL selected Category contract scenarios passed:
+shared/exact locale, unchanged revision, tenant isolation, generic bypass
+refusal, corrupt cleanup rollback, clear without deleting the owner, canonical
+global delete, Blog module delete, Product leaf delete and final PostgreSQL
+Translation tombstone. Server Product/Blog/Taxonomy/Flex profile compiled; Category hierarchy (8/8) and presentation/Media (23/23) regression tests passed. The CAT-4
+static guard now checks selected contracts rather than obsolete call spellings.
+Selected Tenant locale and general definition/schema authority remain follow-up.
+
 ## Current state
 
 `rustok-taxonomy` is the canonical shared classification capability. It owns stable term identity,

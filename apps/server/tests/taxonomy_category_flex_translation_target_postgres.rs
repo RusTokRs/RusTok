@@ -434,7 +434,7 @@ async fn run_contract(database: PostgresDatabase) -> TestResult<()> {
             tenant_id,
             category_id,
             admin(),
-            &FlexTaxonomyCategoryDeleteCleanup,
+            &FlexTaxonomyCategoryDeleteCleanup::detached(),
         )
         .await?;
 

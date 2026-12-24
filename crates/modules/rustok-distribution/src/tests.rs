@@ -216,13 +216,15 @@ fn selected_product_bridge_publishes_schema_and_source_factory() {
         factory.owner_module() == "product"
             && factory.factory_name() == super::product_index::PRODUCT_INDEX_SOURCE
     }));
-    assert!(extensions.contains::<rustok_product::ports::ProductTaxonomyPortFactory>());
+    // A declaration-only native Product factory cannot capture the selected
+    // Category cleanup; the serving host must materialize the actual binding.
+    assert!(!extensions.contains::<rustok_product::ports::ProductTaxonomyPortFactory>());
     let host = extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(
         sea_orm::DatabaseConnection::default(),
     ));
     assert!(
         host.shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
-            .is_some()
+            .is_none()
     );
 }
 

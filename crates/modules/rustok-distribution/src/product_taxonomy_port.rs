@@ -87,6 +87,7 @@ impl TaxonomyCategoryMediaReferenceValidator for ProductCategoryImageMediaValida
 struct TaxonomyProductTaxonomyPortAdapter {
     db: DatabaseConnection,
     owner: Arc<dyn EmbeddedTaxonomyOwnerPort>,
+    category_cleanup: Option<rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort>,
     #[cfg(feature = "mod-media")]
     retained: Option<RetainedCategoryImageWriter>,
 }
@@ -541,7 +542,6 @@ impl ProductTaxonomyPort<DatabaseConnection, DatabaseTransaction, CommerceError,
         Ok(())
     }
 
-    #[cfg(feature = "mod-flex")]
     async fn delete_category_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -560,13 +560,16 @@ impl ProductTaxonomyPort<DatabaseConnection, DatabaseTransaction, CommerceError,
                 "category delete sibling set is incomplete",
             ));
         }
+        let cleanup = self.category_cleanup.as_deref().ok_or_else(|| {
+            taxonomy_projection_error("selected Category cleanup participant is unavailable")
+        })?;
         rustok_taxonomy::delete_module_leaf_category_in_tx(
             txn,
             tenant_id,
             category_id,
             "product",
             expected_owner_revision,
-            &ProductCategoryFlexCleanup,
+            cleanup,
         )
         .await
         .map_err(map_taxonomy_sync_error)?;
@@ -754,46 +757,20 @@ fn category_image_error(error: TaxonomyError) -> PortError {
     }
 }
 
-#[cfg(feature = "mod-flex")]
-struct ProductCategoryFlexCleanup;
-
-#[cfg(feature = "mod-flex")]
-#[async_trait]
-impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for ProductCategoryFlexCleanup {
-    async fn cleanup_in_tx(
-        &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        category_id: Uuid,
-    ) -> TaxonomyResult<()> {
-        // Clean installed capability data even if the tenant disabled Flex
-        // after authoring it. Missing storage must fail closed, not skip cleanup.
-        flex::delete_generic_attached_values(
-            txn,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: flex::TAXONOMY_CATEGORY_ENTITY_TYPE,
-                entity_id: category_id,
-            },
-        )
-        .await
-        .map_err(|error| TaxonomyError::Database(sea_orm::DbErr::Custom(error.to_string())))?;
-        flex::record_flex_attached_translation_deleted_in_tx(
-            txn,
-            tenant_id,
-            flex::TAXONOMY_CATEGORY_ENTITY_TYPE,
-            category_id,
-        )
-        .await
-        .map_err(|error| TaxonomyError::Database(sea_orm::DbErr::Custom(error.to_string())))?;
-        Ok(())
-    }
-}
-
 /// Constructs an in-process `ProductTaxonomyPort` adapter backed by the native Taxonomy module.
 pub fn in_process_product_taxonomy_port(db: DatabaseConnection) -> Arc<NativeProductTaxonomyPort> {
+    in_process_product_taxonomy_port_with_cleanup(db, None)
+}
+
+/// Selected Category lifecycle participant is injected at composition.
+/// A missing binding refuses hard deletion rather than constructing Flex.
+pub fn in_process_product_taxonomy_port_with_cleanup(
+    db: DatabaseConnection,
+    category_cleanup: Option<rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort>,
+) -> Arc<NativeProductTaxonomyPort> {
     Arc::new(TaxonomyProductTaxonomyPortAdapter {
         owner: in_process_taxonomy_owner(db.clone(), None),
+        category_cleanup,
         db,
         #[cfg(feature = "mod-media")]
         retained: None,
@@ -818,6 +795,7 @@ pub fn in_process_retained_product_taxonomy_port(
     }
     Ok(Arc::new(TaxonomyProductTaxonomyPortAdapter {
         owner: in_process_taxonomy_owner(db.clone(), Some(events.clone())),
+        category_cleanup: None,
         db,
         retained: Some(RetainedCategoryImageWriter { runtime, events }),
     }))

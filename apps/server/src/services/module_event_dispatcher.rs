@@ -926,6 +926,42 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     )?;
     let db = runtime_ctx.db_clone();
 
+    #[cfg(feature = "mod-taxonomy")]
+    if registry.contains("taxonomy") {
+        use flex_ports::SharedFlexGenericAttachedValuesTransactionPort;
+        use rustok_taxonomy_ports::SharedTaxonomyCategoryRevisionPort;
+        type Storage = SharedFlexGenericAttachedValuesTransactionPort<sea_orm::DatabaseTransaction>;
+        type Owner = SharedTaxonomyCategoryRevisionPort<sea_orm::DatabaseTransaction>;
+        // Category cleanup is a lifecycle obligation even if Flex was turned
+        // off for a tenant. Only the composition root binds the native owner.
+        let storage = extensions
+            .get::<Storage>()
+            .cloned()
+            .or_else(|| runtime_ctx.shared_get::<Storage>())
+            .unwrap_or_else(flex::in_process_generic_attached_values_transaction_port);
+        let owner = extensions
+            .get::<Owner>()
+            .cloned()
+            .or_else(|| runtime_ctx.shared_get::<Owner>())
+            .unwrap_or_else(rustok_taxonomy::in_process_taxonomy_category_revision_port);
+        let cleanup: rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort = Arc::new(
+            crate::services::flex_attached_values::FlexTaxonomyCategoryDeleteCleanup::new(
+                storage.clone(),
+            ),
+        );
+        let category = crate::services::flex_attached_values::CategoryFlexRuntime::new(
+            storage.clone(),
+            owner.clone(),
+        );
+        runtime_ctx.shared_insert(cleanup.clone());
+        runtime_ctx.shared_insert(storage.clone());
+        runtime_ctx.shared_insert(owner.clone());
+        extensions.insert(storage);
+        extensions.insert(owner);
+        extensions.insert(cleanup);
+        extensions.insert(category);
+    }
+
     #[cfg(feature = "mod-tax")]
     if !settings.runtime.is_registry_only() {
         type Tax = Arc<dyn rustok_tax_ports::TaxCalculationPort>;
@@ -1110,9 +1146,33 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                 #[cfg(not(feature = "mod-inventory"))]
                 let product_inventory = None;
 
-                let product_taxonomy = Some(rustok_distribution::in_process_product_taxonomy_port(
-                    db.clone(),
-                ));
+                let product_taxonomy = extensions
+                    .get::<rustok_product::ports::SharedProductTaxonomyPort>()
+                    .cloned()
+                    .or_else(|| {
+                        extensions
+                            .get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+                            .map(|factory| (factory.0)(db.clone()))
+                    })
+                    .or_else(|| {
+                        runtime_ctx.shared_get::<rustok_product::ports::SharedProductTaxonomyPort>()
+                    })
+                    .or_else(|| {
+                        runtime_ctx
+                            .shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+                            .map(|factory| (factory.0)(db.clone()))
+                    })
+                    .unwrap_or_else(|| {
+                        rustok_distribution::in_process_product_taxonomy_port_with_cleanup(
+                            db.clone(),
+                            extensions
+                                .get::<rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort>()
+                                .cloned(),
+                        )
+                    });
+                runtime_ctx.shared_insert(product_taxonomy.clone());
+                extensions.insert(product_taxonomy.clone());
+                let product_taxonomy = Some(product_taxonomy);
                 let field_definitions =
                     crate::services::field_definition_registry_bootstrap::build_selected_field_def_registry(
                         &event_bus,

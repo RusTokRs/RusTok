@@ -44,6 +44,7 @@
 - `rustok-taxonomy-ports::TaxonomyAttachedTagNamesReadPort`: Bounded tenant-scoped Tag vocabulary snapshots, with the canonical `TaxonomyOwnerTermNames` locale-chain resolution. Trusted service/system claim and deadline are required; foreign and missing IDs are omitted. This storage-free contract serves the Profiles read path.
 - `TaxonomyService`: Canonical dictionary service for managing shared and module-local terms.
 - `TaxonomyOwnerReader` & `TaxonomyOwnerCategoryReader`: Read ports for owner categories and term hierarchies.
+- `TaxonomyCategoryRevisionPort<T>`: selected native revision and identity contract, including bounded inventory and exact scoped CAS. See [Category owner contracts](ports/src/category_owner.rs).
 - `EmbeddedTaxonomyOwnerPort::ensure_module_tags_in_tx`: resolves existing
   terms in the selected tenant's module scope, then in that tenant's global
   scope, before creating a module-scoped term. Reusing an existing term
@@ -61,7 +62,7 @@
 - `TaxonomyService::delete_module_category_with_cleanup` preserves the callback's typed error while rolling back the canonical delete on refusal.
 - `move_module_category_in_tx` moves a module-owned Category under the hierarchy writer lock, validates the candidate graph, normalizes both affected sibling sets and advances the canonical owner revision for every category whose parent or position actually changes. The consumer owns authorization, expected-revision/sibling-snapshot admission, policy checks and transactional events.
 - `delete_module_leaf_category_in_tx` shares canonical deletion evidence with the existing command, compares a positive owner revision, requires a leaf, compacts siblings and calls explicit host cleanup in the caller transaction. The caller owns authorization and must roll back on every refusal.
-- `TaxonomyCategoryDeleteCleanupPort`: Cleans category tree references and compacts siblings upon category deletion.
+- `TaxonomyCategoryDeleteCleanupPort<T,E>` (published in Taxonomy ports): selected attached-capability cleanup inside the canonical Category delete transaction. Taxonomy owns hierarchy and sibling compaction; the collaborator cleans only capability-owned state. Generic `delete_term` and `delete_module_term_in_tx` refuse Category.
 - `TaxonomyTranslationTargetProvider`: Handles exact-locale translation synchronization and change tracking.
 
 ### Input DTOs/Commands

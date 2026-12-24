@@ -192,6 +192,7 @@ mod-automation = ["mod-workflow", "rustok-admin?/ui-automation", "dep:rustok-aut
 
 [dependencies]
 flex-ports.workspace = true
+rustok-taxonomy-ports.workspace = true
 rustok-customer-ports = { workspace = true, optional = true }
 libc.workspace = true
 rustok-core = { workspace = true, features = ["redis-cache", "server"] }

@@ -69,5 +69,7 @@ tonic = { workspace = true, optional = true, features = ["tls-ring"] }
 url = { workspace = true, optional = true }
 
 [dev-dependencies]
+rustok-taxonomy = { workspace = true, features = ["server"] }
+rustok-taxonomy-ports.workspace = true
 rustok-outbox.workspace = true
 tokio.workspace = true
