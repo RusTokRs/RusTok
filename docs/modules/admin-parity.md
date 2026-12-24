@@ -105,6 +105,11 @@ independently of embedded or standalone Leptos results.
   recovery plans at entry and refuses commands based on failed recovery reads.
   Its paired registry/tenant-settings refresh must reach acknowledged
   lifecycle revisions before admitting another write.
+  Next Admin serializes lifecycle commands across its child dialogs and
+  transition controls until owner reconciliation settles. Exact settings and
+  recovery replay keys survive child remount within the admitted workspace;
+  parent scope replacement invalidates them. Registry governance remains a
+  separate owner-contract surface.
   Digital Keys also uses existing
   owner HTTP operations. Its Leptos journal still needs native parity
   before [dual-path acceptance](../UI/module-package-architecture.md).

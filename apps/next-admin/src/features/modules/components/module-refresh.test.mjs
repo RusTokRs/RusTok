@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createWorkspaceCommandGate } from './workspace-command.ts';
 import {
   admitsModuleCommand,
   isModuleRefreshCurrent,
@@ -211,4 +212,30 @@ test('failed tenant reconciliation blocks tenant writes even with an idle platfo
   };
   assert.equal(admitsModuleCommand(observation, 'tenant'), false);
   assert.equal(admitsModuleCommand(observation, 'platform'), false);
+});
+
+test('workspace write gate serializes every command until reconciliation releases it', () => {
+  const scope = {};
+  const gate = createWorkspaceCommandGate();
+  assert.equal(gate.acquire(scope, {}), null);
+  const lease = gate.acquire(scope, scope);
+  assert.ok(lease);
+  assert.equal(gate.isBusy(), true);
+  assert.equal(gate.acquire(scope, scope), null);
+  assert.equal(gate.owns(lease, scope), true);
+  assert.equal(gate.release(lease), true);
+  assert.ok(gate.acquire(scope, scope));
+});
+
+test('late completion from a replaced workspace cannot release the newer lease', () => {
+  const scope = {};
+  const gate = createWorkspaceCommandGate();
+  const previous = gate.acquire(scope, scope);
+  gate.reset();
+  const current = gate.acquire(scope, scope);
+  assert.ok(current);
+  assert.equal(gate.owns(previous, scope), false);
+  assert.equal(gate.release(previous), false);
+  assert.equal(gate.owns(current, scope), true);
+  assert.equal(gate.release(current), true);
 });
