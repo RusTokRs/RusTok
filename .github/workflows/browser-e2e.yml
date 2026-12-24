@@ -99,6 +99,10 @@ jobs:
         run: npm run typecheck
       - name: Install Chromium
         run: npx --no-install playwright install --with-deps chromium
+      - name: Verify canonical Forum feed route contract
+        run: >-
+          node --experimental-strip-types --test --test-name-pattern "topic feed uses the canonical owner locale"
+          packages/rustok-forum/src/components/storefront-navigation.test.mjs
       - name: Verify published home and owner section navigation
         run: npm run test:e2e:fly-host -- --grep "assigned site root|Blog composes|shared demo links|Forum heading fallback"
       - name: Upload demo smoke diagnostics

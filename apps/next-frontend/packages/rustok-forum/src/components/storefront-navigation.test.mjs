@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { revealScrollportItem, tocScrollDelta } from '../../../../src/shared/ui/table-of-contents-scroll.ts';
 import { hasTopicFeedNarrowing } from './topic-feed-selection.ts';
-import { forumBreadcrumbTrail, forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumNewTopicTarget, forumRelatedTopics, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
+import { forumBreadcrumbTrail, forumCategoryHref, forumCategoryContext, forumCategoryLink, forumDiscussionReturnHref, forumFeedHref, forumFeedReturnHref, forumFeedTabHref, forumNewTopicTarget, forumRelatedTopics, forumReplyHref, forumSearchHref, forumTagHref, forumTopicFeedHref, forumTopicHref, forumTopicShareHref, normalizeForumFeedTab, normalizeForumSearch, normalizeForumTagId } from './category-route.ts';
 import { isForumReplyId, focusForumReplyPost } from './reply-anchor.ts';
 import { forumThreadActiveAnchor, forumThreadOutline, forumThreadParentLink, forumThreadPostNumbers, threadReplyAnchor } from './thread-outline.ts';
 
@@ -353,6 +353,19 @@ test('a topic card opens its replies without losing the list return query', () =
   const detail = readFileSync(new URL('./topic-detail-view.tsx', import.meta.url), 'utf8');
   assert.match(detail, /<h2 id=\{THREAD_REPLIES\}[^>]*>/);
   assert.match(detail, /visibleReplies\.map\(\(reply, idx\) =>/);
+});
+
+test('topic feed uses the canonical owner locale and rejects invalid routes', () => {
+  const topic = { id: '550e8400-e29b-41d4-a716-446655440000', slug: 'first-run-faq', effectiveLocale: 'ru' };
+  const route = forumTopicHref(topic);
+  assert.equal(route, '/ru/forum/t/550e8400e29b41d4/first-run-faq');
+  assert.equal(forumTopicFeedHref(route, { tab: 'solved' }), route + '?feedTab=solved');
+  assert.equal(forumTopicHref({ ...topic, slug: '../other' }), undefined);
+  assert.equal(forumTopicHref({ ...topic, id: 'invalid' }), undefined);
+  const feed = readFileSync(new URL('./topic-feed.tsx', import.meta.url), 'utf8');
+  assert.match(feed, /forumTopicHref\(topic\)/);
+  assert.match(feed, /forumTopicFeedHref\(topicRoute, feedContext\)/);
+  assert.doesNotMatch(feed, /\$\{locale\}\/forum\/t\/\$\{topic\.id\}/);
 });
 
 test('the solved badge opens the accepted reply and preserves the return feed', () => {

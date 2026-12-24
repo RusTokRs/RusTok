@@ -40,6 +40,69 @@ function sectionHref(locale, section) {
   return href;
 }
 
+// Real starter text and slugs, synthetic owner IDs and response projections.
+const starterArticle = blueprint.content.blog.posts.find(post => post.slug === 'welcome-to-rustok' && post.publish);
+const starterTopic = blueprint.content.forum.topics.find(topic => topic.slug === 'first-run-faq');
+const starterCategory = blueprint.content.forum.categories.find(category => category.slug === starterTopic?.category_slug);
+const starterSolution = starterTopic?.replies.find(reply => reply.is_solution);
+if (!starterArticle || !starterTopic || !starterCategory || !starterSolution) {
+  throw new Error('Missing canonical starter article, forum topic or accepted reply');
+}
+const forumTopicId = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
+const forumCategoryId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+const forumSolutionId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
+const forumShortId = 'cccccccccccc4ccc';
+const timestamp = '2026-11-13T10:00:00Z';
+
+// This is a fixture projection of the seed's plain text, not the Rust
+// rich-text sanitizer or owner service. Keep text escaped and the doc typed.
+function textView(text) {
+  const paragraphs = text.split(/\n\s*\n/).map(value => value.trim()).filter(Boolean);
+  const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return {
+    document: { type: 'doc', content: paragraphs.map(text => ({
+      type: 'paragraph', content: [{ type: 'text', text }],
+    })) },
+    html: paragraphs.map(text => '<p>' + escape(text) + '</p>').join(''),
+  };
+}
+function article(locale) {
+  const translation = locale === blueprint.locale ? starterArticle : starterArticle.translations[locale];
+  if (!translation) return null;
+  return {
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+    effectiveLocale: locale, title: translation.title, slug: starterArticle.slug,
+    excerpt: translation.excerpt, featuredImageUrl: null,
+    authorId: null, authorProfile: null, categoryId: null, categoryName: null,
+    tags: [], publishedAt: timestamp, version: 1, updatedAt: timestamp,
+    seoTitle: null, seoDescription: null, content: textView(translation.content_markdown),
+    contentPlainText: translation.content_markdown,
+    publicComments: { availability: 'AVAILABLE', cachedSnapshot: false, items: [], total: 0 },
+  };
+}
+const forumTopic = {
+  id: forumTopicId, effectiveLocale: blueprint.locale, availableLocales: [blueprint.locale],
+  categoryId: forumCategoryId, authorId: null,
+  title: starterTopic.title, slug: starterTopic.slug,
+  status: 'open', tagTerms: [], isPinned: starterTopic.is_pinned, isLocked: false,
+  replyCount: 1, createdAt: timestamp, updatedAt: timestamp, solutionReplyId: forumSolutionId,
+  voteScore: 0, coverUrl: null, quoteRevisionId: null, savedQuotes: [],
+  body: textView(starterTopic.body_markdown), bodyPlainText: starterTopic.body_markdown,
+  canManageSolution: false, canManageCover: false,
+};
+const forumReply = {
+  id: forumSolutionId, effectiveLocale: blueprint.locale, topicId: forumTopicId, authorId: null,
+  quoteRevisionId: null, savedQuotes: [],
+  content: textView(starterSolution.body_markdown), contentPlainText: starterSolution.body_markdown,
+  status: 'approved', parentReplyId: null, isSolution: true, createdAt: timestamp, updatedAt: timestamp,
+};
+const forumCategory = {
+  id: forumCategoryId, effectiveLocale: blueprint.locale,
+  name: starterCategory.name, slug: starterCategory.slug, description: starterCategory.description,
+  icon: null, color: null, imageUrl: null, coverUrl: null, parentId: null,
+  topicCount: 1, replyCount: 1,
+};
+
 const product = {
   id: productId, status: 'published', handle: 'cup', sellerId, vendor: null,
   productType: null, tags: [], publishedAt: null, images: [], attributes: [],
@@ -151,40 +214,65 @@ createServer(async (req, res) => {
             '<div data-rustok-forum-workspace="topics-v1"></div>' +
             '<div data-rustok-forum-workspace="v1"></div>',
         }
-        : null;
+        : payload.variables?.section === 'FORUM_TOPIC'
+          ? {
+            locale, artifactHash: 'fake-forum-topic-hash-' + locale, css: '',
+            html: '<h1 data-rustok-forum-heading-fallback="topic-v1">Smoke Forum topic layout</h1>' +
+              '<div data-rustok-forum-workspace="v1"></div>',
+          }
+          : null;
     return send(res, 200, { data: { storefrontSectionHome: home } });
   }
   if (op === 'BlogCategories') return send(res, 200, { data: { blogCategories: { items: [], total: 0 } } });
   if (op === 'BlogTags') return send(res, 200, { data: { blogTags: { items: [], total: 0 } } });
   if (op === 'PublishedPosts') {
-    const items = payload.variables?.filter?.locale === 'en' ? [{
-      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
-      effectiveLocale: 'en', title: 'Smoke platform article', slug: 'smoke-platform-article',
-      excerpt: 'A published demonstration article', featuredImageUrl: null,
-      authorId: null, authorProfile: null, categoryId: null, categoryName: null,
-      tags: [], publishedAt: '2026-11-13T10:00:00Z',
-    }] : [];
-    return send(res, 200, { data: { posts: { items, nextCursor: null } } });
+    const post = article(payload.variables?.filter?.locale);
+    return send(res, 200, { data: { posts: { items: post ? [post] : [], nextCursor: null } } });
+  }
+  if (op === 'PublishedPost') {
+    const post = payload.variables?.slug === starterArticle.slug ? article(payload.variables?.locale) : null;
+    return send(res, 200, { data: { postBySlug: post } });
+  }
+  if (op === 'BlogReactionSnapshot') {
+    return send(res, 200, { data: { reactionSnapshot: {
+      catalog: { keys: ['like'], selectionMode: 'SINGLE', maxSelected: 1 },
+      actorState: null, aggregates: [],
+    } } });
   }
   if (op === 'StorefrontForumCategories') {
-    const items = [{
-      id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', effectiveLocale: 'en',
-      name: 'Smoke community', slug: 'smoke-community', description: null,
-      icon: null, color: null, imageUrl: null, coverUrl: null, parentId: null,
-      topicCount: 1, replyCount: 0,
-    }];
-    return send(res, 200, { data: { forumStorefrontCategories: { items, pageInfo: { totalCount: 1 } } } });
+    return send(res, 200, { data: { forumStorefrontCategories: { items: [forumCategory], pageInfo: { totalCount: 1 } } } });
   }
   if (op === 'StorefrontForumAudienceTopics') {
-    const items = [{
-      id: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1', effectiveLocale: 'en',
-      categoryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', authorId: null,
-      title: 'Smoke community discussion', slug: 'smoke-community-discussion',
-      status: 'published', tagTerms: [], isPinned: false, isLocked: false,
-      replyCount: 0, createdAt: '2026-11-13T10:00:00Z', solutionReplyId: null,
-      voteScore: 0, coverUrl: null,
-    }];
+    const categoryId = payload.variables?.categoryId;
+    const items = !categoryId || categoryId === forumCategoryId ? [forumTopic] : [];
     return send(res, 200, { data: { forumStorefrontAudienceTopics: { items, nextCursor: null } } });
+  }
+  if (op === 'StorefrontForumTopicRouteDecision') {
+    const { locale, shortId, slug } = payload.variables ?? {};
+    const decision = locale === blueprint.locale && shortId === forumShortId && slug === starterTopic.slug
+      ? {
+        requestedLocale: locale, requestedShortId: shortId, requestedSlug: slug,
+        disposition: 'CANONICAL', canonical: {
+          topicId: forumTopicId, locale, shortId, slug,
+          path: '/' + locale + '/forum/t/' + shortId + '/' + slug,
+        },
+      }
+      : null;
+    return send(res, 200, { data: { forumStorefrontTopicRouteDecision: decision } });
+  }
+  if (op === 'StorefrontForumTopic') {
+    return send(res, 200, { data: {
+      forumStorefrontAudienceTopic: payload.variables?.id === forumTopicId ? forumTopic : null,
+    } });
+  }
+  if (op === 'StorefrontForumReplies') {
+    return send(res, 200, { data: { forumStorefrontReplies: {
+      items: payload.variables?.topicId === forumTopicId && !payload.variables?.after ? [forumReply] : [],
+      nextCursor: null,
+    } } });
+  }
+  if (op === 'StorefrontForumMemberCards') {
+    return send(res, 200, { data: { forumMemberCards: [] } });
   }
   if (op === 'StorefrontPage') {
     return send(res, 200, { data: { selectedPage: {

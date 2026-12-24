@@ -59,6 +59,10 @@ and Pages and does not change the website homepage.
   `/{locale}/forum/t/{short_id}/{slug}` with immutable redirect/tombstone history
   and a Rust storefront mount; ID routes remain compatibility paths. The Next.js storefront serves the same prefix at
   `src/app/[locale]/forum/t/[...slug]`, so a link the owner authors resolves on both hosts.
+  Both topic feeds generate canonical routes from the admitted topic identity,
+  **effective** locale and current slug, preserving return-feed filters. The
+  requested feed locale must not replace the topic's effective locale on fallback;
+  UUID compatibility routes are not new public feed links.
 - A selected merged-source ID resolves through the immutable
   `forum_topic_merge_operations` chain to the terminal retained topic.
   `GET /api/forum/topics/{id}` returns an authorization-safe `308 Permanent Redirect`

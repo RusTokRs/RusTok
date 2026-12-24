@@ -12,6 +12,11 @@ import { resolve } from 'node:path';
 // hydration and router. Only the API is fake; it says nothing about deployed backend policy/CSP.
 const api = `http://127.0.0.1:${Number(process.env.FLY_HOST_API_PORT || 3311)}`;
 const variantId = '11111111-1111-4111-8111-111111111111';
+const englishArticle = 'Welcome to RusToK: a universal modular platform';
+const russianArticle = 'Добро пожаловать в RusToK: универсальная модульная платформа';
+const faqTitle = 'Часто задаваемые вопросы (FAQ) по первому запуску сервера';
+const faqPath = '/ru/forum/t/cccccccccccc4ccc/first-run-faq';
+const acceptedReplyId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
 type MockRequest = {
   op: string;
   variables: { input?: { variantId?: string; quantity?: number }; quantity?: number; currencyCode?: string } | null;
@@ -54,12 +59,19 @@ test('Blog composes the published Page Builder homepage and the owner archive', 
   await expect(page).toHaveURL(/\/en\/blog\?view=archive$/);
   await expect(page.getByRole('heading', { name: 'Stories & Announcements', exact: true })).toBeVisible();
   await expect(published).toHaveCount(0);
-  const article = page.getByRole('heading', { name: 'Smoke platform article', exact: true });
+  const article = page.getByRole('heading', { name: englishArticle, exact: true });
   await expect(article).toBeVisible();
   // Shared authored entry preserves archive/filter queries across owner redirect.
   await page.goto('/en/modules/blog?view=archive', { waitUntil: 'domcontentloaded' });
   await expect(page).toHaveURL(/\/en\/blog\?view=archive$/);
   await expect(article).toBeVisible();
+  const articleLink = article.getByRole('link', { name: englishArticle });
+  await expect(articleLink).toHaveAttribute('href', '/en/blog/welcome-to-rustok');
+  await articleLink.click();
+  await expect(page).toHaveURL(/\/en\/blog\/welcome-to-rustok$/);
+  await expect(page.getByRole('heading', { name: englishArticle, level: 1 })).toBeVisible();
+  await expect(page.locator('#article-body [data-richtext]')).toHaveAttribute('lang', 'en');
+  await expect(page.locator('#article-body')).toContainText('RusToK is a universal modular platform built on Rust and Tokio.');
 });
 
 test('shared demo links lead to the live Forum owner feed', async ({ page }) => {
@@ -67,7 +79,11 @@ test('shared demo links lead to the live Forum owner feed', async ({ page }) => 
   expect(homepage?.status()).toBe(200);
   await page.getByTestId('published-site-home').getByRole('link', { name: 'Visit the forum' }).click();
   await expect(page).toHaveURL(/\/en\/modules\/forum$/);
-  await expect(page.getByText('Smoke community discussion', { exact: true })).toBeVisible();
+  const topic = page.getByRole('link', { name: faqTitle, exact: true });
+  await expect(topic).toBeVisible();
+  // The owner fell back to Russian content: an English feed must link to the
+  // admitted Russian canonical route, never a requested-locale UUID path.
+  await expect(topic).toHaveAttribute('href', faqPath);
   await expect(page.getByRole('heading', { name: 'Smoke Forum layout', level: 1 })).toBeVisible();
 });
 
@@ -79,11 +95,43 @@ test('shared demo links retain the Russian document locale with English browser 
   await page.getByTestId('published-site-home').getByRole('link', { name: 'Читать блог' }).click();
   await expect(page).toHaveURL(/\/ru\/blog$/);
   await expect(page.getByRole('heading', { name: 'Published Blog smoke homepage', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Browse the smoke archive', exact: true }).click();
+  const article = page.getByRole('link', { name: russianArticle, exact: true });
+  await expect(article).toHaveAttribute('href', '/ru/blog/welcome-to-rustok');
+  await article.click();
+  await expect(page).toHaveURL(/\/ru\/blog\/welcome-to-rustok$/);
+  await expect(page.getByRole('heading', { name: russianArticle, level: 1 })).toBeVisible();
+  await expect(page.locator('#article-body [data-richtext]')).toHaveAttribute('lang', 'ru');
+  await expect(page.locator('#article-body')).toContainText('универсальная модульная платформа на Rust и Tokio');
 
   await page.goto('/ru', { waitUntil: 'domcontentloaded' });
   await page.getByTestId('published-site-home').getByRole('link', { name: 'Перейти на форум' }).click();
   await expect(page).toHaveURL(/\/ru\/modules\/forum$/);
-  await expect(page.getByText('Smoke community discussion', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: faqTitle, exact: true })).toHaveAttribute('href', faqPath);
+});
+
+test('shared demo links open the canonical Forum FAQ and its accepted reply', async ({ page }) => {
+  const home = await page.goto('/ru', { waitUntil: 'domcontentloaded' });
+  expect(home?.status()).toBe(200);
+  await page.getByTestId('published-site-home').getByRole('link', { name: 'Перейти на форум' }).click();
+  await expect(page).toHaveURL(/\/ru\/modules\/forum$/);
+  const faq = page.getByRole('link', { name: faqTitle, exact: true });
+  await expect(faq).toHaveAttribute('href', faqPath);
+  await faq.click();
+  await expect(page).toHaveURL(new RegExp(faqPath + '$'));
+  await expect(page.getByRole('heading', { name: faqTitle, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Smoke Forum topic layout' })).toBeHidden();
+  await expect(page.locator('[data-forum-quote-body]:visible').filter({
+    hasText: 'В этом топике собраны ответы на типовые вопросы',
+  })).toBeVisible();
+  const reply = page.locator(`#forum-reply-${acceptedReplyId}:visible`);
+  await expect(reply.getByText('Принятый ответ', { exact: true })).toBeVisible();
+  await expect(reply.locator('[data-richtext]')).toHaveAttribute('lang', 'ru');
+  await expect(reply).toContainText('Стандартный профиль scripts/dev-start.sh');
+  const solutionLink = page.getByRole('link', { name: 'К принятому ответу', exact: true });
+  await expect(solutionLink).toHaveAttribute('href', `#forum-reply-${acceptedReplyId}`);
+  await solutionLink.click();
+  await expect(page).toHaveURL(new RegExp('#forum-reply-' + acceptedReplyId + '$'));
 });
 
 test('Forum heading fallback is visible until its matching owner heading renders', async ({ page }) => {
