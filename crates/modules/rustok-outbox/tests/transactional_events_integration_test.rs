@@ -1,5 +1,7 @@
 //! Transactional persistence tests owned by the outbox runtime.
 
+#[path = "support/owned_scope.rs"]
+mod owned_scope;
 mod support;
 
 use rustok_core::events::DomainEvent;

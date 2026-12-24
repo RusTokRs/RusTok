@@ -13,6 +13,8 @@ on:
       - "crates/modules/rustok-digital-key/src/controllers/tests/**"
       - "crates/modules/rustok-digital-key/Cargo.toml"
       - "crates/modules/rustok-outbox/tests/transactional_events_integration_test.rs"
+      - "crates/modules/rustok-outbox/tests/service_iggy.rs"
+      - "crates/modules/rustok-outbox/tests/support/**"
       - "crates/modules/rustok-outbox/Cargo.toml"
       - "crates/libs/rustok-core/src/events/**"
       - "scripts/verify/verify-code-quality.sh"
@@ -139,6 +141,18 @@ jobs:
           cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact | tee outbox-rejection.log
           grep -Eq '^running 1 test$' outbox-rejection.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' outbox-rejection.log
+
+      - name: Type-check independent Outbox relay fixture without external services
+        if: matrix.profile == 'outbox'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p rustok-outbox --no-default-features --features service -e features > outbox-service-feature-tree.txt
+          if grep -F 'feature "test-transport-fallback"' outbox-service-feature-tree.txt; then
+            echo "::error::Outbox relay fixture must not activate the test transport fallback"
+            exit 1
+          fi
+          cargo check --locked -p rustok-outbox --no-default-features --features service --test service_iggy
 
   disposable-postgres:
     name: Disposable PostgreSQL fixture ownership

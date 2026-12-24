@@ -1382,3 +1382,23 @@ same guard. PostgreSQL and SQLite regression sources cover premature
 rotation, valid reclaim, successor refresh, unproven acceptance and
 interrupted settlement. Existing broker recovery fixture now waits for
 actual expiry. Compilation and execution pending.
+
+
+## Independent standalone relay fixture ownership
+
+The opt-in `service_iggy` test requires an explicitly disposable PostgreSQL
+admin URL and Iggy broker. Its supervisor is test-only and deliberately
+independent of `rustok-test-utils`' Outbox transport fallback. Exclusive
+database creation must succeed before cleanup authority is established.
+Cancellation or panic drops the work future, not the owned resources; the
+supervisor reaps the direct relay, shuts down the consumer and broker, closes
+the database pool and drops only its acquired database. If relay exit cannot
+be confirmed, the database is retained. A private temporary config file
+contains the disposable broker credentials. Default diagnostics report the
+failure stage without dumping payloads; primary and cleanup errors are
+retained separately. Whole-runtime shutdown cannot guarantee asynchronous
+cleanup, and the isolated broker stream remains the disposable broker owner's
+resource. Synthetic ownership tests run in the existing independent Outbox
+transaction test target, without the fallback feature. The service fixture is
+type-checked in scoped CI; the actual Iggy and PostgreSQL exercise remains
+maintainer-owned.

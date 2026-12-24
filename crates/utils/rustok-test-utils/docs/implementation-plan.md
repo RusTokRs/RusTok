@@ -510,7 +510,12 @@ has unconditional cleanup even if exclusive creation fails. It must not
 depend on test-utils directly: test-utils already depends on Outbox with
 the test transport fallback, and adding the inverse would contaminate the
 independent no-fallback proof. Treat that as a separate owner boundary
-rather than claiming a global ownership audit.
+rather than claiming a global ownership audit. The Outbox follow-up now owns
+exclusive database acquisition in its independent relay harness, with private
+credential-file ownership, cancellation/panic-aware work and cleanup, and
+typed primary/cleanup outcomes. Five synthetic regressions run in the
+no-fallback transactional target, and scoped CI type-checks the service
+fixture without invoking the external broker. Real relay runtime remains open.
 
 
 A further owner adoption migrates the standalone Product/Channel/HTTP-host
