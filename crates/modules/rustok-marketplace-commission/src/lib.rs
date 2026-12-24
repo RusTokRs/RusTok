@@ -51,8 +51,8 @@ pub use error::{MarketplaceCommissionError, MarketplaceCommissionResult};
 pub use module::MarketplaceCommissionModule;
 #[cfg(feature = "server")]
 pub use ports::{
-    MarketplaceCommissionCommandPort, MarketplaceCommissionReadPort,
-    in_process_marketplace_commission_command_port,
+    MarketplaceCommissionCommandPort, MarketplaceCommissionReadPort, MarketplaceCommissionRuntime,
+    in_process_marketplace_commission_command_port, in_process_marketplace_commission_runtime,
 };
 
 #[cfg(all(test, feature = "server"))]

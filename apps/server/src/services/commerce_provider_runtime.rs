@@ -30,20 +30,21 @@ fn select_product_capability<T: Clone + Send + Sync + 'static>(
 pub(crate) fn compose_marketplace_financial_runtime(
     db: sea_orm::DatabaseConnection,
     allocation: rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime,
+    selected_commission: Option<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>,
 ) -> rustok_commerce::MarketplaceFinancialRuntime {
-    let commission = Arc::new(
-        rustok_marketplace_commission::MarketplaceCommissionService::new(
+    let commission = selected_commission.unwrap_or_else(|| {
+        rustok_marketplace_commission::in_process_marketplace_commission_runtime(
             db.clone(),
             allocation.read_port(),
-        ),
-    );
+        )
+    });
     let ledger = Arc::new(rustok_marketplace_balance::MarketplaceLedgerService::new(
         db,
-        commission.clone(),
+        commission.read_port(),
     ));
     rustok_commerce::MarketplaceFinancialRuntime::from_selected_ports(
         allocation.command_port(),
-        commission,
+        commission.command_port(),
         ledger,
     )
 }
@@ -64,7 +65,11 @@ pub(crate) fn ensure_marketplace_financial_runtime(
                 ),
             )
         });
-    let runtime = compose_marketplace_financial_runtime(server.db_clone(), allocation);
+    let runtime = compose_marketplace_financial_runtime(
+        server.db_clone(),
+        allocation,
+        server.shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>(),
+    );
     server.shared_get_or_insert(runtime)
 }
 
@@ -503,13 +508,24 @@ pub fn attach_commerce_provider_registries(
         .is_some()
         || host
             .shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>()
+            .is_some()
+        || host
+            .shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>()
             .is_some();
     #[cfg(feature = "commerce-marketplace-financial")]
     let host = {
         // Host override wins; a host-selected Allocation does not inherit a stale
         // cached native financial chain from a different composition.
         let runtime = host.shared_get::<rustok_commerce::MarketplaceFinancialRuntime>()
-            .or_else(|| host.shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>().map(|allocation| compose_marketplace_financial_runtime(server.db_clone(), allocation)))
+            .or_else(|| {
+                let host_allocation = host.shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>();
+                let host_commission = host.shared_get::<rustok_marketplace_commission_ports::MarketplaceCommissionRuntime>();
+                if host_allocation.is_none() && host_commission.is_none() { return None; }
+                let allocation = host_allocation.or_else(|| server.shared_get::<rustok_marketplace_allocation_ports::MarketplaceAllocationRuntime>())
+                    .unwrap_or_else(|| rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(server.db_clone()));
+                // A host Allocation override never captures a cached Commission provider from another binding.
+                Some(compose_marketplace_financial_runtime(server.db_clone(), allocation, host_commission))
+            })
             .unwrap_or_else(|| ensure_marketplace_financial_runtime(server));
         host.with_shared_value(runtime)
     };

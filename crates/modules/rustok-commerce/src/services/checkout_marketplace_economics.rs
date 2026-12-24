@@ -2,7 +2,7 @@ use chrono::Utc;
 use rustok_marketplace_allocation_ports::{
     AllocateMarketplaceOrderLinesResponse, MarketplaceAllocationStatus,
 };
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     AssessMarketplaceOrderCommissionsResponse, MarketplaceCommissionAssessmentStatus,
 };
 use sea_orm::{
@@ -170,6 +170,7 @@ impl CheckoutMarketplaceEconomicsCheckpointJournal {
 }
 
 pub fn build_marketplace_economics_evidence(
+    tenant_id: Uuid,
     plan_hash: &str,
     allocation: &AllocateMarketplaceOrderLinesResponse,
     commission: &AssessMarketplaceOrderCommissionsResponse,
@@ -181,6 +182,12 @@ pub fn build_marketplace_economics_evidence(
         ));
     }
     let currency_code = normalize_currency_code(&allocation.currency_code)?;
+    rustok_marketplace_commission_ports::validate_commission_assessment_response(
+        tenant_id,
+        allocation.order_id,
+        commission,
+    )
+    .map_err(|error| CheckoutMarketplaceEconomicsCheckpointError::Validation(error.message))?;
     if allocation.allocations.is_empty() {
         return Err(CheckoutMarketplaceEconomicsCheckpointError::Validation(
             "marketplace economics checkpoint requires at least one allocation".to_string(),
@@ -199,8 +206,14 @@ pub fn build_marketplace_economics_evidence(
     let mut allocation_rows = Vec::with_capacity(allocation.allocations.len());
     let mut allocation_ids = Vec::with_capacity(allocation.allocations.len());
     let mut allocation_total_amount = 0_i64;
+    let mut allocation_by_id = std::collections::BTreeMap::new();
+    let mut allocation_line_ids = std::collections::BTreeSet::new();
     for item in &allocation.allocations {
-        if item.order_id != allocation.order_id
+        if item.tenant_id != tenant_id
+            || item.id.is_nil()
+            || !allocation_line_ids.insert(item.order_line_item_id)
+            || allocation_by_id.insert(item.id, item).is_some()
+            || item.order_id != allocation.order_id
             || item.status != MarketplaceAllocationStatus::Allocated
             || normalize_currency_code(&item.currency_code)? != currency_code
             || item.total_amount < 0
@@ -238,6 +251,21 @@ pub fn build_marketplace_economics_evidence(
     let mut commission_total_amount = 0_i64;
     let mut seller_proceeds_total_amount = 0_i64;
     for item in &commission.assessments {
+        let source = allocation_by_id.get(&item.allocation_id).ok_or_else(|| {
+            CheckoutMarketplaceEconomicsCheckpointError::Validation(
+                "assessment references unknown allocation".to_string(),
+            )
+        })?;
+        if item.tenant_id != source.tenant_id
+            || item.order_line_item_id != source.order_line_item_id
+            || item.seller_id != source.seller_id
+            || item.listing_id != source.listing_id
+            || item.allocation_total_amount != source.total_amount
+        {
+            return Err(CheckoutMarketplaceEconomicsCheckpointError::Validation(
+                "assessment does not match exact immutable allocation".to_string(),
+            ));
+        }
         if item.order_id != commission.order_id
             || item.status != MarketplaceCommissionAssessmentStatus::Assessed
             || normalize_currency_code(&item.currency_code)? != currency_code
@@ -479,4 +507,111 @@ fn hash_rows(mut rows: Vec<String>) -> String {
         hasher.update(row.as_bytes());
     }
     hex::encode(hasher.finalize())
+}
+
+#[cfg(test)]
+mod commission_correlation_tests {
+    use super::*;
+    use rustok_marketplace_allocation_ports::MarketplaceOrderAllocationResponse;
+    use rustok_marketplace_commission_ports::MarketplaceCommissionAssessmentResponse;
+
+    #[test]
+    fn economics_checkpoint_rejects_assessment_substituting_allocation_facts() {
+        let tenant = Uuid::new_v4();
+        let order = Uuid::new_v4();
+        let now = Utc::now().fixed_offset();
+        let row = MarketplaceOrderAllocationResponse {
+            id: Uuid::new_v4(),
+            tenant_id: tenant,
+            order_id: order,
+            order_line_item_id: Uuid::new_v4(),
+            seller_id: Uuid::new_v4(),
+            listing_id: Uuid::new_v4(),
+            master_product_id: Uuid::new_v4(),
+            master_variant_id: Uuid::new_v4(),
+            quantity: 1,
+            currency_code: "USD".into(),
+            unit_amount: 1_000,
+            subtotal_amount: 1_000,
+            discount_amount: 0,
+            tax_amount: 0,
+            total_amount: 1_000,
+            listing_terms_version: 1,
+            pricing_reference: None,
+            inventory_reference: None,
+            fulfillment_profile_slug: None,
+            status: MarketplaceAllocationStatus::Allocated,
+            metadata: serde_json::json!({}),
+            created_at: now,
+            updated_at: now,
+        };
+        let row2 = MarketplaceOrderAllocationResponse {
+            id: Uuid::new_v4(),
+            order_line_item_id: Uuid::new_v4(),
+            seller_id: Uuid::new_v4(),
+            listing_id: Uuid::new_v4(),
+            ..row.clone()
+        };
+        let to_assessment = |allocation: &MarketplaceOrderAllocationResponse| {
+            MarketplaceCommissionAssessmentResponse {
+                id: Uuid::new_v4(),
+                tenant_id: allocation.tenant_id,
+                allocation_id: allocation.id,
+                order_id: allocation.order_id,
+                order_line_item_id: allocation.order_line_item_id,
+                seller_id: allocation.seller_id,
+                listing_id: allocation.listing_id,
+                rule_id: Uuid::new_v4(),
+                rule_key: Uuid::new_v4(),
+                rule_version: 1,
+                currency_code: "USD".into(),
+                allocation_total_amount: allocation.total_amount,
+                rate_bps: 1_000,
+                fixed_amount: 0,
+                commission_amount: 100,
+                seller_proceeds_amount: 900,
+                status: MarketplaceCommissionAssessmentStatus::Assessed,
+                metadata: serde_json::json!({}),
+                assessed_at: now,
+                created_at: now,
+            }
+        };
+        let allocation = AllocateMarketplaceOrderLinesResponse {
+            order_id: order,
+            currency_code: "USD".into(),
+            allocations: vec![row.clone(), row2.clone()],
+        };
+        let commission = AssessMarketplaceOrderCommissionsResponse {
+            order_id: order,
+            assessments: vec![to_assessment(&row), to_assessment(&row2)],
+            commission_total_amount: 200,
+            seller_proceeds_total_amount: 1_800,
+        };
+        let hash = "a".repeat(64);
+        assert!(
+            build_marketplace_economics_evidence(tenant, &hash, &allocation, &commission).is_ok()
+        );
+        // IDs and aggregate amounts are still identical; only the cross-owner correlation is false.
+        let mut swapped = commission.clone();
+        swapped.assessments[0].seller_id = row2.seller_id;
+        swapped.assessments[1].seller_id = row.seller_id;
+        assert!(
+            build_marketplace_economics_evidence(tenant, &hash, &allocation, &swapped).is_err()
+        );
+        let mut swapped_amounts = commission.clone();
+        swapped_amounts.assessments[0].allocation_total_amount += 50;
+        swapped_amounts.assessments[0].seller_proceeds_amount += 50;
+        swapped_amounts.assessments[1].allocation_total_amount -= 50;
+        swapped_amounts.assessments[1].seller_proceeds_amount -= 50;
+        assert!(
+            build_marketplace_economics_evidence(tenant, &hash, &allocation, &swapped_amounts)
+                .is_err()
+        );
+        let mut wrong_tenant = commission.clone();
+        wrong_tenant.assessments[0].tenant_id = Uuid::new_v4();
+        assert!(
+            build_marketplace_economics_evidence(tenant, &hash, &allocation, &wrong_tenant)
+                .is_err()
+        );
+    }
 }

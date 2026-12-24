@@ -8,7 +8,7 @@ use rustok_marketplace_balance::{
     MarketplaceLedgerTransactionResponse, PostMarketplaceLedgerReversalInput,
     PostMarketplaceOrderLedgerInput,
 };
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     AssessMarketplaceOrderCommissionsInput, AssessMarketplaceOrderCommissionsResponse,
     MarketplaceCommissionCommandPort,
 };
@@ -130,6 +130,11 @@ impl MarketplaceFinancialOrchestrationService {
             .require_policy(PortCallPolicy::write())
             .map_err(map_context_error)?;
         validate_context(&context)?;
+        let tenant_id = Uuid::parse_str(context.tenant_id.trim()).map_err(|_| {
+            MarketplaceFinancialOrchestrationError::Validation(
+                "tenant_id must be a UUID".to_string(),
+            )
+        })?;
         validate_input(&input)?;
         let root_key = root_idempotency_key(&context)?;
         let commission_key = child_key(root_key, COMMISSION_STAGE_SUFFIX)?;
@@ -146,7 +151,7 @@ impl MarketplaceFinancialOrchestrationService {
             )
             .await
             .map_err(map_commission_error)?;
-        validate_commission_result(input.order_id, &commission)?;
+        validate_commission_result(tenant_id, input.order_id, &commission)?;
 
         let ledger = self
             .ledger_port
@@ -334,45 +339,14 @@ fn child_context(context: &PortContext, idempotency_key: String) -> PortContext 
 }
 
 fn validate_commission_result(
+    tenant_id: Uuid,
     order_id: Uuid,
     commission: &AssessMarketplaceOrderCommissionsResponse,
 ) -> MarketplaceFinancialOrchestrationResult<()> {
-    if commission.order_id != order_id {
-        return Err(MarketplaceFinancialOrchestrationError::Invariant(format!(
-            "commission result order {} does not match requested order {order_id}",
-            commission.order_id
-        )));
-    }
-    if commission.assessments.is_empty() {
-        return Err(MarketplaceFinancialOrchestrationError::Invariant(
-            "commission stage returned no assessments".to_string(),
-        ));
-    }
-    let expected_total = commission
-        .commission_total_amount
-        .checked_add(commission.seller_proceeds_total_amount)
-        .ok_or_else(|| {
-            MarketplaceFinancialOrchestrationError::Invariant(
-                "commission stage totals overflow".to_string(),
-            )
-        })?;
-    let assessment_total = commission
-        .assessments
-        .iter()
-        .try_fold(0_i64, |total, assessment| {
-            total
-                .checked_add(assessment.allocation_total_amount)
-                .ok_or_else(|| {
-                    MarketplaceFinancialOrchestrationError::Invariant(
-                        "commission assessment total overflow".to_string(),
-                    )
-                })
-        })?;
-    if expected_total != assessment_total {
-        return Err(MarketplaceFinancialOrchestrationError::Invariant(
-            "commission aggregate totals do not match assessment allocations".to_string(),
-        ));
-    }
+    rustok_marketplace_commission_ports::validate_commission_assessment_response(
+        tenant_id, order_id, commission,
+    )
+    .map_err(|error| MarketplaceFinancialOrchestrationError::Invariant(error.message))?;
     Ok(())
 }
 

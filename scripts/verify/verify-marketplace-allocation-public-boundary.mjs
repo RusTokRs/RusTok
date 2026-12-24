@@ -38,7 +38,7 @@ export function verifyAllocationBoundary(s){
   need("commission","allocation.tenant_id != tenant_id || allocation.order_id != order_id");
   need("commission","allocation.unit_amount.checked_mul(allocation.quantity)");
   need("commissionFactory","allocation: Arc<dyn rustok_marketplace_allocation_ports::MarketplaceAllocationReadPort>");
-  need("balance","commission: Arc<dyn rustok_marketplace_commission::MarketplaceCommissionReadPort>");
+  need("balance","commission: Arc<dyn rustok_marketplace_commission_ports::MarketplaceCommissionReadPort>");
   need("directory","rustok_marketplace_allocation_ports::");
   need("financial","pub fn from_selected_ports");
   need("financial","pipeline.with_marketplace_allocation_port(port.clone())");

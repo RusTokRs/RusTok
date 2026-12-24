@@ -6,7 +6,7 @@ use std::sync::{
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
 use rustok_api::{PortActor, PortContext, PortError};
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     ListMarketplaceCommissionAssessmentsByOrderRequest,
     ListMarketplaceCommissionAssessmentsBySellerRequest, ListMarketplaceCommissionRulesRequest,
     MarketplaceCommissionAssessmentListResponse, MarketplaceCommissionAssessmentResponse,
@@ -316,4 +316,70 @@ impl MarketplaceCommissionReadPort for FakeCommissionReader {
             per_page: request.per_page.max(1),
         })
     }
+}
+
+#[tokio::test]
+async fn substituted_selected_assessment_refuses_receipt_and_can_retry() {
+    let db = setup_database().await;
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let order = Uuid::new_v4();
+    let good = assessment(tenant, order, Uuid::new_v4(), 1_000, 100);
+    let duplicate_line = MarketplaceCommissionAssessmentResponse {
+        id: Uuid::new_v4(),
+        allocation_id: Uuid::new_v4(),
+        ..good.clone()
+    };
+    let input = PostMarketplaceOrderLedgerInput {
+        order_id: order,
+        posted_at: Utc::now().fixed_offset(),
+    };
+    for bad in [
+        vec![MarketplaceCommissionAssessmentResponse {
+            tenant_id: Uuid::new_v4(),
+            ..good.clone()
+        }],
+        vec![MarketplaceCommissionAssessmentResponse {
+            seller_id: Uuid::nil(),
+            ..good.clone()
+        }],
+        vec![MarketplaceCommissionAssessmentResponse {
+            rule_version: 0,
+            ..good.clone()
+        }],
+        vec![good.clone(), duplicate_line],
+    ] {
+        let selected =
+            MarketplaceLedgerService::new(db.clone(), Arc::new(FakeCommissionReader::new(bad)));
+        assert!(matches!(
+            selected
+                .post_order_with_receipt(
+                    port_context(tenant, actor, "same"),
+                    tenant,
+                    actor,
+                    "same",
+                    input.clone()
+                )
+                .await,
+            Err(MarketplaceLedgerError::Validation(_))
+        ));
+        assert_eq!(transaction::Entity::find().count(&db).await.unwrap(), 0);
+        assert_eq!(entry::Entity::find().count(&db).await.unwrap(), 0);
+        assert_eq!(receipt::Entity::find().count(&db).await.unwrap(), 0);
+    }
+    let selected =
+        MarketplaceLedgerService::new(db.clone(), Arc::new(FakeCommissionReader::new(vec![good])));
+    let posted = selected
+        .post_order_with_receipt(
+            port_context(tenant, actor, "same"),
+            tenant,
+            actor,
+            "same",
+            input,
+        )
+        .await
+        .unwrap();
+    assert_eq!(posted.debit_total_amount, 1_000);
+    assert_eq!(posted.credit_total_amount, 1_000);
+    assert_eq!(receipt::Entity::find().count(&db).await.unwrap(), 1);
 }

@@ -6,7 +6,7 @@ use rustok_marketplace::{
 };
 use rustok_marketplace_allocation_ports::MarketplaceAllocationCommandPort;
 use rustok_marketplace_balance::MarketplaceLedgerCommandPort;
-use rustok_marketplace_commission::MarketplaceCommissionCommandPort;
+use rustok_marketplace_commission_ports::MarketplaceCommissionCommandPort;
 use rustok_payment::PaymentProviderEventObservers;
 use sea_orm::DatabaseConnection;
 

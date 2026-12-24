@@ -14,47 +14,7 @@ use crate::dto::{
 };
 use crate::error::MarketplaceCommissionError;
 
-#[async_trait]
-pub trait MarketplaceCommissionReadPort: Send + Sync {
-    async fn read_assessment(
-        &self,
-        context: PortContext,
-        request: ReadMarketplaceCommissionAssessmentRequest,
-    ) -> Result<MarketplaceCommissionAssessmentResponse, PortError>;
-
-    async fn list_assessments_by_order(
-        &self,
-        context: PortContext,
-        request: ListMarketplaceCommissionAssessmentsByOrderRequest,
-    ) -> Result<Vec<MarketplaceCommissionAssessmentResponse>, PortError>;
-
-    async fn list_assessments_by_seller(
-        &self,
-        context: PortContext,
-        request: ListMarketplaceCommissionAssessmentsBySellerRequest,
-    ) -> Result<MarketplaceCommissionAssessmentListResponse, PortError>;
-
-    async fn list_rules(
-        &self,
-        context: PortContext,
-        request: ListMarketplaceCommissionRulesRequest,
-    ) -> Result<MarketplaceCommissionRuleListResponse, PortError>;
-}
-
-#[async_trait]
-pub trait MarketplaceCommissionCommandPort: Send + Sync {
-    async fn create_rule_version(
-        &self,
-        context: PortContext,
-        request: CreateMarketplaceCommissionRuleVersionInput,
-    ) -> Result<MarketplaceCommissionRuleResponse, PortError>;
-
-    async fn assess_order(
-        &self,
-        context: PortContext,
-        request: AssessMarketplaceOrderCommissionsInput,
-    ) -> Result<AssessMarketplaceOrderCommissionsResponse, PortError>;
-}
+pub use rustok_marketplace_commission_ports::ports::*;
 
 /// Build the owner-controlled in-process command adapter for checkout composition.
 ///
@@ -65,6 +25,15 @@ pub fn in_process_marketplace_commission_command_port(
     allocation: Arc<dyn rustok_marketplace_allocation_ports::MarketplaceAllocationReadPort>,
 ) -> Arc<dyn MarketplaceCommissionCommandPort> {
     Arc::new(crate::MarketplaceCommissionService::new(db, allocation))
+}
+
+/// Native owner selection retains the selected Allocation reader.
+pub fn in_process_marketplace_commission_runtime(
+    db: sea_orm::DatabaseConnection,
+    allocation: Arc<dyn rustok_marketplace_allocation_ports::MarketplaceAllocationReadPort>,
+) -> MarketplaceCommissionRuntime {
+    let service = Arc::new(crate::MarketplaceCommissionService::new(db, allocation));
+    MarketplaceCommissionRuntime::new(service.clone(), service)
 }
 
 #[async_trait]

@@ -5,6 +5,13 @@
   "role": "provider",
   "status": "in_progress",
   "contract_version": "marketplace.commission.v1",
+  "public_contract_package": "rustok-marketplace-commission-ports",
+  "selected_runtime": {
+    "read": "MarketplaceCommissionReadPort",
+    "command": "MarketplaceCommissionCommandPort",
+    "composition_root": "server",
+    "consumer_validates_exact_assessment_scope_and_economics": true
+  },
   "ownership": {
     "rule_table": "marketplace_commission_rules",
     "assessment_table": "marketplace_commission_assessments",

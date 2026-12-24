@@ -597,3 +597,132 @@ async fn substituted_allocation_batches_fail_before_receipt_and_can_retry() {
         .unwrap();
     assert_eq!(assessed.assessments.len(), 1);
 }
+
+#[tokio::test]
+#[ignore = "requires explicit disposable PostgreSQL in RUSTOK_COMMISSION_TEST_DATABASE_URL"]
+async fn postgres_selected_commission_ports_replay_one_assessment_batch()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use rustok_marketplace_commission_ports::{
+        ListMarketplaceCommissionAssessmentsByOrderRequest, validate_commission_assessment_response,
+    };
+    use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+    let url = std::env::var("RUSTOK_COMMISSION_TEST_DATABASE_URL")?;
+    assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
+    let mut options = ConnectOptions::new(url);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let first = Database::connect(options.clone()).await?;
+    let second = Database::connect(options).await?;
+    let schema = format!("commission_ports_{}", Uuid::new_v4().simple());
+    first
+        .execute_unprepared(&format!(
+            "CREATE SCHEMA \"{schema}\"; SET search_path TO \"{schema}\""
+        ))
+        .await?;
+    second
+        .execute_unprepared(&format!("SET search_path TO \"{schema}\""))
+        .await?;
+    let result: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
+        let manager = SchemaManager::new(&first);
+        for migration in crate::migrations::migrations() {
+            migration.up(&manager).await?;
+        }
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let order = Uuid::new_v4();
+        let provider = Arc::new(FakeAllocationReader::new(vec![
+            allocation(tenant, order, Uuid::new_v4(), Uuid::new_v4(), 10_000),
+            allocation(tenant, order, Uuid::new_v4(), Uuid::new_v4(), 20_000),
+        ]));
+        let a = crate::in_process_marketplace_commission_runtime(first.clone(), provider.clone());
+        let b = crate::in_process_marketplace_commission_runtime(second.clone(), provider.clone());
+        let now = Utc::now().fixed_offset();
+        a.command_port()
+            .create_rule_version(
+                port_context(tenant, actor, "rule"),
+                rule_input(
+                    Uuid::new_v4(),
+                    None,
+                    None,
+                    1_000,
+                    0,
+                    now - Duration::hours(1),
+                ),
+            )
+            .await?;
+        let request = AssessMarketplaceOrderCommissionsInput {
+            order_id: order,
+            assessed_at: now,
+        };
+        let a_write = a.command_port();
+        let b_write = b.command_port();
+        let (left, right) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(
+                a_write.assess_order(
+                    port_context(tenant, actor, "shared-assess"),
+                    request.clone()
+                ),
+                b_write.assess_order(
+                    port_context(tenant, actor, "shared-assess"),
+                    request.clone()
+                ),
+            )
+        })
+        .await?;
+        let left = left?;
+        let right = right?;
+        assert_eq!(left, right);
+        let totals = validate_commission_assessment_response(tenant, order, &left)?;
+        assert_eq!(totals.commission_total_amount, 3_000);
+        let count_before = provider.read_count();
+        assert_eq!(
+            b_write
+                .assess_order(
+                    port_context(tenant, actor, "shared-assess"),
+                    request.clone()
+                )
+                .await?,
+            left
+        );
+        assert_eq!(provider.read_count(), count_before);
+        let rows = b
+            .read_port()
+            .list_assessments_by_order(
+                port_context(tenant, actor, "read"),
+                ListMarketplaceCommissionAssessmentsByOrderRequest { order_id: order },
+            )
+            .await?;
+        assert_eq!(rows.len(), 2);
+        let foreign = b
+            .read_port()
+            .list_assessments_by_order(
+                port_context(Uuid::new_v4(), actor, "foreign"),
+                ListMarketplaceCommissionAssessmentsByOrderRequest { order_id: order },
+            )
+            .await?;
+        assert!(foreign.is_empty());
+        assert!(
+            b_write
+                .assess_order(port_context(tenant, actor, "different"), request)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            crate::entities::assessment::Entity::find()
+                .count(&first)
+                .await?,
+            2
+        );
+        Ok(())
+    }
+    .await;
+    second.close().await?;
+    let cleanup = first
+        .execute_unprepared(&format!("DROP SCHEMA \"{schema}\" CASCADE"))
+        .await;
+    result?;
+    cleanup?;
+    Ok(())
+}

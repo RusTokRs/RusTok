@@ -3040,6 +3040,7 @@ mod lifecycle_tests {
                 rustok_marketplace_allocation::in_process_marketplace_allocation_runtime(
                     ctx.db_clone(),
                 ),
+                None,
             ),
         );
         spawn_marketplace_financial_worker_if_enabled(&ctx)

@@ -8,7 +8,7 @@ use rustok_marketplace_allocation_ports::MarketplaceAllocationCommandPort;
 #[cfg(feature = "marketplace-financial")]
 use rustok_marketplace_balance::MarketplaceLedgerCommandPort;
 #[cfg(feature = "marketplace-financial")]
-use rustok_marketplace_commission::MarketplaceCommissionCommandPort;
+use rustok_marketplace_commission_ports::MarketplaceCommissionCommandPort;
 use rustok_payment::providers::PaymentProviderRegistry;
 use thiserror::Error;
 use uuid::Uuid;
@@ -387,6 +387,7 @@ impl CheckoutStagePipeline {
                 )
             })?;
         let evidence = build_marketplace_economics_evidence(
+            tenant_id,
             payment_ready.plan.plan_hash.as_str(),
             &allocation,
             &commission,

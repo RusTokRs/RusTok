@@ -7,7 +7,7 @@ use rustok_marketplace_balance::{
     MarketplaceLedgerCommandPort, MarketplaceLedgerTransactionResponse,
     MarketplaceLedgerTransactionStatus, PostMarketplaceOrderLedgerInput,
 };
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     AssessMarketplaceOrderCommissionsInput, AssessMarketplaceOrderCommissionsResponse,
     MarketplaceCommissionAssessmentResponse, MarketplaceCommissionAssessmentStatus,
     MarketplaceCommissionCommandPort,
@@ -296,7 +296,7 @@ async fn directory_services_reject_nil_identifiers_and_invalid_currency() {
     assert!(commission_dir
         .list_by_seller(
             ctx.clone(),
-            rustok_marketplace_commission::ListMarketplaceCommissionAssessmentsBySellerRequest {
+            rustok_marketplace_commission_ports::ListMarketplaceCommissionAssessmentsBySellerRequest {
                 seller_id: Uuid::nil(),
                 page: 1,
                 per_page: 10,
@@ -422,21 +422,23 @@ impl rustok_marketplace_allocation_ports::MarketplaceAllocationReadPort for Dumm
 
 struct DummyCommissionReader;
 #[async_trait]
-impl rustok_marketplace_commission::MarketplaceCommissionReadPort for DummyCommissionReader {
+impl rustok_marketplace_commission_ports::MarketplaceCommissionReadPort for DummyCommissionReader {
     async fn read_assessment(
         &self,
         _: PortContext,
-        _: rustok_marketplace_commission::ReadMarketplaceCommissionAssessmentRequest,
-    ) -> Result<rustok_marketplace_commission::MarketplaceCommissionAssessmentResponse, PortError>
-    {
+        _: rustok_marketplace_commission_ports::ReadMarketplaceCommissionAssessmentRequest,
+    ) -> Result<
+        rustok_marketplace_commission_ports::MarketplaceCommissionAssessmentResponse,
+        PortError,
+    > {
         unreachable!()
     }
     async fn list_assessments_by_order(
         &self,
         _: PortContext,
-        _: rustok_marketplace_commission::ListMarketplaceCommissionAssessmentsByOrderRequest,
+        _: rustok_marketplace_commission_ports::ListMarketplaceCommissionAssessmentsByOrderRequest,
     ) -> Result<
-        Vec<rustok_marketplace_commission::MarketplaceCommissionAssessmentResponse>,
+        Vec<rustok_marketplace_commission_ports::MarketplaceCommissionAssessmentResponse>,
         PortError,
     > {
         unreachable!()
@@ -444,16 +446,18 @@ impl rustok_marketplace_commission::MarketplaceCommissionReadPort for DummyCommi
     async fn list_assessments_by_seller(
         &self,
         _: PortContext,
-        _: rustok_marketplace_commission::ListMarketplaceCommissionAssessmentsBySellerRequest,
-    ) -> Result<rustok_marketplace_commission::MarketplaceCommissionAssessmentListResponse, PortError>
-    {
+        _: rustok_marketplace_commission_ports::ListMarketplaceCommissionAssessmentsBySellerRequest,
+    ) -> Result<
+        rustok_marketplace_commission_ports::MarketplaceCommissionAssessmentListResponse,
+        PortError,
+    > {
         unreachable!()
     }
     async fn list_rules(
         &self,
         _: PortContext,
-        _: rustok_marketplace_commission::ListMarketplaceCommissionRulesRequest,
-    ) -> Result<rustok_marketplace_commission::MarketplaceCommissionRuleListResponse, PortError>
+        _: rustok_marketplace_commission_ports::ListMarketplaceCommissionRulesRequest,
+    ) -> Result<rustok_marketplace_commission_ports::MarketplaceCommissionRuleListResponse, PortError>
     {
         unreachable!()
     }
@@ -697,8 +701,9 @@ impl MarketplaceCommissionCommandPort for FakeCommissionPort {
     async fn create_rule_version(
         &self,
         _context: PortContext,
-        _request: rustok_marketplace_commission::CreateMarketplaceCommissionRuleVersionInput,
-    ) -> Result<rustok_marketplace_commission::MarketplaceCommissionRuleResponse, PortError> {
+        _request: rustok_marketplace_commission_ports::CreateMarketplaceCommissionRuleVersionInput,
+    ) -> Result<rustok_marketplace_commission_ports::MarketplaceCommissionRuleResponse, PortError>
+    {
         Err(PortError::validation(
             "test.unsupported",
             "rule creation is not used by orchestration fixtures",
@@ -762,5 +767,42 @@ impl MarketplaceLedgerCommandPort for FakeLedgerPort {
             ));
         }
         Ok(self.response.clone())
+    }
+}
+
+#[tokio::test]
+async fn substituted_commission_response_is_rejected_before_ledger() {
+    let tenant = Uuid::new_v4();
+    let actor = Uuid::new_v4();
+    let order = Uuid::new_v4();
+    let now = Utc::now().fixed_offset();
+    let mut foreign = commission_response(tenant, order, now);
+    foreign.assessments[0].tenant_id = Uuid::new_v4();
+    let mut wrong_totals = commission_response(tenant, order, now);
+    wrong_totals.commission_total_amount = 90;
+    wrong_totals.seller_proceeds_total_amount = 910;
+    for bad in [foreign, wrong_totals] {
+        let selected = Arc::new(FakeCommissionPort::new(bad));
+        let ledger = Arc::new(FakeLedgerPort::success(ledger_response(
+            tenant, order, now, 1_000,
+        )));
+        let runtime =
+            MarketplaceFinancialOrchestrationService::new(selected.clone(), ledger.clone());
+        let result = runtime
+            .process_order(
+                write_context(tenant, actor, "selected-commission", "same"),
+                ProcessMarketplaceOrderFinancialsInput {
+                    order_id: order,
+                    assessed_at: now,
+                    posted_at: now,
+                },
+            )
+            .await;
+        assert!(matches!(
+            result,
+            Err(MarketplaceFinancialOrchestrationError::Invariant(_))
+        ));
+        assert_eq!(selected.calls().len(), 1);
+        assert!(ledger.calls().is_empty());
     }
 }

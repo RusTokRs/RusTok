@@ -11,7 +11,7 @@ use rustok_marketplace_balance::dto::{
 };
 use rustok_marketplace_balance::entities::{entry, reversal, seller_balance, transaction};
 use rustok_marketplace_balance::{MarketplaceLedgerError, MarketplaceLedgerService};
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     ListMarketplaceCommissionAssessmentsByOrderRequest,
     ListMarketplaceCommissionAssessmentsBySellerRequest, ListMarketplaceCommissionRulesRequest,
     MarketplaceCommissionAssessmentListResponse, MarketplaceCommissionAssessmentResponse,

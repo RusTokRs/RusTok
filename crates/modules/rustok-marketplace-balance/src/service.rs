@@ -1,11 +1,11 @@
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use chrono::Utc;
 use rustok_api::PortContext;
 use rustok_core::generate_id;
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     ListMarketplaceCommissionAssessmentsByOrderRequest, MarketplaceCommissionAssessmentResponse,
-    MarketplaceCommissionAssessmentStatus, MarketplaceCommissionReadPort,
+    MarketplaceCommissionReadPort, validate_commission_assessment_batch,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
@@ -190,95 +190,12 @@ fn validate_assessment_batch(
     order_id: Uuid,
     assessments: Vec<MarketplaceCommissionAssessmentResponse>,
 ) -> MarketplaceLedgerResult<AssessmentBatch> {
-    if assessments.is_empty() {
-        return Err(MarketplaceLedgerError::Validation(format!(
-            "order {order_id} has no commission assessments"
-        )));
-    }
-    let currency_code = normalize_currency(assessments[0].currency_code.clone())?;
-    let mut assessment_ids = HashSet::with_capacity(assessments.len());
-    let mut allocation_ids = HashSet::with_capacity(assessments.len());
-    let mut debit_total = 0_i64;
-    let mut credit_total = 0_i64;
-
-    for assessment in &assessments {
-        // INVARIANT: In-memory input validation that the external assessment response matches command tenant and order scope.
-        if assessment.tenant_id != tenant_id || assessment.order_id != order_id {
-            return Err(MarketplaceLedgerError::Validation(
-                "commission assessment batch does not match tenant or order scope".to_string(),
-            ));
-        }
-        if assessment.status != MarketplaceCommissionAssessmentStatus::Assessed {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "commission assessment {} is `{}` and cannot be posted",
-                assessment.id,
-                assessment.status.as_str()
-            )));
-        }
-        if normalize_currency(assessment.currency_code.clone())? != currency_code {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "order {order_id} commission assessments contain multiple currencies"
-            )));
-        }
-        if !assessment_ids.insert(assessment.id) {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "commission assessment {} appears more than once",
-                assessment.id
-            )));
-        }
-        if !allocation_ids.insert(assessment.allocation_id) {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "allocation {} appears in multiple commission assessments",
-                assessment.allocation_id
-            )));
-        }
-        for (amount, field) in [
-            (
-                assessment.allocation_total_amount,
-                "allocation_total_amount",
-            ),
-            (assessment.commission_amount, "commission_amount"),
-            (assessment.seller_proceeds_amount, "seller_proceeds_amount"),
-        ] {
-            if amount < 0 {
-                return Err(MarketplaceLedgerError::Validation(format!(
-                    "assessment {} has negative {field}",
-                    assessment.id
-                )));
-            }
-        }
-        let expected_total = assessment
-            .commission_amount
-            .checked_add(assessment.seller_proceeds_amount)
-            .ok_or_else(|| {
-                MarketplaceLedgerError::Validation(
-                    "commission assessment credit total overflow".to_string(),
-                )
-            })?;
-        if expected_total != assessment.allocation_total_amount {
-            return Err(MarketplaceLedgerError::Validation(format!(
-                "assessment {} is not balanced against its allocation total",
-                assessment.id
-            )));
-        }
-        debit_total = debit_total
-            .checked_add(assessment.allocation_total_amount)
-            .ok_or_else(|| {
-                MarketplaceLedgerError::Validation("ledger debit total overflow".to_string())
-            })?;
-        credit_total = credit_total.checked_add(expected_total).ok_or_else(|| {
-            MarketplaceLedgerError::Validation("ledger credit total overflow".to_string())
-        })?;
-    }
-    if debit_total != credit_total {
-        return Err(MarketplaceLedgerError::Validation(
-            "commission assessment batch is not balanced".to_string(),
-        ));
-    }
+    let totals = validate_commission_assessment_batch(tenant_id, order_id, &assessments)
+        .map_err(|error| MarketplaceLedgerError::Validation(error.message))?;
     Ok(AssessmentBatch {
-        currency_code,
-        debit_total_amount: debit_total,
-        credit_total_amount: credit_total,
+        currency_code: totals.currency_code,
+        debit_total_amount: totals.allocation_total_amount,
+        credit_total_amount: totals.allocation_total_amount,
         assessments,
     })
 }

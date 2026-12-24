@@ -18,7 +18,7 @@ chrono.workspace = true
 rustok-api.workspace = true
 rustok-core.workspace = true
 rustok-marketplace-allocation-ports.workspace = true
-rustok-marketplace-commission = { workspace = true, features = ["server"] }
+rustok-marketplace-commission-ports.workspace = true
 rustok-marketplace-balance = { workspace = true, features = ["server"] }
 rustok-marketplace-listing-ports.workspace = true
 rustok-marketplace-payout = { workspace = true, features = ["server"] }

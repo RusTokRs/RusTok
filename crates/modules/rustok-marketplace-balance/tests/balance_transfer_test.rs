@@ -12,7 +12,7 @@ use rustok_marketplace_balance::entities::{
     balance_transfer, balance_transfer_line, entry_balance_bucket, transaction,
 };
 use rustok_marketplace_balance::{MarketplaceLedgerError, MarketplaceLedgerService};
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     ListMarketplaceCommissionAssessmentsByOrderRequest,
     ListMarketplaceCommissionAssessmentsBySellerRequest, ListMarketplaceCommissionRulesRequest,
     MarketplaceCommissionAssessmentListResponse, MarketplaceCommissionAssessmentResponse,

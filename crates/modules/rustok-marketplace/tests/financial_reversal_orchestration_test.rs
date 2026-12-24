@@ -14,7 +14,7 @@ use rustok_marketplace_balance::{
     MarketplaceSellerBalanceBucket, PostMarketplaceLedgerReversalInput,
     PostMarketplaceOrderLedgerInput,
 };
-use rustok_marketplace_commission::{
+use rustok_marketplace_commission_ports::{
     AssessMarketplaceOrderCommissionsInput, AssessMarketplaceOrderCommissionsResponse,
     CreateMarketplaceCommissionRuleVersionInput, MarketplaceCommissionCommandPort,
     MarketplaceCommissionRuleResponse,
