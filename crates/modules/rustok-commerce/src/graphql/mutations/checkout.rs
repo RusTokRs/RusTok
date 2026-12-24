@@ -190,13 +190,7 @@ impl CommerceCheckoutMutation {
             return Ok(existing.into());
         }
 
-        let region_read_port = ctx
-            .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-            .and_then(|inputs| {
-                inputs
-                    .host()
-                    .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>()
-            });
+        let region_read_port = crate::graphql_runtime::selected_region_read_port(ctx);
         let store_context = crate::StoreContextService::with_optional_region_read_port(
             db.clone(),
             region_read_port,
@@ -304,12 +298,7 @@ impl CommerceCheckoutMutation {
         )
         .with_pricing_read_port(crate::graphql_runtime::selected_pricing_read_port(ctx, db.clone(), event_bus.clone()))
         .with_region_read_port(
-            ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
-                .and_then(|inputs| {
-                    inputs
-                        .host()
-                        .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>()
-                }),
+            crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .with_checkout_inventory(
             ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()

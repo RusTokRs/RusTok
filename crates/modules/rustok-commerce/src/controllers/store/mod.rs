@@ -253,7 +253,7 @@ pub fn axum_router() -> axum::Router<super::CommerceHttpRuntime> {
 
 async fn resolve_context_with_region(
     db: &DatabaseConnection,
-    region: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
+    region: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     mut input: ResolveStoreContextInput,

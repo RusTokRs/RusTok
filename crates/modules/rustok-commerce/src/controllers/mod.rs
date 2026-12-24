@@ -30,7 +30,7 @@ pub struct CommerceHttpRuntime {
     pricing_read_port: Option<std::sync::Arc<dyn rustok_pricing_ports::PricingReadPort>>,
     inventory_availability_port:
         Option<std::sync::Arc<dyn rustok_inventory_ports::InventoryReservationPort>>,
-    region_read_port: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
+    region_read_port: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     checkout_inventory: Option<rustok_inventory::InventoryCheckoutRuntime>,
     order_compensation_port:
         Option<std::sync::Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
@@ -639,8 +639,7 @@ impl CommerceHttpRuntime {
             payment_compensation_port: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>(
                 ),
-            region_read_port: runtime
-                .shared_get::<std::sync::Arc<dyn rustok_region::RegionReadPort>>(),
+            region_read_port: crate::graphql_runtime::selected_region_read_from_host(runtime),
             pricing_read_port: crate::graphql_runtime::selected_pricing_read_from_host(runtime),
             stored_channel_admission: runtime
                 .shared_get::<std::sync::Arc<dyn rustok_channel_ports::ActiveChannelSelectionPort>>(

@@ -12,4 +12,4 @@ pub(crate) use rustok_fulfillment_ports::ShippingOptionResponse;
 pub(crate) use rustok_order::dto::*;
 pub(crate) use rustok_payment::dto::*;
 pub(crate) use rustok_product::dto::*;
-pub(crate) use rustok_region::dto::*;
+pub(crate) use rustok_region_ports::RegionResponse;

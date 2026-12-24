@@ -173,8 +173,8 @@ assertContains(nativeServerFunctions, "#[server", `${nativeServerFunctionsPath}:
 assertContains(nativeServerFunctions, "endpoint = \"fulfillment/select-shipping-option\"", `${nativeServerFunctionsPath}: fulfillment native server-functions adapter must expose the owner endpoint path`);
 assertContains(nativeServerFunctions, "rustok_commerce::storefront_checkout_runtime", `${nativeServerFunctionsPath}: fulfillment native server-functions adapter must call the explicit commerce checkout runtime API`);
 assertContains(nativeServerFunctions, "expect_context::<HostRuntimeContext>()", `${nativeServerFunctionsPath}: fulfillment native server-functions adapter must use the host runtime context`);
-assertContains(nativeServerFunctions, "shared_get::<rustok_commerce::graphql_runtime::CommerceShippingOptionReadRuntime>()", nativeServerFunctionsPath + ": native selection must consume the host-selected Commerce shipping read runtime");
-assertContains(nativeServerFunctions, "with_shipping_option_read_port(", nativeServerFunctionsPath + ": native selection must inject the host-selected shipping read port");
+assertContains(nativeServerFunctions, "from_host_shipping_option_reader(", nativeServerFunctionsPath + ": native selection must consume the host-selected Cart shipping/Region/Tax runtime");
+assertContains(nativeServerFunctions, "with_host_region_read_port(&runtime_ctx)", nativeServerFunctionsPath + ": native selection must retain the host-selected Region read port");
 assertContains(commerceCheckoutRuntime, "shipping_option_read_port: Arc<dyn ShippingOptionReadPort>", commerceCheckoutRuntimePath + ": checkout runtime must retain the owner read port");
 assertContains(commerceCheckoutRuntime, "pub fn with_shipping_option_read_port(", commerceCheckoutRuntimePath + ": checkout runtime must support host-selected shipping read ports");
 if (
@@ -197,7 +197,8 @@ assertContains(commerceShippingPolicy, "is_metadata_visible_for_public_channel("
 assertContains(commerceShippingPolicy, "is_shipping_option_compatible_with_profiles(", commerceShippingPolicyPath + ": shared shipping-selection policy must enforce shipping-profile compatibility");
 assertContains(commerceShippingPolicy, "eq_ignore_ascii_case(currency_code)", commerceShippingPolicyPath + ": shared shipping-selection policy must enforce currency");
 assertContains(nativeServerFunctions, "shared_get::<TransactionalEventBus>()", `${nativeServerFunctionsPath}: fulfillment native server-functions adapter must receive the event bus through the host runtime context`);
-assertContains(nativeServerFunctions, "runtime_ctx.db_clone()", `${nativeServerFunctionsPath}: fulfillment native server-functions adapter must receive DB through the host runtime context`);
+assertContains(commerceCheckoutRuntime, "host.db_clone()", `${commerceCheckoutRuntimePath}: selected checkout runtime receives DB from the host`);
+assertContains(commerceCheckoutRuntime, "cart_shipping_runtime_from_host(host)", `${commerceCheckoutRuntimePath}: selected checkout constructor retains the complete Cart runtime`);
 assertContains(commerceTransport, "select_shipping_option(", `${commerceTransportPath}: commerce SSR adapter must delegate shipping selection fallback policy to fulfillment owner facade`);
 assertContains(commerceTransport, "rustok_fulfillment_storefront::transport::select_shipping_option", `${commerceTransportPath}: commerce compatibility adapter must delegate to owner transport facade`);
 

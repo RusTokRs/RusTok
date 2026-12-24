@@ -36,8 +36,7 @@ impl CommerceCartMutation {
                 .await?;
         let context = StoreContextService::with_optional_region_read_port(
             db.clone(),
-            ctx.data_opt::<GraphqlRuntimeInputs>()
-                .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_region::RegionReadPort>>()),
+            crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(
             tenant_id,
@@ -271,8 +270,7 @@ impl CommerceCartMutation {
 
         let context = StoreContextService::with_optional_region_read_port(
             db.clone(),
-            ctx.data_opt::<GraphqlRuntimeInputs>()
-                .and_then(|inputs| inputs.shared_get::<Arc<dyn rustok_region::RegionReadPort>>()),
+            crate::graphql_runtime::selected_region_read_port(ctx),
         )
         .resolve_context(
             tenant_id,

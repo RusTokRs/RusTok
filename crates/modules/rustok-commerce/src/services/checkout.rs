@@ -84,7 +84,7 @@ impl CheckoutService {
     pub fn new(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
-        region_read_port: Arc<dyn rustok_region::RegionReadPort>,
+        region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         cart_checkout_port: Arc<dyn CartCheckoutPort>,
         inventory_reservation_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
@@ -100,6 +100,12 @@ impl CheckoutService {
             fulfillment_service: FulfillmentService::new(db.clone()),
             context_service: StoreContextService::new(db, region_read_port),
         }
+    }
+
+    pub(crate) fn selected_region_read_port(
+        &self,
+    ) -> Option<Arc<dyn rustok_region_ports::RegionReadPort>> {
+        self.context_service.selected_region_read_port()
     }
 
     /// Override provider registries assembled by runtime composition.

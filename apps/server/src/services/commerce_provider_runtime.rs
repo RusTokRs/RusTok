@@ -715,27 +715,54 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(feature = "mod-region")]
-    let host = if host
-        .shared_get::<rustok_core::ModuleRegistry>()
-        .is_some_and(|registry| !registry.contains("region"))
-    {
-        host
-    } else {
+    let host = {
         type Region = std::sync::Arc<dyn rustok_region::RegionReadPort>;
-        let port = host
-            .shared_get::<Region>()
-            .or_else(|| server.shared_get::<Region>())
-            .unwrap_or_else(|| rustok_region::in_process_region_read_port(server.db_clone()));
-        server.shared_insert(port.clone());
         type RegionTaxPolicy = std::sync::Arc<dyn rustok_region::RegionTaxPolicyReadPort>;
-        let policy = host
-            .shared_get::<RegionTaxPolicy>()
-            .or_else(|| server.shared_get::<RegionTaxPolicy>())
-            .unwrap_or_else(|| {
-                rustok_region::in_process_region_tax_policy_read_port(server.db_clone())
-            });
-        server.shared_insert(policy.clone());
-        host.with_shared_value(port).with_shared_value(policy)
+        let enabled = host
+            .shared_get::<rustok_core::ModuleRegistry>()
+            .or_else(|| server.shared_get::<rustok_core::ModuleRegistry>())
+            .is_none_or(|registry| registry.contains("region"));
+        let selected = enabled
+            .then(|| {
+                host.shared_get::<Option<Region>>()
+                    .or_else(|| host.shared_get::<Region>().map(Some))
+                    .or_else(|| server.shared_get::<Option<Region>>())
+                    .or_else(|| server.shared_get::<Region>().map(Some))
+                    .unwrap_or_else(|| {
+                        let port = rustok_region::in_process_region_read_port(server.db_clone());
+                        server.shared_insert(port.clone());
+                        Some(port)
+                    })
+            })
+            .flatten();
+        let policy = enabled
+            .then(|| {
+                host.shared_get::<Option<RegionTaxPolicy>>()
+                    .or_else(|| host.shared_get::<RegionTaxPolicy>().map(Some))
+                    .or_else(|| server.shared_get::<Option<RegionTaxPolicy>>())
+                    .or_else(|| server.shared_get::<RegionTaxPolicy>().map(Some))
+                    .unwrap_or_else(|| {
+                        let port = rustok_region::in_process_region_tax_policy_read_port(
+                            server.db_clone(),
+                        );
+                        server.shared_insert(port.clone());
+                        Some(port)
+                    })
+            })
+            .flatten();
+        // Selection is host-local. Explicit None overrides stale legacy slots.
+        // Do not publish a request's custom provider back into the server cache.
+        let host = host
+            .with_shared_value(selected.clone())
+            .with_shared_value(policy.clone());
+        let host = match selected {
+            Some(port) => host.with_shared_value(port),
+            None => host,
+        };
+        match policy {
+            Some(port) => host.with_shared_value(port),
+            None => host,
+        }
     };
 
     #[cfg(feature = "mod-pricing")]
@@ -784,7 +811,12 @@ pub fn attach_commerce_provider_registries(
                 )
                 .with_channel_runtime(channel)
                 .with_channel_selection(selection)
-                .with_region_read_port(host.shared_get::<rustok_pricing::PricingRegionReadPort>()),
+                .with_region_read_port(
+                    host.shared_get::<Option<rustok_pricing::PricingRegionReadPort>>()
+                        .unwrap_or_else(|| {
+                            host.shared_get::<rustok_pricing::PricingRegionReadPort>()
+                        }),
+                ),
             )
         };
         let has_read_override = read_override.is_some();
@@ -1616,6 +1648,21 @@ mod product_catalog_read_port_tests {
         assert!(!Arc::ptr_eq(
             &first_pricing,
             &second.shared_get::<Option<Pricing>>().flatten().unwrap()
+        ));
+        let disabled = attach_commerce_provider_registries(
+            rustok_api::HostRuntimeContext::new(db.clone())
+                .with_shared_value(region.clone())
+                .with_shared_value::<Option<rustok_pricing::PricingRegionReadPort>>(None),
+            &server,
+        )
+        .unwrap();
+        assert!(matches!(
+            disabled.shared_get::<Option<rustok_pricing::PricingRegionReadPort>>(),
+            Some(None)
+        ));
+        assert!(!Arc::ptr_eq(
+            &first_pricing,
+            &disabled.shared_get::<Option<Pricing>>().flatten().unwrap()
         ));
         // An explicitly supplied Pricing provider remains authoritative.
         server.shared_insert(first_pricing.clone());

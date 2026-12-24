@@ -379,7 +379,7 @@ pub(super) async fn apply_cart_context_patch(
     storefront_port: &dyn CartStorefrontPort,
     shipping_option_read_port: &dyn ShippingOptionReadPort,
     stored_channel_admission: Option<&dyn ActiveChannelSelectionPort>,
-    region: Option<std::sync::Arc<dyn rustok_region::RegionReadPort>>,
+    region: Option<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>,
     tenant_id: Uuid,
     request_context: &RequestContext,
     auth: Option<&AuthContext>,

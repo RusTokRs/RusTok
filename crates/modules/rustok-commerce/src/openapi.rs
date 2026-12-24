@@ -123,7 +123,7 @@ mod marketplace_financial;
             crate::controllers::store::StoreCompleteCartInput,
             rustok_cart::dto::CartResponse,
             rustok_cart::dto::CartLineItemResponse,
-            rustok_region::dto::RegionResponse,
+            rustok_region_ports::RegionResponse,
             rustok_customer_ports::CustomerResponse,
             rustok_fulfillment_ports::ShippingOptionResponse,
             rustok_payment::dto::PaymentCollectionResponse,

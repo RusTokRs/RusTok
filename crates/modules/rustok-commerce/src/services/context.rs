@@ -7,8 +7,8 @@ use thiserror::Error;
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_region::dto::RegionResponse;
-use rustok_region::{RegionReadPort, RegionReadRequest, RegionReadSelector};
+use rustok_region_ports::RegionResponse;
+use rustok_region_ports::{RegionReadPort, RegionReadRequest, RegionReadSelector};
 use rustok_tenant::{
     TenantLocalePolicyPort, TenantReadPort, TenantReadRequest, TenantReadSelector,
 };
@@ -16,6 +16,20 @@ use rustok_tenant::{
 use crate::dto::{ResolveStoreContextInput, StoreContextResponse};
 
 const STORE_CONTEXT_PORT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// An independently selected Region provider cannot prolong the consumer's wait.
+pub(crate) async fn bounded_region_read<T>(
+    read: impl std::future::Future<Output = Result<T, PortError>>,
+) -> Result<T, PortError> {
+    tokio::time::timeout(STORE_CONTEXT_PORT_TIMEOUT, read)
+        .await
+        .map_err(|_| {
+            PortError::timeout(
+                "commerce.region_read_deadline_exceeded",
+                "Region read exceeded its deadline",
+            )
+        })?
+}
 
 pub type StoreContextResult<T> = Result<T, StoreContextError>;
 
@@ -80,6 +94,10 @@ impl StoreContextService {
             tenant_locale_policy_port,
             region_read_port: Some(region_read_port),
         }
+    }
+
+    pub(crate) fn selected_region_read_port(&self) -> Option<Arc<dyn RegionReadPort>> {
+        self.region_read_port.clone()
     }
 
     /// Resolves the canonical tenant default locale through the tenant owner ports.
@@ -181,25 +199,22 @@ impl StoreContextService {
             admitted_locale.unwrap_or(tenant_default_locale),
             "region",
         );
-        let projection = self
-            .region_read_port
-            .as_deref()
-            .ok_or_else(|| {
-                map_region_port_error(PortError::unavailable(
-                    "commerce.storefront_region_provider_missing",
-                    "Storefront Region provider is unavailable",
-                ))
-            })?
-            .read_region(
-                context,
-                RegionReadRequest {
-                    selector,
-                    requested_locale: admitted_locale.map(str::to_string),
-                    tenant_default_locale: Some(tenant_default_locale.to_string()),
-                },
-            )
-            .await
-            .map_err(map_region_port_error)?;
+        let port = self.region_read_port.as_deref().ok_or_else(|| {
+            map_region_port_error(PortError::unavailable(
+                "commerce.storefront_region_provider_missing",
+                "Storefront Region provider is unavailable",
+            ))
+        })?;
+        let projection = bounded_region_read(port.read_region(
+            context,
+            RegionReadRequest {
+                selector,
+                requested_locale: admitted_locale.map(str::to_string),
+                tenant_default_locale: Some(tenant_default_locale.to_string()),
+            },
+        ))
+        .await
+        .map_err(map_region_port_error)?;
 
         let region = projection.map(|projection| projection.region);
         if input.region_id.is_some() && region.is_none() {

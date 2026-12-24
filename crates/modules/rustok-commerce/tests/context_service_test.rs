@@ -496,3 +496,68 @@ async fn explicit_region_preserves_country_choice_but_rejects_foreign_country_an
         ));
     }
 }
+
+#[tokio::test]
+async fn external_region_deadline_is_enforced_by_commerce() {
+    use rustok_region_ports::{
+        RegionListRequest, RegionReadPort, RegionReadProjection, RegionReadRequest,
+    };
+    struct PendingRegion;
+    #[async_trait::async_trait]
+    impl RegionReadPort for PendingRegion {
+        async fn read_region(
+            &self,
+            _: PortContext,
+            _: RegionReadRequest,
+        ) -> Result<Option<RegionReadProjection>, PortError> {
+            std::future::pending().await
+        }
+        async fn list_regions_for_tenant(
+            &self,
+            _: PortContext,
+            _: RegionListRequest,
+        ) -> Result<Vec<RegionReadProjection>, PortError> {
+            std::future::pending().await
+        }
+    }
+    let (db, _, _) = setup().await;
+    let tenant = Uuid::new_v4();
+    seed_tenant_context(&db, tenant).await;
+    let service = StoreContextService::new(db, std::sync::Arc::new(PendingRegion));
+    let unscoped = service
+        .resolve_context(
+            tenant,
+            ResolveStoreContextInput {
+                region_id: None,
+                country_code: None,
+                locale: Some("en".into()),
+                currency_code: Some("USD".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(unscoped.region.is_none());
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(4),
+        service.resolve_context(
+            tenant,
+            ResolveStoreContextInput {
+                region_id: Some(Uuid::new_v4()),
+                country_code: None,
+                locale: Some("en".into()),
+                currency_code: None,
+            },
+        ),
+    )
+    .await
+    .expect("Commerce must enforce a wait budget")
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        rustok_commerce::StoreContextError::RegionBoundary {
+            kind: rustok_api::PortErrorKind::Timeout,
+            retryable: true,
+            ..
+        }
+    ));
+}

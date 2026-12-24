@@ -26,7 +26,7 @@ use rustok_pricing::{
     ResolveProductPricesRequest, StorefrontProductPricingListRequest,
     StorefrontProductPricingProjectionRequest, selected_pricing_query_port,
 };
-use rustok_region::{RegionListRequest, RegionReadPort};
+use rustok_region_ports::RegionListRequest;
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -587,17 +587,14 @@ impl CommerceQuery {
         let requested_locale =
             resolve_commerce_graphql_locale(ctx, locale.as_deref(), tenant.default_locale.as_str());
         let regions = async {
-            let port = ctx
-                .data_opt::<GraphqlRuntimeInputs>()
-                .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>())
-                .ok_or_else(|| {
-                    rustok_api::PortError::unavailable(
-                        "commerce.storefront_region_provider_missing",
-                        "Storefront Region provider is unavailable",
-                    )
-                })?;
-            let regions = port
-                .list_regions_for_tenant(
+            let port = crate::graphql_runtime::selected_region_read_port(ctx).ok_or_else(|| {
+                rustok_api::PortError::unavailable(
+                    "commerce.storefront_region_provider_missing",
+                    "Storefront Region provider is unavailable",
+                )
+            })?;
+            let regions = crate::services::context::bounded_region_read(
+                port.list_regions_for_tenant(
                     rustok_api::PortContext::new(
                         tenant_id.to_string(),
                         rustok_api::PortActor::service("commerce.graphql-regions"),
@@ -609,8 +606,9 @@ impl CommerceQuery {
                         requested_locale: Some(requested_locale),
                         tenant_default_locale: Some(tenant.default_locale.clone()),
                     },
-                )
-                .await?;
+                ),
+            )
+            .await?;
             if regions
                 .iter()
                 .any(|item| item.region.tenant_id != tenant_id || item.region.id.is_nil())
@@ -3294,9 +3292,7 @@ async fn resolve_storefront_context(
         locale.as_deref(),
         tenant.default_locale.as_str(),
     ));
-    let region = ctx
-        .data_opt::<GraphqlRuntimeInputs>()
-        .and_then(|inputs| inputs.shared_get::<std::sync::Arc<dyn RegionReadPort>>());
+    let region = crate::graphql_runtime::selected_region_read_port(ctx);
     StoreContextService::with_optional_region_read_port(db.clone(), region)
         .resolve_context(
             tenant_id,

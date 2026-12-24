@@ -14076,6 +14076,7 @@ dependencies = [
  "rustok-product-ports",
  "rustok-product-relations-ports",
  "rustok-region",
+ "rustok-region-ports",
  "rustok-tax",
  "rustok-tax-ports",
  "rustok-taxonomy",

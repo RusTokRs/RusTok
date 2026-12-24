@@ -14,7 +14,7 @@ use rustok_payment::{
     PaymentOrderReadRuntime, ReusablePaymentCollectionByCartRequest,
 };
 use rustok_pricing_ports::PricingReadPort;
-use rustok_region::RegionReadPort;
+use rustok_region_ports::RegionReadPort;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -81,9 +81,8 @@ impl StorefrontCheckoutRuntime {
         Self::with_cart_runtime(
             db,
             event_bus,
-            rustok_cart::CartShippingRuntime::new(shipping_option_read_port)
-                .with_region_tax_policy(crate::graphql_runtime::native_cart_region_tax_policy())
-                .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port()),
+            // Shipping-only compatibility constructor grants no Region/Tax authority.
+            rustok_cart::CartShippingRuntime::new(shipping_option_read_port),
         )
     }
 
@@ -208,7 +207,7 @@ impl StorefrontCheckoutRuntime {
 
     /// Payment metadata uses the selected Region only for a fresh scoped collection.
     pub fn with_host_region_read_port(self, host: &rustok_api::HostRuntimeContext) -> Self {
-        self.with_region_read_port(host.shared_get::<Arc<dyn RegionReadPort>>())
+        self.with_region_read_port(crate::graphql_runtime::selected_region_read_from_host(host))
     }
 
     pub(crate) fn with_region_read_port(mut self, port: Option<Arc<dyn RegionReadPort>>) -> Self {
@@ -721,9 +720,8 @@ pub async fn select_storefront_shipping_option(
                     "Invalid delivery country",
                 ));
             }
-            let region = host
-                .shared_get::<Arc<dyn rustok_region::RegionReadPort>>()
-                .ok_or_else(|| {
+            let region =
+                crate::graphql_runtime::selected_region_read_from_host(host).ok_or_else(|| {
                     port_runtime_error(rustok_api::PortError::unavailable(
                         "commerce.storefront_region_provider_missing",
                         "Storefront Region provider is unavailable",
@@ -1078,4 +1076,106 @@ fn runtime_error(error: impl std::fmt::Debug) -> StorefrontCheckoutRuntimeError 
 
 fn port_runtime_error(error: rustok_api::PortError) -> StorefrontCheckoutRuntimeError {
     StorefrontCheckoutRuntimeError::from_port_error(error)
+}
+
+#[cfg(test)]
+mod region_tax_selection_tests {
+    use super::*;
+    use rustok_api::{HostRuntimeContext, PortError};
+    use rustok_region_ports::{
+        RegionTaxPolicy, RegionTaxPolicyProjection, RegionTaxPolicyReadRequest,
+    };
+    use rustok_tax_ports::{TaxCalculationInput, TaxCalculationPort, TaxCalculationResult};
+    use sea_orm::TransactionTrait;
+
+    struct SelectedTax;
+    #[async_trait::async_trait]
+    impl TaxCalculationPort for SelectedTax {
+        async fn calculate_tax(
+            &self,
+            _: PortContext,
+            _: TaxCalculationInput,
+        ) -> Result<TaxCalculationResult, PortError> {
+            Err(PortError::unavailable(
+                "test.selected_tax",
+                "selected Tax refusal",
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn native_checkout_reuses_cart_region_and_tax_selection() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let events = rustok_test_utils::mock_transactional_event_bus();
+        let tenant = Uuid::new_v4();
+        let region = Uuid::new_v4();
+        let tax: Arc<dyn TaxCalculationPort> = Arc::new(SelectedTax);
+        // No Region tables: exactly the selected native transaction participant
+        // answers against the caller's transaction.
+        let policy = rustok_cart::CartRegionTaxPolicyRuntime::new(|_, context, request| {
+            Box::pin(async move {
+                Ok(Some(RegionTaxPolicyProjection {
+                    tenant_id: Uuid::parse_str(&context.tenant_id).unwrap(),
+                    region_id: request.region_id,
+                    channel_id: request.channel_id,
+                    policy: RegionTaxPolicy {
+                        provider_id: None,
+                        channel_provider_id: None,
+                        tax_rate: "7".parse().unwrap(),
+                        tax_included: false,
+                        country_rules: vec![],
+                    },
+                }))
+            })
+        });
+        let cart = rustok_cart::CartShippingRuntime::default()
+            .with_region_tax_policy(policy.clone())
+            .with_tax_calculation_port(tax.clone());
+        let host = HostRuntimeContext::new(db.clone()).with_shared_value(cart);
+        let selected =
+            StorefrontCheckoutRuntime::from_host_shipping_option_reader(&host, events.clone())
+                .cart_shipping_runtime();
+        assert!(Arc::ptr_eq(&selected.tax_calculation_port(), &tax));
+        let tx = db.begin().await.unwrap();
+        let context = PortContext::new(
+            tenant.to_string(),
+            PortActor::service("checkout-test"),
+            "en",
+            "region",
+        );
+        let request = RegionTaxPolicyReadRequest {
+            region_id: region,
+            channel_id: None,
+        };
+        let result = selected
+            .region_tax_policy()
+            .read_in(&tx, context.clone(), request.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.tenant_id, tenant);
+        assert_eq!(result.region_id, region);
+        assert_eq!(result.policy.tax_rate.to_string(), "7");
+
+        // An explicitly absent individual selection is not replaced by an older
+        // bare provider when a full Cart runtime was not installed.
+        let absent = HostRuntimeContext::new(db.clone())
+            .with_shared_value(policy)
+            .with_shared_value(tax.clone())
+            .with_shared_value::<Option<rustok_cart::CartRegionTaxPolicyRuntime>>(None)
+            .with_shared_value::<Option<Arc<dyn TaxCalculationPort>>>(None);
+        let missing = StorefrontCheckoutRuntime::from_host_shipping_option_reader(&absent, events)
+            .cart_shipping_runtime();
+        assert!(!Arc::ptr_eq(&missing.tax_calculation_port(), &tax));
+        assert_eq!(
+            missing
+                .region_tax_policy()
+                .read_in(&tx, context, request)
+                .await
+                .unwrap_err()
+                .code,
+            "cart.region_policy_unavailable"
+        );
+        tx.rollback().await.unwrap();
+    }
 }

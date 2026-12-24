@@ -28,6 +28,7 @@ pub type JournaledCheckoutResult<T> = Result<T, JournaledCheckoutError>;
 pub struct JournaledCheckoutService {
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
+    region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
     atomic_cart_checkout: Option<AtomicCartCheckoutHandle>,
     order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
     payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
@@ -37,7 +38,7 @@ pub struct JournaledCheckoutService {
 
 impl JournaledCheckoutService {
     pub fn new(
-        _legacy_checkout: CheckoutService,
+        legacy_checkout: CheckoutService,
         db: sea_orm::DatabaseConnection,
         events: TransactionalEventBus,
         order_compensation_port: Option<Arc<dyn rustok_order::CheckoutOrderCompensationPort>>,
@@ -46,6 +47,7 @@ impl JournaledCheckoutService {
         Self {
             db,
             events,
+            region_read_port: legacy_checkout.selected_region_read_port(),
             atomic_cart_checkout: None,
             order_compensation_port,
             payment_compensation_port,
@@ -105,9 +107,9 @@ impl JournaledCheckoutService {
         let reservation_port = inventory.reservation_port();
         let shipping = atomic_cart_checkout.shipping_runtime();
         let cart_port = shipping.checkout_port(self.db.clone());
-        let plan_builder = CheckoutPlanBuilder::new(
+        let plan_builder = CheckoutPlanBuilder::with_selected_region(
             self.db.clone(),
-            Arc::new(rustok_region::RegionService::new(self.db.clone())),
+            self.region_read_port.clone(),
             inventory.availability_port(),
             Arc::new(rustok_product::CatalogService::new(
                 self.db.clone(),
@@ -143,5 +145,37 @@ impl JournaledCheckoutService {
             .complete_checkout(tenant_id, actor_id, idempotency_key, input)
             .await
             .map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn journaled_checkout_retains_the_legacy_selected_region_owner() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let foreign_db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let region = rustok_region::in_process_region_read_port(foreign_db);
+        let events = rustok_test_utils::mock_transactional_event_bus();
+        let product =
+            rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), events.clone());
+        let inventory = rustok_inventory::InventoryCheckoutRuntime::in_process(
+            crate::services::context::inventory_product_reference_from_catalog(&product),
+            db.clone(),
+            events.clone(),
+        );
+        let checkout = CheckoutService::new(
+            db.clone(),
+            events.clone(),
+            region.clone(),
+            rustok_cart::CartShippingRuntime::default().checkout_port(db.clone()),
+            inventory.availability_port(),
+            product.read_port(),
+        );
+        let journaled = JournaledCheckoutService::new(checkout, db, events, None, None);
+        assert!(Arc::ptr_eq(
+            journaled.region_read_port.as_ref().unwrap(),
+            &region
+        ));
     }
 }

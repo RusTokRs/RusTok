@@ -13,7 +13,7 @@ use rustok_product::{
     LegacyStorefrontHttpProductsRequest, StorefrontProductProjectionRequest,
     StorefrontProductProjectionSubject,
 };
-use rustok_region::RegionListRequest;
+use rustok_region_ports::RegionListRequest;
 use rustok_web::{HttpError, HttpResult, port_error_to_http_error};
 use uuid::Uuid;
 
@@ -541,8 +541,8 @@ pub async fn list_regions(
             "Region data is temporarily unavailable",
         )
     })?;
-    let regions = port
-        .list_regions_for_tenant(
+    let regions = crate::services::context::bounded_region_read(
+        port.list_regions_for_tenant(
             PortContext::new(
                 tenant.id.to_string(),
                 PortActor::service("commerce.store-regions"),
@@ -554,22 +554,23 @@ pub async fn list_regions(
                 requested_locale: Some(request_context.locale.clone()),
                 tenant_default_locale: Some(tenant.default_locale.clone()),
             },
+        ),
+    )
+    .await
+    .map_err(|error| {
+        map_storefront_auxiliary_port_error(
+            PortError::new(
+                error.kind,
+                "commerce_store_regions_failed",
+                "Region list could not be resolved",
+                error.retryable,
+            ),
+            "rustok_region",
+            "list_regions",
+            tenant.id,
+            None,
         )
-        .await
-        .map_err(|error| {
-            map_storefront_auxiliary_port_error(
-                PortError::new(
-                    error.kind,
-                    "commerce_store_regions_failed",
-                    "Region list could not be resolved",
-                    error.retryable,
-                ),
-                "rustok_region",
-                "list_regions",
-                tenant.id,
-                None,
-            )
-        })?;
+    })?;
     if regions
         .iter()
         .any(|item| item.region.tenant_id != tenant.id || item.region.id.is_nil())

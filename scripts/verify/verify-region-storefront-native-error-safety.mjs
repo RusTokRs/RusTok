@@ -63,7 +63,8 @@ forbidText(
 for (const [value, label] of [
   ['endpoint = "region/storefront-data"', "endpoint"],
   ["expect_context::<HostRuntimeContext>()", "host runtime composition"],
-  ["shared_get::<Arc<dyn RegionReadPort>>()", "selected Region provider"],
+  ["shared_get::<Option<Arc<dyn RegionReadPort>>>()", "authoritative Region provider slot"],
+  ["unwrap_or_else(|| runtime_ctx.shared_get::<Arc<dyn RegionReadPort>>())", "legacy explicit Region input only when slot absent"],
   ["extract::<rustok_api::RequestContext>()", "request context extraction"],
   ["Ok(request_context) => Some(request_context)", "optional context success"],
   ["record_optional_request_context_error(error);", "optional context failure logging"],

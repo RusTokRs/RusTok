@@ -62,7 +62,7 @@ pub struct CheckoutPlanBuilder {
 impl CheckoutPlanBuilder {
     pub fn new(
         db: DatabaseConnection,
-        region_read_port: Arc<dyn rustok_region::RegionReadPort>,
+        region_read_port: Arc<dyn rustok_region_ports::RegionReadPort>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     ) -> Self {
@@ -76,7 +76,7 @@ impl CheckoutPlanBuilder {
 
     pub(crate) fn with_selected_region(
         db: DatabaseConnection,
-        region_read_port: Option<Arc<dyn rustok_region::RegionReadPort>>,
+        region_read_port: Option<Arc<dyn rustok_region_ports::RegionReadPort>>,
         inventory_availability_port: Arc<dyn InventoryReservationPort>,
         product_catalog_read_port: Arc<dyn ProductCatalogReadPort>,
     ) -> Self {

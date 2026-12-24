@@ -901,13 +901,23 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     let db = runtime_ctx.db_clone();
 
     #[cfg(feature = "mod-tax")]
-    if !settings.runtime.is_registry_only() && registry.contains("tax") {
+    if !settings.runtime.is_registry_only() {
         type Tax = Arc<dyn rustok_tax_ports::TaxCalculationPort>;
-        let tax = runtime_ctx
-            .shared_get::<Tax>()
-            .or_else(|| extensions.get::<Tax>().cloned())
-            .unwrap_or_else(rustok_tax::in_process_tax_calculation_port);
-        extensions.insert(tax);
+        let tax = registry
+            .contains("tax")
+            .then(|| {
+                runtime_ctx
+                    .shared_get::<Option<Tax>>()
+                    .or_else(|| runtime_ctx.shared_get::<Tax>().map(Some))
+                    .or_else(|| extensions.get::<Option<Tax>>().cloned())
+                    .or_else(|| extensions.get::<Tax>().cloned().map(Some))
+                    .unwrap_or_else(|| Some(rustok_tax::in_process_tax_calculation_port()))
+            })
+            .flatten();
+        extensions.insert(tax.clone());
+        if let Some(port) = tax {
+            extensions.insert(port);
+        }
     }
 
     #[cfg(feature = "mod-cart")]
@@ -943,26 +953,31 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
             None
         };
         let region = if registry.contains("region") {
+            type Region = rustok_cart::CartRegionTaxPolicyRuntime;
             runtime_ctx
-                .shared_get::<rustok_cart::CartRegionTaxPolicyRuntime>()
-                .or_else(|| {
-                    extensions
-                        .get::<rustok_cart::CartRegionTaxPolicyRuntime>()
-                        .cloned()
-                })
+                .shared_get::<Option<Region>>()
+                .or_else(|| runtime_ctx.shared_get::<Region>().map(Some))
+                .or_else(|| extensions.get::<Option<Region>>().cloned())
+                .or_else(|| extensions.get::<Region>().cloned().map(Some))
                 .unwrap_or_else(|| {
-                    rustok_cart::CartRegionTaxPolicyRuntime::new(
+                    Some(Region::new(
                         rustok_region::read_region_tax_policy_projection_in_tx,
-                    )
+                    ))
                 })
+                .unwrap_or_default()
         } else {
             rustok_cart::CartRegionTaxPolicyRuntime::default()
         };
         extensions.insert(region.clone());
         let tax = if registry.contains("tax") {
             extensions
-                .get::<Arc<dyn rustok_tax_ports::TaxCalculationPort>>()
+                .get::<Option<Arc<dyn rustok_tax_ports::TaxCalculationPort>>>()
                 .cloned()
+                .unwrap_or_else(|| {
+                    extensions
+                        .get::<Arc<dyn rustok_tax_ports::TaxCalculationPort>>()
+                        .cloned()
+                })
         } else {
             None
         };

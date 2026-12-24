@@ -948,3 +948,16 @@ pub fn outbox_event_bus(
         rustok_outbox::OutboxTransport::new(db.clone()),
     ))
 }
+
+/// Native test fixture explicitly selects each Cart provider at the composition root.
+pub fn native_cart_shipping_runtime(
+    db: sea_orm::DatabaseConnection,
+) -> rustok_cart::CartShippingRuntime {
+    rustok_cart::CartShippingRuntime::new(rustok_fulfillment::in_process_shipping_option_read_port(
+        db,
+    ))
+    .with_region_tax_policy(rustok_cart::CartRegionTaxPolicyRuntime::new(
+        rustok_region::read_region_tax_policy_projection_in_tx,
+    ))
+    .with_tax_calculation_port(rustok_tax::in_process_tax_calculation_port())
+}

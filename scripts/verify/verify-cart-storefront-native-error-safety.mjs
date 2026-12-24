@@ -166,7 +166,7 @@ require(cartTax, "region_tax_policy.read_in(", "Cart reads Region via selected c
 forbid(cartTax, "RegionService::read_tax_policy_in_tx(", "Cart cannot invoke Region owner runtime directly");
 require(composition, 'registry.contains("region")', "Region owner must be installed before native Cart binding");
 require(composition, "with_region_tax_policy(region)", "selected Region tax policy reaches all Cart factories");
-require(buyer, "shared_get::<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>()", "native Cart create selects Region read contract");
+require(buyer, "selected_region_read_from_host(&scope.host)", "native Cart create selects authoritative Region read contract");
 forbid(buyer, "rustok_region::RegionService::new(", "native Cart cannot construct Region owner");
 
 require(cartNormalManifest, '"dep:rustok-tax-ports"', "Cart consumes the portable Tax contract");

@@ -2416,3 +2416,61 @@ read a completed checkout using the same admitted Cart, normalized request
 hash, and idempotency key. It reads the completed projections without invoking
 the write pipeline, settling payment again, or opening a new journal entry.
 New and incomplete operations still require the Inventory binding.
+
+
+## Region and Tax owner selection — 2026-12-24
+
+CodeGraph and the mounted/legacy checkout source trace found Region runtime
+reexports, detached GraphQL pricing and Cart provider construction, journaled
+checkout rebuilding Region, and the native Fulfillment shipping-only constructor
+reconstructing both Region transaction policy and Tax. The legacy checkout
+source is included by the mounted wrapper, not dead code.
+
+Commerce now imports `rustok-region-ports` and `rustok-tax-ports` only; full
+owners are development fixtures. Region read selection uses the authoritative
+optional host slot and the mounted/schema-selected reader; detached GraphQL may
+supply an explicit reader or Cart runtime, never an implicit native Region/Tax
+owner. The journaled checkout retains the reader from the caller's CheckoutService.
+Native Fulfillment checkout uses the same full Cart runtime as mounted commerce
+rather than rebuilding policy/calculation participants from a shipping-only read
+port. Native Cart and Region transport readers respect the same optional binding;
+there is no GraphQL schema or UI capability change.
+
+Host composition retains the server's explicit/default native Region baseline
+but does not cache a host-specific override into global state. Explicit absence
+of Region read, native transaction policy or Tax does not revive a stale provider.
+Cart continues to borrow the original write transaction through its selected
+Region tax-policy adapter. Commerce bounds the wait for selected Region reads
+and list operations at three seconds, retaining typed retryable timeout and
+existing tenant/identity/currency checks. Unscoped operations and a reusable
+payment collection do not require a fresh optional Region read.
+
+
+Local verification: 635 successful scoped Rust tests across Commerce, Cart,
+Region and Tax (389 Commerce library, 40 Cart, 8 Region, 17 Tax, 9 context,
+35 checkout, 87 GraphQL parity, 48 mounted owner failure contracts, one payment
+and one PostgreSQL 16.13 checkout compensation rollback/replay). Tests specifically
+exercise the exact retained journaled Region reader, native checkout's selected
+Cart Region transaction and Tax providers, explicit None over a stale legacy
+reader, deadline refusal, foreign owner refusal before mutation/payment, and
+unscoped/reuse behavior. The four stale mounted buyer fixtures were updated to
+supply the actual seeded effective module policy, without weakening production
+admission. The test stack was increased for the large async parity suite.
+
+Three unrelated existing failures were reproduced on the retained pre-change
+executables: Commerce module metadata still expects mandatory Customer after
+the optional-Customer migration; admin GraphQL ship/deliver state conflict and
+unknown Shipping Profile message expectation. They are not Region/Tax defects.
+The additional PostgreSQL Fulfillment buyer migration test remains ignored.
+The normal/build Commerce graph contains neither Region nor Tax owner roots,
+and both pure ports graphs exclude SeaORM/SQLx/Core. 12 new source mutation
+cases and 28 existing Pricing/owner-selection checks passed; the existing
+Region, Cart, native Fulfillment, REST/GraphQL checkout and shipping source
+checks passed after refreshing stale assertions to the actual selected path.
+
+The locked default server library and native SSR profile check passed in 14m02s,
+including compilation of the two selected server Region/Tax provider test
+targets. Those server-specific targets and the separately gated standalone
+Region test were not executed in this pass. All verification artifacts stayed
+in the main target; Architecture dependency/table, docs and staged remediation
+gates passed.

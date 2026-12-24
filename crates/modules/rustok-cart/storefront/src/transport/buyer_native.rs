@@ -182,9 +182,7 @@ async fn storefront_cart_create_native(
             .map_err(|_| ServerFnError::new("Invalid cart region"))?;
         let context = rustok_commerce::StoreContextService::with_optional_region_read_port(
             scope.host.db_clone(),
-            scope
-                .host
-                .shared_get::<std::sync::Arc<dyn rustok_region_ports::RegionReadPort>>(),
+            rustok_commerce::graphql_runtime::selected_region_read_from_host(&scope.host),
         )
         .resolve_context(
             scope.tenant.id,

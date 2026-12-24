@@ -103,13 +103,16 @@ for (const [value, label] of [
   ["super::super::resolve_context_with_region(", "StoreContext resolution order"],
   [".update_storefront_context(", "Cart owner context update"],
   [
-    "crate::prepare_storefront_cart_context(",
+    "crate::storefront_checkout_pricing::prepare_storefront_cart_context_with_selected_pricing(",
     "target-context quotes before a single Cart owner write",
   ],
   ["runtime.shipping_option_read_port()", "host-selected line-mutation shipping port"],
   ["resolve_cart_channel_with_port(", "saved Channel checked before shipping read"],
 ])
   requireText(helper, value, label);
+const quote = helper.indexOf("prepare_storefront_cart_context_with_selected_pricing(");
+const write = helper.indexOf(".update_storefront_context(");
+if (quote < 0 || write < 0 || quote >= write) failures.push("target-context quotes must precede the selected Cart write");
 
 for (const [value, label] of [
   ["PortErrorKind::Validation", "validation mapping"],
