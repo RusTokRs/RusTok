@@ -240,6 +240,192 @@ only implement a Doctor-owned diagnostic if a current or historical real
 owner witness plus safe controls and tool comparison justify it.
 No D06–D08 exit is closed by this checkpoint.
 
+### D07.3: SQL injection comparison on actual framework versions — 2026-12-24
+
+Input main: `976b69b86f34f0994f9bafd80e030d1b03fdb16c`.
+The first CodeQL comparison established native ecosystem value for pointer
+checks; this slice tests SQL model coverage instead of adding another
+native taint engine. Use its same pinned CodeQL CLI 2.27.7, query pack
+0.1.48 and Rust library pack 0.2.27. The fixture is an independently
+authored MIT demonstration/query test, not a CLI scan of the BSL RusToK
+codebase. Do not publish its synthetic alerts into the owner's security
+dashboard.
+
+Create a separate temporary Rust 2024 library using Rust 1.100.1 with
+this manifest (exact direct versions taken from the workspace manifest
+and lock; no database servers, migrations, or live HTTP requests):
+
+```toml
+[package]
+name = "doctor-sql-smoke"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false }
+sea-orm = { version = "=2.0.2", default-features = false, features = ["mock"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["postgres"] }
+```
+
+The generated lock contains 169 packages and SHA-256
+`31e22ec42f4d07d22d451d5a0b58c69ee6e8af25a89b2a270c195596df346896`.
+The following source has four positive and three negative cases. The
+positive cases are static analysis controls only; never execute them.
+
+```rust
+// SPDX-License-Identifier: MIT
+// Independent static analysis controls, never expose routes or execute queries.
+use axum::{Router, extract::{Path, State}, routing::get};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
+use sqlx::{AssertSqlSafe, PgPool, Postgres};
+
+pub fn sea_router() -> Router<DatabaseConnection> {
+    Router::new()
+        .route("/direct/{name}", get(sea_direct))
+        .route("/helper/{name}", get(sea_helper))
+        .route("/raw/{name}", get(sea_raw))
+        .route("/bound/{name}", get(sea_bound))
+        .route("/allow/{name}", get(sea_allowlist))
+}
+
+pub fn sqlx_router() -> Router<PgPool> {
+    Router::new()
+        .route("/dynamic/{name}", get(sqlx_dynamic))
+        .route("/bound/{name}", get(sqlx_bound))
+}
+
+async fn sea_direct(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    drop(db.execute_unprepared(&format!("SELECT id FROM demo WHERE name = '{name}'")).await);
+}
+
+async fn sea_helper(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let sql = build_query(&name);
+    drop(db.execute_unprepared(&sql).await);
+}
+
+fn build_query(name: &str) -> String {
+    format!("SELECT id FROM demo WHERE name = '{name}'")
+}
+
+async fn sea_raw(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_string(DbBackend::Postgres, build_query(&name));
+    drop(db.execute_raw(stmt).await);
+}
+
+async fn sea_bound(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres, "SELECT id FROM demo WHERE name = $1", [Value::from(name)],
+    );
+    drop(db.execute_raw(stmt).await);
+}
+
+async fn sea_allowlist(State(db): State<DatabaseConnection>, Path(name): Path<String>) {
+    let table = match name.as_str() {
+        "a" => "demo_a",
+        "b" => "demo_b",
+        _ => return,
+    };
+    drop(db.execute_unprepared(&format!("SELECT id FROM {table}")).await);
+}
+
+async fn sqlx_dynamic(State(pool): State<PgPool>, Path(name): Path<String>) {
+    let sql = build_query(&name);
+    drop(sqlx::query::<Postgres>(AssertSqlSafe(sql)).execute(&pool).await);
+}
+
+async fn sqlx_bound(State(pool): State<PgPool>, Path(name): Path<String>) {
+    drop(sqlx::query::<Postgres>("SELECT id FROM demo WHERE name = $1").bind(name).execute(&pool).await);
+}
+```
+
+`cargo check --locked --lib` and `cargo clippy --locked --lib -- -D warnings`
+both succeeded. No route or query was executed, and no workspace-wide
+build/test was started. Source inspection confirms SeaORM 2.0.2's
+`execute_unprepared(&self, sql: &str)` and `Statement::from_string`
+accept raw SQL strings, whereas `Statement::from_sql_and_values`
+separates SQL text from the value list. SQLx 0.9.1 requires an
+explicit `AssertSqlSafe` wrapper for this dynamic string control; the
+wrapper is not escaping or validation. See [SeaORM raw SQL](https://www.sea-ql.org/SeaORM/docs/basic-crud/raw-sql/),
+[SQLx parameter binding](https://docs.rs/sqlx/0.9.1/sqlx/query/struct.Query.html)
+and [CodeQL Rust library modeling](https://codeql.github.com/docs/codeql-language-guides/customizing-library-models-for-rust/).
+
+Baseline: Doctor scans one source with zero AST parse failures.
+`P-RAW-SQL-INTERP` reports the direct formatted SQL at line 23 and the
+closed identifier allowlist at line 53 (the latter is a review false
+positive, not an injection). It misses cross-function construction at
+line 28, raw Statement construction at line 36, and SQLx at line 58.
+Clippy has no SQL findings; it is not a SQL taint checker.
+
+CodeQL created a database from the fixture in 115.01 s and ran the
+unmodified upstream `rust/sql-injection` query in 104.96 s, returning
+**zero findings** with successful SARIF execution. All four synthetic
+positive cases are missed in the default result; do not assume documented
+SQLx model coverage means the actual dynamic string reaches the sink.
+
+An experimental two-entry model added
+`<sea_orm::database::connection::ConnectionTrait>::execute_unprepared`
+argument 0 and `<sea_orm::database::statement::Statement>::from_string`
+argument 1 as `sql-injection` sinks. On the exact same database it returned
+**one finding, line 23**, with path evidence; no false positives on the
+three negative cases. The SQL text produced in a helper remains missed.
+
+A local diagnostic query enumerated resolved calls, SQL sources and SQL
+sinks in that model run. Axum `get` resolves and creates sources for all
+seven registered handlers. The raw SeaORM sink resolves at lines 23, 28
+and 53; the trial Statement sink resolves at 36; the existing SQLx sinks
+resolve at 58 and 62. Thus missing findings at 28, 36 and 58 are not
+explained by missing source/sink declarations alone. They share the
+helper-produced formatting path; the exact incomplete transfer is not
+yet isolated. Do not add a name-based taint summary to paper over it.
+
+| Control | Doctor | CodeQL default | Final opt-in model |
+| --- | --- | --- | --- |
+| Direct unprepared SQL (23) | finding | missed | finding |
+| Helper-built unprepared SQL (28) | missed | missed | missed |
+| Helper-built raw Statement (36) | missed | missed | missed |
+| Bound values (41–44) | clean | clean | clean |
+| Closed allowlist (53) | review false positive | clean | clean |
+| SQLx helper with explicit assertion (58) | missed | missed | missed |
+| SQLx bound value (62) | clean | clean | clean |
+
+The narrowed, opt-in [model pack](../../../../.github/codeql/rust-security-models/README.md)
+contains only the verified `execute_unprepared` sink entry and pins
+`rust-all@0.2.27`; the unverified Statement model is not shipped. It is
+not enabled in CI. The exact checked-in pack returned the same single finding at line 23
+in a 25.09 s warm rerun (largest-child peak RSS 1,994,024 KiB).
+CodeQL ran with two threads and 4096 MiB requested RAM; cold
+database creation and query runs reported largest-child peak RSS of
+2,181,100 KiB and 2,365,444 KiB respectively (not aggregate process-tree
+RSS). This is a small synthetic database, not platform-scale performance.
+Do not switch or combine tools at this point.
+
+Real-owner controls, independently inspected and scanned with the shipped
+Doctor: `crates/utils/rustok-migrations/src/verification.rs` (quoted
+identifier constructions at lines 214–219 and 377), and
+`crates/modules/rustok-modules/src/oci_admission.rs` (bound semantic
+values and backend-specific placeholders at lines 249–263), both return
+zero AST parse failures and no `P-RAW-SQL-INTERP` findings. These are
+control shapes, not claims of general SQL safety or proof that every
+caller is authorized. The CodeQL CLI did not analyze these owner files.
+Rechecking the 21-file historical D04 source corpus with Doctor found
+the same single SQL finding: `apps/server/src/services/oauth_token_service.rs:1450`,
+where the loop destructures a fixed three-table list at lines 1440–1444.
+This is the previously classified closed-identifier review false
+positive; the independent synthetic allowlist reproduces that problem.
+Keep it on the narrow precision backlog, with positive controls for
+shadowing, mutable values and nonliteral entries before any suppression.
+The previously parked D04 corpus provided no confirmed owner injection
+defect. Do not make its advisory findings blocking, broaden blanket name
+matching, or retire the existing Doctor review until real owner coverage
+and precision have been verified.
+
+Next: isolate cross-function format transfer and the SQLx assertion
+wrapper with smaller controls; test a direct SQLx query and direct
+Statement constructor separately before expanding models. Compare actual
+scheduled extraction and qualified owner evidence when available; then
+review RusToK tenant/RBAC authority contracts. D07.3 remains open.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

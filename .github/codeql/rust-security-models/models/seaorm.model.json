@@ -1,0 +1,13 @@
+{
+  "extensions": [
+    {
+      "addsTo": {
+        "pack": "codeql/rust-all",
+        "extensible": "sinkModel"
+      },
+      "data": [
+        ["<sea_orm::database::connection::ConnectionTrait>::execute_unprepared", "Argument[0]", "sql-injection", "manual"]
+      ]
+    }
+  ]
+}

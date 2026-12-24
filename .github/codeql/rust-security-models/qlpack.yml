@@ -1,0 +1,7 @@
+name: rustokrs/rust-security-models
+version: 0.0.1
+library: true
+extensionTargets:
+  codeql/rust-all: 0.2.27
+dataExtensions:
+  - models/*.model.json
