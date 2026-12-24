@@ -24,6 +24,7 @@ pub(super) mod secret_debug;
 pub(super) mod security_gate;
 mod suppressions;
 pub(super) mod tenant_cache;
+pub(super) mod tenant_transport_guard;
 pub(super) mod url_owner;
 
 use std::collections::{BTreeMap, BTreeSet};

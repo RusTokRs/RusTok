@@ -1434,6 +1434,85 @@ async fn validate_access(app: &App, tenant_id: Uuid) -> Result<()> {
 }
 
 #[test]
+fn tenant_transport_input_guard_is_not_a_post_hoc_row_check() {
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/service.rs"), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-TENANT-FALLBACK-LEAK")
+            .collect::<Vec<_>>()
+    };
+    let qualified = r#"#[cfg(feature = "ssr")]
+fn authorize(auth: &rustok_api::AuthContext, tenant_id: uuid::Uuid) -> Result<()> {
+    if tenant_id.is_nil() { return Err(Error::Forbidden); }
+    if auth.tenant_id != tenant_id { return Err(Error::Forbidden); }
+    delegate(auth, tenant_id)
+}
+"#;
+    assert!(selected(qualified).is_empty());
+    assert!(selected(&format!("use leptos::prelude::*;\n{qualified}")).is_empty());
+    let imported = r#"use rustok_api::{Action, RequestContext};
+use uuid::Uuid;
+impl Owner {
+    async fn bind(&self, request: &RequestContext, tenant_id: Uuid) -> Result<()> {
+        if request.tenant_id != tenant_id { return Err(Error::Forbidden); }
+        let row = Entity::find_by_id(id).one(db).await?;
+        if row.tenant_id != tenant_id { return Err(Error::Forbidden); }
+        Ok(())
+    }
+}
+"#;
+    let findings = selected(imported);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 7);
+    for source in [
+        qualified.replace("rustok_api::AuthContext", "other::AuthContext"),
+        qualified.replace("&rustok_api::AuthContext", "&mut rustok_api::AuthContext"),
+        qualified.replace("uuid::Uuid", "TenantKey"),
+        qualified.replace("if auth.tenant_id", "let auth = load(); if auth.tenant_id"),
+        qualified.replace("if auth.tenant_id", "side_effect(); if auth.tenant_id"),
+        qualified.replace(
+            "return Err(Error::Forbidden); }\n    delegate",
+            "return Ok(()); }\n    delegate",
+        ),
+        format!("mod rustok_api {{}}\n{qualified}"),
+        format!("use other as rustok_api;\n{qualified}"),
+        format!("use other::*;\n{qualified}"),
+        qualified
+            .replace("#[cfg(feature =", "#[cfg_attr(feature =")
+            .replace("ssr\")]", "ssr\", other)]"),
+    ] {
+        assert_eq!(selected(&source).len(), 1, "{source}");
+    }
+    for source in [
+        imported.replace(
+            "use rustok_api::{Action, RequestContext};",
+            "use other::RequestContext;",
+        ),
+        imported.replace("use uuid::Uuid;", "#[cfg(feature = \"x\")] use uuid::Uuid;"),
+        format!("mod rustok_api {{}}\n{imported}"),
+    ] {
+        assert_eq!(selected(&source).len(), 2, "{source}");
+    }
+    let compound = qualified.replace(
+        "if auth.tenant_id != tenant_id",
+        "if auth.tenant_id != tenant_id || row.tenant_id != tenant_id",
+    );
+    assert_eq!(selected(&compound).len(), 1);
+    let same_line = qualified.replace(
+        "if auth.tenant_id != tenant_id { return Err(Error::Forbidden); }",
+        "if auth.tenant_id != tenant_id { return Err(Error::Forbidden); } if row.tenant_id != tenant_id { return Err(Error::Forbidden); }",
+    );
+    assert_eq!(selected(&same_line).len(), 1);
+    let fallback = qualified.replace(
+        "if auth.tenant_id != tenant_id { return Err(Error::Forbidden); }",
+        "if auth.tenant_id != tenant_id { return Err(Error::Forbidden); } let tenant_id = request.tenant_id.unwrap_or_default();",
+    );
+    let findings = selected(&fallback);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rule_name, "Tenant Fallback Leakage");
+}
+
+#[test]
 fn identifies_direct_print_in_production_code() {
     let source = r#"
 pub fn calculate() -> u32 {

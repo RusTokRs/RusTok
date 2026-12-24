@@ -935,6 +935,19 @@ fn scan_crate_source_observed(
     let lexical = parsed
         .as_ref()
         .map(|file| ast::LexicalContext::from_file(content, file));
+    let transport_guards = if !scan.test_file
+        && !scan.build_file
+        && !scan.vendored
+        && content.contains("tenant_id")
+        && (content.contains("AuthContext") || content.contains("RequestContext"))
+    {
+        parsed
+            .as_ref()
+            .map(ast::tenant_transport_guard::lines)
+            .unwrap_or_default()
+    } else {
+        BTreeSet::new()
+    };
     let mut test_scopes = Vec::new();
     let mut pending_test = false;
     let mut loop_depths = Vec::new();
@@ -1268,6 +1281,7 @@ fn scan_crate_source_observed(
                 depth,
                 statement_offset,
                 lexical: lexical.as_ref(),
+                transport_guard: transport_guards.contains(&line_number),
                 reactive: &reactive,
                 publication: has_offset(&publications, line_start, offset),
                 includes: &includes,
@@ -1410,6 +1424,7 @@ struct RuleContext<'a> {
     depth: usize,
     statement_offset: usize,
     lexical: Option<&'a ast::LexicalContext<'a>>,
+    transport_guard: bool,
     reactive: &'a OnceCell<Vec<usize>>,
     publication: bool,
     includes: &'a BTreeMap<usize, (&'a str, String)>,
@@ -1444,6 +1459,7 @@ fn check_rules(
         depth,
         statement_offset,
         lexical,
+        transport_guard,
         reactive,
         publication,
         includes,
@@ -2046,7 +2062,9 @@ fn check_rules(
                 "Possible default tenant selector. Verify that missing tenant authority fails closed.",
                 "tenant_id.ok_or(DomainError::TenantNotFound)?");
         }
-        if re!(r"\bif\s+[A-Za-z_]\w*\.tenant_id\s*!=\s*tenant_id\b").is_match(text)
+        let post_hoc = re!(r"\bif\s+[A-Za-z_]\w*\.tenant_id\s*!=\s*tenant_id\b");
+        if post_hoc.is_match(text)
+            && !(transport_guard && post_hoc.find_iter(text).count() == 1)
             && !scan.has_invariant(index, text)
         {
             scan.add(number, TENANT_FALLBACK_LEAK, "Post-Hoc In-Memory Tenant Isolation", Severity::Critical,

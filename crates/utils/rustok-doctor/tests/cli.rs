@@ -7202,6 +7202,42 @@ fn channel_auth_fact_tenant_binding_is_opt_in_contract_review() {
 }
 
 #[test]
+fn tenant_transport_guard_security_projection_retains_other_tenant_candidates() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/service.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"fn check(request: &rustok_api::RequestContext, tenant_id: uuid::Uuid) -> Result<()> {
+    if request.tenant_id != tenant_id { return Err(Error::Forbidden); }
+    let row = load();
+    if row.tenant_id != tenant_id { return Err(Error::Forbidden); }
+    Ok(())
+}
+fn fallback(tenant: Option<uuid::Uuid>) -> uuid::Uuid {
+    tenant.unwrap_or(uuid::Uuid::nil())
+}
+"#,
+    )
+    .unwrap();
+    let strict = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(strict.status.success(), "{strict:?}");
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let mut lines: Vec<_> = data["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["pattern_id"] == "P-TENANT-FALLBACK-LEAK")
+        .map(|f| f["line"].as_u64().unwrap())
+        .collect();
+    lines.sort_unstable();
+    assert_eq!(lines, [4, 8]);
+}
+
+#[test]
 fn security_projection_redacts_and_preserves_independent_scope() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

@@ -2489,6 +2489,61 @@ advisory candidates and zero parse failures. No owner files, CI triggers,
 dependency versions, strict gate thresholds or generic analyzers changed.
 Full workspace/package/runtime tests remain with the maintainer.
 
+### D07.4: distinguish transport admission from post-hoc row checks — 2026-12-24
+
+Input main `4011af93a434a66da60583b3e50daba20b2de6dd`. Reviewed
+explicit authority-success fallbacks. Forum's GraphQL
+`forum_channel_enabled` permits absent HTTP context, but its
+`validate_forum_read_context` explicitly supports this for GraphQL;
+the host HTTP/WS adapter installs its trusted RequestContext and a
+present foreign/partial channel context is independently rejected.
+Do not label the documented contextless mode a bypass based on the
+absence branch. The scoped Channel provider contract is separate from
+the anonymous-read setting and tenant/module admission. Likewise,
+the outbox receipt sentinel conversion and worker failure envelope
+do not by themselves establish successful access with a nil tenant.
+No new historical-defect-only rule added.
+
+Three actual false-positive `Post-Hoc In-Memory Tenant Isolation`
+observations from existing `P-TENANT-FALLBACK-LEAK` are visible in
+Media admin `src/transport/native_server_adapter.rs:47`, Inventory admin
+`src/transport/native_server_adapter.rs:339`, and Navigation
+`src/services/menu_binding.rs:49`. Each guard rejects mismatched
+tenant identity on a typed immutable incoming AuthContext or
+RequestContext reference, before any data access/delegation. Navigation
+also explicitly scopes the subsequent menu query to the tenant. The
+previous lexical selector treats these as potential post-load row
+checks even though the receiver is the transport input, not a row.
+
+The existing advisory now distinguishes that narrow input-validation
+shape using the already parsed AST. Recognize canonical API reference
+and UUID parameter types through qualified or explicitly matching
+imports, an inherent or free function's leading direct
+error-return guards, and exactly the simple same-line inequality
+against the tenant parameter. No local bindings or other statements may
+precede the recognized guard. Unknown/competing imports, aliases,
+mutable or generic inputs, unresolved glob imports (the observed
+Leptos prelude is admitted), alternate attributes/condition shapes,
+multiple lexical matches on a line and parse failure retain the
+conservative legacy review. Type/import evidence is summarized once
+per file; there is no repeated full-file walk per guard. This only
+changes the post-hoc interpretation, not missing/default identity
+observations, strict code-quality gating, caller validation, actual
+row checks, or the owner source. It is not a Rust type-resolution
+or authorization proof.
+
+**Verification:** 5 focused source and 25 security CLI tests (30 total),
+scoped Clippy and formatter passed. The 35-scope comparison at this
+input includes the preceding 32 scopes plus Inventory, API and
+Outbox Storage: 4,503 parsed files; precisely the three above
+observations removed from 1,648 old complete finding records, all
+other 1,645 records unchanged, zero new findings or parse failures.
+The security coverage report is byte-identical; 56 executable IDs,
+including the original tenant rule, remain. The ordinary strict
+gate, complete tenant fallback and unscoped row candidate controls
+remain intact. No owner runtime behavior, dependency, CI trigger or
+general analyzer changed. Full suites remain with the maintainer.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

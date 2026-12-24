@@ -2692,6 +2692,7 @@ let category = self.taxonomy()?
      let tenant_id = tenant_id.ok_or(DomainError::TenantNotFound)?;
      ```
   2. Do not use dummy nil UUIDs as wildcard or fallback selectors. Verify that absent and wrong-tenant requests cannot reach another tenant’s rows. The scanner recognizes explicit tenant selectors and assignments, and cannot establish identity flow through wrappers.
+  3. An early direct rejection of an immutable typed `rustok_api::AuthContext` or `RequestContext` input against the `uuid::Uuid` tenant parameter is input validation, not evidence of a database row loaded without tenant filtering. Doctor distinguishes these narrow, explicit same-line guards before other statements (including a prefix of other direct rejecting guards), with canonical qualified or explicitly imported type names. Unknown/shadowed types, compound conditions, ambiguous same-line occurrences, and actual loaded-row checks remain review candidates. The `Tenant Fallback Leakage` diagnostic is unaffected. Keep these fail-closed guards; their classification does not establish overall tenant safety.
 
 ---
 
