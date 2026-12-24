@@ -3725,6 +3725,59 @@ pass. No owner runtime code/dependencies changed. Full workspace
 and runtime tests remain with maintainer. D07.8 remains evidence-led;
 D08 remains conditional on managed Rust CodeQL evidence.
 
+### D07.8: AI admin native SSR whole management errors — 2026-12-25
+
+Input main `4a12ba672e87479e410da30431b4e17bcd811422` (including concurrent build-worker changes).
+At `crates/modules/rustok-ai/admin/src/transport/native_server_adapter.rs:1787`,
+the unique server_error(error: impl std::fmt::Display) forwards
+ServerFnError::new(error.to_string()). The session endpoint has a
+direct qualified `AiManagementService::chat_session_detail` result
+and immediate .await.map_err(server_error)? at line 665.
+The owner returns AiResult<Option<AiChatSessionDetail>>; its first
+tenant-scoped SeaORM lookup explicitly forwards db_err, which
+constructs AiError::Runtime(error.to_string()). Provider creation,
+update/deactivation and agent-assignment endpoints also propagate
+reviewed AiResult calls. One shared mapper finding is appropriate,
+not a finding per caller. Permission and tenant checks are present;
+this is a potential disclosure to a receiving client, not a claim
+of unauthorized access or observed deployed leakage.
+
+The AI endpoints specify the canonical
+`rustok_auth_ui::ui::leptos::AuthorizedBrowserClient`.
+Its owner is BrowserAuthClient<true>, adds session and tenant request
+metadata and delegates to BrowserClient with the standard response
+wire type. The locked server_fn_macro 0.8.12 archive checksum
+matched Cargo.lock; its generated ServerFn impl selects Client
+separately from Server, Protocol and Error, and its default HTTP
+protocol uses PostUrl/Json absent explicit overrides. The previously
+verified locked server_fn 0.8.13 constructor and HTTP encoder retain
+the supplied diagnostic. Thus the exact client option is not a
+server response redaction boundary. Do not infer this for arbitrary
+clients, input/output codec or protocol overrides.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE. Admit only the exact AI
+native owner, unique raw Display mapper, visible default HTTP
+endpoint (optionally with the exact reviewed client type) and
+immediate qualified AiManagementService propagation through the
+reviewed AiResult method/arity table. Move the existing AI method
+arity table into the shared transport-error helper to keep GraphQL
+and SSR synchronized without repeating owner signatures. Exclude
+unknown owners, custom codecs/clients, competing imports and local
+items, deferred/unpropagated results, fixed messages and arbitrary
+generic mapper callers (including static catalog validation). The
+previous Search and GraphQL selectors remain intact.
+
+**Verification:** seven focused AI/Search source tests and 47
+security CLI tests passed (54 targeted tests). Strict scoped Clippy,
+formatting, documentation, remediation gate and strict new-hygiene
+delta pass. Baseline refreshed for concurrent worker changes; on
+44 owner scopes, 4,914 Rust files, all 1,885 previous findings
+preserved with exactly one new AI mapper candidate; no AST parse
+failures. Security coverage JSON unchanged (56 executable IDs).
+No owner runtime changes, new dependencies or gate changes.
+Full workspace/runtime tests remain with maintainer; D07.8 remains
+evidence-led, D08 conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

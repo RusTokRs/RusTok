@@ -5,7 +5,7 @@ mod alloy;
 mod messenger;
 mod newsletter;
 mod pages_authoring;
-use super::public_error_common::error_arm;
+use super::public_error_common::{ai_management_arity, error_arm};
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
 use crate::catalog::rule::RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE;
 use crate::syntax::{conditional_attributes, expression_attributes, is_test_item};
@@ -349,39 +349,7 @@ fn ai_management_result(expr: &Expr) -> bool {
     {
         return false;
     }
-    let arity = match path.path.segments[2].ident.to_string().as_str() {
-        "list_agent_principals"
-        | "list_tenant_agent_model_assignments"
-        | "list_provider_profiles"
-        | "list_tool_profiles"
-        | "list_task_profiles"
-        | "list_chat_sessions" => 2,
-        "list_agent_model_assignments"
-        | "list_recent_runs"
-        | "get_provider_profile"
-        | "chat_session_detail"
-        | "create_agent_model_assignment"
-        | "create_agent_workflow_run"
-        | "deactivate_provider_profile"
-        | "create_tool_profile"
-        | "create_task_profile"
-        | "start_chat_session"
-        | "run_task_job"
-        | "cancel_run" => 3,
-        "create_agent_principal"
-        | "update_agent_model_assignment"
-        | "list_tool_traces"
-        | "update_tool_profile"
-        | "update_task_profile"
-        | "send_chat_message"
-        | "resume_approval"
-        | "resolve_agent_workflow_stage_approval" => 4,
-        "update_agent_principal" => 5,
-        "create_provider_profile" | "test_provider_profile" => 6,
-        "update_provider_profile" => 7,
-        _ => return false,
-    };
-    call.args.len() == arity
+    ai_management_arity(&path.path.segments[2].ident) == Some(call.args.len())
 }
 
 fn admitted_graphql_context(sig: &syn::Signature, imported: bool) -> bool {

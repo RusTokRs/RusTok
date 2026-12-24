@@ -1,7 +1,7 @@
 //! Bounded Leptos HTTP server-function error adapters. Only a visible typed
 //! internal error mapper returned by a concrete server endpoint is reviewed.
 use super::http_public_error::{direct, raw_message};
-use super::public_error_common::error_arm;
+use super::public_error_common::{ai_management_arity, error_arm};
 use super::{AstFinding, Severity, binding, ident, path_matches};
 use crate::catalog::rule::RUST_HTTP_INTERNAL_ERROR_DISCLOSURE;
 use crate::syntax::conditional_attributes;
@@ -80,7 +80,7 @@ fn non_ssr_only(attr: &Attribute) -> bool {
             && list.parse_args::<Meta>().is_ok_and(|meta| ssr_feature(&meta)))
 }
 
-fn default_server(attr: &Attribute) -> bool {
+fn default_server(attr: &Attribute, ai_client: bool) -> bool {
     if !attr.path().is_ident("server") {
         return false;
     }
@@ -92,10 +92,21 @@ fn default_server(attr: &Attribute) -> bool {
     };
     let mut keys = BTreeSet::new();
     args.iter().all(|arg| {
-        matches!(arg, Meta::NameValue(value)
-            if value.path.get_ident().is_some_and(|key|
-                (key == "prefix" || key == "endpoint") && keys.insert(key.to_string()))
-            && matches!(&value.value, Expr::Lit(lit) if matches!(&lit.lit, syn::Lit::Str(_))))
+        let Meta::NameValue(value) = arg else { return false };
+        let Some(key) = value.path.get_ident() else { return false };
+        if !keys.insert(key.to_string()) {
+            return false;
+        }
+        if key == "prefix" || key == "endpoint" {
+            return matches!(&value.value, Expr::Lit(lit) if matches!(&lit.lit, syn::Lit::Str(_)));
+        }
+        // Only the reviewed AI owner permits this exact client type. It changes
+        // browser request metadata, not the server protocol/error encoder.
+        ai_client && key == "client"
+            && matches!(&value.value, Expr::Path(client)
+                if client.qself.is_none()
+                    && path_matches(&client.path, &["rustok_auth_ui", "ui", "leptos", "AuthorizedBrowserClient"])
+                    && client.path.segments.iter().all(|part| part.arguments.is_empty()))
     })
 }
 
@@ -293,23 +304,22 @@ fn mapper_call(expr: &Expr) -> Option<&syn::Ident> {
     ident(direct(call.args.first()?)?)
 }
 
-fn endpoint(function: &syn::ItemFn) -> bool {
+fn endpoint(function: &syn::ItemFn, ai_client: bool) -> bool {
     function.sig.asyncness.is_some()
         && endpoint_result(&function.sig.output)
         && function
             .attrs
             .iter()
-            .filter(|attr| default_server(attr))
+            .filter(|attr| default_server(attr, ai_client))
             .count()
             == 1
-        && function
-            .attrs
-            .iter()
-            .all(|attr| default_server(attr) || attr.path().is_ident("doc") || ssr_only(attr))
+        && function.attrs.iter().all(|attr| {
+            default_server(attr, ai_client) || attr.path().is_ident("doc") || ssr_only(attr)
+        })
 }
 
 fn returned_mappers(function: &syn::ItemFn) -> Vec<&syn::Ident> {
-    if !endpoint(function) {
+    if !endpoint(function, false) {
         return Vec::new();
     }
     if let Some(mapper) = tail(&function.block).and_then(mapper_call) {
@@ -421,9 +431,9 @@ fn raw_mapper_body(function: &syn::ItemFn, parameter: &syn::Ident) -> Option<Vec
     .then_some(vec![call.span().start().line])
 }
 
-// The storefront shares a Display mapper for both validation and internal
-// errors. Only a concrete reviewed CoreResult propagation establishes a finding.
-fn storefront_mapper(function: &syn::ItemFn) -> Option<Vec<usize>> {
+// Selected owners share a Display mapper for both validation and internal
+// errors. Only a concrete reviewed owner-result propagation establishes a finding.
+fn display_mapper(function: &syn::ItemFn) -> Option<Vec<usize>> {
     if function.sig.ident != "server_error"
         || !function
             .attrs
@@ -491,6 +501,15 @@ fn storefront_result(expr: &Expr) -> bool {
     })
 }
 
+fn ai_result(expr: &Expr) -> bool {
+    awaited_owner_call(expr).is_some_and(|(path, arity)| {
+        path.segments.len() == 3
+            && path.segments[0].ident == "rustok_ai"
+            && path.segments[1].ident == "AiManagementService"
+            && ai_management_arity(&path.segments[2].ident) == Some(arity)
+    })
+}
+
 // Actual selected services return rustok_core::Result and perform database
 // reads. Restrict the new propagated proof to these known direct reads.
 fn search_result(expr: &Expr) -> bool {
@@ -512,8 +531,8 @@ fn search_result(expr: &Expr) -> bool {
     actual_arity == arity
 }
 
-fn propagated_calls(function: &syn::ItemFn) -> Vec<&syn::ExprMethodCall> {
-    if !endpoint(function) {
+fn propagated_calls(function: &syn::ItemFn, ai_client: bool) -> Vec<&syn::ExprMethodCall> {
+    if !endpoint(function, ai_client) {
         return Vec::new();
     }
     let Some(block) = ssr_block(function) else {
@@ -555,6 +574,7 @@ enum MapperKind {
     SearchWhole,
     StorefrontWhole,
     SearchSettings,
+    AiWhole,
 }
 
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
@@ -564,6 +584,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     let search_storefront = path.ends_with(
         "crates/modules/rustok-search/storefront/src/transport/native_server_adapter.rs",
     );
+    let ai_admin =
+        path.ends_with("crates/modules/rustok-ai/admin/src/transport/native_server_adapter.rs");
     let mut imported = BTreeSet::new();
     let mut declarations = BTreeMap::new();
     let mut prelude = false;
@@ -595,6 +617,10 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     }
     let search_roots =
         !imported.contains("rustok_search") && !declarations.contains_key("rustok_search");
+    let ai_admin = ai_admin
+        && ["rustok_ai", "rustok_auth_ui"]
+            .iter()
+            .all(|root| !imported.contains(*root) && !declarations.contains_key(*root));
     let mut candidates = BTreeMap::new();
     for item in &file.items {
         let Item::Fn(function) = item else { continue };
@@ -612,10 +638,19 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                     .map(|lines| (lines, MapperKind::SearchWhole))
                 })
                 .or_else(|| {
-                    (search_storefront && search_roots)
-                        .then(|| storefront_mapper(function))
+                    (ai_admin || (search_storefront && search_roots))
+                        .then(|| display_mapper(function))
                         .flatten()
-                        .map(|lines| (lines, MapperKind::StorefrontWhole))
+                        .map(|lines| {
+                            (
+                                lines,
+                                if ai_admin {
+                                    MapperKind::AiWhole
+                                } else {
+                                    MapperKind::StorefrontWhole
+                                },
+                            )
+                        })
                 })
         {
             candidates.insert(name, candidate);
@@ -638,8 +673,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                 selected.insert(name);
             }
         }
-        if search_roots && (search_admin || search_storefront) {
-            for mapped in propagated_calls(function) {
+        if ai_admin || (search_roots && (search_admin || search_storefront)) {
+            for mapped in propagated_calls(function, ai_admin) {
                 let Some(argument) = mapped.args.first().and_then(direct) else {
                     continue;
                 };
@@ -651,6 +686,12 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                             && candidates
                                 .get(&name)
                                 .is_some_and(|(_, kind)| *kind == MapperKind::SearchWhole)
+                    } else if ai_admin {
+                        mapper == "server_error"
+                            && ai_result(&mapped.receiver)
+                            && candidates
+                                .get(&name)
+                                .is_some_and(|(_, kind)| *kind == MapperKind::AiWhole)
                     } else {
                         mapper == "server_error"
                             && storefront_result(&mapped.receiver)
@@ -658,7 +699,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                                 .get(&name)
                                 .is_some_and(|(_, kind)| *kind == MapperKind::StorefrontWhole)
                     };
-                    if admitted && unshadowed(function, mapper, true) {
+                    if admitted && unshadowed(function, mapper, !ai_admin) {
                         selected.insert(name);
                     }
                 } else if search_admin
@@ -690,6 +731,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             "The recognized Search admin mapper forwards the whole core error to ServerFnError, and an admitted database-backed endpoint propagates that failure. The core Database variant retains the underlying diagnostic."
         } else if kind == MapperKind::StorefrontWhole {
             "The recognized Search storefront Display mapper forwards an entire error to ServerFnError; an admitted audience-search endpoint immediately propagates the reviewed core result."
+        } else if kind == MapperKind::AiWhole {
+            "The recognized AI admin Display mapper forwards an entire AiError to ServerFnError, and an admitted management endpoint immediately propagates it. Runtime and other internal variants retain the backing diagnostic."
         } else if kind == MapperKind::SearchSettings {
             "The recognized Search admin endpoint directly maps the database-backed settings result to ServerFnError::new and propagates it. The constructor formats the DbErr without a bounded public message."
         } else {

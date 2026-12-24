@@ -11514,3 +11514,72 @@ async fn bootstrap() -> Result<Payload, ServerFnError> {
         assert!(selected(path, &clean).is_empty(), "{clean}");
     }
 }
+
+#[test]
+fn ai_native_display_mapper_requires_reviewed_client_and_management_result() {
+    let path = "crates/modules/rustok-ai/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+fn server_error(error: impl std::fmt::Display) -> ServerFnError {
+    ServerFnError::new(error.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "ai/session", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+async fn detail() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let item = rustok_ai::AiManagementService::chat_session_detail(db, tenant, session).await.map_err(server_error)?;
+        Ok(payload(item))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [4]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    let second_call = source.replace(
+        "Ok(payload(item))",
+        "let profile = rustok_ai::AiManagementService::deactivate_provider_profile(db, operator, id).await.map_err(server_error)?; Ok(payload(item, profile))",
+    );
+    assert_eq!(selected(path, &second_call), [4]);
+    let default_client = source.replace(
+        ", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient",
+        "",
+    );
+    assert_eq!(selected(path, &default_client), [4]);
+    for clean in [
+        source.replace("error.to_string()", "\"unavailable\""),
+        source.replace("impl std::fmt::Display", "impl other::Display"),
+        source.replace("map_err(server_error)?", "map_err(server_error)"),
+        source.replace(
+            "chat_session_detail(db, tenant, session)",
+            "chat_session_detail(db, tenant)",
+        ),
+        source.replace("chat_session_detail", "unknown_method"),
+        source.replace("AiManagementService", "OtherService"),
+        source.replace(
+            "rustok_ai::AiManagementService",
+            "other::AiManagementService",
+        ),
+        source.replace("let item =", "let server_error = bounded; let item ="),
+        source.replace("let item =", "use other as rustok_ai; let item ="),
+        source.replace("let item =", "use other as rustok_auth_ui; let item ="),
+        source.replace("AuthorizedBrowserClient", "OtherClient"),
+        source.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        source.replace("#[server(prefix", "#[server(client = OtherClient, prefix"),
+        source
+            .replace("let item = rustok_ai", "let item = async { rustok_ai")
+            .replace("map_err(server_error)?;", "map_err(server_error)? }.await;"),
+        format!("use other as rustok_ai;\n{source}"),
+        format!("use other as rustok_auth_ui;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
