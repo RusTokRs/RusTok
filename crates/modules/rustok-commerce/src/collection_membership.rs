@@ -1,4 +1,5 @@
-//! Bounded, read-only membership for Commerce-owned collections.
+//! Bounded, read-only native comparison for Commerce-owned collections.
+//! This is not mounted catalog serving or a portable provider contract.
 use std::collections::BTreeSet;
 
 use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
@@ -162,6 +163,7 @@ async fn read_membership(
          JOIN products product ON product.id = candidate.id::uuid AND product.tenant_id = $1
          LEFT JOIN collection_products membership
               ON collection.type = 'manual'
+             AND membership.tenant_id = collection.tenant_id
              AND membership.collection_id = collection.id AND membership.product_id = product.id
          WHERE collection.id = $2 AND collection.tenant_id = $1
             AND collection.deleted_at IS NULL
