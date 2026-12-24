@@ -5944,6 +5944,11 @@ runtime behavior. These patterns are not blanket bans.
 - **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
 - **Correction:** Verify actual owner signatures, authority, policy and error contracts before changing behavior. This is an advisory source candidate, not proof.
 
+### P-RUST-OPERATION-ERROR-AS-NOT-FOUND — Unclassified failure translated into missing entity
+
+- **Category:** Error-security and outcome integrity. **Review:** A direct lookup-shaped call, access/visibility check or recognized environment/path canonicalization operation immediately maps every error through a wildcard adapter to a qualified NotFound-shaped variant/constructor, including a single Result::map function-path adapter preserving the error. Also detects a direct is_err check (including one of at most sixteen visible OR alternatives) leading to a sole explicit Err(NotFound-shaped) return. The actual return type and error policy are unresolved. Named error adapters, classified error matches, side-effecting recovery, AND guards, mere input validation, unrelated calls and explicit access-denial concealment remain distinct.
+- **Correction:** Preserve operational error classification and map only the documented actual absence or intentionally concealed outcome to NotFound; preserve non-disclosing messages and internal availability/retry evidence. This is a review candidate, not proof of an authorization bypass or a requirement to expose backend information.
+
 ### P-RUST-GRPC-ERROR-STATUS-MISMATCH — Error variant translated to incompatible gRPC status
 
 - **Category:** Direct delegation and error boundary review. **Review:** Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
@@ -6275,6 +6280,7 @@ borrow-checker facts, or interprocedural data flow.
 - P-RUST-FORWARDING-ARGUMENT-ORDER: Equal-arity same-named direct delegation forwards every input exactly once in a different order. Actual callee signature/types are unresolved; adapter reorder may be required.
 - P-RUST-FORWARDING-DUPLICATE-ARGUMENT: Equal-arity same-named direct delegation repeats a simple parameter and omits another. Deliberate shared arguments remain valid.
 - P-RUST-AUTH-ERROR-AS-NOT-FOUND: Unguarded explicit access-denial/authentication variant arm maps to Err(NotFound). Intentional concealment is permitted; check internal and public error contracts.
+- P-RUST-OPERATION-ERROR-AS-NOT-FOUND: Unclassified direct lookup/visibility/environment/path operation error maps to qualified NotFound-shaped error via a constant map_err adapter or sole Err return from an independently sufficient is_err check. No resolved type, interprocedural policy or arbitrary control flow is inferred.
 - P-RUST-GRPC-ERROR-STATUS-MISMATCH: Unguarded explicit error variant maps to Err(tonic::Status::<contrasting status>(...)) for narrow NotFound/AlreadyExists or InvalidArgument/Unavailable pairs. Domain/transport policy remains owner review.
 - P-RUST-CONSTANT-VALIDATION: detects attribute-free private free functions or inherited-visibility implementation methods with validation/admission-shaped names, conventional bool return, nonempty explicitly ignored nonreceiver inputs and a sole boolean literal tail. Names and constants are review evidence, not proof of missing authorization.
 - P-RUST-EMPTY-LOOKUP-CONTRACT: detects analogous lookup-shaped functions/methods returning conventional Option::None or an empty Vec via Vec::new or vec![]. Does not infer whether an empty provider is intentional.

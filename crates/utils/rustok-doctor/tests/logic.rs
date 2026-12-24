@@ -1596,3 +1596,74 @@ fn test_only() { let Some(record) = lookup(id).ok() else { return Ok(None); }; }
         );
     }
 }
+
+#[test]
+fn operation_error_as_not_found_distinguishes_failure_from_concealment() {
+    let source = r#"async fn check(id: Id) -> Result<(), Error> {
+    if disabled || service.ensure_public_record_visible(id).await.is_err() {
+        return Err(Error::record_not_found(id));
+    }
+    if repository.get(id).await.is_err() { return Err(Error::NotFound); }
+    let record = repository.find(id).await.map_err(|_| Error::RecordNotFound(id))?;
+    let visible = service.require_access(id).await.map_err(|_| { Error::not_found(id) })?;
+    let path = path.canonicalize().map_err(|_| Error::NotFound { id })?;
+    let variable = std::env::var(key).map(Value::from).map_err(|_| Error::NotFound { id })?;
+    let file = std::fs::canonicalize(path).map_err(|_| Error::NotFound)?;
+    let _ = repository.get(id).await.map_err(|error| classify(error))?;
+    let _ = repository.get(id).await.map_err(|_cause| Error::NotFound(_cause))?;
+    let _ = release.validate().map_err(|_| Error::ReleaseNotFound)?;
+    let _ = owned_blob_path(blob, asset).map_err(|_| Error::NotFound)?;
+    let _ = Uuid::parse_str(id).map_err(|_| Error::NotFound)?;
+    let _ = repository.get(id).await.map_err(|_| { observe_failure(); Error::NotFound })?;
+    if disabled && repository.get(id).await.is_err() { return Err(Error::NotFound); }
+    if repository.get(id).await.is_err() { record_failure(); return Err(Error::NotFound); }
+    if repository.get(id).await.is_err() { return Err(Error::Unavailable); }
+    if owned_blob_path(blob, asset).is_err() { return Err(Error::NotFound); }
+    if repository.get(id).await.is_err() { return Err(not_found()); }
+    if let Err(Error::Forbidden) = authorize(id).await { return Err(Error::NotFound); }
+    match service.ensure_public_record_visible(id).await {
+        Ok(()) => {},
+        Err(Error::NotFound) => return Err(Error::NotFound),
+        Err(error) => return Err(error),
+    }
+    Ok(())
+}
+#[cfg(test)]
+fn fixture() { let _ = get(id).map_err(|_| Error::NotFound); }
+"#;
+    for path in ["src/service.rs", "crates/other/src/resolver.rs"] {
+        let findings = scan_source(Path::new(path), source);
+        let hits: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-OPERATION-ERROR-AS-NOT-FOUND")
+            .collect();
+        let mut lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, [2, 5, 6, 7, 8, 9, 10], "{hits:?}");
+        assert!(
+            hits.iter()
+                .all(|finding| finding.confidence == Confidence::Heuristic)
+        );
+    }
+}
+
+#[test]
+fn operational_not_found_preserves_original_access_denial_advisory() {
+    let source = r#"fn classify(error: Error) -> Result<(), Error> {
+    match error {
+        Error::Forbidden => Err(Error::NotFound),
+        other => Err(other),
+    }
+}"#;
+    let hits = scan_source(Path::new("src/service.rs"), source);
+    assert_eq!(
+        hits.iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-AUTH-ERROR-AS-NOT-FOUND")
+            .count(),
+        1
+    );
+    assert!(
+        hits.iter()
+            .all(|finding| finding.pattern_id != "P-RUST-OPERATION-ERROR-AS-NOT-FOUND")
+    );
+}

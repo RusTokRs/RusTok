@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 50 source diagnostics and one optional compiler
+The current map contains 51 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -119,6 +119,16 @@ An operational failure is not proof of an absent entity; explicit
 missing-entity handling, typed error propagation and intentional
 observed recovery remain distinct. It is nonblocking and does not
 establish that any particular error is reachable in production.
+
+The `P-RUST-OPERATION-ERROR-AS-NOT-FOUND` advisory addresses a
+different error translation from the existing explicit access-denial
+concealment advisory. A direct lookup, visibility or recognized I/O
+operation may fail for reasons unrelated to absence; mapping every
+failure to a missing-entity error can erase operational evidence.
+Only narrow direct mappings or a sole explicit missing-entity return
+after an unclassified error check are selected. Actual types, reachable
+failures and owner privacy policy remain subject to review. It is
+nonblocking and does not require publicly exposing error details.
 
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector

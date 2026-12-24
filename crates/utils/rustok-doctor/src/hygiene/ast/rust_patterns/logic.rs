@@ -670,17 +670,19 @@ fn lookup_error_erased(expr: &Expr) -> bool {
     {
         return false;
     }
-    call_name(&conversion.receiver).is_some_and(|method| {
-        let method = method.to_string();
-        ["get", "load", "lookup", "find", "fetch", "read", "query"]
-            .iter()
-            .any(|prefix| {
-                method == *prefix
-                    || method.strip_prefix(*prefix).is_some_and(|suffix| {
-                        suffix.starts_with('_') && !suffix.starts_with("_or_")
-                    })
-            })
-    })
+    call_name(&conversion.receiver).is_some_and(lookup_source_name)
+}
+
+fn lookup_source_name(method: &Ident) -> bool {
+    let method = method.to_string();
+    ["get", "load", "lookup", "find", "fetch", "read", "query"]
+        .iter()
+        .any(|prefix| {
+            method == *prefix
+                || method
+                    .strip_prefix(*prefix)
+                    .is_some_and(|suffix| suffix.starts_with('_') && !suffix.starts_with("_or_"))
+        })
 }
 
 fn successful_absence_guard(local: &syn::Local) -> Option<&Expr> {
@@ -1728,6 +1730,160 @@ fn error_variant(expr: &Expr) -> Option<&Ident> {
     }
 }
 
+// Unconditional translation of an operational Result failure into absence
+// differs from concealing a specifically classified access-denial variant.
+fn not_found_value(expr: &Expr) -> bool {
+    if super::conditional_expression(expr) {
+        return false;
+    }
+    let path = match strip_parens(expr) {
+        Expr::Path(path) if path.attrs.is_empty() && path.qself.is_none() => &path.path,
+        Expr::Call(call) if call.attrs.is_empty() => {
+            let Expr::Path(path) = strip_parens(&call.func) else {
+                return false;
+            };
+            if !path.attrs.is_empty() || path.qself.is_some() {
+                return false;
+            }
+            &path.path
+        }
+        Expr::Struct(value) if value.attrs.is_empty() && value.qself.is_none() => &value.path,
+        _ => return false,
+    };
+    variant_path_name(path).is_some_and(|name| {
+        let name = name.to_string();
+        name.ends_with("NotFound") || name == "not_found" || name.ends_with("_not_found")
+    })
+}
+
+fn access_lookup_name(method: &Ident) -> bool {
+    if admission_name(method) {
+        return true;
+    }
+    let name = method.to_string();
+    ["ensure_", "check_", "require_", "verify_"]
+        .iter()
+        .any(|prefix| {
+            name.strip_prefix(prefix).is_some_and(|suffix| {
+                suffix.split('_').any(|part| {
+                    matches!(
+                        part,
+                        "visible" | "visibility" | "access" | "authorized" | "permission"
+                    )
+                })
+            })
+        })
+}
+
+fn direct_operational_source(expr: &Expr) -> bool {
+    if super::conditional_expression(expr) {
+        return false;
+    }
+    let expr = match strip_parens(expr) {
+        Expr::Await(wait) if wait.attrs.is_empty() => strip_parens(&wait.base),
+        expr => expr,
+    };
+    if super::conditional_expression(expr) {
+        return false;
+    }
+    if let Expr::Call(call) = expr
+        && call.attrs.is_empty()
+        && let Expr::Path(path) = strip_parens(&call.func)
+        && path.attrs.is_empty()
+        && path.qself.is_none()
+        && super::path_matches(
+            &path.path,
+            &[
+                "std::env::var",
+                "std::fs::canonicalize",
+                "tokio::fs::canonicalize",
+            ],
+        )
+    {
+        return true;
+    }
+    if let Expr::MethodCall(call) = expr
+        && call.attrs.is_empty()
+        && call.method == "canonicalize"
+        && call.args.is_empty()
+        && call.turbofish.is_none()
+    {
+        return true;
+    }
+    call_name(expr).is_some_and(|method| lookup_source_name(method) || access_lookup_name(method))
+}
+
+fn operational_source(expr: &Expr) -> bool {
+    if direct_operational_source(expr) {
+        return true;
+    }
+    // Result::map preserves the original Err. The standard environment
+    // resolver wraps the successful string once before its error adapter.
+    let Expr::MethodCall(map) = strip_parens(expr) else {
+        return false;
+    };
+    map.attrs.is_empty()
+        && map.method == "map"
+        && map.turbofish.is_none()
+        && map.args.len() == 1
+        && matches!(map.args.first().map(strip_parens), Some(Expr::Path(path)) if path.attrs.is_empty() && path.qself.is_none())
+        && direct_operational_source(&map.receiver)
+}
+
+fn unconditional_missing_error(call: &ExprMethodCall) -> bool {
+    if !call.attrs.is_empty()
+        || call.method != "map_err"
+        || call.turbofish.is_some()
+        || call.args.len() != 1
+    {
+        return false;
+    }
+    let Some(Expr::Closure(closure)) = call.args.first().map(strip_parens) else {
+        return false;
+    };
+    closure.attrs.is_empty()
+        && closure.asyncness.is_none()
+        && closure.inputs.len() == 1
+        // A named error may still be retained in a NotFound payload.
+        // Require a wildcard instead of inferring that a binding is unused.
+        && matches!(closure.inputs.first(), Some(Pat::Wild(wild)) if wild.attrs.is_empty())
+        && direct_tail(&closure.body).is_some_and(not_found_value)
+        && operational_source(&call.receiver)
+}
+
+fn has_whole_error_check(expr: &Expr) -> bool {
+    // Only OR alternatives: a check here is independently sufficient to
+    // enter the missing-entity branch when evaluated. Bound the walk.
+    let mut pending = vec![expr];
+    for _ in 0..16 {
+        let Some(expr) = pending.pop() else {
+            return false;
+        };
+        if super::conditional_expression(expr) {
+            continue;
+        }
+        match strip_parens(expr) {
+            Expr::Binary(binary)
+                if binary.attrs.is_empty() && matches!(binary.op, BinOp::Or(_)) =>
+            {
+                pending.push(&binary.right);
+                pending.push(&binary.left);
+            }
+            Expr::MethodCall(call)
+                if call.attrs.is_empty()
+                    && call.method == "is_err"
+                    && call.turbofish.is_none()
+                    && call.args.is_empty()
+                    && direct_operational_source(&call.receiver) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn grpc_status_name(expr: &Expr) -> Option<&Ident> {
     let value = direct_tail(expr)?;
     let value = match value {
@@ -1949,6 +2105,14 @@ impl RustPatternVisitor<'_> {
         self.check_domain_guard(item);
         self.check_version_guard(item);
         let line = item.span().start().line;
+        if item.else_branch.is_none()
+            && direct_return(&item.then_branch)
+                .and_then(|value| constructor_argument(value, "Err"))
+                .is_some_and(not_found_value)
+            && has_whole_error_check(&item.cond)
+        {
+            self.report_operation_error_as_not_found(line);
+        }
         if let Some((_, otherwise)) = &item.else_branch {
             match strip_parens(otherwise) {
                 Expr::If(next) if next.attrs.is_empty() => {
@@ -2454,7 +2618,18 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+    fn report_operation_error_as_not_found(&mut self, line: usize) {
+        self.add(
+            line, RUST_OPERATION_ERROR_AS_NOT_FOUND, "Operational Failure Translated Into Missing Entity", super::Severity::High,
+            "A lookup, visibility check or recognized I/O operation translates every error into a missing-entity error without classifying its cause. Operational failure may be indistinguishable from actual absence.",
+            "Preserve internal error classification and map only documented missing or deliberately concealed outcomes to NotFound. Keep public messages non-disclosing and retain retry/availability evidence.",
+        );
+    }
+
     pub(super) fn check_logic_method(&mut self, item: &ExprMethodCall) {
+        if unconditional_missing_error(item) {
+            self.report_operation_error_as_not_found(item.span().start().line);
+        }
         if zero_or_default_checked_fallback(item) {
             self.add(
                 item.span().start().line, RUST_CHECKED_ARITHMETIC_ZERO_FALLBACK, "Checked Arithmetic Failure Replaced With Zero or Default", super::Severity::High,

@@ -121,7 +121,7 @@ scheduled workflow uses this exact pack or that its models cover RusToK.
 | D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
 | D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
 | D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
-| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK` (last four contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK`, `P-RUST-OPERATION-ERROR-AS-NOT-FOUND` (last five contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
 | D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
 
 Source inspection of the pinned Rust model pack found explicit Axum remote
@@ -1751,6 +1751,60 @@ operational error being translated into NotFound. Evaluate the Blog
 visibility correction `d61f39e0d1107fe07b102b5e0b6f7e7de39129fc` and
 current negative controls before broadening any existing ID. Do not
 treat deliberate privacy concealment or every is_err guard as a defect.
+
+### D07.8: operational failure is not NotFound — 2026-12-24
+
+- Added `P-RUST-OPERATION-ERROR-AS-NOT-FOUND` (ContractReview,
+  ErrorSecurity, ReviewCandidate). Unlike the existing
+  `P-RUST-AUTH-ERROR-AS-NOT-FOUND` explicit classified access-denial
+  advisory, this reusable class concerns blanket translation of an
+  unclassified operational failure. A direct lookup/visibility/admission
+  call or recognized environment/path canonicalization operation maps
+  every error to a qualified NotFound-shaped variant or constructor
+  through a wildcard map_err closure. A single function-path Result::map
+  transform preserves the original error. Also recognize a direct is_err
+  check leading to a sole Err(NotFound-shaped) return, including an
+  independently sufficient OR alternative in a bounded walk. Named error
+  bindings, classified error mapping, ordinary input validation, unrelated
+  methods, AND guards, observed recovery and intentional concealment are
+  not inferred as unconditional loss. No general type/error-flow engine
+  and no default gate change.
+- **Current evidence:** `crates/utils/rustok-secrets/src/lib.rs:249`
+  converts any `std::env::var` error into `SecretError::NotFound` after
+  success-value conversion; line 296 translates every mounted-path
+  canonicalization error into the same variant. The owner defines a
+  distinct resolver-failure error. These are source review candidates,
+  not reproduced failures against deployed secrets. No secret values,
+  real mounted paths or resolver configuration were read or modified.
+- **Independent history:** the parent of Blog correction
+  `d61f39e0d1107fe07b102b5e0b6f7e7de39129fc` matched both the public
+  visibility is_err guard (line 362) and the unclassified channel lookup
+  map_err (line 762). The immediate correction removes the first signal
+  and leaves the separate channel mapping (line 767); current main
+  propagates typed channel availability failures and matches neither.
+  The original access-concealment advisory and deliberate Media
+  path-admission rejection and Modules release validation remain distinct.
+- **Comparison:** synthetic Rust 1.100.1 process fixtures exercise missing
+  versus non-Unicode environment values and missing path versus an
+  intermediate regular file (non-NotFound OS error). The wildcard
+  adapters classify both as NotFound; typed adapters preserve failures.
+  A visibility truth-table separately confirms that deliberate disabled
+  policy can remain NotFound without collapsing operational failure.
+  Pinned Clippy accepts both implementations with warnings denied.
+  This is not a competing lint or a claim about CodeQL alerts.
+- Verification: 35 scoped logic tests, 15 security CLI regressions,
+  Clippy and fmt. Inclusive before/after over server, Alloy, Auth, Blog,
+  Forum, Modules, Outbox, Product, Commerce, Media and Secrets: 2,983
+  files, all 1,072 earlier records unchanged, precisely two new Secrets
+  findings, no AST parse failures. Security inventory selects 52 IDs
+  (51 source, one compiler). No owner files or default gates changed;
+  full workspace/owner integration and CodeQL remain unrun.
+
+Next D07.8: evaluate public transport error messages versus internal
+diagnostics, comparing actual owner error contracts and the existing
+CodeQL/sensitive-information tooling. Do not flag every error-to-string
+conversion or duplicate established checks. Then reassess the remaining
+security families by evidence; dependency auditing remains independent.
 
 ### Verified state
 
