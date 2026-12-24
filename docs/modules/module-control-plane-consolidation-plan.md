@@ -164,9 +164,14 @@ below wherever they differ.
   heartbeats update it without reviving an expired window or extending the
   same owner expiry; the Healthy-to-Active claim handoff is bounded by the
   previous deadline and exact immutable deployment/assignment identity.
-  This closes the local supervisor-await ingress gap, not whole-process
-  freeze, autonomous worker termination, descendant quiescence, abrupt
-  host/agent loss, external effects or sustained Recovery cutover. R3-23 closed: UI collision checks read the admission-time
+  This closes the local supervisor-await ingress gap. Linux native launches
+  additionally isolate cooperating roles in their own group and defer
+  leader reaping until group settlement. An observed executing member
+  after leader exit forces bounded group cleanup and prevents a clean stop
+  receipt or launch-fence release. A raw reaped leader cannot authorize
+  group signaling. Windows tree control, escaped descendants, whole-process
+  freeze, autonomous worker termination, abrupt host/agent loss, external
+  effects and sustained Recovery cutover remain separate proofs. R3-23 closed: UI collision checks read the admission-time
   `module_artifact_ui_resources` projection (migration `000085` with
   backfill) instead of deserializing every active descriptor. R3-29 bounded
   slice: descriptor validation is cached by canonical descriptor digest in

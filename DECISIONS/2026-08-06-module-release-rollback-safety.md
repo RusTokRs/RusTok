@@ -243,13 +243,20 @@ quiescence.
 Terminal local ingress withdrawal must join all
 forwarding tasks before a planned control-pipe EOF. Recheck the original
 non-renewable stop deadline immediately before that irreversible request.
-A failed/uncertain drain may trigger bounded direct-child termination using
-its retained OS handle; this is failure cleanup, not clean-stop evidence or
-permission to clear the local launch fence. A claimed or expired DB lease,
-signal delivery, a previously reaped child, and cancellation of an awaiting
-task are not proof of execution quiescence. Descendant containment, host or
-agent death and externally committed effects require separate verified
-controls; no sustained Recovery readiness is inferred from these checks.
+A failed/uncertain drain may trigger bounded termination using its retained
+OS handle; this is failure cleanup, not clean-stop evidence or permission
+to clear the local launch fence. Linux stock native roles run in their own
+process group; the leader remains waitable through group inspection and
+signaling. Detecting executing members after leader exit invalidates clean
+drain and triggers forced cleanup. Never signal a numeric group after its
+leader is reaped, and do not infer clean success from forced cleanup or a
+zero leader exit alone. This cooperative group inspection is not atomic
+cgroup containment; trusted roles must not escape the group, evade proc
+visibility or use independent reapers. Windows tree control remains open.
+A claimed/expired DB lease, signal delivery, a previously reaped child or
+cancellation are not execution-quiescence proof. Escaped descendants, host
+or agent death and external effects require separate controls; no sustained
+Recovery readiness is inferred.
 
 Those components are supplied as one independently deployable signed
 operations-tool release. Installer bootstrap and every affected operation bind

@@ -54,7 +54,10 @@ pub(super) async fn run(
             .spawn()
     });
     let mut child = match spawn {
-        Ok(child) => child,
+        Ok(child) => match crate::native_process::OwnedNativeChild::from_spawned(child) {
+            Ok(owned) => owned,
+            Err(_) => return Ok(Err(StartupProbeError::Cleanup)),
+        },
         Err(_) => return Ok(Err(StartupProbeError::Spawn)),
     };
     let observe = async {

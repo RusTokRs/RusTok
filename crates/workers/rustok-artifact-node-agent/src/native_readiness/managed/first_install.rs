@@ -20,16 +20,16 @@ use rustok_runtime::{
 };
 use tokio::{
     io::AsyncWriteExt,
-    process::Child,
     time::{Instant, sleep},
 };
 use uuid::Uuid;
 
 use super::{ManagedNativeDrain, ManagedNativeExit};
 use crate::native_lease::{NativeAssignmentLease, REVISION, rpc_error, validate_protocol};
+use crate::native_process::OwnedNativeChild;
 use crate::native_readiness::{
     ListeningSocket, NativeReadinessObserver, NativeServingHandoff, NativeServingObservation,
-    NativeServingStatus, candidate, exact_listener, live_pid, loopback_reply, probe,
+    NativeServingStatus, candidate, exact_owned_listener, loopback_reply, probe,
 };
 
 mod supervisor;
@@ -42,7 +42,7 @@ const CLEAN_DRAIN_LIMIT: Duration = Duration::from_secs(15);
 /// It cannot be detached. An unconfirmed exit leaves the fence quarantined.
 #[must_use = "the supervisor must retain the process or drain it explicitly"]
 pub struct ManagedFirstInstall {
-    child: Child,
+    child: OwnedNativeChild,
     snapshot: NativeRoleProbeSnapshot,
     fence: FirstInstallFence,
     work: ModuleStaticDistributionAssignmentWorkItem,
@@ -64,7 +64,8 @@ impl ManagedFirstInstall {
         &mut self,
         observer: &mut NativeReadinessObserver,
     ) -> Result<NativeServingHandoff, String> {
-        if exact_listener(&mut self.child, &self.snapshot, self.port).await? != self.listener {
+        if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await? != self.listener
+        {
             return Err("managed Core listener changed before reporting health".into());
         }
         let outcome = observer
@@ -107,7 +108,7 @@ impl ManagedFirstInstall {
             .ok_or("managed Core control pipe missing")?;
         lease
             .watch(&mut observer.controller, async {
-                if exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
                     != self.listener
                     || loopback_reply(&observer.http, self.port, "/health")
                         .await?
@@ -134,7 +135,7 @@ impl ManagedFirstInstall {
                     }
                     sleep(Duration::from_millis(50)).await;
                 }
-                if exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
                     != self.listener
                 {
                     return Err("managed Core listener changed during traffic admission".into());
@@ -201,7 +202,9 @@ impl ManagedFirstInstall {
         authorize: impl FnOnce() -> bool,
     ) -> Result<ManagedNativeExit, String> {
         let result = async {
-            if exact_listener(&mut self.child, &self.snapshot, self.port).await? != self.listener {
+            if exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
+                != self.listener
+            {
                 return Err("managed Core listener changed before drain".into());
             }
             let mut drain =
@@ -212,10 +215,10 @@ impl ManagedFirstInstall {
         }
         .await;
         match result {
-            Ok(exit) => Ok(exit),
-            Err(error) => {
+            Err(error) if self.child.id().is_some() => {
                 Err(crate::native_process::terminate_after_failure(&mut self.child, error).await)
             }
+            result => result,
         }
     }
 }
@@ -358,7 +361,7 @@ impl NativeReadinessObserver {
             .map_err(|_| "managed image does not match the materialized assignment".to_owned())?;
         self.validate_prepared_monolith(&work, &snapshot, port)?;
         lease.renew(&mut self.controller).await?;
-        let mut child = crate::native_process::command(&snapshot)
+        let child = crate::native_process::command(&snapshot)
             .map_err(|_| "could not initialize the managed Core command".to_owned())?
             .args(["native-managed"])
             .envs(environment)
@@ -378,6 +381,8 @@ impl NativeReadinessObserver {
             .map_err(|_| "could not start the verified managed Core image".to_owned())?;
 
         fence.child_started = true;
+        let mut child = OwnedNativeChild::from_spawned(child)
+            .map_err(|_| "could not own the managed first-install process group".to_string())?;
         let ready = async {
             lease.renew(&mut self.controller).await?;
             let pipe = child
@@ -398,11 +403,14 @@ impl NativeReadinessObserver {
                     let mut failure =
                         "managed Core did not expose a serving readiness response".into();
                     while Instant::now() < deadline {
-                        live_pid(&mut child)?;
-                        match exact_listener(&mut child, &snapshot, port).await {
+                        if !matches!(child.is_running(), Ok(true)) {
+                            return Err("managed Core process group is no longer live".into());
+                        }
+                        match exact_owned_listener(&mut child, &snapshot, port).await {
                             Ok(before) => match probe(&self.http, port).await {
                                 Ok(status) => {
-                                    if exact_listener(&mut child, &snapshot, port).await? != before
+                                    if exact_owned_listener(&mut child, &snapshot, port).await?
+                                        != before
                                     {
                                         return Err(
                                             "managed Core listener changed during readiness"
@@ -424,7 +432,7 @@ impl NativeReadinessObserver {
                 })
                 .await??;
             lease.renew(&mut self.controller).await?;
-            if exact_listener(&mut child, &snapshot, port).await? != listener {
+            if exact_owned_listener(&mut child, &snapshot, port).await? != listener {
                 return Err("managed Core listener changed before readiness handoff".into());
             }
             Ok::<_, String>((listener, status))

@@ -160,13 +160,24 @@ under the retained lease. Ingress withdrawal is terminal: the listener is
 closed, all admitted forwarding tasks are joined, and an unsuccessful or
 cancelled close cannot be used to release a launch fence. The stop dispatch
 is checked again after closing ingress and immediately before EOF. On a
-normal error path or drain timeout the supervisor attempts bounded direct
-child termination and waits for the owned child handle. This is failure
-cleanup, never a clean stop receipt. Before a successful drain, a previously
-exited successor or missing control pipe is rejected. Offline startup probes
-retain the child outside the lease-watched future and explicitly reap it on
-lease loss. Agent cancellation/crash, descendants outside this direct child,
-and externally committed operations require separate host evidence. A controller outage or ambiguous exit can leave
+normal error path or drain timeout the supervisor attempts bounded
+termination and waits for the owned child handle. Linux stock launches
+use a dedicated process group, retain the leader without reaping during
+status checks, and inspect group members before accepting the leader's
+successful exit. Executing residual members invalidate clean drain and
+trigger bounded forced group cleanup; if it cannot be confirmed, the fence
+remains quarantined. A previously reaped leader cannot authorize numeric
+PGID signaling or certify group cleanup. Public Linux borrowed drain requires
+its caller to create the dedicated group. Windows retains direct-child
+termination; there is no Windows tree guarantee in this slice. Before a
+successful drain, a previously exited successor or missing control pipe is
+rejected. Offline startup probes retain the child outside the lease-watched
+future and explicitly reap it on lease loss. Drop requests Linux group
+termination before releasing the leader handle, but it cannot wait.
+Trusted roles must not escape the group, change UID to evade proc visibility,
+or run an independent reaper. This is bounded group observation, not an
+atomic kernel cgroup membership proof. Abrupt agent/host death, escaped
+descendants and externally committed operations require separate host evidence. A controller outage or ambiguous exit can leave
 the owner state requiring reconciliation. Do not automatically restart this
 first-install mode or clear a quarantined lock. Use a separate deliberate
 recovery operation.

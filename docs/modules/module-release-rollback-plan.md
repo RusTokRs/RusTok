@@ -1907,8 +1907,12 @@ backend preflight.
   closes the owned control pipe. The original stop deadline is checked
   immediately before EOF; if it expired, no planned exit receipt is emitted.
   Failed startup, unclean drain or an unconfirmed ingress join triggers
-  bounded direct-child cleanup without clearing the launch fence. The
-  verified direct-child exit is not process-tree or external-effect proof.
+  bounded cleanup without clearing the launch fence. On Linux the
+  supervisor launches an isolated process group and retains the unreaped
+  leader until group settlement. Executing group members after leader exit
+  invalidate clean stop; forced group cleanup cannot create a receipt.
+  This is observational cooperative-group evidence, not complete process
+  tree or external-effect proof, and Windows still has direct-child control.
   First-install ingress now shares the same bounded local deadline mechanism
   as temporary successor/Recovery ingress. Its accepted owner heartbeat
   updates the independently timed forwarding window, and the exact

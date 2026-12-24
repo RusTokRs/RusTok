@@ -136,7 +136,7 @@ impl ManagedFirstInstall {
                         sleep(Duration::from_millis(50)).await;
                     }
                     if probe(&observer.http, port).await? != NativeServingStatus::Ok
-                        || exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                        || exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
                             != self.listener
                     {
                         return Err("local Core did not prove ready through its ingress".into());
@@ -195,7 +195,7 @@ impl ManagedFirstInstall {
                         _ = sleep(HEALTH_INTERVAL) => None,
                     };
                     if ingress.is_finished()
-                        || exact_listener(&mut self.child, &self.snapshot, self.port).await?
+                        || exact_owned_listener(&mut self.child, &self.snapshot, self.port).await?
                             != self.listener
                         || probe(&observer.http, port).await? != NativeServingStatus::Ok
                     {
@@ -274,7 +274,7 @@ impl ManagedFirstInstall {
         // can be rejected because a new desired rollout revoked the lease.
         // Keep the tracked clean exit for the separately authorized drainer.
         let mut owner_report_error = None;
-        if drained.is_ok() || matches!(self.child.try_wait(), Ok(Some(_))) {
+        if drained.is_ok() || self.child.id().is_none() {
             let observation = self.work_observation(&active, NativeServingStatus::Unhealthy);
             let report = serving_report(
                 &active,
@@ -767,7 +767,7 @@ fi
             let reserve = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = reserve.local_addr().unwrap().port();
             drop(reserve);
-            let mut child = crate::native_process::command(&snapshot)
+            let child = crate::native_process::command(&snapshot)
                 .unwrap()
                 .args([
                     "--exact",
@@ -782,10 +782,11 @@ fi
                 .spawn()
                 .unwrap();
             fence.child_started = true;
+            let mut child = OwnedNativeChild::from_spawned(child).unwrap();
             let pid = child.id().unwrap();
             let listener = timeout(Duration::from_secs(8), async {
                 loop {
-                    if let Ok(listener) = exact_listener(&mut child, &snapshot, port).await {
+                    if let Ok(listener) = exact_owned_listener(&mut child, &snapshot, port).await {
                         break listener;
                     }
                     sleep(Duration::from_millis(20)).await;

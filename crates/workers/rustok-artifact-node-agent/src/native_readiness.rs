@@ -392,7 +392,7 @@ struct ListeningSocket {
 }
 
 fn live_pid(child: &mut Child) -> Result<u32, String> {
-    if !matches!(child.try_wait(), Ok(None)) {
+    if !matches!(crate::native_process::child_running(child), Ok(true)) {
         return Err("native candidate is no longer running".into());
     }
     child
@@ -419,6 +419,24 @@ async fn exact_listener(
         return Err("native process changed while verifying its listener".into());
     }
     Ok(ListeningSocket { pid, identity })
+}
+
+/// Stock role processes must remain inside their owned Linux group before
+/// and after every listener observation. The public raw observer remains
+/// read-only and does not establish process-group drain evidence.
+async fn exact_owned_listener(
+    child: &mut crate::native_process::OwnedNativeChild,
+    snapshot: &NativeRoleProbeSnapshot,
+    port: u16,
+) -> Result<ListeningSocket, String> {
+    if !matches!(child.is_running(), Ok(true)) {
+        return Err("native process or its original group is no longer live".into());
+    }
+    let listener = exact_listener(child, snapshot, port).await?;
+    if !matches!(child.is_running(), Ok(true)) {
+        return Err("native process group changed while verifying its listener".into());
+    }
+    Ok(listener)
 }
 
 #[cfg(test)]
