@@ -17,6 +17,7 @@ import {
   submitSettingsJson,
   parseSettingsObject
 } from './module-settings-json';
+import type { BeginWorkspaceWrite } from './workspace-command';
 import { toast } from 'sonner';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 
@@ -62,6 +63,7 @@ interface PendingSettingsWrite {
   visibility: string;
   revision: number;
   key: string;
+  identity: string;
   opts: GqlOpts;
   invalidated: boolean;
 }
@@ -82,6 +84,7 @@ function matchesSettingsContext(
     operation.opts.token === opts.token &&
     operation.opts.tenantSlug === opts.tenantSlug &&
     operation.opts.tenantId === opts.tenantId &&
+    operation.opts.expectedSessionId === opts.expectedSessionId &&
     operation.opts.locale === opts.locale &&
     operation.opts.graphqlUrl === opts.graphqlUrl &&
     operation.opts.graphql === opts.graphql
@@ -94,7 +97,9 @@ interface ModuleSettingsDialogProps {
   expectedRevision: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: (
+  beginWrite: BeginWorkspaceWrite;
+  writeBlocked?: boolean;
+  onSaved?: (
     moduleSlug: string,
     newSettings: string,
     newRevision: number
@@ -113,6 +118,8 @@ export function ModuleSettingsDialog({
   open,
   onOpenChange,
   onSaved,
+  beginWrite,
+  writeBlocked = false,
   apiOpts = {},
   settingsSchema = [],
   enabledModules = [],
@@ -283,17 +290,18 @@ export function ModuleSettingsDialog({
   const handleSave = async () => {
     if (
       savingRef.current ||
+      writeBlocked ||
       hasInvalidFields ||
       contextChanged ||
       visibilityChanged
     )
       return;
     let operation = pendingWrite.current;
+    let normalized: string | undefined;
     if (!operation) {
-      let normalized = settingsText.trim();
       try {
         normalized = submitSettingsJson(
-          normalized,
+          settingsText.trim(),
           initialSettings,
           hiddenKeys
         );
@@ -304,17 +312,32 @@ export function ModuleSettingsDialog({
         toast.error('Cannot save: Invalid JSON structure');
         return;
       }
+    }
+    const lease = beginWrite();
+    if (!lease) return;
+    if (!operation && normalized !== undefined) {
+      const identity = JSON.stringify([
+        'settings',
+        moduleSlug,
+        expectedRevision,
+        normalized
+      ]);
       operation = {
         slug: moduleSlug,
         settings: normalized,
         snapshot: initialSettings,
         visibility,
         revision: expectedRevision,
-        key: crypto.randomUUID(),
+        identity,
+        key: lease.keyFor(identity),
         opts: { ...apiOpts },
         invalidated: false
       };
       pendingWrite.current = operation;
+    }
+    if (!operation) {
+      await lease.finish();
+      return;
     }
 
     savingRef.current = true;
@@ -328,6 +351,10 @@ export function ModuleSettingsDialog({
         operation.key,
         operation.opts
       );
+      // A malformed settings snapshot cannot be a confirmed owner receipt.
+      parseSettingsObject(result.settings);
+      lease.confirmKey(operation.identity);
+      lease.acknowledge(operation.slug, result.revision);
       const context = currentContext.current;
       if (
         !mountedRef.current ||
@@ -347,7 +374,7 @@ export function ModuleSettingsDialog({
         `Settings updated for ${operation.slug} (rev ${result.revision})`
       );
       pendingWrite.current = null;
-      onSaved(operation.slug, result.settings, result.revision);
+      onSaved?.(operation.slug, result.settings, result.revision);
       onOpenChange(false);
     } catch (err) {
       const context = currentContext.current;
@@ -371,6 +398,7 @@ export function ModuleSettingsDialog({
       setWriteUnconfirmed(true);
       toast.error(msg);
     } finally {
+      await lease.finish();
       savingRef.current = false;
       if (mountedRef.current) setIsSaving(false);
     }
@@ -568,7 +596,9 @@ export function ModuleSettingsDialog({
             variant='default'
             size='sm'
             onClick={handleSave}
-            disabled={isSaving || contextChanged || hasInvalidFields}
+            disabled={
+              isSaving || writeBlocked || contextChanged || hasInvalidFields
+            }
           >
             {isSaving ? 'Saving...' : 'Save Settings'}
           </Button>

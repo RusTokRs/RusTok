@@ -7,8 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, mpsc};
 
 use crate::{
-    Confidence, Finding, Severity, compiler::CargoDiagnostics, discovery,
-    hygiene::scan_crate_source_with_status, parse_dev_only_crates, report,
+    Confidence, Finding, Severity,
+    compiler::CargoDiagnostics,
+    discovery,
+    hygiene::{ScanFailure, scan_crate_source_with_status},
+    parse_dev_only_crates, report,
 };
 
 #[derive(Default)]
@@ -431,6 +434,64 @@ struct ScannedFile {
     existing_findings: usize,
 }
 
+impl ScannedFile {
+    fn accounted_bytes(&self, path: &Path) -> usize {
+        let mut bytes = std::mem::size_of::<(usize, Self)>();
+        for finding in &self.findings {
+            bytes = bytes.saturating_add(finding.accounted_bytes());
+        }
+        // These source snapshots are retained only when the advisory patch
+        // needs them. Account the path copied into the later patch map too.
+        if let Some(source) = &self.source {
+            bytes = bytes
+                .saturating_add(source.len())
+                .saturating_add(std::mem::size_of::<PathBuf>())
+                .saturating_add(path.as_os_str().len());
+        }
+        for failure in [&self.ast_error, &self.baseline_error]
+            .into_iter()
+            .flatten()
+        {
+            bytes = bytes
+                .saturating_add(failure.file.len())
+                .saturating_add(failure.message.len());
+        }
+        bytes
+    }
+}
+
+// This is a ceiling on accounted complete report results after selection,
+// not a heap/RSS ceiling or a second per-source scanning budget. A failed
+// reservation is sticky: no partial aggregate can be emitted.
+const MAX_RETAINED_REPORT_BYTES: usize = 128 * 1024 * 1024;
+
+struct ReportRetention {
+    remaining: AtomicUsize,
+}
+
+impl ReportRetention {
+    const EXHAUSTED: usize = usize::MAX;
+
+    fn new(limit: usize) -> Self {
+        Self {
+            remaining: AtomicUsize::new(limit),
+        }
+    }
+
+    fn admit(&self, bytes: usize) -> bool {
+        self.remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
+                (remaining != Self::EXHAUSTED)
+                    .then(|| remaining.checked_sub(bytes).unwrap_or(Self::EXHAUSTED))
+            })
+            .is_ok_and(|remaining| remaining >= bytes)
+    }
+
+    fn exhausted(&self) -> bool {
+        self.remaining.load(Ordering::Relaxed) == Self::EXHAUSTED
+    }
+}
+
 struct ScannedSource {
     findings: Vec<Finding>,
     source: Option<String>,
@@ -468,13 +529,17 @@ fn scan_admitted_source(
     cargo_diagnostics: Option<&CargoDiagnostics>,
 ) -> Result<ScannedSource, String> {
     let (mut findings, error) = scan_crate_source_with_status(&target.path, &source, dev_only);
+    if let Some(error @ ScanFailure::FindingEvidenceLimit { .. }) = &error {
+        let phase = if baseline { "baseline" } else { "current" };
+        return Err(format!("{} ({phase}): {error}", target.path.display()));
+    }
     if let Some(diagnostics) = cargo_diagnostics {
         findings.extend(diagnostics.findings(&target.path, &source)?);
     }
     Ok(ScannedSource {
         findings,
         source: Some(source),
-        failure: error.map(|message| source_failure(target, baseline, message, false)),
+        failure: error.map(|error| source_failure(target, baseline, error.to_string(), false)),
     })
 }
 
@@ -662,6 +727,7 @@ fn scan(
     let next = AtomicUsize::new(0);
     let cutoff = AtomicUsize::new(targets.len());
     let admission = ScanAdmission::default();
+    let retention = ReportRetention::new(MAX_RETAINED_REPORT_BYTES);
     std::thread::scope(|scope| {
         let manifests_ref = &manifests;
         let baseline_manifests_ref = &baseline_manifests;
@@ -669,6 +735,7 @@ fn scan(
         let next_ref = &next;
         let cutoff_ref = &cutoff;
         let admission_ref = &admission;
+        let retention_ref = &retention;
         let (heavy_sender, heavy_handle) = if workers > 1 {
             let (sender, receiver) = mpsc::channel::<HeavyScanRequest<'_>>();
             let handle = std::thread::Builder::new()
@@ -702,6 +769,9 @@ fn scan(
                 let mut items = Vec::new();
                 let mut target_failure = None;
                 loop {
+                    if retention_ref.exhausted() {
+                        items.clear();
+                    }
                     // Each worker retains its own lazy Git batch, but requests
                     // the next unclaimed source only when it becomes idle.
                     let index = next_ref.fetch_add(1, Ordering::Relaxed);
@@ -771,7 +841,19 @@ fn scan(
                         })
                     })();
                     match result {
-                        Ok(item) => items.push((index, item)),
+                        Ok(item) => {
+                            if !retention_ref.exhausted()
+                                && retention_ref.admit(item.accounted_bytes(&target.path))
+                            {
+                                items.push((index, item));
+                            } else {
+                                // Keep scanning solely to preserve the same
+                                // target-error ordering for every worker count.
+                                // Once the aggregate cannot be reported, do
+                                // not retain any more successful results.
+                                items.clear();
+                            }
+                        }
                         Err(error) => {
                             // All lower indices were already claimed. Let those
                             // workers finish so the first target error is
@@ -781,6 +863,9 @@ fn scan(
                             break;
                         }
                     }
+                }
+                if retention_ref.exhausted() {
+                    items.clear();
                 }
                 let mut reader_failure = reader.finish().err();
                 if let Some((_, primary)) = &mut target_failure
@@ -825,7 +910,11 @@ fn scan(
                     if let Some(error) = reader_failure {
                         first_reader_failure.get_or_insert(error);
                     }
-                    output.extend(items);
+                    if retention.exhausted() {
+                        output.clear();
+                    } else {
+                        output.extend(items);
+                    }
                 }
                 Err(_) => {
                     infrastructure_failure
@@ -859,6 +948,11 @@ fn scan(
         }
         if let Some(error) = first_reader_failure {
             return Err(error);
+        }
+        if retention.exhausted() {
+            return Err(format!(
+                "retained report evidence exceeds {MAX_RETAINED_REPORT_BYTES} byte budget"
+            ));
         }
         // Completion order is deliberately independent of report order.
         output.sort_unstable_by_key(|(index, _)| *index);
@@ -1452,6 +1546,88 @@ mod scan_worker_tests {
         ACTIVE_SOURCE_BUDGET, MAX_HYGIENE_WORKERS, MIN_SOURCE_WEIGHT, ScanAdmission,
         scan_worker_count,
     };
+
+    #[test]
+    fn retained_report_budget_accepts_exact_concurrent_total_and_stays_exhausted() {
+        use super::ReportRetention;
+        let budget = ReportRetention::new(16);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4).map(|_| scope.spawn(|| budget.admit(4))).collect();
+            for handle in handles {
+                assert!(handle.join().unwrap());
+            }
+        });
+        assert!(!budget.exhausted());
+        assert!(budget.admit(0));
+        assert!(!budget.admit(1));
+        assert!(budget.exhausted());
+        assert!(!budget.admit(0));
+        let oversized = ReportRetention::new(16);
+        assert!(!oversized.admit(usize::MAX));
+        assert!(oversized.exhausted());
+    }
+
+    #[test]
+    fn retained_report_accounts_compiler_evidence_patch_source_and_failures() {
+        use super::{ScannedFile, report};
+        use crate::{Confidence, Evidence, Finding, Severity};
+        let native = Finding {
+            pattern_id: "P-TEST",
+            rule_name: "Test",
+            severity: Severity::Medium,
+            confidence: Confidence::Heuristic,
+            file: "file.rs".to_owned(),
+            line: 1,
+            content: "line".to_owned(),
+            message: "message".to_owned(),
+            suggested_fix: Some("fix".to_owned()),
+            evidence: Evidence::Ast,
+        };
+        let imported = Finding {
+            evidence: Evidence::Clippy {
+                code: "clippy::test".to_owned(),
+                column: 1,
+            },
+            ..native.clone()
+        };
+        assert_eq!(
+            imported.accounted_bytes(),
+            native.accounted_bytes() + "clippy::test".len()
+        );
+        let path = std::path::Path::new("file.rs");
+        let item = ScannedFile {
+            findings: vec![native, imported],
+            source: None,
+            ast_error: None,
+            baseline_error: None,
+            existing_findings: 0,
+        };
+        let original = item.accounted_bytes(path);
+        let mut with_evidence = item;
+        with_evidence.source = Some("source".to_owned());
+        with_evidence.ast_error = Some(report::AstParseFailure {
+            file: "file.rs".to_owned(),
+            baseline: false,
+            lexical_skipped: false,
+            message: "parse failed".to_owned(),
+        });
+        with_evidence.baseline_error = Some(report::AstParseFailure {
+            file: "file.rs".to_owned(),
+            baseline: true,
+            lexical_skipped: false,
+            message: "baseline failed".to_owned(),
+        });
+        assert_eq!(
+            with_evidence.accounted_bytes(path),
+            original
+                + "source".len()
+                + std::mem::size_of::<std::path::PathBuf>()
+                + path.as_os_str().len()
+                + 2 * "file.rs".len()
+                + "parse failed".len()
+                + "baseline failed".len()
+        );
+    }
 
     #[test]
     fn source_weights_allow_small_work_and_admit_large_source_exclusively() {

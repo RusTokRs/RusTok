@@ -15,6 +15,9 @@ use crate::{Confidence, Evidence, Finding, Severity, discovery::Target};
 const MAX_CARGO_RECORD_BYTES: usize = 4 * 1024 * 1024;
 const MAX_IMPORT_OBSERVATIONS: usize = 100_000;
 const MAX_IMPORT_EVIDENCE_BYTES: usize = 32 * 1024 * 1024;
+// Observation keys do not contain the full selected path or rendered lint
+// text. Bound the expanded findings independently before cloning them.
+const MAX_IMPORTED_FINDING_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CACHED_ALIASES: usize = 4096;
 const MAX_CACHED_ALIAS_BYTES: usize = 1024 * 1024;
 
@@ -502,12 +505,23 @@ impl CargoDiagnostics {
     }
 
     pub(crate) fn findings(&self, path: &Path, source: &str) -> Result<Vec<Finding>, String> {
+        self.findings_with_limit(path, source, MAX_IMPORTED_FINDING_BYTES)
+    }
+
+    fn findings_with_limit(
+        &self,
+        path: &Path,
+        source: &str,
+        limit: usize,
+    ) -> Result<Vec<Finding>, String> {
         let Some(observations) = self.by_file.get(path) else {
             return Ok(Vec::new());
         };
         let lines: Vec<_> = source.trim_start_matches('\u{feff}').lines().collect();
         let file = crate::source::report_path(path);
         let mut findings = BTreeMap::new();
+        let mut remaining = limit;
+        let mut exhausted = false;
         for (span, lint) in observations {
             let code = &span.code;
             let first = span.line_start.saturating_sub(1);
@@ -528,6 +542,25 @@ impl CargoDiagnostics {
                     span.line_start
                 ));
             };
+            // Validate every observation, including conflicting span
+            // identities, before considering it a duplicate. After resource
+            // exhaustion continue validation without retaining more findings.
+            if exhausted {
+                continue;
+            }
+            let std::collections::btree_map::Entry::Vacant(entry) =
+                findings.entry((span.line_start, span.column_start, code.as_str()))
+            else {
+                continue;
+            };
+            let content = line.trim();
+            let bytes = crate::hygiene::finding_bytes(&file, content, lint.message, Some(lint.fix))
+                .saturating_add(code.len());
+            let Some(next) = remaining.checked_sub(bytes) else {
+                exhausted = true;
+                continue;
+            };
+            remaining = next;
             let evidence = if code.starts_with("clippy::") {
                 Evidence::Clippy {
                     code: code.clone(),
@@ -539,20 +572,23 @@ impl CargoDiagnostics {
                     column: span.column_start,
                 }
             };
-            findings
-                .entry((span.line_start, span.column_start, code.as_str()))
-                .or_insert_with(|| Finding {
-                    pattern_id: lint.rule.id(),
-                    rule_name: lint.name,
-                    severity: lint.severity,
-                    confidence: lint.confidence,
-                    file: file.clone(),
-                    line: span.line_start,
-                    content: line.trim().to_owned(),
-                    message: lint.message.to_owned(),
-                    suggested_fix: Some(lint.fix.to_owned()),
-                    evidence,
-                });
+            entry.insert(Finding {
+                pattern_id: lint.rule.id(),
+                rule_name: lint.name,
+                severity: lint.severity,
+                confidence: lint.confidence,
+                file: file.clone(),
+                line: span.line_start,
+                content: content.to_owned(),
+                message: lint.message.to_owned(),
+                suggested_fix: Some(lint.fix.to_owned()),
+                evidence,
+            });
+        }
+        if exhausted {
+            return Err(format!(
+                "{file}: imported finding evidence exceeds {limit} byte budget"
+            ));
         }
         Ok(findings.into_values().collect())
     }
@@ -631,6 +667,73 @@ mod tests {
                 .err()
                 .unwrap()
                 .contains("record exceeds 8 byte limit")
+        );
+    }
+
+    #[test]
+    fn imported_finding_budget_charges_rendered_path_and_deduplicates_verified_spans() {
+        let path = PathBuf::from("long-directory".repeat(100)).join("selected.rs");
+        let code = "clippy::cast_possible_truncation";
+        let diagnostic = Diagnostic {
+            code: None,
+            level: "warning".to_owned(),
+            message: String::new(),
+            spans: Vec::new(),
+            children: Vec::new(),
+        };
+        let lint = lint(code, &diagnostic).unwrap();
+        let key = |line_start, column_start, text: &[&str]| ObservationKey {
+            code: code.to_owned(),
+            line_start,
+            column_start,
+            line_end: line_start + text.len() - 1,
+            text: text.iter().map(|line| (*line).to_owned()).collect(),
+        };
+        let source = "// x\n// y\n";
+        let observations = BTreeMap::from([
+            (key(1, 1, &["// x"]), lint),
+            (key(1, 1, &["// x", "// y"]), lint),
+        ]);
+        let mut diagnostics = CargoDiagnostics {
+            build_succeeded: true,
+            by_file: BTreeMap::from([(path.clone(), observations)]),
+        };
+        let result = diagnostics.findings(&path, source).unwrap();
+        assert_eq!(result.len(), 1);
+        let exact = result[0].accounted_bytes();
+        assert_eq!(
+            diagnostics
+                .findings_with_limit(&path, source, exact)
+                .unwrap(),
+            result
+        );
+        assert!(
+            diagnostics
+                .findings_with_limit(&path, source, exact - 1)
+                .unwrap_err()
+                .contains("imported finding evidence exceeds")
+        );
+        diagnostics
+            .by_file
+            .get_mut(&path)
+            .unwrap()
+            .insert(key(1, 2, &["// x"]), lint);
+        assert!(
+            diagnostics
+                .findings_with_limit(&path, source, exact)
+                .unwrap_err()
+                .contains("imported finding evidence exceeds")
+        );
+        diagnostics
+            .by_file
+            .get_mut(&path)
+            .unwrap()
+            .insert(key(2, 1, &["stale"]), lint);
+        assert!(
+            diagnostics
+                .findings_with_limit(&path, source, exact)
+                .unwrap_err()
+                .contains("diagnostic span does not match selected source")
         );
     }
 

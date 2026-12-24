@@ -108,6 +108,12 @@ import {
   type TransitionAction
 } from './transition-control-card';
 import { RecoveryWorkspace } from './recovery-workspace';
+import {
+  createWorkspaceCommandGate,
+  type WorkspaceCommand,
+  type WorkspaceWriteLease,
+  type PendingRecoveryCommand
+} from './workspace-command';
 import { ModuleSettingsDialog } from './module-settings-dialog';
 import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { ForumModuleSettingsFields } from './module-settings-fields/forum';
@@ -333,6 +339,13 @@ export function ModulesList({
   const [selectedModuleDetail, setSelectedModuleDetail] =
     useState<MarketplaceModule | null>(null);
   const [moduleDetailLoading, setModuleDetailLoading] = useState(false);
+  const [moduleDetailConfirmed, setModuleDetailConfirmed] = useState(false);
+  const detailRequest = useRef(0);
+  const detailSelection = useRef<string | null>(null);
+  const detailObservation = useRef<{
+    scope: GqlOpts;
+    module: MarketplaceModule;
+  } | null>(null);
   const [activeTransitions, setActiveTransitions] = useState<
     ModuleTransitionCheckpoint[]
   >([]);
@@ -418,15 +431,41 @@ export function ModulesList({
     useState<PendingCompositionPreview | null>(null);
   const compositionPreviewRequest = useRef(0);
   const activeScope = useRef<GqlOpts | null>(null);
-  const tenantToggleScope = useRef<GqlOpts | null>(null);
-  const platformCommandScope = useRef<GqlOpts | null>(null);
+  const commandGate = useRef(createWorkspaceCommandGate<GqlOpts>());
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const recoveryCommands = useRef(new Map<string, PendingRecoveryCommand>());
+
+  const beginCommand = useCallback((scope: GqlOpts) => {
+    const lease = commandGate.current.acquire(scope, activeScope.current);
+    if (!lease) return null;
+    setWorkspaceBusy(true);
+    buildRefreshRequest.current += 1;
+    // Any module write can change the selected transition. Cancel publication
+    // from an earlier read, including one already waiting for the network.
+    transitionRequest.current += 1;
+    transitionReadPending.current = false;
+    transitionObservation.current = null;
+    setTransitionReading(false);
+    setTransitionScope(null);
+    return lease;
+  }, []);
+
+  const releaseCommand = useCallback((lease: WorkspaceCommand<GqlOpts>) => {
+    if (!commandGate.current.release(lease)) return;
+    setWorkspaceBusy(false);
+    setLoading(null);
+    setPlatformLoading(null);
+  }, []);
   useLayoutEffect(() => {
     activeScope.current = apiOpts;
+    setWorkspaceBusy(false);
+    setLoading(null);
+    setPlatformLoading(null);
     setTransitionActionError(null);
     return () => {
       activeScope.current = null;
-      platformCommandScope.current = null;
-      tenantToggleScope.current = null;
+      commandGate.current.reset();
+      recoveryCommands.current.clear();
       transitionRequest.current += 1;
       transitionReadPending.current = false;
       transitionObservation.current = null;
@@ -545,52 +584,61 @@ export function ModulesList({
     }
   }, [searchParams, selectedModuleSlug]);
 
-  useEffect(() => {
-    if (!selectedModuleSlug) {
-      return;
-    }
+  useLayoutEffect(() => {
+    detailSelection.current = selectedModuleSlug;
+    detailObservation.current = null;
+    detailRequest.current += 1;
+    setModuleDetailConfirmed(false);
+    if (!selectedModuleSlug) setModuleDetailLoading(false);
+    return () => {
+      detailSelection.current = null;
+      detailObservation.current = null;
+      detailRequest.current += 1;
+    };
+  }, [apiOpts, selectedModuleSlug]);
 
-    const catalogModule =
-      marketplaceCatalog.find((module) => module.slug === selectedModuleSlug) ??
-      null;
-    if (catalogModule) {
-      setSelectedModuleDetail(catalogModule);
-    }
-  }, [marketplaceCatalog, selectedModuleSlug]);
-
-  useEffect(() => {
-    if (!selectedModuleSlug) {
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadModuleDetail = async () => {
+  const refreshModuleDetail = useCallback(
+    async (slug: string) => {
+      if (activeScope.current !== apiOpts || detailSelection.current !== slug)
+        return;
+      const request = ++detailRequest.current;
+      detailObservation.current = null;
+      setModuleDetailConfirmed(false);
       setModuleDetailLoading(true);
+      const current = () =>
+        isModuleRefreshCurrent(
+          apiOpts,
+          activeScope.current,
+          request,
+          detailRequest.current
+        ) && detailSelection.current === slug;
       try {
-        const detail = await getMarketplaceModule(selectedModuleSlug, apiOpts);
-        if (!cancelled) {
-          setSelectedModuleDetail(detail);
+        const detail = await getMarketplaceModule(slug, apiOpts);
+        if (!current()) return;
+        if (!detail || detail.slug !== slug) {
+          setSelectedModuleDetail(null);
+          return;
         }
+        detailObservation.current = { scope: apiOpts, module: detail };
+        setSelectedModuleDetail(detail);
+        setModuleDetailConfirmed(true);
       } catch (err) {
-        if (!cancelled) {
+        if (current()) {
+          setSelectedModuleDetail(null);
           toast.error(
             err instanceof Error ? err.message : 'Failed to load module detail'
           );
         }
       } finally {
-        if (!cancelled) {
-          setModuleDetailLoading(false);
-        }
+        if (current()) setModuleDetailLoading(false);
       }
-    };
+    },
+    [apiOpts]
+  );
 
-    void loadModuleDetail();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [apiOpts, selectedModuleSlug]);
+  useEffect(() => {
+    if (selectedModuleSlug) void refreshModuleDetail(selectedModuleSlug);
+  }, [refreshModuleDetail, selectedModuleSlug]);
 
   const opIdFromUrl =
     searchParams.get('op_id') ?? searchParams.get('operation_id');
@@ -609,7 +657,7 @@ export function ModulesList({
       if (
         activeScope.current !== apiOpts ||
         transitionReadPending.current ||
-        (!afterCommand && platformCommandScope.current !== null)
+        (!afterCommand && commandGate.current.isBusy())
       )
         return;
       const selection = transitionSelection.current;
@@ -775,9 +823,7 @@ export function ModulesList({
       if (
         activeScope.current !== apiOpts ||
         (polling &&
-          (orchestrationPending.current ||
-            platformCommandScope.current !== null ||
-            tenantToggleScope.current !== null))
+          (orchestrationPending.current || commandGate.current.isBusy()))
       )
         return;
       const request = ++orchestrationRequest.current;
@@ -857,6 +903,91 @@ export function ModulesList({
     ]
   );
 
+  const reconcileCommand = useCallback(
+    async (lease: WorkspaceCommand<GqlOpts>) => {
+      if (!commandGate.current.owns(lease, activeScope.current)) return;
+      // A lost response is not proof of rollback. Do not release controls
+      // until both owner reads settle, even when the child dialog unmounts.
+      publishTenantObservation(false);
+      try {
+        await refreshOrchestrationState();
+        if (!commandGate.current.owns(lease, activeScope.current)) return;
+        await refreshTransitions(true);
+        if (!commandGate.current.owns(lease, activeScope.current)) return;
+        const selectedSlug = detailSelection.current;
+        if (selectedSlug) await refreshModuleDetail(selectedSlug);
+        if (commandGate.current.owns(lease, activeScope.current))
+          router.refresh();
+      } catch (error) {
+        if (commandGate.current.owns(lease, activeScope.current)) {
+          publishTenantObservation(false);
+          invalidateBuildObservation();
+          setOrchestrationErrors([
+            error instanceof Error ? error.message : 'Reconciliation failed'
+          ]);
+        }
+      } finally {
+        releaseCommand(lease);
+      }
+    },
+    [
+      publishTenantObservation,
+      refreshOrchestrationState,
+      refreshTransitions,
+      refreshModuleDetail,
+      router,
+      invalidateBuildObservation,
+      releaseCommand
+    ]
+  );
+
+  const beginChildWrite = useCallback(
+    (governanceModule?: MarketplaceModule): WorkspaceWriteLease | null => {
+      if (governanceModule) {
+        const observed = detailObservation.current;
+        if (
+          observed?.scope !== apiOpts ||
+          observed.module !== governanceModule ||
+          detailSelection.current !== governanceModule.slug
+        )
+          return null;
+      } else if (!admitsModuleCommand(platformObservation.current, 'tenant')) {
+        return null;
+      }
+      const lease = beginCommand(apiOpts);
+      if (!lease) return null;
+      if (governanceModule) {
+        detailObservation.current = null;
+        detailRequest.current += 1;
+        setModuleDetailConfirmed(false);
+      }
+      const owns = () => commandGate.current.owns(lease, activeScope.current);
+      return {
+        keyFor(identity) {
+          const key =
+            lifecycleKeys.current.get(identity) ?? crypto.randomUUID();
+          if (owns()) lifecycleKeys.current.set(identity, key);
+          return key;
+        },
+        confirmKey(identity) {
+          if (owns()) lifecycleKeys.current.delete(identity);
+        },
+        acknowledge(moduleSlug, revision) {
+          if (!owns()) return;
+          acknowledgedLifecycleRevisions.current.set(
+            moduleSlug,
+            Math.max(
+              acknowledgedLifecycleRevisions.current.get(moduleSlug) ?? 0,
+              revision
+            )
+          );
+        },
+        finish: () => reconcileCommand(lease)
+      };
+    },
+    [apiOpts, beginCommand, reconcileCommand]
+  );
+
   const buildActive = isBuildActive(activeBuild);
   useEffect(() => {
     if (buildActive) void refreshOrchestrationState(true);
@@ -874,9 +1005,9 @@ export function ModulesList({
     const observed = transitionObservation.current;
     if (
       activeScope.current !== apiOpts ||
-      platformCommandScope.current !== null ||
-      tenantToggleScope.current !== null ||
+      commandGate.current.isBusy() ||
       orchestrationPending.current ||
+      !admitsModuleCommand(platformObservation.current, 'tenant') ||
       transitionReadPending.current ||
       !observed ||
       observed.scope !== apiOpts ||
@@ -909,8 +1040,8 @@ export function ModulesList({
     ]);
     const key = transitionKeys.current.get(signature) ?? crypto.randomUUID();
     transitionKeys.current.set(signature, key);
-    platformCommandScope.current = apiOpts;
-    buildRefreshRequest.current += 1;
+    const lease = beginCommand(apiOpts);
+    if (!lease) return;
     setPlatformLoading(item.moduleSlug);
     setTransitionActionError(null);
     try {
@@ -921,53 +1052,53 @@ export function ModulesList({
           key,
           apiOpts
         );
-        if (activeScope.current !== apiOpts) return;
+        if (!commandGate.current.owns(lease, activeScope.current)) return;
         if (
           receipt.operationId !== item.operationId ||
+          !Number.isSafeInteger(receipt.revision) ||
           receipt.revision < item.revision
         ) {
           throw new Error('Transition receipt did not match the command');
         }
       } else {
-        await rollbackModuleTransition(
+        const receipt = await rollbackModuleTransition(
           item.operationId,
           item.revision,
           action.reason,
           key,
           apiOpts
         );
-        if (activeScope.current !== apiOpts) return;
+        if (!commandGate.current.owns(lease, activeScope.current)) return;
+        if (
+          !receipt.operationId ||
+          !receipt.sourceInstallationId ||
+          !receipt.targetInstallationId ||
+          receipt.sourceInstallationId === receipt.targetInstallationId ||
+          !Number.isSafeInteger(receipt.sourceRevision) ||
+          !Number.isSafeInteger(receipt.targetRevision) ||
+          receipt.sourceRevision <= 0 ||
+          receipt.targetRevision <= 0
+        ) {
+          // Rollback has a new owner-issued operation ID, unlike finalize.
+          throw new Error('Rollback receipt is invalid');
+        }
       }
       transitionKeys.current.delete(signature);
       toast.success('Transition command confirmed');
     } catch (error) {
-      if (activeScope.current !== apiOpts) return;
+      if (!commandGate.current.owns(lease, activeScope.current)) return;
       setTransitionActionError(
         `Transition outcome not confirmed: ${error instanceof Error ? error.message : 'request failed'}`
       );
     } finally {
-      if (
-        activeScope.current === apiOpts &&
-        platformCommandScope.current === apiOpts
-      ) {
-        await refreshTransitions(true);
-        if (activeScope.current === apiOpts) await refreshOrchestrationState();
-        if (
-          activeScope.current === apiOpts &&
-          platformCommandScope.current === apiOpts
-        ) {
-          platformCommandScope.current = null;
-          setPlatformLoading(null);
-        }
-      }
+      await reconcileCommand(lease);
     }
   };
 
   const handleToggle = async (slug: string, enabled: boolean) => {
     if (
       activeScope.current !== apiOpts ||
-      tenantToggleScope.current === apiOpts ||
-      platformCommandScope.current === apiOpts ||
+      commandGate.current.isBusy() ||
       !admitsModuleCommand(platformObservation.current, 'tenant')
     ) {
       return;
@@ -977,8 +1108,8 @@ export function ModulesList({
       toast.error(t('error.load'));
       return;
     }
-    tenantToggleScope.current = apiOpts;
-    buildRefreshRequest.current += 1;
+    const lease = beginCommand(apiOpts);
+    if (!lease) return;
     setLoading(slug);
     try {
       const signature = JSON.stringify([
@@ -997,7 +1128,7 @@ export function ModulesList({
         idempotencyKey,
         apiOpts
       );
-      if (activeScope.current !== apiOpts) return;
+      if (!commandGate.current.owns(lease, activeScope.current)) return;
       lifecycleKeys.current.delete(signature);
       acknowledgedLifecycleRevisions.current.set(
         slug,
@@ -1008,24 +1139,13 @@ export function ModulesList({
       );
       toast.success(updated.enabled ? t('toast.enabled') : t('toast.disabled'));
     } catch (err) {
-      if (activeScope.current === apiOpts) {
+      if (commandGate.current.owns(lease, activeScope.current)) {
         toast.error(
           `Toggle outcome not confirmed: ${err instanceof Error ? err.message : t('error.load')}`
         );
       }
     } finally {
-      if (activeScope.current === apiOpts) {
-        // A receipt confirms recorded intent, not the effective policy shown
-        // in the registry. Preserve the last confirmed rows and block further
-        // edits until the owner read reaches the acknowledged revision.
-        publishTenantObservation(false);
-        await refreshOrchestrationState();
-        if (activeScope.current === apiOpts) router.refresh();
-      }
-      if (tenantToggleScope.current === apiOpts) {
-        tenantToggleScope.current = null;
-        setLoading(null);
-      }
+      await reconcileCommand(lease);
     }
   };
 
@@ -1087,16 +1207,15 @@ export function ModulesList({
       !preview?.plan ||
       preview.request !== compositionPreviewRequest.current ||
       activeScope.current !== preview.scope ||
-      platformCommandScope.current !== null ||
-      tenantToggleScope.current !== null ||
+      commandGate.current.isBusy() ||
       !admitsModuleCommand(platformObservation.current, 'platform') ||
       hasDependencyBlockers(preview.plan)
     ) {
       return;
     }
     const { change, plan, scope } = preview;
-    platformCommandScope.current = scope;
-    buildRefreshRequest.current += 1;
+    const lease = beginCommand(scope);
+    if (!lease) return;
     closeCompositionPreview();
     setPlatformLoading(change.slug);
     const signature = JSON.stringify([
@@ -1118,42 +1237,35 @@ export function ModulesList({
               key
             )
           : await uninstallModule(change.slug, scope, plan.revision, key);
-      if (activeScope.current !== scope) return;
+      if (!commandGate.current.owns(lease, activeScope.current)) return;
       lifecycleKeys.current.delete(signature);
       publishActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
       toast.success(t('dependency.queued'));
-      await refreshOrchestrationState();
-      if (activeScope.current === scope) router.refresh();
     } catch (err) {
-      if (activeScope.current === scope) {
+      if (commandGate.current.owns(lease, activeScope.current)) {
         toast.error(
           `Operation outcome not confirmed: ${err instanceof Error ? err.message : t('error.load')}`
         );
-        await refreshOrchestrationState();
       }
     } finally {
-      if (platformCommandScope.current === scope) {
-        platformCommandScope.current = null;
-        if (activeScope.current === scope) setPlatformLoading(null);
-      }
+      await reconcileCommand(lease);
     }
   };
 
   const handleUpgrade = async (slug: string, version: string) => {
     if (
       activeScope.current !== apiOpts ||
-      platformCommandScope.current !== null ||
-      tenantToggleScope.current !== null ||
+      commandGate.current.isBusy() ||
       !admitsModuleCommand(platformObservation.current, 'platform')
     )
       return;
-    platformCommandScope.current = apiOpts;
-    buildRefreshRequest.current += 1;
+    const lease = beginCommand(apiOpts);
+    if (!lease) return;
     setPlatformLoading(slug);
     try {
       const snapshot = await getModuleCompositionSnapshot(apiOpts);
-      if (activeScope.current !== apiOpts) return;
+      if (!commandGate.current.owns(lease, activeScope.current)) return;
       const signature = JSON.stringify([
         'upgrade',
         slug,
@@ -1169,36 +1281,37 @@ export function ModulesList({
         snapshot.revision,
         key
       );
-      if (activeScope.current !== apiOpts) return;
+      if (!commandGate.current.owns(lease, activeScope.current)) return;
       lifecycleKeys.current.delete(signature);
       publishActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
       toast.success(`Upgrade queued for ${slug}`);
-      await refreshOrchestrationState();
-      if (activeScope.current === apiOpts) router.refresh();
     } catch (err) {
-      if (activeScope.current === apiOpts) {
+      if (commandGate.current.owns(lease, activeScope.current)) {
         toast.error(
           `Operation outcome not confirmed: ${err instanceof Error ? err.message : 'Failed to queue upgrade'}`
         );
-        await refreshOrchestrationState();
       }
     } finally {
-      if (platformCommandScope.current === apiOpts) {
-        platformCommandScope.current = null;
-        if (activeScope.current === apiOpts) setPlatformLoading(null);
-      }
+      await reconcileCommand(lease);
     }
   };
 
   const handleInspect = async (slug: string) => {
+    detailObservation.current = null;
+    detailRequest.current += 1;
+    setModuleDetailConfirmed(false);
     setSelectedModuleDetail(catalogMap.get(slug) ?? null);
+    if (detailSelection.current === slug) void refreshModuleDetail(slug);
     const nextParams = new URLSearchParams(searchParams.toString());
     nextParams.set('module', slug);
     router.replace(`${pathname}?${nextParams.toString()}`, { scroll: false });
   };
 
   const handleCloseDetail = () => {
+    detailObservation.current = null;
+    detailRequest.current += 1;
+    setModuleDetailConfirmed(false);
     const nextParams = new URLSearchParams(searchParams.toString());
     nextParams.delete('module');
     const query = nextParams.toString();
@@ -1433,12 +1546,7 @@ export function ModulesList({
             <div className='flex items-center gap-2'>
               <Switch
                 checked={tenantEnabled}
-                disabled={
-                  !tenantStateKnown ||
-                  Boolean(loading) ||
-                  Boolean(platformLoading) ||
-                  !isInstalled
-                }
+                disabled={!tenantStateKnown || workspaceBusy || !isInstalled}
                 onCheckedChange={(checked) =>
                   handleToggle(module.moduleSlug, checked)
                 }
@@ -1479,9 +1587,7 @@ export function ModulesList({
                   size='sm'
                   className='text-destructive hover:text-destructive h-8 px-2 text-xs'
                   disabled={
-                    !platformStateKnown ||
-                    Boolean(activeBuild) ||
-                    platformLoading === module.moduleSlug
+                    !platformStateKnown || Boolean(activeBuild) || workspaceBusy
                   }
                   onClick={() => handleUninstall(module.moduleSlug)}
                 >
@@ -1506,6 +1612,7 @@ export function ModulesList({
       installedSet,
       loading,
       platformLoading,
+      workspaceBusy,
       t,
       openSettings
     ]
@@ -1843,7 +1950,13 @@ export function ModulesList({
           loading={moduleDetailLoading}
           onClose={handleCloseDetail}
           apiOpts={apiOpts}
-          onRefresh={refreshOrchestrationState}
+          governanceReady={moduleDetailConfirmed}
+          writeBlocked={workspaceBusy}
+          beginGovernanceWrite={beginChildWrite}
+          onRefresh={() => {
+            if (selectedModuleSlug && !commandGate.current.isBusy())
+              void refreshModuleDetail(selectedModuleSlug);
+          }}
         />
       )}
 
@@ -1918,7 +2031,7 @@ export function ModulesList({
               disabled={
                 !visibleCompositionPreview?.plan ||
                 hasDependencyBlockers(visibleCompositionPreview.plan) ||
-                Boolean(!platformStateKnown || platformLoading || activeBuild)
+                Boolean(!platformStateKnown || workspaceBusy || activeBuild)
               }
               onClick={() => void confirmCompositionPreview()}
             >
@@ -1946,18 +2059,8 @@ export function ModulesList({
                 : prev
             );
           }}
-          onSaved={(slug, _newSettings, newRevision) => {
-            if (activeScope.current !== settingsDialog.scope) return;
-            acknowledgedLifecycleRevisions.current.set(
-              slug,
-              Math.max(
-                acknowledgedLifecycleRevisions.current.get(slug) ?? 0,
-                newRevision
-              )
-            );
-            publishTenantObservation(false);
-            void refreshOrchestrationState();
-          }}
+          beginWrite={beginChildWrite}
+          writeBlocked={workspaceBusy || !tenantStateKnown}
           apiOpts={apiOpts}
           settingsExtension={
             settingsDialog.siteLanguages
@@ -2010,23 +2113,9 @@ export function ModulesList({
           <RecoveryWorkspace
             key={apiOpts.expectedSessionId}
             apiOpts={apiOpts}
-            onModuleUpdated={(updated) => {
-              if (activeScope.current !== apiOpts) return;
-              const { moduleSlug, revision } = updated;
-              acknowledgedLifecycleRevisions.current.set(
-                moduleSlug,
-                Math.max(
-                  acknowledgedLifecycleRevisions.current.get(moduleSlug) ?? 0,
-                  revision
-                )
-              );
-              publishTenantObservation(false);
-              void refreshOrchestrationState();
-            }}
-            onRefresh={() => {
-              void refreshOrchestrationState();
-              router.refresh();
-            }}
+            beginWrite={beginChildWrite}
+            writeBlocked={workspaceBusy || !tenantStateKnown}
+            pendingCommands={recoveryCommands.current}
           />
           <Card>
             <CardHeader>
@@ -2124,7 +2213,7 @@ export function ModulesList({
                       platformLoading={platformLoading === module.moduleSlug}
                       platformInstalled
                       platformBusy={Boolean(
-                        !platformStateKnown || platformLoading || activeBuild
+                        !platformStateKnown || workspaceBusy || activeBuild
                       )}
                       platformVersion={
                         installedMap.get(module.moduleSlug)?.version
@@ -2158,13 +2247,11 @@ export function ModulesList({
                           catalogMap.get(module.moduleSlug) ?? null
                         }
                         loading={Boolean(loading)}
-                        tenantToggleBlocked={
-                          !tenantStateKnown || Boolean(platformLoading)
-                        }
+                        tenantToggleBlocked={!tenantStateKnown || workspaceBusy}
                         platformLoading={platformLoading === module.moduleSlug}
                         platformInstalled
                         platformBusy={Boolean(
-                          !platformStateKnown || platformLoading || activeBuild
+                          !platformStateKnown || workspaceBusy || activeBuild
                         )}
                         platformVersion={
                           installedMap.get(module.moduleSlug)?.version
@@ -2265,7 +2352,7 @@ export function ModulesList({
                   platformLoading={platformLoading === module.slug}
                   platformInstalled={false}
                   platformBusy={Boolean(
-                    !platformStateKnown || platformLoading || activeBuild
+                    !platformStateKnown || workspaceBusy || activeBuild
                   )}
                   recommendedVersion={module.latestVersion}
                   onInspect={handleInspect}
@@ -2302,7 +2389,7 @@ export function ModulesList({
 
           <Button
             variant='outline'
-            disabled={Boolean(platformLoading || transitionReading)}
+            disabled={workspaceBusy || transitionReading}
             onClick={() => void refreshTransitions()}
           >
             Refresh transitions
@@ -2333,8 +2420,8 @@ export function ModulesList({
                     : undefined
                 }
                 busy={Boolean(
-                  platformLoading ||
-                  loading ||
+                  workspaceBusy ||
+                  !tenantStateKnown ||
                   transitionReading ||
                   transitionError
                 )}
@@ -2379,7 +2466,7 @@ export function ModulesList({
                   installedModule={installedModule}
                   loading={platformLoading === module.slug}
                   platformBusy={Boolean(
-                    !platformStateKnown || platformLoading || activeBuild
+                    !platformStateKnown || workspaceBusy || activeBuild
                   )}
                   onInspect={handleInspect}
                   onUpgrade={handleUpgrade}

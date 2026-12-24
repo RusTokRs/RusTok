@@ -87,6 +87,19 @@ supplied Cargo capture also returns exit 2 if current source admission
 prevents span verification, even without a gate. Relevant
 Cargo manifests are limited to 1 MiB; an oversized required current or
 baseline manifest is an operational error rather than a guessed context.
+Native lexical/AST findings also have an independent 32 MiB accounted
+materialization budget per source version, covering record slots and retained
+path, content, message and fix bytes before copying full source lines. The
+CLI rejects an exhausted version with exit 2 before writing any report,
+including non-gated and summary-only runs, rather than truncating findings
+or baseline identity. The optional Cargo import has separate observation
+and expanded finding budgets. After scope, baseline cancellation and report filters, completed
+hygiene results also share a 128 MiB accounted retention budget across
+workers, including native/imported findings, coverage failures and selected
+patch source snapshots. Exhaustion yields an operational exit 2 without
+partial stdout or report files; source failures retain their original
+selection-order priority. Neither budget is a hard process-memory or
+serialized report-size ceiling.
 Hotspots retains its independent streaming reader, with a bounded generated-file
 header and fixed-size UTF-8-validated body chunks. Findings include both potential
 impact and confidence, along with their evidence source. Only high-confidence
@@ -103,8 +116,9 @@ reserves the whole budget). At parallel worker counts, source versions at
 least 256 KiB use one persistent heavy AST lane; the requesting worker waits,
 so it does not add another simultaneous scan. This reduces repeated large
 thread-local allocations without changing source admission, rule output or
-report ordering. The budget is not an RSS cap: waiting bounded source buffers,
-regex caches, retained findings and optional patches have separate costs.
+report ordering. Waiting source buffers, regex caches, active finding
+materialization and retained result records have separate costs; even with
+the aggregate retention guard this is not an RSS/address-space cap.
 The scanner selects full files in Git modes and
 reads staged content from Git index blobs. All hygiene Git selectors include otherwise unchanged Rust sources
 when their manifest's development-only dependency context changes; hotspots
@@ -247,7 +261,12 @@ catalog with its source, compiler, or owner review status.
 Cargo capture admission bounds individual JSON records (4 MiB), retained
 unique source-verification observations (100,000 and a 32 MiB evidence
 budget), and cached alias paths. Exact duplicate witnesses are coalesced
-before retention; conflicting source spans still fail verification.
+before retention; conflicting source spans still fail verification. Expanded
+compiler findings have a separate 32 MiB accounted budget per selected source,
+including repeated report paths, full source content, messages, fixes and
+compiler codes. Duplicate report locations are charged only once, after span
+verification. Exhaustion rejects the entire report before output, including
+summary-only and filtered runs.
 Selected highlighted Rust fragments use the same bounded syntax admission
 before parsing. Over-limit or malformed capture input returns exit 2,
 without writing a partial report.
@@ -301,6 +320,13 @@ proof of a safe offset. The command does not apply fixes, support patch
 output or establish database range or endpoint reachability.
 
 ## Known Limitations / Pending Implementation
+
+- Active worker, allocator and thread-stack costs remain outside the
+  completed-report retention budget. The isolated 384 MiB address-space
+  stress replay is controlled at one/four workers, but higher worker counts
+  can still exhaust a tight address-space limit, even on clean input at the
+  maximum requested count. Use lower `--threads` values in constrained
+  environments; aggregate retention is not a hard process-memory quota.
 
 Imported findings cover the selected files and the build's active targets,
 features, and enabled lints. The input provides the lines of emitted diagnostics

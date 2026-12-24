@@ -94,6 +94,36 @@ selects affected sources for review. Hotspots uses its separate streaming
 source reader without the hygiene full-source cap; only the retained
 generated-file header is byte-bounded.
 
+The shipped native lexical and AST producers independently admit at most
+32 MiB of accounted finding records per selected source version. Account
+record slots plus path, full content, message and fix lengths before
+materializing the source evidence, prior to any report or baseline filters.
+This prevents one long source line with many occurrences from multiplying
+its allocation without a bound. If a record does not fit, the entire native
+finding set for that version is rejected; the CLI returns operational exit 2
+with the target, current/baseline phase and offending line, before writing
+stdout or any requested report. There is no truncated content or silently
+successful partial report. The finding-only library API returns no findings
+for a rejected version, just as with source admission; it does not establish
+complete coverage. Compiler import has separate record, retained observation
+and expanded finding limits.
+
+The CLI also admits completed hygiene results against a shared 128 MiB
+accounted report retention budget, after scope selection, baseline matching
+and all report filters. Charge result slots, native and imported finding
+records (including compiler evidence codes), coverage-failure text, and
+selected patch source/path bytes before retaining a result. An exhausted
+budget is sticky across workers; successful result records are discarded,
+and remaining source checks establish the same earliest target-specific
+failure independent of worker completion order. If source processing
+otherwise succeeds, exhaustion returns exit 2 before any stdout or report
+write, including summary-only mode. No partial report is emitted. Neither
+this nor the per-version budget accounts for total process RSS, allocator
+caches, transient current/baseline scans, thread stacks or serialized report
+size. In a memory-constrained environment use smaller requested worker
+counts; the aggregate bound does not guarantee arbitrary address-space
+limits are sufficient.
+
 For parsed Rust, line-oriented checks use the bounds of test-only modules,
 functions, and methods. A `test` or `tests` module without conditional
 attributes retains its conventional test treatment. With `cfg` or `cfg_attr`,
@@ -480,9 +510,16 @@ messages do not multiply memory. Conflicting text/ranges are still retained
 and checked. The retained evidence budget is 100,000 observations and 32 MiB
 of accounted observation/text storage; alias caching is bounded to 4,096
 paths and 1 MiB of path bytes, with uncached resolution still available.
+Each selected source also admits at most 32 MiB of expanded compiler finding
+records using the same accounted payload model as native findings, plus the
+compiler code bytes. Repeating a long selected path or adding rendered lint
+text cannot bypass the observation budget. Charge only unique verified report
+locations before cloning; validate even duplicate or over-budget span identities
+so stale capture evidence is still rejected. Exhaustion returns exit 2 with the
+selected path before writing any report, regardless of report filtering.
 The optional highlighted-statement import uses the shared syntax admission
 guard on selected fragments before its AST parse. A budget violation returns
-exit 2 with a capture line and does not write a partial report. These are
+exit 2 with a capture line for capture admission failures and does not write a partial report. These are
 admission/accounting limits, not an exact process-memory guarantee.
 Normal profile selection determines whether tests, examples, build scripts, or
 feature-gated code were compiled. Keep Cargo's stderr for its full error messages.

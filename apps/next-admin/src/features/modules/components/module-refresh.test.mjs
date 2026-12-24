@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createWorkspaceCommandGate } from './workspace-command.ts';
+import {
+  governanceCommandIdentity,
+  governanceConfirmationIdentity,
+  governanceDetailEvidence,
+  requireGovernanceReceipt,
+  requireGovernanceStatus
+} from './detail/governance-contract.ts';
 import {
   admitsModuleCommand,
   isModuleRefreshCurrent,
@@ -211,4 +219,230 @@ test('failed tenant reconciliation blocks tenant writes even with an idle platfo
   };
   assert.equal(admitsModuleCommand(observation, 'tenant'), false);
   assert.equal(admitsModuleCommand(observation, 'platform'), false);
+});
+
+test('workspace write gate serializes every command until reconciliation releases it', () => {
+  const scope = {};
+  const gate = createWorkspaceCommandGate();
+  assert.equal(gate.acquire(scope, {}), null);
+  const lease = gate.acquire(scope, scope);
+  assert.ok(lease);
+  assert.equal(gate.isBusy(), true);
+  assert.equal(gate.acquire(scope, scope), null);
+  assert.equal(gate.owns(lease, scope), true);
+  assert.equal(gate.release(lease), true);
+  assert.ok(gate.acquire(scope, scope));
+});
+
+test('late completion from a replaced workspace cannot release the newer lease', () => {
+  const scope = {};
+  const gate = createWorkspaceCommandGate();
+  const previous = gate.acquire(scope, scope);
+  gate.reset();
+  const current = gate.acquire(scope, scope);
+  assert.ok(current);
+  assert.equal(gate.owns(previous, scope), false);
+  assert.equal(gate.release(previous), false);
+  assert.equal(gate.owns(current, scope), true);
+  assert.equal(gate.release(current), true);
+});
+
+const governancePolicy = {
+  key: 'reject',
+  reasonRequired: true,
+  reasonCodeRequired: true,
+  reasonCodes: ['other', 'security'],
+  destructive: true
+};
+const governanceCommand = {
+  action: 'reject',
+  slug: 'forum',
+  requestId: 'request',
+  version: '2.0.0',
+  dryRun: false,
+  reason: 'reviewed reason',
+  reasonCode: 'security',
+  newOwnerUserId: ''
+};
+const governanceStatus = {
+  request_id: 'request',
+  revision: 7,
+  slug: 'forum',
+  version: '2.0.0',
+  status: 'validated',
+  accepted: true,
+  warnings: [],
+  errors: [],
+  approvalOverrideRequired: false,
+  approvalOverrideReasonCodes: [],
+  governanceActions: [governancePolicy]
+};
+const governanceReceipt = {
+  action: 'reject',
+  dry_run: false,
+  accepted: true,
+  request_id: 'request',
+  status: 'rejected',
+  slug: 'forum',
+  version: '2.0.0',
+  warnings: [],
+  errors: []
+};
+
+test('governance replay identity excludes irrelevant fields and reviewed revision', () => {
+  const validate = { ...governanceCommand, action: 'validate' };
+  assert.equal(
+    governanceCommandIdentity(validate),
+    governanceCommandIdentity({
+      ...validate,
+      reason: 'ignored',
+      newOwnerUserId: 'ignored'
+    })
+  );
+  assert.notEqual(
+    governanceCommandIdentity(governanceCommand),
+    governanceCommandIdentity({ ...governanceCommand, dryRun: true })
+  );
+  assert.notEqual(
+    governanceCommandIdentity(governanceCommand),
+    governanceCommandIdentity({ ...governanceCommand, requestId: 'other' })
+  );
+  assert.notEqual(
+    governanceConfirmationIdentity(governanceCommand, 7, governancePolicy),
+    governanceConfirmationIdentity(governanceCommand, 8, governancePolicy)
+  );
+  assert.notEqual(
+    governanceConfirmationIdentity(governanceCommand, 7, governancePolicy),
+    governanceConfirmationIdentity(governanceCommand, 7, {
+      ...governancePolicy,
+      destructive: false
+    })
+  );
+  assert.equal(
+    governanceConfirmationIdentity(governanceCommand, 7, governancePolicy),
+    governanceConfirmationIdentity(governanceCommand, 7, {
+      ...governancePolicy,
+      reasonCodes: ['security', 'other']
+    })
+  );
+});
+
+test('governance status rejects stale, mismatched and malformed owner evidence', () => {
+  assert.equal(
+    requireGovernanceStatus(governanceStatus, 'request', 'forum', 7),
+    governanceStatus
+  );
+  for (const invalid of [
+    { ...governanceStatus, revision: 6 },
+    { ...governanceStatus, revision: NaN },
+    { ...governanceStatus, slug: 'other' },
+    { ...governanceStatus, request_id: 'other' },
+    {
+      ...governanceStatus,
+      governanceActions: [governancePolicy, governancePolicy]
+    },
+    {
+      ...governanceStatus,
+      governanceActions: [{ ...governancePolicy, destructive: 'false' }]
+    }
+  ])
+    assert.throws(() =>
+      requireGovernanceStatus(invalid, 'request', 'forum', 7)
+    );
+});
+
+test('only an exact owner receipt settles a governance command', () => {
+  assert.equal(
+    requireGovernanceReceipt(governanceReceipt, governanceCommand),
+    governanceReceipt
+  );
+  assert.equal(
+    requireGovernanceReceipt(
+      { ...governanceReceipt, accepted: false },
+      governanceCommand
+    ).accepted,
+    false
+  );
+  for (const invalid of [
+    null,
+    { ...governanceReceipt, action: 'approve' },
+    { ...governanceReceipt, dry_run: true },
+    { ...governanceReceipt, request_id: 'other' },
+    { ...governanceReceipt, slug: 'other' },
+    { ...governanceReceipt, version: 'other' },
+    { ...governanceReceipt, accepted: 'true' },
+    { ...governanceReceipt, warnings: null }
+  ])
+    assert.throws(() => requireGovernanceReceipt(invalid, governanceCommand));
+  const transfer = {
+    ...governanceCommand,
+    action: 'owner_transfer',
+    requestId: null,
+    version: ''
+  };
+  assert.equal(
+    requireGovernanceReceipt(
+      {
+        ...governanceReceipt,
+        action: 'owner_transfer',
+        request_id: null,
+        version: ''
+      },
+      transfer
+    ).version,
+    ''
+  );
+  const yank = { ...governanceCommand, action: 'yank', requestId: null };
+  assert.equal(
+    requireGovernanceReceipt({ ...governanceReceipt, action: 'yank' }, yank)
+      .version,
+    '2.0.0'
+  );
+});
+
+test('owner transfer and release review bind exact catalog lifecycle facts', () => {
+  const reviewed = {
+    registryLifecycle: {
+      ownerBinding: { owner: 'old-owner', updatedAt: 'original' },
+      latestRelease: {
+        version: '1.0.0',
+        status: 'published',
+        publishedAt: 'created',
+        yankedAt: null
+      }
+    }
+  };
+  const changed = {
+    registryLifecycle: {
+      ownerBinding: { owner: 'new-owner', updatedAt: 'changed' },
+      latestRelease: {
+        ...reviewed.registryLifecycle.latestRelease,
+        status: 'yanked',
+        yankedAt: 'changed'
+      }
+    }
+  };
+  assert.notEqual(
+    governanceDetailEvidence(reviewed, 'owner_transfer'),
+    governanceDetailEvidence(changed, 'owner_transfer')
+  );
+  assert.notEqual(
+    governanceDetailEvidence(reviewed, 'yank'),
+    governanceDetailEvidence(changed, 'yank')
+  );
+  assert.equal(
+    governanceDetailEvidence({ registryLifecycle: {} }, 'owner_transfer'),
+    null
+  );
+  assert.equal(
+    governanceDetailEvidence(
+      {
+        registryLifecycle: {
+          latestRelease: { version: '1.0.0', status: 'published' }
+        }
+      },
+      'yank'
+    ),
+    null
+  );
 });

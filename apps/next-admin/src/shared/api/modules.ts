@@ -90,7 +90,13 @@ export interface MarketplaceModule {
   updateAvailable: boolean;
   registryLifecycle?: {
     latestRequest?: { id: string; revision: number; status: string } | null;
-    latestRelease?: { version: string; status: string } | null;
+    latestRelease?: {
+      version: string;
+      status: string;
+      publishedAt?: string;
+      yankedAt?: string | null;
+    } | null;
+    ownerBinding?: { owner: string; updatedAt: string } | null;
     governanceActions: RegistryGovernanceAction[];
   } | null;
 }
@@ -194,7 +200,6 @@ export interface ModuleOperationRecoveryPlan {
 }
 
 export interface RegistryMutationResult {
-  schema_version: number;
   action: string;
   dry_run: boolean;
   accepted: boolean;
@@ -489,7 +494,8 @@ query MarketplaceModule($slug: String!) {
     updateAvailable
     registryLifecycle {
       latestRequest { id revision status }
-      latestRelease { version status }
+      latestRelease { version status publishedAt yankedAt }
+      ownerBinding { owner updatedAt }
       governanceActions { key reasonRequired reasonCodeRequired reasonCodes destructive }
     }
   }

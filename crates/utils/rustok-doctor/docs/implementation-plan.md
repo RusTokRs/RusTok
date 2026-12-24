@@ -1784,6 +1784,189 @@ findings, seven byte-identical worker-4 reports and zero AST failures.
 No Product scan, owner edit, package-wide test or manual full CI dispatch;
 D09 remains open.
 
+### D09: bounded native finding evidence materialization — 2026-12-24
+
+Input main `9046f0bd0f4c125f6aff77cfc6becbd326ab608d`. The per-version
+source admission and syntax bounds did not bound repeated diagnostic
+payloads: every native occurrence cloned its full physical source line.
+A single admitted line containing 5,000 `include!("local.rs");` occurrences
+(105,001 source bytes with newline) caused an allocation abort even in
+summary-only mode under a 384 MiB process address-space limit (isolated
+Debug standalone, locked Rust 1.100.1). At 1,000 and 2,000 occurrences the
+baseline returned strict exit 1, with 38,532 and 101,936 KiB maximum RSS;
+the 5,000-occurrence process aborted at 383,556 KiB. A separate admitted
+AST fixture containing 2,000 same-line unsafe Send implementation statements
+also emitted 2,000 observations. These are synthetic analyzer amplification
+replays, not new findings in owner code or Rust type-validity claims.
+
+Bound native finding materialization independently to 32 MiB accounted
+bytes per current/staged/baseline source version. Charge the `Finding`
+record slot and actual path/content/message/fix byte lengths before copying
+full source evidence. Lexical and AST findings share the same budget; the
+comment-marker rules charge and preserve their original (unmasked) lines
+without first materializing a different line. No content truncation,
+occurrence deduplication, changed rule IDs, or weakened baseline equality.
+The cap is applied to raw native findings before report selection/filtering.
+
+Exhaustion is a typed scan failure: discard that incomplete native record
+set and fail the CLI operation with exit 2, naming the target, snapshot
+phase and line before writing stdout or any requested report. The existing
+ordered worker failure path handles parallel scans; an exhausted baseline
+cannot silently establish a comparison. The finding-only library entry
+point returns no record set for this rejected version, consistent with its
+existing best-effort source admission behavior. The optional compiler
+capture keeps its independent evidence budget; this cap is neither a
+process-wide RSS bound nor an aggregate report storage limit, and does not
+claim every AST intermediate or preview allocation is bounded.
+
+Same-input Debug replay under the same 384 MiB limit: the 1,000-occurrence
+case remains strict exit 1, with byte-identical summary (38,532→38,688 KiB).
+The 2,000- and 5,000-occurrence cases now return exit 2 before stdout,
+101,936→47,204 KiB and 383,556→51,380 KiB peak RSS respectively. These are
+single wait4 observations, not portable memory or throughput thresholds.
+The ordinary seven-source-selection corpus (1,172 Rust files in Modules,
+Page Builder, Pages, Blog, Sandbox, Installer and Docs) retains 319 findings,
+zero AST failures and byte-identical JSON at four workers.
+
+Two focused unit tests and two CLI tests cover lexical and AST rejection,
+1,000 retained same-line observations with exact full content, comment
+markers, serial/parallel deterministic error, prior report preservation,
+summary-only, and staged/current versus baseline snapshots. Existing
+malformed-source parity and recursive-token CLI controls passed. Strict
+package Clippy, formatting, diff remediation and architecture checks passed.
+Strict changed-only-new delta on four Rust files returned 0 with three
+matching baseline findings, zero new findings or parse failures, and
+identical JSON at requested workers 1/4 (small selection remains serial).
+No new dependency, diagnostic ID, owner or Product edit/scan, or manual
+full CI dispatch. Main refreshed to `ac4f83655d0fab3319e85409e7413b3ca30c91bb`;
+Doctor, pinned build inputs, verification configuration and selected owner
+inputs are unchanged. D09 remains open.
+
+### D09: aggregate retained-report admission — 2026-12-24
+
+Input main `f900fd1adec0a8e9d2a079637952e76089b340d6`. The prior 32 MiB
+native finding budget independently bounded each source version but not the
+completed results retained for a single report. In an isolated Debug replay
+with 21 files of 1,000 same-line include occurrences each (441,021 source
+bytes total), every file fits the native finding envelope individually.
+Under a 384 MiB process address-space cap the baseline still aborted from
+allocation failure with one and four requested workers. The smaller five-
+and twelve-file fixtures completed but retained the full accumulated result.
+This is an analyzer resource defect, not a new owner code finding.
+
+Introduce a 128 MiB shared accounted completed-report budget, separate from
+active source admission and per-version native/optional import bounds. A
+worker first filters scope, cancels matching baseline occurrences and
+applies report filters. Charge retained result slots, full native/imported
+finding record and payload lengths (including compiler evidence-code text),
+current/baseline coverage failure text, and patch source snapshots and path
+keys if retained. Reuse the native finding byte-accounting helper so both
+paths preserve the same full evidence semantics. Atomic reservation either
+admits the entire result or marks the report budget irreversibly exhausted.
+Workers discard retained successes and continue remaining source checks
+without accumulating more report payloads so the same earliest target
+error and Git reader cleanup semantics survive an exhaustion race. An
+otherwise successful scan returns operational exit 2 before any report or
+stdout; no partial aggregate, content shortening, new ID or report schema
+change. Canceled baseline and filtered-out findings do not consume this
+completed-report budget.
+
+Same-input, one-run locked Debug replays with the same 384 MiB virtual
+address-space limit and wait4 peak RSS (KiB):
+
+| Files / requested workers | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 5 / 1 | 1 / 124,656 | 1 / 124,528 |
+| 5 / 4 (serial) | 1 / 124,720 | 1 / 124,584 |
+| 12 / 1 | 1 / 274,920 | 2 / 167,356 |
+| 12 / 4 (serial) | 1 / 274,944 | 2 / 167,032 |
+| 21 / 1 | abort / 383,936 | 2 / 168,640 |
+| 21 / 4 | abort / 312,580 | 2 / 240,852 |
+
+Admitted five-file summaries are byte-identical. Both over-limit workloads
+return the same explicit resource error and no partial report at 1/4
+workers. These observed bounds concern accounted retained results, not a
+portable RSS limit, throughput threshold or guarantee against arbitrary
+process limits. Additional probes at 8/16/32 requested workers under that
+same artificial address-space cap still abort on the 21-file stress case;
+32 requested workers (21 actually used) can also fail on 21 clean files.
+Transient finding/source work, allocator arenas, regex state and thread
+stacks are not controlled by the aggregate retained-result budget. Record
+this unresolved high-concurrency limitation separately; do not claim all
+D09 resource exhaustion resolved. Use lower worker counts for tightly
+constrained environments pending further measured active-work admission.
+
+Two new scoped unit tests verify exact-limit concurrent reservation, sticky
+exhaustion, and accounting of compiler/patch/failure data. Two new CLI tests
+verify real over-limit report rejection and existing report preservation,
+filter/baseline-cancellation controls, and identical earliest source error
+at workers 1/4 despite concurrent accumulation. The two prior per-source
+finding budget controls and weighted source/index/baseline control also
+passed (seven focused tests total). Strict Doctor package Clippy,
+formatting, diff remediation and architecture checks passed. Strict three-file delta returned 0, three baseline matches, zero new
+findings/AST failures, byte-identical worker 1/4 JSON (small scan serial).
+Seven non-Product real selections (1,172 Rust files, 319 findings, 257,960
+JSON bytes) remain byte-identical at workers 4 without AST failures.
+No rule/owner/Product change, manual full CI or package-wide tests. D09 stays
+open; this is a completed retention slice, not overall resource acceptance.
+Main refreshed to `67bb17cfda8e240fd0c94bd3b507f95050bcf8e5`; Doctor,
+pinned build/verification inputs and selected owner inputs are unchanged.
+
+### D09: bound expanded compiler finding evidence — 2026-12-24
+
+Input main `a05051a2f4d30b9619d34bc3fdc6da0c8a3848f6`. The Cargo
+capture's retained observation budget pays for code, source span text and
+record slots, not the repeated selected report path or the rendered lint
+message/fix in each final finding. The prior 128 MiB completed-report
+budget is too late to prevent this per-version amplification. Reproduce
+with a selected 225,000-byte Rust comment-only source, 45,000 unique
+synthetic Clippy observations and a 2,961-byte relative path. The
+144,697,831-byte line-delimited capture fits the individual record and
+retained observation limits. This is a bounded-import stress fixture,
+not a claim that Clippy emits these observations for comments.
+
+Introduce an independent 32 MiB per-source budget on expanded compiler
+findings, before cloning the full path, source content, lint message,
+fix and code. Use the same accounted payload function used by native and
+completed-report admission. Only unique report identities (line, column,
+compiler code) are charged, and only after exact source-span validation.
+After exhaustion, continue validating additional span identities without
+materializing another finding; a stale conflicting span still takes
+precedence over the budget failure. Otherwise return operational exit 2
+before stdout or any report write, independent of report filtering or
+summary mode. Neither the source-verification observation budget nor the
+native materialization budget is changed.
+
+One-run locked Debug stress replay (virtual address-space cap, wait4
+peak RSS in KiB, single worker):
+
+| Address-space cap | Baseline exit / peak | Candidate exit / peak |
+| --- | ---: | ---: |
+| 192 MiB | abort / 188,860 | 2 / 67,136 |
+| 384 MiB | 2 aggregate budget / 212,944 | 2 import expansion / 67,268 |
+
+The exact-limit unit covers repeated path/code cost, duplicate span
+identities and stale evidence after budget exhaustion; the Linux CLI
+fixture covers an expanded budget violation with all destinations still
+untouched. Two compiler units and seven targeted Cargo-diagnostics CLI
+tests passed. The strict three-file delta has zero new findings, zero
+baseline matches or parse failures and byte-identical worker 1/4 JSON.
+The seven previous non-Product selections still produce identical
+reports (1,172 files, 319 findings, 257,960 JSON bytes). Locked Doctor
+Clippy all-targets with warnings denied passed.
+
+High worker-count active allocation remains open. Under the previous
+384 MiB cap, constraining the test process's glibc arenas externally
+(`MALLOC_ARENA_MAX=2`, not a production requirement) allowed clean
+input at 32 requested workers and the 21-file stress replay at eight,
+but the stress replay still aborted at 16/32. A trial quadratic
+line-length admission weight controlled the stress case at 16/32 with
+the external arena setting, but regressed the existing four-worker
+default-allocator replay. Reject that change rather than trading one
+failure for another. No new diagnostic ID, dependency, owner or Product
+scan/change, manual full CI, or full package/workspace test. D09 remains
+open; this slice bounds a distinct compiler evidence expansion path.
+
 ### Reconciled PR candidate — 2026-12-23
 
 Refreshed main `ece29069dc0463f5d3684d24a0433713ab165e6e` was merged

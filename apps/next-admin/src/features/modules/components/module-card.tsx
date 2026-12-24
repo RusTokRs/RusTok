@@ -140,7 +140,7 @@ export function ModuleCard({
             </Badge>
           )}
           {catalogModule?.signaturePresent && (
-            <Badge variant='secondary'>Signed</Badge>
+            <Badge variant='secondary'>Signature reported</Badge>
           )}
           {module.recommendedAdminSurfaces.map((surface) => (
             <Badge key={`${module.moduleSlug}-${surface}`} variant='outline'>
