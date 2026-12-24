@@ -168,6 +168,22 @@ impl StarterEngine {
             }
         }
 
+        // A malformed authored landing must be refused before even taxonomy
+        // writes. The owner repeats its complete runtime publication gate later.
+        #[cfg(feature = "mod-pages")]
+        if let Some(pages) = &blueprint.content.pages {
+            for page in pages.iter().filter(|page| page.publish) {
+                rustok_pages::services::PageService::validate_static_publish_source(
+                    &page.body.document,
+                )?;
+                for translation in page.translations.values() {
+                    rustok_pages::services::PageService::validate_static_publish_source(
+                        &translation.body.document,
+                    )?;
+                }
+            }
+        }
+
         let start_time = Instant::now();
         let locale = &blueprint.locale;
 
