@@ -245,9 +245,25 @@ async fn test_starter_engine_import_default_blueprint_and_verify_storefront_visi
         assert!(root.landing.body_html.contains(expected));
         assert!(root.landing.body_html.contains("/modules/blog"));
         assert!(root.landing.body_html.contains("/modules/forum"));
-        assert!(root.landing.body_html.contains("demo-hero"));
-        assert!(root.landing.css.contains("[data-fly-style-id=\"hero-section\"]"));
-        assert!(root.landing.css.contains("background-color:#102434"));
+        // Fly owns the published component hook; GrapesJS editor classes
+        // are not a promise of the static public HTML contract.
+        assert!(
+            root.landing
+                .body_html
+                .contains("data-fly-style-id=\"hero-section\"")
+        );
+        let hero_css = root
+            .landing
+            .css
+            .split_once("[data-fly-style-id=\"hero-section\"]{")
+            .and_then(|(_, suffix)| suffix.split_once('}'))
+            .map(|(declarations, _)| declarations)
+            .expect("hero must have its own published CSS rule");
+        assert!(
+            hero_css
+                .split(';')
+                .any(|declaration| declaration == "background-color:#102434")
+        );
     }
 
     // 2. Verify Blog Posts are published and accessible

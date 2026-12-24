@@ -19,6 +19,7 @@ on:
       - "scripts/build/prepare-installer-build.py"
       - "scripts/verify/verify-digital-keys-pilot.py"
       - "scripts/tests/test_digital_keys_pilot.py"
+      - "scripts/tests/test_prepare_installer_build.py"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/storefront/Cargo.toml"
       - "crates/modules/rustok-navigation/Cargo.toml"
@@ -45,6 +46,7 @@ on:
       - "scripts/build/prepare-installer-build.py"
       - "scripts/verify/verify-digital-keys-pilot.py"
       - "scripts/tests/test_digital_keys_pilot.py"
+      - "scripts/tests/test_prepare_installer_build.py"
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/storefront/Cargo.toml"
       - "crates/modules/rustok-navigation/Cargo.toml"
@@ -150,8 +152,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: installer-build-input
-      - name: Verify stock Content demo comparison runner contract
-        run: python3 -m unittest discover -s scripts/tests -p test_digital_keys_pilot.py
+      - name: Verify stock Content demo comparison and build staging contracts
+        run: |
+          python3 -m unittest discover -s scripts/tests -p test_digital_keys_pilot.py
+          python3 -m unittest discover -s scripts/tests -p test_prepare_installer_build.py
       - name: Resolve exact Core, Content, Digital Case and combined build input
         run: cargo test --locked -p rustok-manifest --bin rustok-release-composition installer_build_plan_requires_exact_named_cli_profiles
       - name: Stage and validate exact manifest bytes without linking

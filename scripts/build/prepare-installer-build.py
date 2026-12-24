@@ -53,6 +53,22 @@ def build_binary(package, features, plan, target_dir, env):
     return binary
 
 
+def stage_binary(package, features, plan, target, env, work, discard_intermediates):
+    if discard_intermediates:
+        # Only remove a private target created by this invocation. Even a
+        # shared parent cache supplied by the operator is never recursively deleted.
+        target.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f"{package}-", dir=target) as temporary:
+            binary = build_binary(package, features, plan, Path(temporary), env)
+            staged = work / binary.name
+            shutil.copy2(binary, staged)
+            return staged
+    binary = build_binary(package, features, plan, target, env)
+    staged = work / binary.name
+    shutil.copy2(binary, staged)
+    return staged
+
+
 def verify_pair(server, cli, plan, manifest, env):
     nonce = str(uuid.uuid4())
     server_probe = json.loads(run(str(server), "native-startup-probe", nonce, env=env, capture=True))
@@ -83,6 +99,8 @@ def main():
     parser.add_argument("--output-dir", type=Path, required=True, help="New directory; never overwrites an existing result")
     parser.add_argument("--target-dir", type=Path, default=ROOT / "target" / "installer-preparation")
     parser.add_argument("--plan-only", action="store_true", help="Resolve exact server and CLI features without linking")
+    parser.add_argument("--discard-intermediates", action="store_true",
+                        help="Build in disposable separate target directories; retain only staged binaries and evidence")
     args = parser.parse_args()
     source = args.manifest.resolve(strict=True)
     output = args.output_dir.resolve()
@@ -116,12 +134,10 @@ def main():
         target = args.target_dir.resolve()
         # Separate invocations and target directories prevent Cargo feature
         # unification from concealing an installer/server graph mismatch.
-        server_build = build_binary("rustok-server", plan["server_features"], plan, target / "server", env)
-        server = Path(work) / server_build.name
-        shutil.copy2(server_build, server)
-        cli_build = build_binary("rustok-cli", plan["installer_cli_features"], plan, target / "cli", env)
-        cli = Path(work) / cli_build.name
-        shutil.copy2(cli_build, cli)
+        server = stage_binary("rustok-server", plan["server_features"], plan,
+                              target / "server", env, Path(work), args.discard_intermediates)
+        cli = stage_binary("rustok-cli", plan["installer_cli_features"], plan,
+                           target / "cli", env, Path(work), args.discard_intermediates)
         require(digest(staged) == args.manifest_sha256, "Staged input changed during build")
         with staged.open("rb") as stream:
             manifest = tomllib.load(stream)

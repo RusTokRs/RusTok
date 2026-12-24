@@ -518,7 +518,18 @@ impl Fixture {
                 let html = landing["html"].as_str().ok_or("missing published homepage markup")?;
                 assert!(html.contains(headline));
                 assert!(html.contains("/modules/blog") && html.contains("/modules/forum"));
-                assert!(landing["css"].as_str().is_some_and(|css| css.contains("background-color:#102434")));
+                assert!(html.contains("data-fly-style-id=\"hero-section\""));
+                let hero_css = landing["css"]
+                    .as_str()
+                    .and_then(|css| css.split_once("[data-fly-style-id=\"hero-section\"]{"))
+                    .and_then(|(_, suffix)| suffix.split_once('}'))
+                    .map(|(declarations, _)| declarations)
+                    .ok_or("missing published hero style rule")?;
+                assert!(
+                    hero_css
+                        .split(';')
+                        .any(|declaration| declaration == "background-color:#102434")
+                );
                 assert!(landing["artifactHash"].as_str().is_some_and(|hash| !hash.is_empty()));
                 assert_eq!(posts.len(), 5);
                 assert!(posts.iter().any(|post| post["slug"] == "welcome-to-rustok" && post["effectiveLocale"] == locale));

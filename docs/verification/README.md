@@ -271,6 +271,12 @@ repository ruleset and migration-approval evaluators are unchanged.
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.
 
+The opt-in [Content Demo Native Pilot](../../.github/workflows/content-demo-native.yml)
+is a separate manual native acceptance run for the signed test plans with demo
+data off/on. It links the exact Content server/CLI, provisions disposable
+controller/agent TLS identities and PostgreSQL targets, and retains only bounded
+fixture evidence. It does not declare production release admission.
+
 ### Owner evidence scheduling
 
 Owner-specific compilation, PostgreSQL, multi-replica, Redis, Windows and
