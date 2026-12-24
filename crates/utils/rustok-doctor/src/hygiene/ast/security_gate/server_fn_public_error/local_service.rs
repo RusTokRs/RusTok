@@ -5,8 +5,9 @@ use super::{
     unshadowed,
 };
 use std::collections::BTreeSet;
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Expr, Item, Stmt};
+use syn::{Expr, Item, Pat, Stmt};
 
 pub(super) fn path(expr: &Expr, names: &[&str]) -> bool {
     matches!(direct(expr), Some(Expr::Path(path)) if path.qself.is_none()
@@ -237,4 +238,57 @@ pub(super) fn raw_call(
         },
         raw,
     )
+}
+
+pub(super) fn returned_errors(
+    expr: &Expr,
+    admits: impl Fn(&syn::ExprMethodCall) -> bool,
+) -> Vec<usize> {
+    let Some(Expr::Match(matched)) = direct(expr) else {
+        return Vec::new();
+    };
+    if !awaited_method(&matched.expr).is_some_and(admits) {
+        return Vec::new();
+    }
+    matched
+        .arms
+        .iter()
+        .filter_map(|arm| {
+            if !arm.attrs.is_empty() {
+                return None;
+            }
+            let Pat::TupleStruct(pattern) = &arm.pat else {
+                return None;
+            };
+            if !pattern.attrs.is_empty()
+                || pattern.qself.is_some()
+                || !pattern.path.is_ident("Err")
+                || pattern.elems.len() != 1
+            {
+                return None;
+            }
+            let error = binding(pattern.elems.first()?)?;
+            // An explicit endpoint return, rather than a local Result from the
+            // loop or a closure with a different return boundary.
+            let Expr::Return(ret) = arm.body.as_ref() else {
+                return None;
+            };
+            if !ret.attrs.is_empty() {
+                return None;
+            }
+            let Expr::Call(result) = direct(ret.expr.as_deref()?)? else {
+                return None;
+            };
+            if !path(&result.func, &["Err"]) || result.args.len() != 1 {
+                return None;
+            }
+            let Expr::Call(call) = direct(result.args.first()?)? else {
+                return None;
+            };
+            (path(&call.func, &["ServerFnError", "new"])
+                && call.args.len() == 1
+                && call.args.first().is_some_and(|arg| raw_message(arg, error)))
+            .then_some(call.span().start().line)
+        })
+        .collect()
 }

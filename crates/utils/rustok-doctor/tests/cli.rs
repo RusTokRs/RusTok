@@ -9875,3 +9875,38 @@ async fn storefront_page_route_native() -> Result<Payload, ServerFnError> {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn profiles_public_match_security_projection_reuses_http_rule() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs";
+    fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+    fs::write(root.join(path), r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "profiles/storefront/profile")]
+async fn profiles_storefront_profile_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_profiles::ProfilePresentationService;
+        let profile = match ProfilePresentationService::for_audience(db, audience)
+            .with_social_graph_runtime(social)
+            .with_taxonomy_runtime(taxonomy)
+            .get_profile_by_handle(tenant, handle, locale, fallback).await {
+                Ok(profile) => profile,
+                Err(SYNTHETIC_PROFILE_DB) => return Err(ServerFnError::new(SYNTHETIC_PROFILE_DB.to_string())),
+            };
+        Ok(payload(profile))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#).unwrap();
+    let security = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(security.status.success(), "{security:?}");
+    assert!(!String::from_utf8_lossy(&security.stdout).contains("SYNTHETIC_PROFILE_DB"));
+    let data: Value = serde_json::from_slice(&security.stdout).unwrap();
+    let id = "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+}

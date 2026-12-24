@@ -3,6 +3,7 @@
 mod brand;
 mod local_service;
 mod pages_route;
+mod profiles;
 mod region;
 use super::http_public_error::{direct, raw_message};
 use super::public_error_common::{ai_management_arity, error_arm};
@@ -582,6 +583,7 @@ enum MapperKind {
     Region,
     Brand,
     PagesRoute,
+    Profiles,
 }
 
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
@@ -599,6 +601,9 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
         path.ends_with("crates/modules/rustok-brand/admin/src/transport/native_server_adapter.rs");
     let pages_route = path
         .ends_with("crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs");
+    let profiles_storefront = path.ends_with(
+        "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs",
+    );
     let mut imported = BTreeSet::new();
     let mut declarations = BTreeMap::new();
     let mut prelude = false;
@@ -673,6 +678,15 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     } else {
         Vec::new()
     };
+    let profile_lines = if profiles_storefront
+        && ["rustok_profiles", "ProfilePresentationService", "Err"]
+            .iter()
+            .all(|root| !imported.contains(*root) && !declarations.contains_key(*root))
+    {
+        profiles::lines(file)
+    } else {
+        Vec::new()
+    };
     let mut candidates = BTreeMap::new();
     for item in &file.items {
         let Item::Fn(function) = item else { continue };
@@ -712,6 +726,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
         && region_lines.is_empty()
         && brand_lines.is_empty()
         && pages_route_lines.is_empty()
+        && profile_lines.is_empty()
         && !(search_admin && search_roots)
     {
         return Vec::new();
@@ -782,6 +797,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
     .chain(region_lines.into_iter().map(|line| (line, MapperKind::Region)))
     .chain(brand_lines.into_iter().map(|line| (line, MapperKind::Brand)))
     .chain(pages_route_lines.into_iter().map(|line| (line, MapperKind::PagesRoute)))
+    .chain(profile_lines.into_iter().map(|line| (line, MapperKind::Profiles)))
     .map(|(line, kind)| AstFinding {
         line,
         pattern_id: RUST_HTTP_INTERNAL_ERROR_DISCLOSURE,
@@ -793,6 +809,8 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             "The recognized Search storefront Display mapper forwards an entire error to ServerFnError; an admitted audience-search endpoint immediately propagates the reviewed core result."
         } else if kind == MapperKind::AiWhole {
             "The recognized AI admin Display mapper forwards an entire AiError to ServerFnError, and an admitted management endpoint immediately propagates it. Runtime and other internal variants retain the backing diagnostic."
+        } else if kind == MapperKind::Profiles {
+            "The recognized public Profiles presentation endpoint returns the raw error from a reviewed database-backed ProfilePresentationService result. ProfileError::Database transparently retains the underlying diagnostic."
         } else if kind == MapperKind::PagesRoute {
             "The recognized public Pages route endpoint propagates a raw diagnostic from a reviewed database-backed Pages or Tenant service into ServerFnError. The Database variants retain the underlying diagnostic."
         } else if kind == MapperKind::Brand {

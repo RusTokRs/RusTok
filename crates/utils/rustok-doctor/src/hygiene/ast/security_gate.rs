@@ -249,7 +249,10 @@ pub(in crate::hygiene) fn scan(
         && (source.contains("map_err")
             || (path.ends_with(
                 "crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs",
-            ) && source.contains("storefront_page_route_native")))
+            ) && source.contains("storefront_page_route_native"))
+            || (path.ends_with(
+                "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs",
+            ) && source.contains("profiles_storefront_profile_native")))
     {
         findings.extend(server_fn_public_error::scan(path, file));
     }

@@ -11881,3 +11881,73 @@ async fn storefront_page_route_native() -> Result<Payload, ServerFnError> {
         assert_eq!(selected(path, &replacement), expected, "{replacement}");
     }
 }
+
+#[test]
+fn profiles_storefront_raw_error_requires_reviewed_presentation_chain() {
+    let path = "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "profiles/storefront/profile")]
+async fn profiles_storefront_profile_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_profiles::{ProfilePresentationService, ProfileError};
+        let profile = match ProfilePresentationService::for_audience(db, audience)
+            .with_social_graph_runtime(social)
+            .with_taxonomy_runtime(taxonomy)
+            .get_profile_by_handle(tenant, handle, locale, fallback).await
+        {
+            Ok(profile) => profile,
+            Err(ProfileError::ProfileByHandleNotFound(_)) => return Ok(not_found()),
+            Err(error) => return Err(ServerFnError::new(error.to_string())),
+        };
+        Ok(payload(profile))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [14]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("error.to_string()", "\"unavailable\""),
+        source.replace("use rustok_profiles::", "use other::"),
+        source.replace(
+            "ProfilePresentationService::for_audience",
+            "OtherService::for_audience",
+        ),
+        source.replace("for_audience(db, audience)", "for_audience(db)"),
+        source.replace("with_taxonomy_runtime(taxonomy)", "other_builder(taxonomy)"),
+        source.replace(
+            "get_profile_by_handle(tenant, handle, locale, fallback)",
+            "get_profile_by_handle(tenant, handle)",
+        ),
+        source.replace("Err(error) =>", "Err(error) if allowed =>"),
+        source.replace(
+            "return Err(ServerFnError::new(error.to_string()))",
+            "Err(ServerFnError::new(error.to_string()))",
+        ),
+        source
+            .replace("let profile = match", "let profile = async { match")
+            .replace(
+                "};\n        Ok(payload(profile))",
+                "} }.await;\n        Ok(payload(profile))",
+            ),
+        source.replace(
+            "let profile = match",
+            "let ProfilePresentationService = other; let profile = match",
+        ),
+        source.replace("let profile = match", "use other::Err; let profile = match"),
+        source.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        format!("use other as rustok_profiles;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}

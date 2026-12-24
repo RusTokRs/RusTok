@@ -1,14 +1,12 @@
 //! Explicit public Pages route-decision SSR boundary, not arbitrary loop dataflow.
 use super::super::imports;
-use super::local_service::{awaited_method, path, raw_closure, raw_mapped, statement_expr};
+use super::local_service::{path, raw_closure, raw_mapped, returned_errors, statement_expr};
 use super::{
-    binding, conditional_attributes, direct, endpoint, imported_names, raw_message, ssr_block,
-    unshadowed,
+    binding, conditional_attributes, direct, endpoint, imported_names, ssr_block, unshadowed,
 };
 use std::collections::BTreeSet;
-use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Expr, Item, Pat, Stmt};
+use syn::{Expr, Item, Stmt};
 
 const OWNERS: &[(&str, &str)] = &[
     ("rustok_pages", "PageRouteService"),
@@ -70,56 +68,6 @@ fn direct_constructor(
     call.method == name
         && call.args.len() == arity
         && constructor(&call.receiver, owner, ctor_arity)
-}
-
-fn returned_errors(expr: &Expr, admits: impl Fn(&syn::ExprMethodCall) -> bool) -> Vec<usize> {
-    let Some(Expr::Match(matched)) = direct(expr) else {
-        return Vec::new();
-    };
-    if !awaited_method(&matched.expr).is_some_and(admits) {
-        return Vec::new();
-    }
-    matched
-        .arms
-        .iter()
-        .filter_map(|arm| {
-            if !arm.attrs.is_empty() {
-                return None;
-            }
-            let Pat::TupleStruct(pattern) = &arm.pat else {
-                return None;
-            };
-            if !pattern.attrs.is_empty()
-                || pattern.qself.is_some()
-                || !pattern.path.is_ident("Err")
-                || pattern.elems.len() != 1
-            {
-                return None;
-            }
-            let error = binding(pattern.elems.first()?)?;
-            // An explicit endpoint return, rather than a local Result from the
-            // loop or a closure with a different return boundary.
-            let Expr::Return(ret) = arm.body.as_ref() else {
-                return None;
-            };
-            if !ret.attrs.is_empty() {
-                return None;
-            }
-            let Expr::Call(result) = direct(ret.expr.as_deref()?)? else {
-                return None;
-            };
-            if !path(&result.func, &["Err"]) || result.args.len() != 1 {
-                return None;
-            }
-            let Expr::Call(call) = direct(result.args.first()?)? else {
-                return None;
-            };
-            (path(&call.func, &["ServerFnError", "new"])
-                && call.args.len() == 1
-                && call.args.first().is_some_and(|arg| raw_message(arg, error)))
-            .then_some(call.span().start().line)
-        })
-        .collect()
 }
 
 fn tenant_lookup(expr: &Expr) -> Vec<usize> {

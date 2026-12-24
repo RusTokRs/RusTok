@@ -3920,6 +3920,51 @@ candidates; no AST parse failures. Security coverage JSON unchanged
 Full workspace/runtime tests remain with maintainer. D07.8 remains
 evidence-led; D08 conditional on managed Rust CodeQL evidence.
 
+### D07.8: Public Profiles native presentation errors — 2026-12-25
+
+Input main `e08adec4606de3e0bf73dd14ed0bf0a726b4a2bf`.
+The public `profiles/storefront/profile` default SSR endpoint at
+`crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs:451`
+explicitly returns the remaining raw Err(error) via
+ServerFnError::new(error.to_string()). The owner call is the
+imported ProfilePresentationService::for_audience(db, audience)
+followed by its type-preserving with_social_graph_runtime and
+with_taxonomy_runtime methods, then the four-argument
+get_profile_by_handle. Its ProfileResult<ProfileRecord> includes
+the actual tenant/handle SeaORM lookup's DbErr forwarded by ?.
+ProfileError::Database is transparent. The previously verified
+default server-function constructor/HTTP encoder preserves Display.
+The same endpoint deliberately returns no profile for
+ProfileByHandleNotFound, including privacy denial concealed in
+the owner. This is a clean control, not an authorization finding.
+The authenticated wrapper delegates to the same endpoint; report
+the shared source once. No deployed disclosure is claimed.
+
+Reuse P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE and extract the prior
+Pages returned-error match proof into the shared local-service
+helper. Require the exact Profiles storefront file/function,
+canonical owner import, unambiguous bindings, reviewed constructor,
+builder chain and method arity; only visible direct SSR match
+statements with unguarded explicit endpoint return are admitted.
+Preserve absent/hidden-profile behavior and fixed public messages.
+Reject other owners/builders, uncertain roots, guarded fallback,
+deferred or local unreturned errors, custom codec. The match-only
+source prefilter recognizes this exact owner too. The separately
+observed GraphQL query/mutation map_profile_error adapters have a
+different grouped classification/aliased Display shape; their
+owner-specific review remains a follow-up, not claimed complete.
+
+**Verification:** two focused source tests (Profiles and Pages
+regression), 51 security CLI tests (53 targeted tests) pass.
+Strict scoped Clippy, formatting, docs, remediation gate and strict
+new-hygiene delta pass. Baseline freshly rebuilt from current main.
+Across 46 owner scopes, 5,022 Rust files, all 1,920 previous
+findings preserved plus one Profiles candidate, no AST parse
+failures. Security coverage JSON unchanged (56 IDs).
+Owner runtime code, dependencies and gates unchanged.
+Full workspace/runtime tests remain with maintainer. D07.8 remains
+evidence-led; D08 conditional on managed Rust CodeQL evidence.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
