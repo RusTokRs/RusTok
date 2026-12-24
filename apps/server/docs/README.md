@@ -3045,6 +3045,35 @@ Minimum local verification path for changes in `apps/server`:
 - separate check of health/runtime paths if deployment profile, `host_mode`, or remote executor/runtime guardrails are affected.
 - export API contracts via `node scripts/verify/export-reference-artifacts.mjs artifacts/reference`; the Bash wrapper `scripts/verify/export-reference-artifacts.sh` is intended for CI and Unix environments.
 
+### Commerce-family Translation PostgreSQL fixture ownership (2026-12-24)
+
+The six server composition tests for Commerce Collection, Fulfillment Shipping
+Option, Inventory Stock Location, Marketplace Seller, Pricing Price List and
+Region use the [shared owned PostgreSQL fixture](../../../crates/utils/rustok-test-utils/docs/implementation-plan.md#database-isolation).
+The supervisor exclusively creates the database, registers the primary and
+two independently opened replica pools, and performs cleanup after the work.
+Four former post-close teardown sleeps are removed; cleanup awaits the pools
+and the database drop instead. Each ignored test requires an explicit disposable
+`RUSTOK_MIGRATION_SMOKE_ADMIN_URL`; there is no implicit localhost fallback.
+The registered owner provider, migrations, tenant and revision isolation,
+race, replay and cursor assertions are unchanged.
+
+Scoped owner evidence is pending. Use the existing feature-sliced
+PostgreSQL Evidence workflows or the following exact targets (each with
+`--locked -p rustok-server --no-default-features` and `-- --ignored`):
+
+| Cargo feature | Integration target |
+| --- | --- |
+| `mod-commerce` | `commerce_collection_translation_target_postgres` |
+| `mod-fulfillment` | `fulfillment_shipping_option_translation_target_postgres` |
+| `mod-inventory` | `inventory_stock_location_translation_target_postgres` |
+| `mod-marketplace_seller` | `marketplace_seller_translation_target_postgres` |
+| `mod-pricing` | `pricing_price_list_translation_target_postgres` |
+| `mod-region` | `region_translation_target_postgres` |
+
+Record the checked-out revision and executed test count for every owner.
+A build or a zero-test run is not runtime evidence.
+
 ## Related documents
 
 Artifact MCP calls consume the owner-issued `ArtifactCapabilityScope`; server
