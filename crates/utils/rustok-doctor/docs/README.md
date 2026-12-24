@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 51 source diagnostics and one optional compiler
+The current map contains 52 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -129,6 +129,16 @@ Only narrow direct mappings or a sole explicit missing-entity return
 after an unclassified error check are selected. Actual types, reachable
 failures and owner privacy policy remain subject to review. It is
 nonblocking and does not require publicly exposing error details.
+
+The `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` review recognizes a
+direct raw error binding in the public message of the RusToK
+`GraphQLError::internal_error` helper, or a standard GraphQL error
+constructor with a visible internal error variant or conventional
+SeaORM query source. The INTERNAL_ERROR extension is a classification,
+not a redaction mechanism. A stable user message, a classified
+error adapter or a generic domain error without visible internal
+provenance is not selected by this shape. Review the actual response
+contract rather than assuming that every error string is sensitive.
 
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector

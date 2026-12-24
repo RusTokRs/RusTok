@@ -1,6 +1,7 @@
 //! Reusable security-boundary advisories: missing GraphQL enforcement and
-//! loss of typed credential-verification outcomes.
+//! loss of typed credential-verification outcomes and public error messages.
 mod credential_errors;
+mod graphql_public_error;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
@@ -212,6 +213,11 @@ pub(in crate::hygiene) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding
         } else {
             Vec::new()
         };
+    if (source.contains("GraphQLError") || source.contains("async_graphql"))
+        && (source.contains("internal_error") || source.contains("new"))
+    {
+        findings.extend(graphql_public_error::scan(file));
+    }
     for item in &file.items {
         let Item::Impl(implementation) = item else {
             continue;

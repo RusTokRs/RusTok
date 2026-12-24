@@ -121,7 +121,7 @@ scheduled workflow uses this exact pack or that its models cover RusToK.
 | D07.5 secrets / crypto | `P-BOUNDED-OWNER-FACTS` (contract review) and owner security contracts | CodeQL hardcoded cryptographic value, weak crypto and sensitive logging queries; secret scanning separately. No actual secret values in examples or evidence. |
 | D07.6 network / filesystem | `P-TLS-DANGER-BYPASS` | CodeQL SSRF, path and certificate queries; verify modeled builders and legitimate trust configuration. |
 | D07.7 resources / concurrency | `P-UNBOUNDED-ALLOC-OOM`, `P-RUST-UNBOUNDED-CHANNEL`, `P-RUST-UNBOUNDED-TASK-FANOUT` | Allocation query and type-aware Clippy, owner runtime/admission and cancellation contracts. |
-| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK`, `P-RUST-OPERATION-ERROR-AS-NOT-FOUND` (last five contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
+| D07.8 error security | `P-ANTI-SWALLOW`, `P-RUST-VALIDATION-FAIL-OPEN`, `P-RUST-AUTH-ERROR-AS-NOT-FOUND`, `P-RUST-CREDENTIAL-ERROR-AS-DENIAL`, `P-RUST-MATCH-ERROR-FALLBACK`, `P-RUST-OPERATION-ERROR-AS-NOT-FOUND`, `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` (last six contract review) | Clippy/compiler evidence and query-specific error flow; prove policy before treating error fallback as security failure. |
 | D07.9 supply chain | independent Cargo and lockfile checks | Cargo Audit/Deny already configured. Do not copy advisories into a new native scanner. |
 
 Source inspection of the pinned Rust model pack found explicit Axum remote
@@ -1805,6 +1805,64 @@ diagnostics, comparing actual owner error contracts and the existing
 CodeQL/sensitive-information tooling. Do not flag every error-to-string
 conversion or duplicate established checks. Then reassess the remaining
 security families by evidence; dependency auditing remains independent.
+
+### D07.8: GraphQL internal classification is not redaction — 2026-12-24
+
+- Added `P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE` (ContractReview,
+  InformationExposure, PotentialVulnerability). The RusToK
+  `GraphQLError::internal_error` implementation places its supplied
+  message in `FieldError` plus a stable INTERNAL_ERROR extension.
+  Detect direct raw error binding / to_string forwarding to an identified
+  internal-error constructor in an error match or map_err. Standard
+  async-graphql Error/FieldError constructors are selected only with
+  visible conventional internal-error variant or SeaORM Entity read
+  provenance. Syntactic fully-qualified paths or file-level imports,
+  exact binding identity, bounded direct query chain, no unknown aliases
+  or general dataflow. Explicitly public validation variants, generic
+  unclassified owner-to-GraphQL adaptation without internal evidence,
+  static messages, safe mapping helpers, local imports/shadowing and test
+  scopes remain outside the selector. Default gate unchanged.
+- **Evidence:** the parent of `702985eed0f6e0386bda2909ae16c451e1261239`
+  (tenant name loader, direct SeaORM read) matched once, and the parent
+  of `d92cfb761b3899d5d4a373d3e301f40d8f041f67` (GraphQL mutations)
+  matched nine times; both corrected files matched zero. Current main
+  yields eight review candidates in Content and Content Orchestration
+  (Database/Core/Rich variants in both mappers) and SEO (Configuration
+  and Database). Content's Database and SEO's Database variants wrap
+  DbErr; RichError Display includes its diagnostic fields. The owner
+  files are unchanged here; the rule does not prove the presence of
+  sensitive values or reachable deployed error responses.
+- **Runtime/control comparison:** a small standalone crate using
+  async-graphql **7.2.1** and the unchanged RusToK GraphQLError helper
+  executes real GraphQL schema queries. A synthetic internal diagnostic
+  marker appears in the raw serialized error message with INTERNAL_ERROR;
+  a fixed public message preserves that code without the marker.
+  Both owner helper unit tests and the schema test passed (three tests),
+  and pinned Clippy accepted the fixture with warnings denied.
+  [Official CodeQL Rust query help](https://codeql.github.com/codeql-query-help/rust/)
+  documents separate sensitive logging/transmission checks; neither the
+  error code nor a generic type-erasure lint establishes the owner's
+  public message policy. This rule is a narrow owner-boundary check,
+  not generic sensitive-data taint analysis. No standalone CodeQL
+  owner scan or claim about absence of alerts.
+- Verification: targeted native source fixture covering both qualified
+  and imported symbols, binding mismatch, custom/shadowed constructors,
+  typed validation and generic owner sources; 16 security CLI
+  regressions, Clippy and fmt. Inclusive before/after over 16 scopes
+  (server, Alloy, Auth, Blog, Forum, Modules, Outbox, Product, Commerce,
+  Media, Secrets, Content, Content Orchestration, SEO, AI, Profiles):
+  3,277 files, all 1,175 earlier records unchanged, exactly eight new
+  GraphQL candidates, zero AST parse failures. Security inventory selects
+  53 IDs (52 source, one compiler). No owner file, default CI gate or
+  full workspace test changed. Full owner integration and CodeQL remain
+  unrun.
+
+Next D07.8: evaluate the analogous HTTP internal-response message
+boundary (e.g. historic installer correction
+`3e5ceb5d870bee17e28b7b4340995db7298caf59` and current explicit
+SEO HTTP error mapper). Require actual transport-specific error
+classification; do not turn every format!/error.to_string/log into
+an information-exposure rule.
 
 ### Verified state
 

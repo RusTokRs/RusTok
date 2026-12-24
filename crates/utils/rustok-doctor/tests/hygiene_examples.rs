@@ -8744,3 +8744,73 @@ mod nested {
     );
     assert!(selected("tests/auth.rs", source).is_empty());
 }
+
+#[test]
+fn graphql_internal_error_disclosure_tracks_bound_backend_error_only() {
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"use async_graphql::{Error, FieldError};
+use rustok_api::{TenantContext, graphql::{GraphQLError, require_module_enabled}};
+use sea_orm::{EntityTrait, QueryFilter};
+fn map_error(error: OwnerError) -> FieldError {
+    match error {
+        OwnerError::Database(inner) => { <FieldError as GraphQLError>::internal_error(&inner.to_string()) }
+        OwnerError::Configuration(message) => FieldError::internal_error(&message),
+        OwnerError::Storage(inner) => async_graphql::Error::new(inner.to_string()),
+        OwnerError::Validation(message) => FieldError::new(message),
+        OwnerError::NotFound(inner) => FieldError::new(inner.to_string()),
+        OwnerError::Transport(inner) => FieldError::internal_error("Operation failed"),
+    }
+}
+async fn lookup() -> Result<(), FieldError> {
+    let result = service.get(id).await.map_err(|error| <FieldError as GraphQLError>::internal_error(&error.to_string()))?;
+    let rows = records::Entity::find().filter(condition).all(&db).await.map_err(|error| Error::new(error.to_string()))?;
+    let owner = service.get(id).await.map_err(|error| Error::new(error.to_string()))?;
+    let unknown = repository.all(&db).await.map_err(|error| Error::new(error.to_string()))?;
+    let bounded = service.get(id).await.map_err(|error| <FieldError as GraphQLError>::internal_error("unavailable"))?;
+    let other = service.get(id).await.map_err(|error| <FieldError as GraphQLError>::internal_error(&safe_message.to_string()))?;
+    match load() {
+        Ok(value) => value,
+        Err(error) => return Err(<async_graphql::FieldError as rustok_api::graphql::GraphQLError>::internal_error(&error.to_string())),
+    };
+    Ok(())
+}
+fn shadowed(error: BackendError) -> FieldError {
+    use custom::FieldError;
+    match error { BackendError::Database(inner) => FieldError::new(inner.to_string()) }
+}
+impl<Error> Custom<Error> {
+    fn shadow(error: OwnerError) -> Error { match error { OwnerError::Database(inner) => Error::new(inner.to_string()) } }
+}
+#[cfg(test)]
+fn fixture(error: Error) { match error { OwnerError::Database(inner) => FieldError::new(inner.to_string()) }; }
+"#;
+    for path in [
+        "apps/server/src/graphql.rs",
+        "crates/module/src/transport.rs",
+    ] {
+        let hits = selected(path, source);
+        let mut lines = hits.iter().map(|finding| finding.line).collect::<Vec<_>>();
+        lines.sort_unstable();
+        assert_eq!(lines, [6, 7, 8, 15, 16, 23], "{hits:?}");
+        assert!(hits.iter().all(|finding| finding.confidence
+            == rustok_doctor::Confidence::Heuristic
+            && finding.evidence == rustok_doctor::Evidence::Ast));
+    }
+    let unrelated = source
+        .replace(
+            "use async_graphql::{Error, FieldError};",
+            "use custom::{Error, FieldError};",
+        )
+        .replace(
+            "use rustok_api::{TenantContext, graphql::{GraphQLError, require_module_enabled}};",
+            "use custom::GraphQLError;",
+        );
+    let hits = selected("src/graphql.rs", &unrelated);
+    // Only the fully qualified real constructors survive the unrelated imports.
+    assert_eq!(hits.len(), 2, "{hits:?}");
+}
