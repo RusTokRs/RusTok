@@ -2,11 +2,13 @@ use super::{AstFinding, Severity, is_test_item};
 
 mod blocking_helpers;
 mod client_builds;
+mod json_copy;
 mod json_digest;
 mod json_size;
 mod linear_lookup;
 mod logic;
 mod object_reads;
+mod sort_keys;
 mod stream_limits;
 use crate::catalog::rule::*;
 pub(super) use crate::syntax::{
@@ -68,6 +70,17 @@ pub(super) fn scan_observed(
         ..RustPatternVisitor::default()
     };
     visitor.visit_file(file);
+    for line in sort_keys::scan(file) {
+        visitor.add(
+            line,
+            RUST_ALLOCATING_SORT_KEY,
+            "String Conversion in a File-Local Sort Key Helper",
+            Severity::Medium,
+            "A direct sort key uses a private file-local helper returning a String conversion or a flat tuple containing one. Ordinary sorting can invoke the helper and allocate its keys repeatedly.",
+            "Review comparing borrowed keys or caching the key when it preserves ordering, tie stability, comparison effects and memory requirements.",
+        );
+    }
+
     for line in blocking_helpers::direct_imported_calls(file, lines) {
         visitor.add(
             line,
@@ -642,6 +655,17 @@ impl RustPatternVisitor<'_> {
         }
     }
 
+    fn report_selected_json_clone(&mut self, line: usize) {
+        self.add(
+            line,
+            RUST_ZERO_COPY_OPPORTUNITY,
+            "Selected JSON Cloned Before Deserialization",
+            Severity::Medium,
+            "A literal JSON field is selected from a local value and cloned, or the same whole value is cloned as the missing-field fallback, before qualified serde_json::from_value consumes the temporary.",
+            "Review decoding the selected borrowed field or the borrowed whole value when absent. Preserve present null/invalid values as errors rather than falling back, and compare the custom Deserialize visitor and error behavior.",
+        );
+    }
+
     fn check_zero_copy_deserialization(&mut self, signature: &Signature) {
         let owned_parameters = owned_deserialization_type_parameters(signature);
         if owned_parameters.is_empty() {
@@ -814,6 +838,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
         self.check_http_length_preflight(&item.sig, &item.block);
+        if let Some(line) = json_option_clone_before_shape_filter(&item.sig, &item.block) {
+            self.add(
+                line,
+                RUST_CLONE_BEFORE_FILTER,
+                "Borrowed JSON Cloned Before Shape Filter",
+                Severity::Medium,
+                "A typed Option<&serde_json::Value> parameter is cloned before a JSON kind predicate that can reject allocated objects, arrays or strings. Rejected values can be deep-copied just to discard them.",
+                "Apply the pure JSON kind predicate to the borrowed Option before cloning an accepted value. Preserve any required independent owned result. Measure accepted and rejected inputs.",
+            );
+        }
+
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
@@ -903,6 +938,17 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         self.async_context = item.sig.asyncness.is_some();
         self.check_async_mutex(&item.sig, &item.block);
         self.check_http_length_preflight(&item.sig, &item.block);
+        if let Some(line) = json_option_clone_before_shape_filter(&item.sig, &item.block) {
+            self.add(
+                line,
+                RUST_CLONE_BEFORE_FILTER,
+                "Borrowed JSON Cloned Before Shape Filter",
+                Severity::Medium,
+                "A typed Option<&serde_json::Value> parameter is cloned before a JSON kind predicate that can reject allocated objects, arrays or strings. Rejected values can be deep-copied just to discard them.",
+                "Apply the pure JSON kind predicate to the borrowed Option before cloning an accepted value. Preserve any required independent owned result. Measure accepted and rejected inputs.",
+            );
+        }
+
         if item.attrs.is_empty() {
             self.check_logic_forwarding(&item.sig, &item.block);
         }
@@ -1066,6 +1112,9 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.check_logic_block(block);
         for (index, statement) in block.stmts.iter().enumerate() {
+            if let Some(line) = json_copy::adjacent_selected_decode(block, index) {
+                self.report_selected_json_clone(line);
+            }
             if let Some((line, encoding)) = json_size::guarded_length(block, index) {
                 self.add(
                     line,
@@ -1640,6 +1689,18 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 "Measure the input sizes. Review a reusable membership index where equality and key freshness permit; preserve outer order, duplicates, predicate effects and rejection semantics.",
             );
         }
+        if method == "map"
+            && let Some(line) = linear_lookup::mapping_optional_position(item)
+        {
+            self.add(
+                line,
+                RUST_REPEATED_LINEAR_LOOKUP,
+                "Repeated Linear Position for an Optional Mapped Key",
+                Severity::Medium,
+                "A mapping closure resolves an optional field by scanning the same captured collection for each present key. Repeated standard Vec/slice position searches can multiply the input sizes.",
+                "Review a reusable key-to-first-position index for large inputs. Preserve absent/missing keys, first-match ordering for duplicates and the outer output order.",
+            );
+        }
         if matches!(method.as_str(), "map" | "filter_map")
             && let Some(line) = linear_lookup::mapping(item)
         {
@@ -1771,6 +1832,42 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
         {
             self.report_immediate_assume_init(item.span().start().line);
         }
+        if item.attrs.is_empty()
+            && item.turbofish.is_none()
+            && ((method == "map_err" && item.args.len() == 1)
+                || (method == "ok" && item.args.is_empty()))
+            && let Some(line) = json_clone_decode(&item.receiver)
+        {
+            self.add(
+                line,
+                RUST_ZERO_COPY_OPPORTUNITY,
+                "JSON Cloned Before Owned Deserialization",
+                Severity::Medium,
+                "A local JSON value or field is cloned into serde_json::from_value before the Result is mapped to an error or Option. A deep clone can duplicate even fields that the returned type never reads.",
+                "Move the original value if it is no longer needed, or review deserialization from a borrowed Value when the input must remain available. Compare the accepted output and rejection behavior, including custom Serde visitors. Owned deserialization can reuse allocations, so measure rather than assuming a universal improvement.",
+            );
+        }
+        if item.attrs.is_empty()
+            && item.turbofish.is_none()
+            && ((method == "map_err" && item.args.len() == 1)
+                || (method == "ok" && item.args.is_empty()))
+            && let Some(line) = json_copy::selected_clone_decode(&item.receiver)
+        {
+            self.report_selected_json_clone(line);
+        }
+        if let Some((line, projection)) = json_copy::cloned_array_projection(item) {
+            self.add(
+                line,
+                RUST_INTERMEDIATE_COLLECT,
+                "Entire JSON Array Cloned Before Collected Projection",
+                Severity::Medium,
+                match projection {
+                    json_copy::ArrayProjection::Text => "An entire JSON array is cloned before filtering it into owned strings. Even discarded non-string values are recursively copied.",
+                    json_copy::ArrayProjection::Decode => "An entire borrowed JSON array is cloned before a collected per-item serde_json::from_value projection, duplicating even fields skipped by the decoded types.",
+                },
+                "Review iterating borrowed elements or consuming an already-owned JSON array directly. Preserve missing/non-array handling, order, rejected-entry handling and decoded output/error semantics; do not assume borrowed deserialization always wins.",
+            );
+        }
         if let Some(reason) = redundant_whitespace_adapter(item) {
             self.add(
                 item.method.span().start().line,
@@ -1779,24 +1876,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                 Severity::Medium,
                 reason,
                 "When the receiver is the standard str iterator, remove this adapter and retain the same split method. Do not remove trimming or empty checks after arbitrary delimiter splits or token transformations.",
-            );
-        }
-        if method == "filter"
-            && item.args.len() == 1
-            && item.turbofish.is_none()
-            && let Expr::MethodCall(clone) = strip_parens(&item.receiver)
-            && clone.method == "cloned"
-            && clone.args.is_empty()
-            && clone.turbofish.is_none()
-            && direct_iter(&clone.receiver)
-        {
-            self.add(
-                clone.span().start().line,
-                RUST_CLONE_BEFORE_FILTER,
-                "Iterator Clones Before Filtering",
-                Severity::Medium,
-                "An explicit iter().cloned() chain clones each examined element before applying a filter, including rejected elements.",
-                "Consider filtering borrowed elements before cloning survivors. Check the predicate's reference type, Clone side effects and drop timing.",
             );
         }
         if matches!(method.as_str(), "chain" | "zip")
@@ -2824,16 +2903,6 @@ impl<'ast> Visit<'ast> for RustPatternVisitor<'_> {
                     Severity::Medium,
                     "A Box, Rc, or Arc directly wraps another owning pointer. This can add dependent memory loads or allocations; representation and ownership contracts may require the layers.",
                     "Review whether one ownership layer can express the same contract. Preserve unsizing, address stability, recursive representation, and independently shared lifetimes.",
-                );
-            }
-            if outer == Some("Mutex") && atomic_primitive(inner) {
-                self.add(
-                    item.span().start().line,
-                    RUST_LOCK_FOR_ATOMIC,
-                    "Mutex Protecting an Atomic-Capable Scalar",
-                    Severity::Medium,
-                    "A Mutex directly wraps a boolean or integer with a standard atomic counterpart on supported targets. A scalar payload alone does not prove that the critical section can be replaced by atomic operations.",
-                    "Consider an atomic only after proving the entire synchronization invariant, target atomic support, memory ordering, and compound update semantics. Keep the mutex for multi-step or coordinated protocols.",
                 );
             }
             let inner_name = simple_type_name(inner);
@@ -3959,15 +4028,122 @@ fn full_char_count_over_limit(count: &Expr, limit: &Expr) -> bool {
                 }) && path.path.segments.iter().all(|segment| segment.arguments.is_empty())))
 }
 
-fn json_clone_for_status(status: &ExprMethodCall) -> Option<usize> {
-    if !status.attrs.is_empty()
-        || !status.args.is_empty()
-        || status.turbofish.is_some()
-        || !single_argument_call(&status.receiver, &["serde_json::from_value"])
+// Only the leading local initializer can establish the parameter's identity
+// without a general binding pass. The explicit standard Option/reference
+// shape and qualified JSON Value bound the predicate to a known API shape.
+fn json_option_clone_before_shape_filter(
+    signature: &Signature,
+    block: &syn::Block,
+) -> Option<usize> {
+    let syn::Stmt::Local(local) = block.stmts.first()? else {
+        return None;
+    };
+    if !local.attrs.is_empty() {
+        return None;
+    }
+    let mut expression = strip_parens(&local.init.as_ref()?.expr);
+    if let Expr::MethodCall(fallback) = expression
+        && fallback.method == "unwrap_or_else"
+        && fallback.attrs.is_empty()
+        && fallback.turbofish.is_none()
+        && fallback.args.len() == 1
+    {
+        expression = strip_parens(&fallback.receiver);
+    }
+    let Expr::MethodCall(filter) = expression else {
+        return None;
+    };
+    if filter.method != "filter"
+        || !filter.attrs.is_empty()
+        || filter.turbofish.is_some()
+        || filter.args.len() != 1
+        || conditional_expression(&local.init.as_ref()?.expr)
     {
         return None;
     }
-    let Expr::Call(decode) = strip_parens(&status.receiver) else {
+    let Expr::MethodCall(clone) = strip_parens(&filter.receiver) else {
+        return None;
+    };
+    if clone.method != "cloned"
+        || !clone.attrs.is_empty()
+        || clone.turbofish.is_some()
+        || !clone.args.is_empty()
+    {
+        return None;
+    }
+    let parameter = local_path_name(&clone.receiver)?;
+    if !signature.inputs.iter().any(|argument| {
+        let FnArg::Typed(argument) = argument else {
+            return false;
+        };
+        if !argument.attrs.is_empty() || plain_binding(&argument.pat) != Some(parameter) {
+            return false;
+        }
+        let Type::Path(option) = argument.ty.as_ref() else {
+            return false;
+        };
+        if option.qself.is_some()
+            || !path_matches(
+                &option.path,
+                &["Option", "std::option::Option", "core::option::Option"],
+            )
+        {
+            return false;
+        }
+        let Some(Type::Reference(reference)) = option
+            .path
+            .segments
+            .last()
+            .and_then(|segment| first_type_argument(&segment.arguments))
+        else {
+            return false;
+        };
+        reference.mutability.is_none()
+            && matches!(reference.elem.as_ref(), Type::Path(value)
+                if value.qself.is_none() && path_matches(&value.path, &["serde_json::Value"]))
+    }) {
+        return None;
+    }
+    let Expr::Closure(predicate) = filter.args.first()? else {
+        return None;
+    };
+    if !predicate.attrs.is_empty()
+        || predicate.asyncness.is_some()
+        || predicate.constness.is_some()
+        || predicate.lifetimes.is_some()
+        || !matches!(predicate.output, ReturnType::Default)
+        || predicate.inputs.len() != 1
+        || predicate.capture.is_some()
+    {
+        return None;
+    }
+    let binding = plain_binding(predicate.inputs.first()?)?;
+    let Expr::MethodCall(kind) = strip_parens(&predicate.body) else {
+        return None;
+    };
+    // A null-only rejection is cheap to clone, so do not report it.
+    (matches!(
+        kind.method.to_string().as_str(),
+        "is_object" | "is_array" | "is_string"
+    ) && kind.attrs.is_empty()
+        && kind.turbofish.is_none()
+        && kind.args.is_empty()
+        && local_path_name(&kind.receiver) == Some(binding))
+    .then(|| clone.method.span().start().line)
+}
+
+fn json_clone_for_status(status: &ExprMethodCall) -> Option<usize> {
+    if !status.attrs.is_empty() || !status.args.is_empty() || status.turbofish.is_some() {
+        return None;
+    }
+    json_clone_decode(&status.receiver)
+}
+
+fn json_clone_decode(expression: &Expr) -> Option<usize> {
+    if !single_argument_call(expression, &["serde_json::from_value"]) {
+        return None;
+    }
+    let Expr::Call(decode) = strip_parens(expression) else {
         return None;
     };
     let argument = decode.args.first()?;
@@ -4755,7 +4931,6 @@ fn known_path(path: &Path, constructor: bool) -> Option<&'static str> {
         "Box" | "std::boxed::Box" | "alloc::boxed::Box" => Some("Box"),
         "Vec" | "std::vec::Vec" | "alloc::vec::Vec" => Some("Vec"),
         "String" | "std::string::String" | "alloc::string::String" => Some("String"),
-        "Mutex" | "std::sync::Mutex" | "tokio::sync::Mutex" | "parking_lot::Mutex" => Some("Mutex"),
         _ => None,
     }
 }
@@ -4870,14 +5045,6 @@ impl<'ast> Visit<'ast> for ReadUses<'_> {
     fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {
         self.other = true;
     }
-}
-
-fn atomic_primitive(ty: &Type) -> bool {
-    matches!(ty, Type::Path(path) if path.qself.is_none()
-        && path.path.segments.len() == 1
-        && matches!(path.path.segments[0].ident.to_string().as_str(),
-            "bool" | "u8" | "u16" | "u32" | "u64" | "usize" |
-            "i8" | "i16" | "i32" | "i64" | "isize"))
 }
 
 fn primitive_width(name: &str) -> Option<u64> {

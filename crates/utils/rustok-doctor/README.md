@@ -25,7 +25,9 @@ the source, compiler evidence, or an established language or library
 contract. Examples include unreachable or duplicated code, ignored errors
 with evidence of an unused result, unnecessary work, and locally provable
 arithmetic or resource-handling mistakes. Doctor explains the evidence;
-it does not edit scanned code.
+it does not edit scanned code. Report exports refuse destinations tracked
+by the current Git index, including non-Rust files and resolved aliases;
+use an untracked report path or a location outside the checkout.
 
 Do not infer what a feature should do from a name, a familiar-looking
 query, or a historical fix. Behavior that depends on a product policy,
@@ -172,7 +174,11 @@ parts when the checked branch or predicate then reads the parts. The adapter rul
 also detects exact empty-token filters or standard trimming that a
 whitespace split already makes redundant. These are local
 candidates; iterator effects, tie ordering, conversion validation and actual
-costs must be preserved. A separate string rule reports several consecutive
+costs must be preserved. Sorting review also follows one exact private
+file-local String-producing key helper from direct sort statements. Repeated
+lookup review recognizes a mapped optional ID resolved with a captured
+collection's position search; preserve first matching index and missing keys
+when considering an index. A separate string rule reports several consecutive
 literal replacements with distinct outputs, without suggesting that their
 order or cascading behavior can be changed. The filter-normalization rule reports
 captured option text trimmed and lowercased anew for each row in a direct
@@ -181,6 +187,14 @@ are not reported by that rule. JSON clone-for-status review is limited to
 qualified deserialization of an explicit clone where the result is
 immediately reduced to `is_ok()` or `is_err()`. It does not assume that
 borrowing is always cheaper or that custom visitors behave identically.
+JSON clone review also covers qualified from_value(clone) followed by
+map_err/ok when a decoded result is consumed, direct or adjacent named
+cloning of a selected JSON field with a same-owner fallback, and a
+leading typed Option<&serde_json::Value> clone before a pure JSON kind
+filter. Cloned JSON arrays immediately collected into strings or
+per-element decode results are intermediate-buffer review candidates. The
+iterator-only eager-cloning shape remains with default Clippy; moving or
+borrowing a JSON value is a review decision, not an automatic fix.
 
 Native memory review also recognizes directly discarded Box/Rc/Arc into_raw results, immediately forgotten fresh owners, immediate raw ownership and ManuallyDrop round trips, repeated literal byte-array zero fills, and empty or literal-only unsafe blocks. The MaybeUninit proof rule distinguishes immediate uninit/assume_init from other initialization audit candidates. These checks do not resolve allocator contracts, pointer provenance, aliasing, type validity or arbitrary ownership flow.
 
@@ -236,7 +250,9 @@ Pass `--cargo-diagnostics FILE` to include selected rustc and Clippy findings
 from a Cargo JSON capture of the working tree. Selecting any compiler rule
 with `--rule` requires that file. Doctor reads the capture without running
 a build. Temporary format! appends are compiler-owned via the opt-in
-`clippy::format_push_string` diagnostic. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
+`clippy::format_push_string` diagnostic. Scalar mutex review imports opt-in
+`clippy::mutex_atomic` and `clippy::mutex_integer`; type-only declarations
+are not a synchronization defect. See the [capture workflow](docs/README.md#importing-cargo-diagnostics).
 
 `hotspots` ranks Rust files by line count and labels test files. Generated
 and vendored files are counted separately in the exclusions. Use `--json`

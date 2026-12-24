@@ -28,36 +28,6 @@
         "content": "remote_call().await;",
         "message": "Possible synchronous guard 'guard' from line 7 across .await.",
         "suggested_fix": "Verify the guard type and end 'guard' scope before awaiting when possible."
-      },
-      {
-        "pattern_id": "P-RUST-LOCK-FOR-ATOMIC",
-        "rule_name": "Mutex Protecting an Atomic-Capable Scalar",
-        "severity": "P2-MEDIUM",
-        "confidence": "heuristic",
-        "line": 1,
-        "content": "async fn async_lock(mutex: &tokio::sync::Mutex<u64>) {",
-        "message": "A Mutex directly wraps a boolean or integer with a standard atomic counterpart on supported targets. A scalar payload alone does not prove that the critical section can be replaced by atomic operations.",
-        "suggested_fix": "Consider an atomic only after proving the entire synchronization invariant, target atomic support, memory ordering, and compound update semantics. Keep the mutex for multi-step or coordinated protocols."
-      },
-      {
-        "pattern_id": "P-RUST-LOCK-FOR-ATOMIC",
-        "rule_name": "Mutex Protecting an Atomic-Capable Scalar",
-        "severity": "P2-MEDIUM",
-        "confidence": "heuristic",
-        "line": 6,
-        "content": "async fn conditional(mutex: &std::sync::Mutex<u64>, early: bool) -> Result<(), Error> {",
-        "message": "A Mutex directly wraps a boolean or integer with a standard atomic counterpart on supported targets. A scalar payload alone does not prove that the critical section can be replaced by atomic operations.",
-        "suggested_fix": "Consider an atomic only after proving the entire synchronization invariant, target atomic support, memory ordering, and compound update semantics. Keep the mutex for multi-step or coordinated protocols."
-      },
-      {
-        "pattern_id": "P-RUST-LOCK-FOR-ATOMIC",
-        "rule_name": "Mutex Protecting an Atomic-Capable Scalar",
-        "severity": "P2-MEDIUM",
-        "confidence": "heuristic",
-        "line": 14,
-        "content": "async fn always_drops(mutex: &std::sync::Mutex<u64>) -> Result<(), Error> {",
-        "message": "A Mutex directly wraps a boolean or integer with a standard atomic counterpart on supported targets. A scalar payload alone does not prove that the critical section can be replaced by atomic operations.",
-        "suggested_fix": "Consider an atomic only after proving the entire synchronization invariant, target atomic support, memory ordering, and compound update semantics. Keep the mutex for multi-step or coordinated protocols."
       }
     ]
   },

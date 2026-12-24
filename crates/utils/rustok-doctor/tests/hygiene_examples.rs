@@ -1,3 +1,9 @@
+#[path = "fixtures/json_selected_copy.rs"]
+mod json_selected_copy;
+
+#[path = "fixtures/json_clone_ownership.rs"]
+mod json_clone_ownership;
+
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -3741,10 +3747,7 @@ struct TestConditional(Arc<Box<u8>>);
             "P-RUST-UNNECESSARY-NESTED-INDIRECTION",
             &["type Nested", "struct Mixed"][..],
         ),
-        (
-            "P-RUST-LOCK-FOR-ATOMIC",
-            &["type Scalar", "type Counter"][..],
-        ),
+        ("P-RUST-LOCK-FOR-ATOMIC", &[][..]),
         ("P-RUST-OVERALIGNMENT", &["#[repr(align(64))]"][..]),
     ] {
         let expected_lines: Vec<_> = source
@@ -4482,6 +4485,297 @@ fn inspect(entry: &serde_json::Value, job: &Job) {
 }
 
 #[test]
+fn borrowed_json_decode_and_shape_filter_review_only_bounded_shapes() {
+    let source = r#"
+fn from_json<T>(value: &serde_json::Value) -> Result<T, Error> {
+    serde_json::from_value(value.clone()).map_err(convert) // borrowed decode
+}
+fn read_settings(value: &serde_json::Value, model: &Model) {
+    let _ = serde_json::from_value::<Record>(value.clone()).ok(); // borrowed decode
+    let _ = ::serde_json::from_value::<Record>(model.payload.clone()).map_err(convert); // borrowed decode
+    let _ = serde_json::from_value::<Record>((*value).clone()).ok(); // borrowed decode
+    let _ = serde_json::from_value::<Record>(value.clone()).is_ok(); // status only
+    let _ = serde_json::from_value::<Record>(model.payload).map_err(convert);
+    let _ = serde_json::from_value::<Record>(make().clone()).map_err(convert);
+    let _ = serde_json::from_value::<Record>(value["data"].clone()).ok();
+    let _ = another::from_value::<Record>(value.clone()).map_err(convert);
+    let _ = serde_json::from_value::<Record>(value.clone()).map(convert);
+    let _ = Record::deserialize(value).map_err(convert);
+}
+fn metadata(existing: Option<&serde_json::Value>) {
+    let mut data = existing.cloned() // shape filter
+        .filter(|value| value.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    data = adjust(data);
+}
+fn array(existing: std::option::Option<&serde_json::Value>) {
+    let data = existing.cloned().filter(|value| value.is_array()); // shape filter
+}
+fn already_filtered(existing: Option<&serde_json::Value>) {
+    let data = existing.filter(|value| value.is_object()).cloned();
+}
+fn cheap_null_rejection(existing: Option<&serde_json::Value>) {
+    let data = existing.cloned().filter(|value| !value.is_null());
+}
+fn unknown_type(existing: Option<&custom::Value>) {
+    let data = existing.cloned().filter(|value| value.is_object());
+}
+fn unknown_predicate(existing: Option<&serde_json::Value>) {
+    let data = existing.cloned().filter(|value| inspect(value));
+}
+fn shadowed(existing: Option<&serde_json::Value>) {
+    let existing = other();
+    let data = existing.cloned().filter(|value| value.is_object());
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/json_input.rs"), source);
+    for (rule, marker) in [
+        ("P-RUST-ZERO-COPY-OPPORTUNITY", "// borrowed decode"),
+        ("P-RUST-CLONE-BEFORE-FILTER", "// shape filter"),
+        ("P-RUST-JSON-CLONE-FOR-STATUS", "// status only"),
+    ] {
+        let expected: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter_map(|(index, line)| line.contains(marker).then_some(index + 1))
+            .collect();
+        let actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            })
+            .collect();
+        assert_eq!(actual, expected, "{rule}");
+    }
+}
+
+#[test]
+fn json_copy_projection_reviews_selected_decode_and_collected_arrays() {
+    let source = r#"
+fn run(payload: &serde_json::Value, other: &serde_json::Value, row: QueryResult, raw: &str) {
+    let patch = serde_json::from_value::<Patch>(
+        payload.get("patch").cloned().unwrap_or_else(|| payload.clone()), // selected
+    ).map_err(convert)?;
+    let stroke_value = payload.get("stroke").cloned().unwrap_or_else(|| payload.clone()); // selected
+    let stroke = serde_json::from_value::<KeyStroke>(stroke_value).map_err(convert)?;
+    let other_value = payload.get("stroke").cloned().unwrap_or_else(|| other.clone());
+    let stroke = serde_json::from_value::<KeyStroke>(other_value).map_err(convert)?;
+    let unbound = payload.get("stroke").cloned().unwrap_or_else(|| payload.clone());
+    inspect(&unbound);
+    let stroke = serde_json::from_value::<KeyStroke>(unbound).map_err(convert)?;
+    let wrong_key = serde_json::from_value::<Patch>(payload.get(key).cloned().unwrap_or_else(|| payload.clone())).map_err(convert)?;
+    let borrowed = Patch::deserialize(payload.get("patch").unwrap_or(payload)).map_err(convert)?;
+    let values: Vec<_> = row.try_get::<serde_json::Value>("", "synonyms").map_err(convert)?
+        .as_array().cloned().unwrap_or_default().into_iter() // array copy
+        .filter_map(|value| value.as_str().map(ToOwned::to_owned)).collect();
+    let warnings: Vec<_> = serde_json::from_str::<serde_json::Value>(raw).ok()
+        .and_then(|value| value.as_array().cloned()) // array copy
+        .unwrap_or_default().into_iter()
+        .filter_map(|value| value.as_str().map(ToString::to_string)).collect();
+    let translations: Vec<_> = payload.get("translations").and_then(Value::as_array)
+        .cloned().unwrap_or_default().into_iter() // array copy
+        .filter_map(|value| match serde_json::from_value::<Translation>(value) {
+            Ok(item) => Some(item), Err(err) => { warn(err); None }
+        }).collect();
+    let lazy = row.try_get::<serde_json::Value>("", "synonyms").map_err(convert)?
+        .as_array().cloned().unwrap_or_default().into_iter()
+        .filter_map(|value| value.as_str().map(ToOwned::to_owned));
+    let unknown: Vec<_> = other.as_array().cloned().unwrap_or_default().into_iter()
+        .filter_map(|value| value.as_str().map(ToOwned::to_owned)).collect();
+    let borrowed: Vec<_> = payload.get("translations").and_then(Value::as_array)
+        .into_iter().flatten().filter_map(|value| Translation::deserialize(value).ok()).collect();
+    let arbitrary: Vec<_> = payload.get("translations").and_then(Value::as_array)
+        .cloned().unwrap_or_default().into_iter().filter_map(|value| opaque(value)).collect();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/json_projection.rs"), source);
+    for (rule, marker) in [
+        ("P-RUST-ZERO-COPY-OPPORTUNITY", "// selected"),
+        ("P-RUST-INTERMEDIATE-COLLECT", "// array copy"),
+    ] {
+        let expected: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter_map(|(index, line)| line.contains(marker).then_some(index + 1))
+            .collect();
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            })
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "{rule}");
+    }
+}
+
+#[test]
+fn file_local_sort_key_helpers_and_optional_position_maps_keep_boundaries() {
+    let source = r#"
+fn entry_sort_key(entry: &Entry) -> (Id, String, String) {
+    (entry.id, entry.account_code.as_str().to_string(), entry.direction.as_str().to_string())
+}
+fn sort_entries(entries: &mut [Entry]) {
+    entries.sort_by_key(entry_sort_key); // sort helper
+}
+impl Owner {
+    fn links(&self, links: &mut [Link]) {
+        links.sort_by_key(|link| entry_sort_key(&link.entry)); // sort helper
+    }
+}
+fn cached(entries: &mut [Entry]) {
+    entries.sort_by_cached_key(entry_sort_key);
+}
+fn shadowed(entries: &mut [Entry], entry_sort_key: fn(&Entry) -> Id) {
+    entries.sort_by_key(entry_sort_key);
+}
+fn local_shadow(entries: &mut [Entry]) {
+    let entry_sort_key = other_key;
+    entries.sort_by_key(entry_sort_key);
+}
+fn closure_shadow(entries: &mut [Entry]) {
+    entries.sort_by_key(|entry_sort_key| entry_sort_key(&entry_sort_key.entry));
+}
+fn computed(entries: &mut [Entry]) {
+    entries.sort_by_key(|entry| entry_sort_key(&convert(entry)));
+}
+fn variant(entries: &mut [Entry]) {
+    entries.sort_by_key(later_item);
+    fn later_item(entry: &Entry) -> Id { entry.id }
+}
+mod nested {
+    fn variant(entries: &mut [Entry]) { entries.sort_by_key(entry_sort_key); }
+}
+fn cheap(entry: &Entry) -> Id { entry.id }
+fn no_allocation(entries: &mut [Entry]) {
+    entries.sort_by_key(cheap);
+}
+fn lookup(cart: &Cart) {
+    cart.adjustments.iter().map(|adjustment| Output {
+        line_item_index: adjustment.line_item_id.and_then(|line_item_id| {
+            cart.line_items.iter().position(|item| item.id == line_item_id) // optional position
+        }),
+        metadata: adjustment.metadata.clone(),
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        line_item_index: line.line_item_id.and_then(|id| cart.line_items.iter().position(|item| id == item.id)), // optional position
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        line_item_index: line.line_item_id.and_then(|id| line.items.iter().position(|item| item.id == id)),
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        line_item_index: other.line_item_id.and_then(|id| cart.line_items.iter().position(|item| item.id == id)),
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        metadata: mutate(&mut cart),
+        line_item_index: line.line_item_id.and_then(|id| cart.line_items.iter().position(|item| item.id == id)),
+    }).collect::<Vec<_>>();
+    cart.tax_lines.iter().map(|line| Output {
+        line_item_index: line.line_item_id.and_then(|id| index.get(&id).copied()),
+    }).collect::<Vec<_>>();
+}
+"#;
+    let findings = rustok_doctor::scan_source(Path::new("src/order.rs"), source);
+    for (rule, marker) in [
+        ("P-RUST-ALLOCATING-SORT-KEY", "// sort helper"),
+        ("P-RUST-REPEATED-LINEAR-LOOKUP", "// optional position"),
+    ] {
+        let expected: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter_map(|(index, line)| line.contains(marker).then_some(index + 1))
+            .collect();
+        let mut actual: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.pattern_id == rule)
+            .map(|finding| {
+                assert_eq!(finding.confidence, rustok_doctor::Confidence::Heuristic);
+                assert_eq!(finding.evidence, rustok_doctor::Evidence::Ast);
+                finding.line
+            })
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "{rule}");
+    }
+}
+
+#[test]
+fn sort_key_and_position_replay_preserves_tie_order_and_missing_keys() {
+    // The labels are the real Marketplace enum as_str() labels, and
+    // numeric IDs replicate the ordered identity components.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Entry {
+        order_line_item_id: u128,
+        assessment_id: u128,
+        account_code: &'static str,
+        direction: &'static str,
+        serial: usize,
+    }
+    fn owned(entry: &Entry) -> (u128, u128, String, String) {
+        (
+            entry.order_line_item_id,
+            entry.assessment_id,
+            entry.account_code.to_string(),
+            entry.direction.to_string(),
+        )
+    }
+    fn borrowed(entry: &Entry) -> (u128, u128, &str, &str) {
+        (
+            entry.order_line_item_id,
+            entry.assessment_id,
+            entry.account_code,
+            entry.direction,
+        )
+    }
+    let entries: Vec<_> = (0..300)
+        .map(|i| Entry {
+            order_line_item_id: (i % 7) as u128,
+            assessment_id: (i % 5) as u128,
+            account_code: [
+                "seller_payable",
+                "marketplace_clearing",
+                "platform_commission_revenue",
+            ][i % 3],
+            direction: ["debit", "credit"][i % 2],
+            serial: i,
+        })
+        .rev()
+        .collect();
+    let mut old = entries.clone();
+    old.sort_by_key(owned);
+    let mut cached = entries.clone();
+    cached.sort_by_cached_key(owned);
+    let mut direct = entries;
+    direct.sort_by(|a, b| borrowed(a).cmp(&borrowed(b)));
+    assert_eq!(old, cached);
+    assert_eq!(old, direct);
+    // Checkout inputs may be absent, missing, or duplicated. The index
+    // must keep the FIRST match, never overwrite a previous position.
+    let rows = [5_u128, 1, 5, 9, 1];
+    let inputs = [Some(5), None, Some(9), Some(42), Some(1), Some(5)];
+    let old: Vec<_> = inputs
+        .iter()
+        .map(|input| input.and_then(|id| rows.iter().position(|row| *row == id)))
+        .collect();
+    let mut index = std::collections::HashMap::new();
+    for (position, key) in rows.iter().copied().enumerate() {
+        index.entry(key).or_insert(position);
+    }
+    let new: Vec<_> = inputs
+        .iter()
+        .map(|input| input.and_then(|id| index.get(&id).copied()))
+        .collect();
+    assert_eq!(old, new);
+    assert_eq!(new, [Some(0), None, Some(3), None, Some(1), Some(0)]);
+}
+
+#[test]
 fn repeated_linear_lookup_reviews_leading_for_loop_searches() {
     let source = r#"
 fn review() {
@@ -4723,7 +5017,7 @@ fn conversions() {
 "#;
     let findings = rustok_doctor::scan_source(Path::new("src/iterators.rs"), source);
     for (rule, expected) in [
-        ("P-RUST-CLONE-BEFORE-FILTER", &["let early ="][..]),
+        ("P-RUST-CLONE-BEFORE-FILTER", &[][..]),
         (
             "P-RUST-COUNT-FOR-EXISTENCE",
             &["let exists =", "let empty ="][..],

@@ -244,9 +244,9 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
         "compiler"
     );
     assert_eq!(report["patterns"]["P-RUST-LOCK-CONTENTION"], "owner_review");
+    assert_eq!(report["patterns"]["P-RUST-LOCK-FOR-ATOMIC"], "compiler");
     for rule in [
         "P-RUST-LARGE-STACK-ALLOCATION",
-        "P-RUST-LOCK-FOR-ATOMIC",
         "P-RUST-OVERALIGNMENT",
         "P-RUST-OWNED-ARGUMENT-NOT-CONSUMED",
         "P-RUST-REFERENCE-COUNTING-OVERUSE",
@@ -486,6 +486,102 @@ fn format_append_is_imported_from_clippy_without_a_native_duplicate() {
         assert_eq!(finding["evidence"]["kind"], "clippy");
         assert_eq!(finding["evidence"]["code"], code);
     }
+}
+
+#[test]
+fn scalar_mutex_diagnostics_are_imported_without_type_only_warning() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let file = Path::new("probe.rs");
+    let source = include_str!("fixtures/clippy_scalar_mutex.rs");
+    let rule = "P-RUST-LOCK-FOR-ATOMIC";
+    fs::write(root.join(file), source).unwrap();
+    let native = doctor(root, &["hygiene", "--path", "probe.rs", "--json"]);
+    assert!(native.status.success(), "{native:?}");
+    let native: Value = serde_json::from_slice(&native.stdout).unwrap();
+    assert_eq!(native["ast_parse_failures"], json!([]));
+    assert!(
+        native["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["pattern_id"] != rule)
+    );
+    let no_capture = doctor(
+        root,
+        &["hygiene", "--path", "probe.rs", "--rule", rule, "--json"],
+    );
+    assert_eq!(no_capture.status.code(), Some(2), "{no_capture:?}");
+    assert!(
+        String::from_utf8_lossy(&no_capture.stderr)
+            .contains("compiler rules require --cargo-diagnostics FILE")
+    );
+    let messages: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let (_, code) = line.split_once("// import: ")?;
+            Some(compiler_message(
+                &format!("clippy::{code}"),
+                file,
+                index + 1,
+                1,
+                line,
+            ))
+        })
+        .collect();
+    assert_eq!(messages.len(), 3);
+    let mut duplicated = messages.clone();
+    duplicated.extend(messages.clone());
+    write_cargo_capture(&root.join("cargo.jsonl"), &duplicated, Some(true));
+    let imported = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--rule",
+            rule,
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--json",
+        ],
+    );
+    assert!(imported.status.success(), "{imported:?}");
+    let report: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 3);
+    for (finding, code) in findings.iter().zip([
+        "clippy::mutex_atomic",
+        "clippy::mutex_atomic",
+        "clippy::mutex_integer",
+    ]) {
+        assert_eq!(finding["pattern_id"], rule);
+        assert_eq!(finding["confidence"], "heuristic");
+        assert_eq!(finding["evidence"]["kind"], "clippy");
+        assert_eq!(finding["evidence"]["code"], code);
+    }
+    let strict = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            "probe.rs",
+            "--cargo-diagnostics",
+            "cargo.jsonl",
+            "--strict",
+            "--json",
+        ],
+    );
+    assert!(strict.status.success(), "{strict:?}");
+    let strict: Value = serde_json::from_slice(&strict.stdout).unwrap();
+    let strict_imports: Vec<_> = strict["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["pattern_id"] == rule)
+        .collect();
+    assert_eq!(strict_imports.len(), 3);
 }
 
 #[test]
@@ -3623,6 +3719,115 @@ fn report_outputs_cannot_replace_or_create_cargo_lockfiles() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(!root.join("nested/Cargo.lock").exists());
     assert!(!root.join("clean.csv").exists());
+}
+
+#[test]
+fn report_outputs_cannot_replace_tracked_non_rust_files() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    fs::write(root.join("README.md"), "committed documentation\n").unwrap();
+    fs::write(root.join("report1.csv"), "configuration\n").unwrap();
+    fs::write(root.join("missing.md"), "indexed documentation\n").unwrap();
+    git(
+        root,
+        &[
+            "add",
+            "--",
+            "source.rs",
+            "README.md",
+            "report1.csv",
+            "missing.md",
+        ],
+    );
+    let index = fs::read(root.join(".git/index")).unwrap();
+    fs::write(root.join("README.md"), "uncommitted documentation\n").unwrap();
+    fs::remove_file(root.join("missing.md")).unwrap();
+
+    for flag in ["--csv", "--markdown-report", "--patch"] {
+        let output = doctor(root, &["--path", "source.rs", flag, "README.md"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git-tracked file"));
+        assert_eq!(
+            fs::read_to_string(root.join("README.md")).unwrap(),
+            "uncommitted documentation\n"
+        );
+    }
+    let output = doctor(
+        root,
+        &[
+            "--path",
+            "source.rs",
+            "--csv",
+            "clean.csv",
+            "--markdown-report",
+            "missing.md",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(!root.join("clean.csv").exists());
+    assert!(!root.join("missing.md").exists());
+
+    // Literal names are not glob pathspecs. Untracked report files can
+    // be created and updated without changing the tracked configuration.
+    for _ in 0..2 {
+        let output = doctor(root, &["--path", "source.rs", "--csv", "report[1].csv"]);
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert!(
+        fs::read_to_string(root.join("report[1].csv"))
+            .unwrap()
+            .contains("pattern_id")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("report1.csv")).unwrap(),
+        "configuration\n"
+    );
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+}
+
+#[cfg(unix)]
+#[test]
+fn report_outputs_cannot_replace_tracked_files_through_aliases() {
+    use std::os::unix::fs::symlink;
+
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("source.rs"), "fn clean() {}\n").unwrap();
+    let original = "tracked documentation\n";
+    fs::write(root.join("README.md"), original).unwrap();
+    symlink(root.join("README.md"), root.join("alias.csv")).unwrap();
+    let external = dir.path().join("external.csv");
+    fs::write(&external, "external report\n").unwrap();
+    symlink(&external, root.join("tracked-alias.csv")).unwrap();
+    git(&root, &["add", "--", "README.md", "tracked-alias.csv"]);
+    fs::create_dir(root.join("sub")).unwrap();
+    for target in ["alias.csv", "sub/../README.md", "tracked-alias.csv"] {
+        let output = doctor(&root, &["--path", "source.rs", "--csv", target]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Git-tracked file"));
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("README.md")).unwrap(),
+        original
+    );
+    assert_eq!(fs::read_to_string(&external).unwrap(), "external report\n");
+
+    // Untracked aliases to an external regular report remain supported.
+    symlink(&external, root.join("untracked-alias.csv")).unwrap();
+    let output = doctor(
+        &root,
+        &["--path", "source.rs", "--csv", "untracked-alias.csv"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        fs::read_to_string(&external)
+            .unwrap()
+            .contains("pattern_id")
+    );
 }
 
 #[test]
