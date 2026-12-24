@@ -30,6 +30,10 @@
   absence, empty bodies, UTF-8 text and binary media types. Diagnostics contain
   only static operation labels, assertions and expected pointers, never decoder
   messages or response bytes. Collection must enforce the limit before buffering.
+- `response::GraphqlCheck`: accepts a serialized GraphQL envelope from the
+  consumer's schema or HTTP host; asserts error counts, codes and paths
+  independently from typed data, null and absence. This helper does not mount
+  a schema or host and does not establish authentication coverage.
 - `fixtures`: Builder patterns for domain entities.
   - `UserFixture`: Creates test users (`admin`, `super_admin`, `customer`, `manager`).
   - `TenantFixture`: Creates multi-tenant workspace records.
@@ -51,7 +55,7 @@
 
 ## 3. Error Contracts & Edge Case Guarantees
 
-- **Migration Isolation:** SQLite in-memory connections enforce single-connection configuration (`max_connections = 1`) to eliminate multi-connection "table not found" race conditions.
+- **Migration Isolation:** Migrated SQLite fixtures use one connection. Plain fixtures keep up to five connections with a UUID-named shared memory database for existing concurrent callers. Each fixture has a separate schema; `with_rollback(&db, async |txn| ...)` explicitly rolls back before a subsequent read.
 - **PostgreSQL Fixture Ownership:** Names use fresh UUID suffixes within the 63-byte identifier limit. Exclusive successful creation establishes ownership; force-drop only an owned database. Do not drop before creation.
 - **Deterministic Event Ordering:** `MockEventTransport` preserves event insertion order under thread-safe mutex locks.
 
@@ -59,8 +63,8 @@
 
 ## 4. Concurrency & Concurrency Models
 
-- **Mutex-Protected In-Memory Repositories:** Recorded events in `MockEventTransport` are guarded by `Arc<Mutex<Vec<RecordedEvent>>>`, allowing parallel test workers to publish and inspect events safely.
-- **Global In-Memory SQLite Lock:** `DB_LOCK` serializes concurrent SQLite in-memory schema setups across parallel test threads.
+- **Mutex-Protected Recorders:** Clones of a recorder share one lock and ordered stream snapshots; fresh recorders are independent. The transport exposes full domain and contract envelopes, including tenant and actor metadata.
+- **Independent SQLite Fixtures:** Separate in-memory names isolate migration state without a process-wide setup lock.
 
 ---
 
@@ -88,8 +92,8 @@
 - No fixture produces invalid UUIDs (e.g. nil UUID) unless explicitly requested for negative test scenarios.
 
 ### Events / Outbox Side Effects
-- Mock transport implements `EventTransport` and `publish_contract` faithfully.
-- Event recording records both domain events and contract event envelopes.
+- Mock transport accepts and records envelopes in memory. This is not evidence of a durable commit or delivery; the real Outbox adapter owns transaction semantics.
+- Transport counts include both streams; domain-only `events_of_type` is retained for existing consumers. `MockEventBus::event_count` counts attempts (including rejections), while `accepted_envelopes` records successful sends. Assert actual subscriber receipt separately.
 
 ### Errors / Failure Codes
 - Assertion macros preserve typed domain error classes without loss of error metadata.

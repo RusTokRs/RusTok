@@ -195,6 +195,23 @@ Initial implementation based on main `7ff3260a70ffce8b0848e3ba86e6720a5c3439b4`:
   Tests authored but not executed there; CI evidence must be recorded against
   the integrated revision before checking any acceptance item.
 
+Second implementation pass (main base `e83f4ae82c28481c32df303af861403a5dfa63b5`):
+
+- Authored serialized GraphQL response checks and partial-data negative controls
+  without adding schema-engine dependencies. Invalid JSON pointers cannot pass
+  absence checks. No mounted host coverage claimed.
+- Transport recording retains full domain and contract envelopes and supports
+  per-tenant filtering, canonical event names and independent stream snapshots.
+  The mock bus now distinguishes attempts, accepted sends and subscriber receipt.
+- Restored the plain SQLite fixture's existing multi-connection profile after
+  tracing concurrent consumers. Both helpers have a unique shared-memory name;
+  migrated fixtures retain one connection. Added migration-error, independent
+  schema, explicit rollback and fixture/actor snapshot regressions.
+- Maintainer direction: do not wait for main CI (new pushes cancel preceding
+  runs); implement on main, then verify the integrated work on a separate
+  development branch refreshed from main. All tests in this pass are authored,
+  not executed. Leave acceptance boxes open until evidence exists.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed
@@ -203,7 +220,7 @@ unavailable service leaves the corresponding check open.
 
 | When | Scoped checks |
 | --- | --- |
-| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures`. |
+| Shared crate | `cargo test --locked -p rustok-test-utils --lib --test contract_surface`, then `cargo test --locked -p rustok-test-utils --doc`. Include new integration targets explicitly: `--test response --test fixtures --test events`. |
 | Feature isolation | `cargo test --locked -p rustok-test-utils --lib --features jwt`. Compare the default and opt-in dependency graphs. |
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |

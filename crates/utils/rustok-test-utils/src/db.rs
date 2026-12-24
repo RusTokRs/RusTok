@@ -6,12 +6,8 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
     TransactionTrait,
 };
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
 use uuid::Uuid;
-
-static DB_LOCK: tokio::sync::OnceCell<Arc<Mutex<()>>> = tokio::sync::OnceCell::const_new();
 
 /// Sets up an in-memory SQLite database for testing.
 ///
@@ -33,13 +29,9 @@ static DB_LOCK: tokio::sync::OnceCell<Arc<Mutex<()>>> = tokio::sync::OnceCell::c
 /// }
 /// ```
 pub async fn setup_test_db() -> DatabaseConnection {
-    // Use a lock to prevent concurrent migration runs which can cause conflicts
-    let lock = DB_LOCK
-        .get_or_init(|| async { Arc::new(Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-
-    let db = Database::connect(in_memory_sqlite_options())
+    // Retain the plain fixture's multi-connection API for concurrent consumers.
+    // A UUID-named shared-cache memory database gives its pool one schema.
+    let db = Database::connect(in_memory_sqlite_options(5))
         .await
         .expect("Failed to connect to test database");
 
@@ -48,6 +40,20 @@ pub async fn setup_test_db() -> DatabaseConnection {
     // `setup_test_db_with_migrations::<M>()`.
 
     db
+}
+
+fn in_memory_sqlite_options(max_connections: u32) -> ConnectOptions {
+    let db_url = format!(
+        "sqlite:file:rustok_test_{}?mode=memory&cache=shared",
+        Uuid::new_v4()
+    );
+    let mut opts = ConnectOptions::new(db_url);
+    // Migrated fixtures use one connection; plain fixtures preserve the
+    // shared-cache pool for callers that need independent connections.
+    opts.max_connections(max_connections)
+        .min_connections(1)
+        .sqlx_logging(false);
+    opts
 }
 
 /// Sets up a test database with specific migrations.
@@ -62,7 +68,7 @@ pub async fn setup_test_db() -> DatabaseConnection {
 /// # Example
 ///
 /// ```rust,ignore
-/// use rustok_test_utils::setup_test_db_with_migrations;
+/// use rustok_test_utils::db::setup_test_db_with_migrations;
 /// use rustok_content::migrations::Migrator;
 ///
 /// #[tokio::test]
@@ -71,30 +77,11 @@ pub async fn setup_test_db() -> DatabaseConnection {
 ///     // Test with content migrations only...
 /// }
 /// ```
-fn in_memory_sqlite_options() -> ConnectOptions {
-    let db_url = format!(
-        "sqlite:file:rustok_test_{}?mode=memory&cache=shared",
-        Uuid::new_v4()
-    );
-    let mut opts = ConnectOptions::new(db_url);
-    // For in-memory SQLite, migrations and subsequent queries must share
-    // the same connection to avoid "no such table" races across the pool.
-    opts.max_connections(1)
-        .min_connections(1)
-        .sqlx_logging(false);
-    opts
-}
-
 pub async fn setup_test_db_with_migrations<M>() -> DatabaseConnection
 where
     M: sea_orm_migration::MigratorTrait,
 {
-    let lock = DB_LOCK
-        .get_or_init(|| async { Arc::new(Mutex::new(())) })
-        .await;
-    let _guard = lock.lock().await;
-
-    let db = Database::connect(in_memory_sqlite_options())
+    let db = Database::connect(in_memory_sqlite_options(1))
         .await
         .expect("Failed to connect to test database");
 
@@ -355,6 +342,16 @@ where
     F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
 {
     let db = setup_test_db().await;
+    with_rollback(&db, f).await
+}
+
+/// Runs a borrowed async fixture against an existing database and explicitly
+/// rolls it back before returning. Inspect subsequent owner reads on the same
+/// database to prove rollback; a recorder count alone cannot establish it.
+pub async fn with_rollback<F, R>(db: &DatabaseConnection, f: F) -> R
+where
+    F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
+{
     let txn = db.begin().await.expect("Failed to begin transaction");
     let result = f(&txn).await;
     txn.rollback().await.expect("Failed to roll back transaction");

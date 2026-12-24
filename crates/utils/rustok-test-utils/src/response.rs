@@ -123,33 +123,167 @@ impl<'a> ResponseCheck<'a> {
     /// Use a static, expected path; never put dynamic response values in it.
     /// An empty pointer refers to the entire response.
     pub fn json_at<T: DeserializeOwned>(&self, path: &'static str) -> Result<T, ResponseError> {
-        let value = self.json_value()?;
-        let field = value
-            .pointer(path)
-            .ok_or_else(|| self.fail("missing JSON path", Some(path)))?;
-        if field.is_null() {
-            return Err(self.fail("unexpected JSON null", Some(path)));
-        }
-        serde_json::from_value(field.clone())
-            .map_err(|_| self.fail("unexpected JSON type or shape", Some(path)))
+        decode_at(&self.json_value()?, self.operation, path)
     }
 
     /// Checks that a path exists and explicitly contains JSON null.
     pub fn json_null(&self, path: &'static str) -> Result<(), ResponseError> {
-        let value = self.json_value()?;
-        match value.pointer(path) {
-            None => Err(self.fail("missing JSON path", Some(path))),
-            Some(Value::Null) => Ok(()),
-            Some(_) => Err(self.fail("expected JSON null", Some(path))),
-        }
+        check_null(&self.json_value()?, self.operation, path)
     }
 
     /// Checks that a JSON pointer is absent, distinct from explicit null.
     pub fn json_missing(&self, path: &'static str) -> Result<(), ResponseError> {
-        if self.json_value()?.pointer(path).is_none() {
-            Ok(())
-        } else {
-            Err(self.fail("expected missing JSON path", Some(path)))
+        check_missing(&self.json_value()?, self.operation, path)
+    }
+}
+
+fn error(operation: &'static str, assertion: &'static str, path: Option<&'static str>) -> ResponseError {
+    ResponseError { operation, assertion, path }
+}
+
+fn pointer<'a>(
+    value: &'a Value,
+    operation: &'static str,
+    path: &'static str,
+) -> Result<Option<&'a Value>, ResponseError> {
+    let invalid = || error(operation, "invalid JSON pointer", Some(path));
+    if !path.is_empty() && !path.starts_with('/') {
+        return Err(invalid());
+    }
+    let mut bytes = path.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'~' && !matches!(bytes.next(), Some(b'0' | b'1')) {
+            return Err(invalid());
         }
+    }
+    Ok(value.pointer(path))
+}
+
+fn decode_at<T: DeserializeOwned>(
+    value: &Value,
+    operation: &'static str,
+    path: &'static str,
+) -> Result<T, ResponseError> {
+    let field = pointer(value, operation, path)?
+        .ok_or_else(|| error(operation, "missing JSON path", Some(path)))?;
+    if field.is_null() {
+        return Err(error(operation, "unexpected JSON null", Some(path)));
+    }
+    serde_json::from_value(field.clone())
+        .map_err(|_| error(operation, "unexpected JSON type or shape", Some(path)))
+}
+
+fn check_null(value: &Value, operation: &'static str, path: &'static str) -> Result<(), ResponseError> {
+    match pointer(value, operation, path)? {
+        None => Err(error(operation, "missing JSON path", Some(path))),
+        Some(Value::Null) => Ok(()),
+        Some(_) => Err(error(operation, "expected JSON null", Some(path))),
+    }
+}
+
+fn check_missing(value: &Value, operation: &'static str, path: &'static str) -> Result<(), ResponseError> {
+    if pointer(value, operation, path)?.is_none() {
+        Ok(())
+    } else {
+        Err(error(operation, "expected missing JSON path", Some(path)))
+    }
+}
+
+/// Checks the caller-supplied GraphQL response envelope without depending on a
+/// schema engine or equating schema execution with mounted HTTP authentication.
+pub struct GraphqlCheck<'a> {
+    operation: &'static str,
+    response: &'a Value,
+    errors: &'a [Value],
+}
+
+impl<'a> GraphqlCheck<'a> {
+    /// Requires a response object containing data, errors, or both.
+    /// Error messages are structurally validated but never printed.
+    pub fn new(operation: &'static str, response: &'a Value) -> Result<Self, ResponseError> {
+        let object = response.as_object().ok_or_else(|| error(operation, "invalid GraphQL envelope", None))?;
+        let errors = match object.get("errors") {
+            None => &[][..],
+            Some(Value::Array(errors)) if errors.iter().all(|e| {
+                e.get("message").is_some_and(Value::is_string)
+            }) => errors.as_slice(),
+            Some(_) => return Err(error(operation, "invalid GraphQL errors", Some("/errors"))),
+        };
+        if !object.contains_key("data") && errors.is_empty() {
+            return Err(error(operation, "missing GraphQL data and errors", None));
+        }
+        if object.get("data").is_some_and(|data| !data.is_null() && !data.is_object()) {
+            return Err(error(operation, "invalid GraphQL data", Some("/data")));
+        }
+        Ok(Self { operation, response, errors })
+    }
+
+    pub fn assert_no_errors(&self) -> Result<&Self, ResponseError> {
+        self.assert_error_count(0)?;
+        Ok(self)
+    }
+
+    pub fn assert_error_count(&self, expected: usize) -> Result<(), ResponseError> {
+        if self.errors.len() != expected {
+            return Err(error(self.operation, "unexpected GraphQL error count", Some("/errors")));
+        }
+        Ok(())
+    }
+
+    /// Typed value relative to the data object. Always assert the error
+    /// contract independently, particularly when partial data is expected.
+    pub fn data_at<T: DeserializeOwned>(&self, path: &'static str) -> Result<T, ResponseError> {
+        let data = self.response.get("data")
+            .ok_or_else(|| error(self.operation, "missing GraphQL data", Some("/data")))?;
+        decode_at(data, self.operation, path)
+    }
+
+    pub fn data_null(&self, path: &'static str) -> Result<(), ResponseError> {
+        let data = self.response.get("data")
+            .ok_or_else(|| error(self.operation, "missing GraphQL data", Some("/data")))?;
+        check_null(data, self.operation, path)
+    }
+
+    pub fn data_missing(&self, path: &'static str) -> Result<(), ResponseError> {
+        match self.response.get("data") {
+            Some(data) => check_missing(data, self.operation, path),
+            None => {
+                // Validate pointer syntax even when the entire data field is absent.
+                pointer(&Value::Null, self.operation, path)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn error_at(&self, index: usize) -> Result<&Value, ResponseError> {
+        self.errors.get(index)
+            .ok_or_else(|| error(self.operation, "missing GraphQL error", Some("/errors")))
+    }
+
+    pub fn error_code(&self, index: usize, expected: &str) -> Result<(), ResponseError> {
+        self.error_extension(index, "/extensions/code", expected)
+    }
+
+    /// Checks a string-valued error extension at the supplied static pointer.
+    pub fn error_extension(
+        &self,
+        index: usize,
+        path: &'static str,
+        expected: &str,
+    ) -> Result<(), ResponseError> {
+        let field = pointer(self.error_at(index)?, self.operation, path)?;
+        if field.and_then(Value::as_str) != Some(expected) {
+            return Err(error(self.operation, "unexpected GraphQL error extension", Some(path)));
+        }
+        Ok(())
+    }
+
+    pub fn error_path(&self, index: usize, expected: &[Value]) -> Result<(), ResponseError> {
+        if self.error_at(index)?.get("path").and_then(Value::as_array).map(Vec::as_slice)
+            != Some(expected)
+        {
+            return Err(error(self.operation, "unexpected GraphQL error path", Some("/errors/path")));
+        }
+        Ok(())
     }
 }

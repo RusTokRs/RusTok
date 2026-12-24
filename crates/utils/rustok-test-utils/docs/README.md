@@ -11,7 +11,8 @@ is being implemented. The mounted fixture syntax is still planned.
 
 For existing consumers, the transport-neutral `response::ResponseCheck`
 validates supplied status, content type and bounded collected bytes before
-decoding; it does not execute routes or authenticate requests.
+decoding; it does not execute routes or authenticate requests. `response::GraphqlCheck` checks a supplied serialized
+GraphQL envelope, separating errors from data and null from absence.
 
 `db` also owns bounded PostgreSQL connections plus validated isolated-database
 name, URL, create, force-drop, and information-schema assertion helpers for

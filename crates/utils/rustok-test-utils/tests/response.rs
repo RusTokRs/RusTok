@@ -141,3 +141,46 @@ fn formats_are_explicit() {
         None,
     );
 }
+
+#[test]
+fn malformed_pointer_cannot_pass_missing_check() {
+    let response = json(br#"{"a/b":{"~":1}}"#);
+    assert_eq!(response.json_at::<u32>("/a~1b/~0").unwrap(), 1);
+    failure(
+        response.json_missing("/a~2b").unwrap_err(),
+        "invalid JSON pointer",
+        Some("/a~2b"),
+    );
+}
+
+#[test]
+fn graphql_errors_and_partial_data_are_independent() {
+    use rustok_test_utils::response::GraphqlCheck;
+    use serde_json::json;
+    let value = json!({
+        "data": {"result": {"public": 3, "denied": null}},
+        "errors": [{
+            "message": "SYNTHETIC_SECRET",
+            "path": ["result", "denied"],
+            "extensions": {"code": "DENIED"}
+        }]
+    });
+    let check = GraphqlCheck::new("edit post", &value).unwrap();
+    failure(check.assert_no_errors().err().unwrap(), "unexpected GraphQL error count", Some("/errors"));
+    check.assert_error_count(1).unwrap();
+    check.error_code(0, "DENIED").unwrap();
+    check.error_path(0, &[json!("result"), json!("denied")]).unwrap();
+    check.data_null("/result/denied").unwrap();
+    check.data_missing("/result/missing").unwrap();
+    assert_eq!(check.data_at::<u32>("/result/public").unwrap(), 3);
+    failure(check.error_code(0, "WRONG").unwrap_err(), "unexpected GraphQL error extension", Some("/extensions/code"));
+    failure(check.error_path(0, &[json!("wrong")]).unwrap_err(), "unexpected GraphQL error path", Some("/errors/path"));
+    failure(check.data_missing("/result/denied").unwrap_err(), "expected missing JSON path", Some("/result/denied"));
+    let leaked = json!({"data":{"denied":"SYNTHETIC_SECRET"},"errors":[{"message":"denied"}]});
+    failure(
+        GraphqlCheck::new("edit post", &leaked).unwrap().data_null("/denied").unwrap_err(),
+        "expected JSON null", Some("/denied")
+    );
+    let success = json!({"data":{"created":true}});
+    assert!(GraphqlCheck::new("edit post", &success).unwrap().assert_no_errors().unwrap().data_at::<bool>("/created").unwrap());
+}
