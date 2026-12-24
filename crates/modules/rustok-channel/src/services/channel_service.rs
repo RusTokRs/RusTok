@@ -3729,7 +3729,7 @@ fn parse_target_surface(raw: &str) -> ChannelResult<TargetSurface> {
 
 #[cfg(test)]
 mod tests {
-    use super::ChannelService;
+    use super::{ChannelLookupSelector, ChannelService};
     use crate::dto::{
         BindChannelOauthAppInput, ChannelRuleFieldEdit, CreateChannelInput,
         CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,

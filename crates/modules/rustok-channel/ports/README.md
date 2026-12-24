@@ -110,7 +110,10 @@ names, settings, target bindings or credentials. Missing, inactive and foreign
 IDs are indistinguishable; an inconsistent pair is rejected. Callers use the
 trusted `channel:active_selection:read` service grant and bound the deadline.
 No selector means the caller selects its own unscoped behavior without invoking
-the port. This read is not the write-time channel identity lock.
+the port. This read is not the write-time channel identity lock. The owner-controlled
+[co-located native adapter](../embedded/README.md) is selected at composition
+without bringing the full Channel runtime into a read-only service. The base
+ports and gRPC client do not depend on that adapter.
 
 ## Embedded write reference
 

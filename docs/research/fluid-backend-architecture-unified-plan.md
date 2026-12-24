@@ -256,8 +256,9 @@ operation trace. Start with **Order → Flex** and compare Product → Flex.
 Identify the transaction participant for attached fields, prove rollback
 with the owner write and separate migration-only dependencies from runtime
 calls. Preserve atomicity when moving any implementation binding to
-composition. Check Pricing's service-only Channel dependency and the
-Social Graph consumer of Events in their actual feature profiles.
+composition. Pricing's service-only Channel dependency now uses the selected
+narrow co-located reader. Check the Social Graph consumer of Events in its
+actual feature profile, and the Commerce Tax/Region compatibility imports.
 
 Then review Channel, Search, Newsletter and Workflow contract dependencies.
 Check Automation's webhook lookup of Tenant alongside its Workflow binding.
@@ -554,8 +555,11 @@ Never regenerate over an existing owner to bring its code up to date.
 **Inventory on 2026-12-23, including Bundles, Relations and Marketplace Listing → Product cutovers and portable Product schema/Media/Shipping Profile contracts, selected native UI Product readers and Product Taxonomy / Category Image, selected Product command/schema/Media and checkout public contracts.**
 The full inventory counts 70 native owners (including separately maintained
 Automation and Workflow), 31 nested ports packages, 66 import pairs targeting
-ports and 58 targeting owner roots. The reviewed slice excludes those two
-owners: 68 owners, 30 ports packages, 65 public and 57 runtime import pairs.
+ports and 57 targeting owner roots. The reviewed slice excludes those two
+owners: 68 owners, 30 ports packages, 65 public and 56 runtime import pairs.
+Pricing removes its final service-only Channel owner-root import; the existing
+public Channel contract remains, and the co-located native reader is explicitly
+selected at the standalone read-only composition root.
 The merged main adds Auth ports and Channel → Auth/Events. Commerce → Bundles and Commerce → Brand each replace one runtime import with a public import.
 Merged main added SEO → Cache and Security → Cache; this cutover removes
 Pricing → Product from normal/build imports; Product → Brand adds one pure public contract import. Bundles, Relations and Marketplace Listing replace three Product runtime import pairs with public contract pairs. Commerce adds a normal Product ports import for schema, Media and Shipping Profile; its other Product runtime calls remain. Cart Storefront, Pricing Admin, Pricing Storefront and Order Storefront no longer directly import Product runtime in normal/build profiles. Cart Storefront also uses Inventory ports. Commerce also declares Pricing ports, Cart/Product/Pricing Storefront remove direct Pricing runtime imports, and Product Relations replaces its final foreign-runtime import (Pricing) with published ports. These UI package changes do not change native domain-owner totals. These are declarations. Review features and actual calls before classifying
@@ -563,11 +567,11 @@ a root import as implementation coupling. The original baseline at
 `d122cbaf6b` had 69 owners, 21 nested ports, 44 ports imports and 76 root
 imports. Inventory membership does not select a deployment.
 
-The latest strict layout inventory passes for 22 of 30 packages in the reviewed
-slice; eight have a first blocker. The full inventory includes 39 owners
+The latest strict layout inventory passes for 23 of 30 packages in the reviewed
+slice; seven have a first blocker. The full inventory includes 39 owners
 without a nested package.
 A missing package can be appropriate when no actual external consumer exists;
-classify its operations before adding one. Cart, Blog, Profiles and Inventory have zero
+classify its operations before adding one. Cart, Blog, Profiles, Inventory and Pricing have zero
 direct foreign owner-runtime imports. A layout pass is NOT completion of all
 consumer operations, remote transports, independent packaging or cluster testing.
 
@@ -582,10 +586,10 @@ It does not change delivery order, module selection or FBA readiness.
 | Scope | Owners | With nested `ports/` | Package requirements | Imports of other owners' `ports/` | Imports of other owner roots |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock Core | 13 | 7 | 0 | 2 | 6 |
-| Stock Optional | 47 | 24 | 44 | 61 | 39 |
+| Stock Optional | 47 | 24 | 44 | 61 | 38 |
 | Additional profile owners | 9 | 0 | 17 | 2 | 12 |
 | Outside reviewed profiles | 1 | 0 | 2 | 1 | 1 |
-| **Total** | **70** | **31** | **63** | **66** | **58** |
+| **Total** | **70** | **31** | **63** | **66** | **57** |
 
 Jump to [Core](#stock-core), [Optional](#stock-optional),
 [Digital Case](#digital-case), [Marketplace](#marketplace),
@@ -657,7 +661,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`modules`](../../crates/modules/rustok-modules/docs/implementation-plan.md) | [`lock_enabled_static_module_in_transaction`](../../crates/modules/rustok-modules/src/policy_revision_consumer.rs) | — | **R** events | No package | Queued | Race scheduled publication with Blog disable in the write transaction. |
 | [`auth`](../../crates/modules/rustok-auth/docs/implementation-plan.md) [ports](../../crates/modules/rustok-auth/ports/Cargo.toml) | [`lock_active_auth_tenant`](../../crates/modules/rustok-auth/src/tenant_admission.rs) | — | **R** flex | Blocked | Queued | Auth reference package was added in merged main; first strict blocker is Flex runtime. Race scheduled Blog publication with tenant deactivation. Verify refusal commits no post. |
 | [`cache`](../../crates/modules/rustok-cache/docs/implementation-plan.md) [ports](../../crates/modules/rustok-cache/ports/Cargo.toml) | [`CacheBackend`](../../crates/modules/rustok-cache/ports/src/lib.rs) | — | — | Pass | Review | Verify tenant isolation and refusal of unsupported atomic operations. |
-| [`channel`](../../crates/modules/rustok-channel/docs/implementation-plan.md) [ports](../../crates/modules/rustok-channel/ports/Cargo.toml) | [`SALES_CHANNEL_ROW_SELECT`](../../crates/modules/rustok-channel/ports/src/postgres_projection.rs) | — | **P** auth / **R** events | Blocked | Queued | Merged Channel now has Events as its first strict blocker; compare Index scan and exact reload under the same tenant and channel revision. |
+| [`channel`](../../crates/modules/rustok-channel/docs/implementation-plan.md) [ports](../../crates/modules/rustok-channel/ports/Cargo.toml) | [`SALES_CHANNEL_ROW_SELECT`](../../crates/modules/rustok-channel/ports/src/postgres_projection.rs) | — | **P** auth / **R** events | Blocked | Queued | Merged Channel has Events as its first strict blocker; the owner-selected active identity implementation is shared by native host and standalone Pricing, including the existing guarded native relation. Compare Index scan and exact reload under the same tenant and channel revision. |
 | [`email`](../../crates/modules/rustok-email/docs/implementation-plan.md) [ports](../../crates/modules/rustok-email/ports/Cargo.toml) | [`EmailDeliveryPort`](../../crates/modules/rustok-email/ports/src/lib.rs) | — | — | Pass | Review | Trace a Forms delivery and reconcile an uncertain send before retry. |
 | [`index`](../../crates/modules/rustok-index/docs/implementation-plan.md) [ports](../../crates/modules/rustok-index/ports/Cargo.toml) | [`IndexSource`](../../crates/modules/rustok-index/ports/src/source.rs) | — | — | Pass | [Native tests](../../crates/modules/rustok-index/docs/implementation-plan.md#public-index-and-query-graph-contracts) | Verify Query Graph admission and live visibility with an independent supplier under M9.6. |
 | [`search`](../../crates/modules/rustok-search/docs/implementation-plan.md) [ports](../../crates/modules/rustok-search/ports/Cargo.toml) | [`SearchProjectionSource`](../../crates/modules/rustok-search/ports/src/embedded.rs) | — | **P** channel | Blocked | Review | Trace Events to reindexing. Verify storefront audience before results, counts and suggestions. |
@@ -706,7 +710,7 @@ counting and paging. Include a missing eligible row in the comparison.
 | [`pages`](../../crates/modules/rustok-pages/docs/implementation-plan.md) | [`PageCacheInvalidationPort`](../../crates/modules/rustok-pages/src/cache_invalidation.rs) | content, events, page_builder | **P** channel, search / **R** channel, content, page_builder, tenant | No package | Review | Verify published revisions after invalidation and reject expired previews. |
 | [`party`](../../crates/modules/rustok-party/docs/implementation-plan.md) | [`PartySearchProjectionSource`](../../crates/modules/rustok-party/src/integrations/mod.rs) | — | **P** search | No package | Empty source | Decide whether counterparty data may enter public Search. Verify the approved scope or exclusion. |
 | [`payment`](../../crates/modules/rustok-payment/docs/implementation-plan.md) [ports](../../crates/modules/rustok-payment/ports/Cargo.toml) | [`PaymentCollectionPort`](../../crates/modules/rustok-payment/ports/src/collection.rs) | — | — | Pass | Review | Resolve an uncertain collection by identity before repeating a charge. |
-| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region / **R** channel | Blocked | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; the standalone service-only Channel dependency remains. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. The reverse Product pricing lifecycle and native SKU reference now use the portable Product ports; 715 owner/Commerce tests passed including transaction/outbox rollback and foreign SKU refusal; strict Clippy, server/four SSR profiles and all selected consumer test targets compile. Direct price commands and native SKU reads now select the public reference and Product revision participant; 718 Rust tests (99 Commerce Pricing) and 17 source-contract tests passed, including canonical write facade, last unscoped event and durable rollback. Clippy, server/four SSR, service and consumer test-target compilation passed. PostgreSQL refresh-ledger test compiles; execution remains open. Catalog/replay, tenant-scoped preview, named quote and Index baseline now consume the selected Product contracts or trusted composition-owned source; both Pricing normal/build feature graphs exclude Product runtime. The owner remains only a dev fixture. Full cutover verification: 812 executed Rust tests, 102 source-contract tests, table/inventory guards, strict Clippy, server/four SSR, service, affected consumer test-target and checkout migration smoke compilation passed. PostgreSQL named snapshot and Index baseline execution remain open. Service-only Channel runtime remains. Nine read and four write operations, Price List identity lifecycle, DTOs and safe error presentation now reside in Pricing ports. Pricing Admin selects host read/write capabilities; no direct native Pricing/Product owner runtime remains in its SSR graph. Four selected writes now admit durable owner receipts and compare optional expected state under native locks; Price List scope/rule publish typed policy facts without fabricated base-price Index refresh. 377 scoped Rust tests passed (actual SQLite Outbox and Pricing GraphQL), 18 source checks, PostgreSQL base-revision trigger proof and locked default server/SSR compilation passed. Unmounted lifecycle events, remote writes and contextual cache delivery remain open. |
+| [`pricing`](../../crates/modules/rustok-pricing/docs/implementation-plan.md) [ports](../../crates/modules/rustok-pricing/ports/Cargo.toml) | [`POSTGRES_BASE_PRICE_REVISIONS`](../../crates/modules/rustok-pricing/src/index_projection.rs) | product, region | **P** channel, product, region | Pass | Partial | Native Pricing server feature consumes the host-selected Channel and Region contracts; standalone Pricing selects only the Channel-owned active-selection adapter without the Channel root or write/reference participants. Region currency reads and native borrowed snapshot proof are selected explicitly; 108 scoped Rust tests passed, server and four SSR profiles and Commerce/Distribution test targets compile. The reverse Product pricing lifecycle and native SKU reference now use the portable Product ports; 715 owner/Commerce tests passed including transaction/outbox rollback and foreign SKU refusal; strict Clippy, server/four SSR profiles and all selected consumer test targets compile. Direct price commands and native SKU reads now select the public reference and Product revision participant; 718 Rust tests (99 Commerce Pricing) and 17 source-contract tests passed, including canonical write facade, last unscoped event and durable rollback. Clippy, server/four SSR, service and consumer test-target compilation passed. PostgreSQL refresh-ledger test compiles; execution remains open. Catalog/replay, tenant-scoped preview, named quote and Index baseline now consume the selected Product contracts or trusted composition-owned source; both Pricing normal/build feature graphs exclude Product runtime. The owner remains only a dev fixture. Full cutover verification: 812 executed Rust tests, 102 source-contract tests, table/inventory guards, strict Clippy, server/four SSR, service, affected consumer test-target and checkout migration smoke compilation passed. PostgreSQL named snapshot and Index baseline execution remain open. Nine read and four write operations, Price List identity lifecycle, DTOs and safe error presentation now reside in Pricing ports. Pricing Admin selects host read/write capabilities; no direct native Pricing/Product owner runtime remains in its SSR graph. Four selected writes now admit durable owner receipts and compare optional expected state under native locks; Price List scope/rule publish typed policy facts without fabricated base-price Index refresh. 377 scoped Rust tests passed (actual SQLite Outbox and Pricing GraphQL), 18 source checks, PostgreSQL base-revision trigger proof and locked default server/SSR compilation passed. Unmounted lifecycle events, remote writes and contextual cache delivery remain open. Standalone Channel residual removed: 208 scoped Rust tests including actual PostgreSQL 16.13 and Pricing gRPC process, 53 source mutation checks, locked standalone production binary check, strict Pricing layout and base/gRPC-client Channel ports purity passed. Invalid Channel does not contact Product; active Channel reaches the selected Product endpoint and times out without local fallback. Full positive two-owner process evidence remains open. |
 | [`product`](../../crates/modules/rustok-product/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product/ports/Cargo.toml) | [`ProductTaxonomyPort`](../../crates/modules/rustok-product/src/ports/taxonomy.rs) | taxonomy | **P** brand, channel, flex, media, pricing, search, taxonomy / **R** events, flex | Blocked | Partial | [Product → Taxonomy](#product-and-groups--taxonomy) native tag reuse/rollback verified. [Full CodeGraph boundary inventory](../../crates/modules/rustok-product/docs/implementation-plan.md#cross-owner-public-contract-inventory--2026-12-23-codegraph-audit): Brand native admission and deletion lifecycle implemented (selected native authority), Bundles/Relations structural proof and Listing identity migrated, Inventory/Product Admin native bypass removed (storefront fallback remains), root-only schema/media/shipping/Taxonomy declarations, migration-only Flex and service-only Events. Other audit rows remain open; Brand directory/read contracts and legacy invalid association repair remain separate work. |
 | [`product_bundles`](../../crates/modules/rustok-product-bundles/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product-bundles/ports/Cargo.toml) | [`ProductBundlesReadPort / ProductBundlesWritePort`](../../crates/modules/rustok-product-bundles/ports/src/lib.rs) | product | **P** product | Pass | Partial | Commerce selects portable owner reads and receipt-bound commands. Selected native Product structural reference proof; no Product runtime import. Native composite FKs and caller-owned receipt transaction remain. 26 scoped Rust tests passed including SQLite cascade/replay and mounted Commerce; four PostgreSQL tests ignored. Locked default server and Commerce GraphQL parity target compiled after merged main. |
 | [`product_relations`](../../crates/modules/rustok-product-relations/docs/implementation-plan.md) [ports](../../crates/modules/rustok-product-relations/ports/Cargo.toml) | [`ProductRelationsReadPort`, `ProductRelationsWritePort`](../../crates/modules/rustok-product-relations/ports/src/lib.rs) | product | **P** pricing, product | Pass | Partial | Selected Product structural proof holds source lock and preserves target FK/reorder/receipt semantics. Commerce selects the public Relations owner for read, recommendation and receipt-bound commands. Native FK target deletion keeps identity integrity; live Relations projections expose dense logical ordering. No direct foreign owner root remains. |
@@ -748,14 +752,14 @@ counting and paging. Include a missing eligible row in the comparison.
 #### Contract package layout checks
 
 After Product → Brand admission, Relations/Bundles publication and merged Auth ports, `target/debug/xtask module lint <slug> --fba`
-passed for 22 of 30 reviewed owners with ports packages. Eight reviewed failures
+passed for 23 of 30 reviewed owners with ports packages. Seven reviewed failures
 report only their first blocker; Workflow remains separately maintained, not
 rerun in this slice. Recheck after each repair.
 
 | Current result | Owners | Next action |
 | --- | --- | --- |
-| Pass (22) | accounting, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, media, payment, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
-| Foreign runtime (6) | Auth → Flex; Channel → Events; Order → Flex; Pricing → Channel; Product → Flex; Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
+| Pass (23) | accounting, blog, brand, cache, cart, comments, customer, email, flex, fulfillment, index, inventory, media, payment, pricing, product_bundles, product_relations, profiles, rbac, reactions, region, tax, taxonomy | Retain actual selected-provider tests and classify remaining incoming/outgoing operations; layout alone is not deployment evidence. |
+| Foreign runtime (5) | Auth → Flex; Channel → Events; Order → Flex; Product → Flex; Social Graph → Events | Preserve transaction participants and move native provider selection to explicit composition. |
 | Storage in ports manifest (1) | Search | Separate embedded storage adapters from portable contract packages. |
 | Runtime API feature in ports (2) | Newsletter, Workflow | Separate embedded registration and factory dependencies from portable contracts. Check Workflow's SeaORM dependency as well. |
 | No package (39) | See module rows | Check actual consumers before publishing; no empty contract packages. |
@@ -837,10 +841,10 @@ claim remote transaction or whole-Forum acceptance.
 Pricing → Channel native composition passed 206 scoped tests (95 Pricing,
 14 owner-port, one server composition, and 96 Commerce pricing). Native Pricing
 Admin and Storefront, Cart and Product Storefront SSR compile; the existing
-Pricing standalone service feature still compiles. The normal native Pricing
-feature directly consumes only Channel ports; the existing service-only root
-dependency and other foreign runtimes are not counted as removed from the full
-FBA inventory. A malformed historical amount now refuses the entire batch
+Pricing standalone service feature compiled at that checkpoint. The normal native
+Pricing feature directly consumed only Channel ports. The later standalone
+cutover removes the service-only root dependency; native reference participants
+and independent deployment remain distinct. A malformed historical amount now refuses the entire batch
 before any event publication. No remote Channel replacement is claimed.
 
 These are structural findings. A client graph can exclude an optional

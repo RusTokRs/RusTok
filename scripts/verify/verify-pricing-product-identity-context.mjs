@@ -29,6 +29,12 @@ export const sourcePaths = {
   read: "crates/modules/rustok-pricing/src/integrations/read_context.rs",
   write: "crates/modules/rustok-pricing/src/integrations/write_context.rs",
   publicError: "crates/modules/rustok-pricing/ports/src/error.rs",
+  standalone: "crates/modules/rustok-pricing/src/bin/service.rs",
+  pricingManifest: "crates/modules/rustok-pricing/Cargo.toml",
+  channelOwner: "crates/modules/rustok-channel/src/ports.rs",
+  channelNative: "crates/modules/rustok-channel/embedded/src/lib.rs",
+  channelNativeManifest: "crates/modules/rustok-channel/embedded/Cargo.toml",
+  channelPortsManifest: "crates/modules/rustok-channel/ports/Cargo.toml",
   http: "crates/modules/rustok-commerce/src/controllers/mod.rs",
   restCart: "crates/modules/rustok-commerce/src/controllers/store/carts.rs",
   restReprice: "crates/modules/rustok-commerce/src/controllers/store/mod.rs",
@@ -143,6 +149,23 @@ export function verifyPricingProductIdentityContext(sources) {
     if (left < 0 || right < 0 || left >= right)
       failures.push(`${label}: admission must precede the dependent read`);
   };
+
+  require(sources.standalone,
+    ".with_channel_selection(Some(rustok_channel_embedded::in_process_active_selection_port(db)))",
+    "standalone Pricing selects only active Channel identity");
+  for (const marker of ["rustok_channel::", ".with_channel_runtime(", ".with_channel_reference_read(", ".with_channel_write_reference("]) {
+    forbid(sources.standalone, marker, "standalone Pricing must not compose Channel write or full runtime");
+  }
+  const pricingProduction = sources.pricingManifest.split("[dev-dependencies]")[0];
+  forbid(pricingProduction, "dep:rustok-channel\"", "standalone Pricing must not link the Channel runtime");
+  if (/^rustok-channel\s*=/m.test(pricingProduction))
+    failures.push("standalone Pricing must not link the Channel runtime");
+  if (/^rustok-channel\s*=/m.test(sources.channelNativeManifest))
+    failures.push("native identity adapter cannot import the Channel runtime");
+  forbid(sources.channelPortsManifest, "rustok-channel-embedded", "portable Channel ports cannot import a native adapter");
+  require(sources.channelOwner, "pub use rustok_channel_embedded::in_process_active_selection_port", "Channel factory shares native implementation");
+  require(sources.channelOwner, "rustok_channel_embedded::resolve_active_selection(&self.db, context, selector)", "legacy Channel trait shares native implementation");
+  require(sources.channelNative, "POSTGRES_ACTIVE_CHANNEL_SELECTORS", "native Channel adapter uses owner projection");
 
   require(sources.productRuntime, "variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>", "explicit Product capability");
   require(functionBody(
@@ -557,7 +580,16 @@ export function verifyPricingProductIdentityContext(sources) {
   forbid(sources.graphqlRuntime, "product_catalog_read_runtime: ProductCatalogReadRuntime", "GraphQL runtime data must not carry Product owner");
   forbid(sources.http, "product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime", "REST runtime data must not carry Product owner");
   require(sources.graphqlRuntime, "return data.product_detail_read_port.clone()", "selected decorated detail is authoritative");
-  require(sources.graphqlRuntime, "return data.product_structural_reference_port.clone()", "selected structural reference is authoritative");
+  // Relations and Bundles now own the selected structural proof behind
+  // their public commands. Commerce must not retain a native Product carrier.
+  forbid(sources.graphqlRuntime, "NativeProductStructuralReferencePort", "Commerce does not own a Product structural proof");
+  for (const [owner, type] of [["bundles", "BundlesWrite"], ["relations", "RelationsWrite"]]) {
+    require(functionBody(sources.graphqlRuntime, `selected_${owner}_write_port`),
+      `return data.${owner}_write_port.clone()`, "selected structural owner command is authoritative");
+    require(functionBody(sources.graphqlRuntime, `selected_${owner}_write_from_host`),
+      `host.shared_get::<Option<${type}>>().unwrap_or_else(|| host.shared_get::<${type}>())`,
+      "explicit None cannot revive a structural owner command");
+  }
   require(sources.graphqlRuntime, "host.shared_get::<Option<rustok_product_ports::ProductStorefrontCatalogListRuntime>>().unwrap_or_else(||", "explicit None cannot revive Product list");
   require(sources.graphqlRuntime, "host.shared_get::<Option<Arc<dyn rustok_product_ports::ProductStorefrontDetailReadPort>>>().unwrap_or_else(||", "explicit None cannot revive Product detail");
   require(sources.http, "selected_product_detail_from_host(runtime)", "REST selected detail binding");

@@ -345,6 +345,48 @@ projection must stay owner-owned and selected by composition. Ordinary
 catalog/replay reads and the standalone Product wrapper also remain
 separate runtime dependencies.
 
+## Standalone Channel selection cutover — 2026-12-24
+
+CodeGraph and the actual storefront card-price chain
+(`load_storefront_base_price_input` → `resolve_storefront_channel` →
+`canonical_channel_scope`) require only `ActiveChannelSelectionPort`. The
+read-only process now explicitly selects the Channel-owned
+[`rustok-channel-embedded`](../../rustok-channel/embedded/README.md) reader.
+The native Channel factory and legacy ChannelService trait implementation use
+the same implementation, preserving tenant, activity, service grant, selector
+pair and deadline checks. The PostgreSQL adapter uses the existing
+Channel-owned active-selector relation, including the schema-shadow guard.
+The process no longer constructs either native transactional Channel reference
+participant. Channel remains a dev fixture only in Pricing.
+
+The public contract is unchanged, the adapter has no migration or write
+authority, and the separately launched service still requires a co-located
+migrated Channel database. This is not a remote Channel transport or independent
+storage claim. Strict Pricing layout passes after disabling implicit binary
+discovery (there is one explicit feature-gated service binary).
+
+Verification: 208 scoped Rust tests executed successfully: 106 Channel owner
+and 99 Pricing owner cases, two native active-reader cases (SQLite and real
+PostgreSQL 16.13, including temporary shadow, second tenant, inactive identity,
+ambiguous stored slug, and typed unavailable storage), and one standalone
+Pricing gRPC process case against disposable PostgreSQL. The process refused
+missing, inactive and foreign Channel slugs before contacting Product; an
+active selection reached the selected Product endpoint, timed out and never
+fabricated a locally priced result. Revoking the Channel then refused the next
+request. The older positive two-owner process test compiles but needs the real
+Product binary; it was not run here. Base and gRPC-client Channel port graphs
+contain no SeaORM/SQLx, embedded adapter or owner runtime. Pricing server and
+service normal/build graphs exclude the Channel, Product and Region roots;
+only the service feature selects the native Channel adapter. Locked/offline
+production-only standalone binary check passed (2m 10s), as did 53 source
+mutation checks, architecture dependency/table, docs and remediation gates. The older structural-reference source assertion was updated to
+the already migrated authoritative Bundles/Relations command bindings.
+The two historical pricing read/write-local-context evidence scripts still
+reference removed monolithic paths on the pre-change HEAD; reconcile their
+diagnostic evidence and checks during final uniform source-layout convergence,
+not by weakening the current runtime tests.
+
+
 ## Selected native Channel runtime — 2026-12-23
 
 Native Pricing runtime constructors no longer instantiate Channel services. A
@@ -357,13 +399,12 @@ refuses scoped operations before persistence and never reselects a local owner.
 Unscoped prices require no Channel lookup. The caller’s read snapshot, identity
 checks, write locks and commit/rollback behavior are unchanged.
 
-The default `server` dependency graph directly imports only `rustok-channel-ports`,
-not `rustok-channel`. The existing separately launched `service` profile still
-explicitly composes its native Channel selection at the service composition root,
-retaining the service-only dependency until its independent Channel adapter is
-reviewed. This is not full strict Pricing FBA certification: Product and Region
-runtime boundaries, the legacy embedded Channel port features and independent
-service topology remain separate migration work. No remote replacement is
+At that checkpoint the default `server` dependency graph directly imported only
+`rustok-channel-ports`, not `rustok-channel`. The separately launched service
+still retained the Channel root; the later standalone selection cutover above
+removes that dependency. Product and Region runtime boundaries were migrated in
+subsequent passes; legacy embedded Channel port features and independent service
+topology remain separate migration work. No remote replacement is
 introduced in this slice. The final focused verification passed 206 tests:
 95 Pricing owner cases, 14 Pricing port cases, one selected server composition
 case and all 96 Commerce pricing cases. Native Pricing Admin/Storefront, Cart

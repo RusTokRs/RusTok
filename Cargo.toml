@@ -66,6 +66,7 @@ members = [
     "crates/modules/rustok-pricing/storefront",
     "crates/modules/rustok-channel/admin",
     "crates/modules/rustok-channel/ports",
+    "crates/modules/rustok-channel/embedded",
     "crates/modules/rustok-index/admin",
     "crates/modules/rustok-index/ports",
     "crates/modules/rustok-blog/cli",
@@ -523,6 +524,7 @@ rustok-cache-admin = { path = "crates/modules/rustok-cache/admin" }
 rustok-cache-ports = { path = "crates/modules/rustok-cache/ports" }
 rustok-channel = { path = "crates/modules/rustok-channel" }
 rustok-channel-ports = { path = "crates/modules/rustok-channel/ports" }
+rustok-channel-embedded = { path = "crates/modules/rustok-channel/embedded" }
 rustok-email = { path = "crates/modules/rustok-email" }
 rustok-email-ports = { path = "crates/modules/rustok-email/ports" }
 rustok-outbox = { path = "crates/modules/rustok-outbox" }
