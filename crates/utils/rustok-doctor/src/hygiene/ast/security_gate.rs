@@ -1,5 +1,6 @@
 //! Reusable security-boundary advisories: missing GraphQL enforcement and
 //! loss of typed credential-verification outcomes and public error messages.
+mod child_environment;
 mod credential_errors;
 mod graphql_public_error;
 mod http_local_carrier;
@@ -217,6 +218,9 @@ pub(in crate::hygiene) fn scan(file: &syn::File, source: &str) -> Vec<AstFinding
         } else {
             Vec::new()
         };
+    if source.contains("Command") && source.contains("envs") && source.contains("spawn") {
+        findings.extend(child_environment::scan(file));
+    }
     if (source.contains("GraphQLError") || source.contains("async_graphql"))
         && (source.contains("internal_error") || source.contains("new"))
     {

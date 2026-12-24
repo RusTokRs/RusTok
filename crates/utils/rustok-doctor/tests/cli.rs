@@ -8735,3 +8735,52 @@ fn map_error(SYNTHETIC_DB_SENTINEL: OwnerError) -> async_graphql::Error {
     assert_eq!(data["findings"][0]["pattern_id"], id);
     assert_eq!(data["security_rules"][id]["family"], "information_exposure");
 }
+
+#[test]
+fn managed_child_environment_security_review_preserves_gate_and_redaction() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let path = "src/process.rs";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join(path),
+        r#"use tokio::process::Command;
+fn launch(settings: &DeploymentSettings) -> Result<Child, Error> {
+    let mut SYNTHETIC_ENV_SENTINEL = Command::new(&settings.executable);
+    SYNTHETIC_ENV_SENTINEL.envs(&settings.environment).env("SERVICE_PASSWORD", &settings.password);
+    SYNTHETIC_ENV_SENTINEL.spawn().map_err(map_error)
+}
+"#,
+    )
+    .unwrap();
+    let ordinary = doctor(root, &["hygiene", "--path", path, "--strict", "--json"]);
+    assert!(ordinary.status.success(), "{ordinary:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&ordinary.stdout).unwrap()["total_findings"],
+        0
+    );
+    let inclusive = doctor(
+        root,
+        &[
+            "hygiene",
+            "--path",
+            path,
+            "--include-contract-review",
+            "--json",
+        ],
+    );
+    assert!(inclusive.status.success(), "{inclusive:?}");
+    assert!(String::from_utf8_lossy(&inclusive.stdout).contains("SYNTHETIC_ENV_SENTINEL"));
+    let report = doctor(root, &["security", "--path", path, "--strict", "--json"]);
+    assert!(report.status.success(), "{report:?}");
+    assert!(!String::from_utf8_lossy(&report.stdout).contains("SYNTHETIC_ENV_SENTINEL"));
+    let data: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let id = "P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT";
+    assert_eq!(data["total_findings"], 1);
+    assert_eq!(data["findings"][0]["pattern_id"], id);
+    assert_eq!(data["security_rules"][id]["family"], "information_exposure");
+    assert_eq!(
+        data["security_rules"][id]["evidence_level"],
+        "review_candidate"
+    );
+}

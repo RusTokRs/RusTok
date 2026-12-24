@@ -2288,6 +2288,88 @@ families only where another concrete live witness and distinct owner
 contract justify work; do not add broad message matching or general
 taint machinery to fill D07/D08.
 
+### D07.5/D07.6: explicit child environment is not an inheritance boundary — 2026-12-24
+
+Input main `0a2cd699`. A new reusable, nonblocking security-review
+class has a concrete live owner witness, distinct from the existing
+Debug redaction and generic command-injection checks:
+`P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT` (InformationExposure /
+ReviewCandidate). In
+`crates/modules/rustok-iggy-connector/src/lib.rs`,
+`BundledConnector::start_process` constructs the configured executable,
+supplies its explicit sibling environment map, removes the one obsolete
+Iggy path variable, sets the broker's own root credential and other
+configuration, then directly spawns (line 2532). The documented
+`BundledConnectorConfig::environment` is explicit child configuration
+but the current builder does not clear unrelated process environment.
+The host may contain authority outside the broker contract. This is a
+least-authority review candidate; actual host environment, whether
+the process is deployed, whether it consumes other credentials and
+whether some inherited inputs are intentionally required remain owner
+questions. Do not automatically clear the environment or change
+supported PATH-resolved executable behavior.
+
+The selector uses an identified std/Tokio `Command::new` on an
+explicit config parameter's executable field, an adjacent bounded
+builder sequence with the sibling environment map and a corresponding
+literal credential key and direct credential field of the same config,
+then a directly visible `spawn` (including transparent map_err/try
+wrappers). Simple conditional branches may only perform recognized
+builder operations. It stops on unknown/escaping calls, aliases,
+unrecognized macros/arguments, local item or binding shadow,
+unresolved/competing command imports or clear operations. The
+conditional Iggy import and function are matched by exactly identical
+production cfg tokens, without evaluating target configuration or
+inferring arbitrary equivalent predicates. Builder scanning has
+eight-statement and 16-call bounds, bounded field/macro recognition,
+one file-level import summary and at most one binding collection per
+candidate body. No general effect analysis, global environment
+enumeration or subprocess execution in the scanner.
+
+**Distinct controls:** managed native role startup uses the canonical
+`rustok-runtime::native_process::command` (cleared-environment helper);
+module build/materializer/launcher, static distribution and Cosign
+have visible environment clearing or a dedicated helper. Migrations'
+pg_dump verifier also starts with a clear before constructing its
+explicit libpq environment. These are not flagged. Operator backup
+tools deliberately rely on ambient libpq connection inputs and local
+developer build commands can need environment-provided toolchain
+configuration; neither is an explicit configured credential child of
+this shape. No historical-only pattern was added for recently fixed
+Cosign or worker boundaries.
+
+**Comparison/evidence:** the [standard Command documentation](https://doc.rust-lang.org/std/process/struct.Command.html)
+distinguishes explicit additions from inherited variables.
+`envs` and single-key `env_remove` leave other parent variables
+inherited. Isolated two-process tests use pinned Tokio 1.54.1 and Rust
+1.100.1, start the synthetic parent with an empty environment plus one
+synthetic host-only marker, then launch a dedicated child with an
+explicit map, a synthetic credential and unrelated env_remove. The
+marker reaches the child without env_clear and does not with the clear;
+the explicitly supplied child credential remains in both. Both tests
+and pinned Clippy pass. No real host secret, actual broker, external
+network service or user credential is exercised. CodeQL's
+[uncontrolled command line](https://codeql.github.com/codeql-query-help/rust/rust-command-line-injection/)
+targets untrusted command construction, not a requirement to constrain
+ambient inputs on a separately configured managed process. General
+sensitive-data flows remain independent. No standalone owner CodeQL
+analysis or actual alert absence is claimed.
+
+**Verification:** one focused source test with positive and negative
+controls, 22 security CLI tests and two isolated process tests (25
+total), pinned Clippy, fmt and documentation checks. Security coverage
+now has 55 IDs (54 source, one compiler, 34 contract review), including
+five InformationExposure rules (four potential-vulnerability and one
+review-candidate profile); all former IDs and gate policies retained.
+Expanded inclusive comparison across the previous 21 scopes plus Iggy,
+its connector, workers, runtime, build/publication, backup and migrations:
+4,220 files, all 1,570 previous full finding records unchanged, precisely
+one new Iggy candidate, no AST parse failures. Staged remediation gate
+and strict new-hygiene delta also pass.
+Full package, owner runtime and workspace integration tests remain
+with the maintainer. No owner or CI change. D08 is still conditional
+on the actual managed Rust CodeQL comparison.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

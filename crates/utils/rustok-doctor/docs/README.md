@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 53 source diagnostics and one optional compiler
+The current map contains 54 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -177,6 +177,18 @@ unreturned intermediates, ordinary validation and classified messages
 remain outside the selector. Custom redaction, unmodeled carrier
 projections, ordinary non-500 validation/conflict responses and
 arbitrary strings are not inferred.
+
+The `P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT` advisory recognizes
+a directly constructed std/Tokio managed child whose executable and
+explicit environment map are sibling fields of a config parameter, and
+whose builder sets a matching configured credential before a visible
+direct spawn. Only bounded non-escaping builder steps and simple
+builder-only conditional branches are considered. Clearing the
+environment, ambiguous command identity, unknown helpers, aliases,
+unrelated command configuration or mismatched cfg predicates stop the
+proof. An explicit map alone does not clear the parent's environment;
+verify the owner deployment and allowed inputs rather than treating
+every ordinary subprocess as a security failure.
 
 The `P-DEBUG-CONFIG-SECRET-REDACTION` review checks documented host
 settings/database/JWT, Cache deployment settings, Iggy runtime and connector

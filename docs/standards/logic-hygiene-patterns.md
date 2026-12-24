@@ -4929,6 +4929,12 @@ and [RBAC role fences](../../crates/modules/rustok-rbac/src/role_grant_revision.
 - **Evidence:** [Server settings](../../apps/server/src/common/settings.rs), [Host config](../../apps/server/src/host.rs), [Iggy config](../../crates/modules/rustok-iggy/src/config.rs), [Iggy connector](../../crates/modules/rustok-iggy-connector/src/lib.rs), [Storage config](../../crates/utils/rustok-storage/src/runtime.rs). Source regressions authored; compilation and execution remain maintainer verification.
 
 
+### P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT — explicit child inputs do not clear inherited environment
+
+- **Category:** Information exposure and managed process admission. **Review:** A locally constructed std/Tokio Command uses a configured executable and its sibling explicit environment map, sets a corresponding credential field from the same parameter, and directly spawns without clearing inherited environment. The bounded source selector follows only a short sequence of non-escaping builder calls, including simple branches with only recognized builder operations; unknown calls, aliases, unsupported conditional imports, cleared environments and helper-owned commands remain unassessed. Matching production cfg import/function predicates are supported without evaluating target configurations. `envs` adds or replaces entries, and `env_remove` removes only explicitly named entries; neither establishes a least-authority environment boundary.
+- **Correction:** Confirm the owner deployment contract. If isolation is required, clear inherited environment before supplying the approved inputs, preserving explicit executable lookup and necessary platform/runtime configuration. Do not remove required operator credentials indiscriminately. This is a review candidate, not proof actual host secrets are present or accessed.
+- **Evidence:** [Iggy bundled child startup](../../crates/modules/rustok-iggy-connector/src/lib.rs) uses an explicit configured map and dedicated broker credentials; [native role command](../../crates/libs/rustok-runtime/src/native_process.rs) provides a cleared-environment control. Synthetic isolated parent/child tests observe marker inheritance versus a cleared environment without reading genuine secrets.
+
 ## 5. Rust-Specific Semantic Hygiene
 
 These rules cover language and runtime failure modes that are not fully represented

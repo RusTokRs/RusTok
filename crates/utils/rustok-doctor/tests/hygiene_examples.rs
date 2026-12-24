@@ -9186,3 +9186,81 @@ fn map_other(error: crate::OwnerError) -> FieldError {
         assert!(selected(&variant).is_empty(), "{variant}");
     }
 }
+
+#[test]
+fn managed_child_ambient_environment_requires_configured_spawn_without_clear() {
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("crates/module/src/process.rs"), source)
+            .into_iter()
+            .filter(|finding| finding.pattern_id == "P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT")
+            .collect::<Vec<_>>()
+    };
+    let source = r#"#[cfg(all(feature = "broker", not(target_os = "windows")))]
+use tokio::{process::Command, time::sleep};
+impl ManagedBroker {
+    #[cfg(all(feature = "broker", not(target_os = "windows")))]
+    fn start(config: &ConnectorConfig) -> Result<Child, Error> {
+        let mut command = Command::new(&config.bundled.executable);
+        command.args(&config.bundled.arguments)
+            .envs(&config.bundled.environment)
+            .env_remove("BROKER_OLD_PATH")
+            .env("BROKER_ROOT_PASSWORD", &config.external.password)
+            .env("BROKER_TCP_ADDRESS", format!("127.0.0.1:{}", config.bundled.port));
+        if config.bundled.http_port == 0 {
+            command.env("BROKER_HTTP_ENABLED", "false");
+        } else {
+            command.env("BROKER_HTTP_ENABLED", "true").env("BROKER_HTTP_ADDRESS", format!("127.0.0.1:{}", config.bundled.http_port));
+        }
+        command.spawn().map_err(map_error)
+    }
+}
+"#;
+    let hits = selected(source);
+    assert_eq!(
+        hits.iter().map(|hit| hit.line).collect::<Vec<_>>(),
+        [17],
+        "{hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .all(|hit| hit.confidence == rustok_doctor::Confidence::Heuristic)
+    );
+    let qualified = source.replace("Command::new", "std::process::Command::new");
+    assert_eq!(selected(&qualified).len(), 1);
+
+    for variant in [
+        source.replace("command.args", "command.env_clear().args"),
+        source.replace("command.spawn()", "command.env_clear().spawn()"),
+        source.replace("command.env(\"BROKER_HTTP_ENABLED\", \"false\")", "command.env_clear().env(\"BROKER_HTTP_ENABLED\", \"false\")"),
+        source.replace(".envs(&config.bundled.environment)", ".envs(&other.environment)"),
+        source.replace(".envs(&config.bundled.environment)", ".envs(make_map())"),
+        source.replace(".envs(&config.bundled.environment)", ".envs(&config.external.environment)"),
+        source.replace("&config.external.password", "&other.password"),
+        source.replace("&config.external.password", "\"public\""),
+        source.replace("BROKER_ROOT_PASSWORD", "BROKER_PUBLIC_NAME"),
+        source.replace("Command::new(&config.bundled.executable)", "managed_command(config)"),
+        source.replace("use tokio::{process::Command, time::sleep};", "use unrelated::Command;"),
+        source.replacen("feature = \"broker\"", "feature = \"other\"", 1),
+        source.replace("        command.spawn()", "        configure(&mut command);\n        command.spawn()"),
+        source.replace("        command.spawn()", "        let alias = &mut command;\n        alias.env_clear();\n        command.spawn()"),
+        source.replace("        command.spawn()", "        let mut command = unrelated();\n        command.spawn()"),
+        source.replace("        command.spawn()", "        other.spawn()"),
+        source.replace("        command.spawn()", "        command.output()"),
+        source.replace("command.args(&config.bundled.arguments)", "command.args(opaque!())"),
+        source.replace("command.args(&config.bundled.arguments)", "command.args(configure(&mut command))"),
+        source.replace("fn start(config", "#[cfg(test)]\n    fn start(config"),
+        source.replace("impl ManagedBroker", "mod tokio {}\nimpl ManagedBroker"),
+    ] {
+        assert!(selected(&variant).is_empty(), "{variant}");
+    }
+
+    let straight = r#"fn launch(settings: &DeploymentSettings) -> Result<Child, Error> {
+        let mut child = std::process::Command::new(&settings.executable);
+        child.envs(&settings.environment);
+        child.env("SERVICE_API_KEY", &settings.api_key);
+        let process = child.spawn()?;
+        Ok(process)
+    }"#;
+    assert_eq!(selected(straight).len(), 1);
+    assert!(selected(&straight.replace("child.envs", "child.env_clear().envs")).is_empty());
+}
