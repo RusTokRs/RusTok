@@ -9,13 +9,12 @@ use rustok_blog::{BlogError, CreateTagInput, PostService, TagService, dto::Creat
 use rustok_content_orchestration::in_process_blog_taxonomy_port;
 use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use rustok_test_utils::db::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
+use rustok_test_utils::{
+    postgres_fixture::{PostgresDatabase, with_postgres_database as supervised_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
-    TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait,
     sea_query::{Alias, Expr, Query},
 };
 use uuid::Uuid;
@@ -39,33 +38,24 @@ async fn insert_tenant(db: &DatabaseConnection) -> Uuid {
 
 async fn with_postgres_database<F, Fut>(prefix: &str, scenario: F)
 where
-    F: FnOnce(DatabaseConnection, String) -> Fut + Send + 'static,
+    F: FnOnce(DatabaseConnection, PostgresDatabase) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
     let url = postgres_support::postgres_database_url().unwrap();
-    let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name(prefix);
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&url, &name);
-    let result = tokio::spawn(async move {
-        scenario(connect_postgres(&url).await.unwrap(), url).await;
+    supervised_postgres_database(&url, &name, |fixture| async move {
+        scenario(fixture.connection(), fixture).await;
+        Ok::<(), std::convert::Infallible>(())
     })
-    .await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+    .await
+    .unwrap();
 }
 
-async fn postgres_waiter_connection(url: &str, application_name: &str) -> DatabaseConnection {
-    let mut options = ConnectOptions::new(url.to_owned());
-    options
-        .max_connections(1)
-        .min_connections(1)
-        .sqlx_logging(false);
-    let worker = Database::connect(options).await.unwrap();
+async fn postgres_waiter_connection(
+    fixture: &PostgresDatabase,
+    application_name: &str,
+) -> DatabaseConnection {
+    let worker = fixture.connect_single_session().await.unwrap();
     worker
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -471,7 +461,7 @@ async fn postgres_blog_storage_identity_is_immutable() {
 #[tokio::test]
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
-    with_postgres_database("blog_route_target_lock", |db, url| async move {
+    with_postgres_database("blog_route_target_lock", |db, fixture| async move {
         support::apply_blog_schema(&db).await.unwrap();
         let tenant = insert_tenant(&db).await;
         let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -497,8 +487,9 @@ async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
             .unwrap();
 
         let delete_worker =
-            postgres_waiter_connection(&url, "blog_route_delete_waiter").await;
-        let delete = tokio::spawn(async move {
+            postgres_waiter_connection(&fixture, "blog_route_delete_waiter").await;
+        let mut delete = tokio::task::JoinSet::new();
+        delete.spawn(async move {
             delete_worker
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
@@ -509,8 +500,9 @@ async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
         });
         wait_for_postgres_lock_waiter(&db, "blog_route_delete_waiter").await;
         insert_hold.commit().await.unwrap();
-        let error = delete
+        let error = delete.join_next()
             .await
+            .unwrap()
             .unwrap()
             .expect_err("the post delete must observe the committed route");
         assert!(
@@ -540,8 +532,9 @@ async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
             .unwrap();
 
         let insert_worker =
-            postgres_waiter_connection(&url, "blog_route_insert_waiter").await;
-        let insert = tokio::spawn(async move {
+            postgres_waiter_connection(&fixture, "blog_route_insert_waiter").await;
+        let mut insert = tokio::task::JoinSet::new();
+        insert.spawn(async move {
             insert_worker
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
@@ -553,8 +546,9 @@ async fn postgres_blog_route_target_insert_and_delete_are_serialized() {
         });
         wait_for_postgres_lock_waiter(&db, "blog_route_insert_waiter").await;
         delete_hold.commit().await.unwrap();
-        let error = insert
+        let error = insert.join_next()
             .await
+            .unwrap()
             .unwrap()
             .expect_err("the route insert must reject the deleted target");
         assert!(

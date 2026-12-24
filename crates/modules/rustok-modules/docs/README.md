@@ -773,6 +773,16 @@ passed (34 passed, one PostgreSQL test ignored); its serving-closure fixture
 now supplies the descriptor payload digest rather than the OCI manifest digest.
 PostgreSQL runtime verification remains separate.
 
+The database-only native drain scenarios acquire a separate exclusively owned
+PostgreSQL database per scenario through the shared test fixture supervisor.
+Schema-local cases retain a registered one-session search_path, while the
+active-worker case retains the public journal. The dev dependency explicitly
+disables the test transport fallback; no owner transaction evidence relies
+on a mock transport. Scoped CI selects the maintenance-window and active-worker
+cases with a disposable database, not stock CLI/native binaries. The remaining
+successor boot and rollback rehearsal process scopes have their distinct
+manual lifetime contract and are not claimed as supervised yet.
+
 The stock native-rollout test fixtures use a single narrowly justified stdout
 sink for their 17 existing `PASS:` evidence markers. Fixture bridge shutdown
 asserts cancellation rather than discarding the join result; expected

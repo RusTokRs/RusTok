@@ -39,6 +39,15 @@ channel context for delivery surfaces and channel-aware runtime resolution.
 - `npm run verify:channel:resolution-contract` for no-compile guardrail of resolution order and built-in host fast-path decision
 - `npm run verify:channel:proof-points` for no-compile guardrail of current channel-aware proof points in `rustok-pages`, `rustok-blog`, `rustok-commerce` and `rustok-forum`
 
+The ignored PostgreSQL lifecycle and standalone Index identity scenarios
+require the explicit disposable `RUSTOK_MIGRATION_SMOKE_ADMIN_URL`. All five
+database scopes now use the shared exclusive fixture supervisor. Concurrent
+lifecycle contenders are abort-on-drop tasks; the standalone service is
+registered before readiness polling. The scoped Test utilities CI runs the
+task-cancellation check, three small actual PostgreSQL owner cases, the
+SQLite translation case, and type-checks the standalone service target.
+The large combined lifecycle and live standalone runtime remain manual.
+
 ## Related documents
 
 - [README crate](../README.md)

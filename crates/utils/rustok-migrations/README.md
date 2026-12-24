@@ -308,6 +308,14 @@ ordered table row multisets. Text representations preserve numeric precision,
 SQL NULL, duplicates and JSON source values. Each journal must match its own
 executable plan; consolidated journal identities may differ.
 
+The PostgreSQL observation regression uses two exclusively acquired
+`template0` databases in the shared group supervisor. A partial creation
+failure cannot authorize removing the colliding database. Bounded opaque
+observer processes must settle successfully before fixture cleanup is allowed;
+an uncertain process/reader failure retains the owned group for recovery.
+The production verification algorithm and role/template-specific harness
+remain unchanged.
+
 The observer requires complete read privileges and quiescent fixture writers.
 Fixture URLs explicitly name their host, user and database and currently do not
 accept query options or fragments. IPv6 and percent-encoded identities are
@@ -503,3 +511,10 @@ released-prefix/installer coverage and trusted replacement admission remain
 pending in the [canonical plan](../../../docs/guides/safe-database-migrations-and-squashing.md).
 Fresh-session restart tests cover committed boundaries; they do not establish
 process-crash recovery for every production migration or external side effect.
+
+
+The ignored `execution::tests::postgres_installer_retries_with_the_shared_writer_lock`
+scenario uses the shared exclusive disposable PostgreSQL supervisor and the
+explicit `RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL`. It retains the separate
+session-bound StepRunner and advisory writer-lock assertions; the scoped Test
+utilities CI runs that exact owner test without the full composition.

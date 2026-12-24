@@ -90,3 +90,29 @@ async fn domain_and_contract_streams_keep_order_identity_and_tenant_isolation() 
     assert!(transport.recorded_contract_events().is_empty());
     assert!(transport.recorded_domain_events().is_empty());
 }
+
+// Database/process-only consumers can disable the compatibility fallback
+// without changing the shared event recorder or any production transport.
+#[tokio::test]
+async fn mock_transactional_fallback_matches_requested_feature() {
+    use rustok_core::Error;
+    use rustok_test_utils::{mock_transactional_event_bus, setup_test_db};
+    use sea_orm::TransactionTrait;
+
+    let db = setup_test_db().await;
+    let txn = db.begin().await.unwrap();
+    let result = mock_transactional_event_bus()
+        .publish_in_tx(&txn, Uuid::new_v4(), None, created(Uuid::new_v4()))
+        .await;
+    if cfg!(feature = "test-transport-fallback") {
+        assert!(
+            result.is_ok(),
+            "the explicit test compatibility mode accepts a mock publication"
+        );
+    } else {
+        assert!(
+            matches!(result, Err(Error::Validation(message)) if message.starts_with("event transport does not support owner-transaction writes"))
+        );
+    }
+    txn.rollback().await.unwrap();
+}

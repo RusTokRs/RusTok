@@ -13,6 +13,7 @@ use rustok_index::{
     materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
 };
 use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
+use rustok_test_utils::postgres_fixture::PostgresDatabase;
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
@@ -61,6 +62,9 @@ struct TestDatabase {
     writer: DatabaseConnection,
     database_url: String,
     schema_name: String,
+    // Present only for the independent-store comparison. Schema-only
+    // fixtures retain their previous external database contract.
+    owned_fixture: Option<PostgresDatabase>,
 }
 
 impl TestDatabase {
@@ -78,13 +82,36 @@ impl TestDatabase {
             }
             return Ok(None);
         };
-        let control = connect(&database_url).await?;
+        Self::setup_in_database(database_url, include_product, None)
+            .await
+            .map(Some)
+    }
+
+    #[cfg(all(
+        feature = "mod-pricing",
+        feature = "mod-region",
+        feature = "mod-inventory"
+    ))]
+    async fn setup_owned(fixture: &PostgresDatabase) -> TestResult<Self> {
+        Self::setup_in_database(fixture.url().to_owned(), false, Some(fixture.clone())).await
+    }
+
+    async fn setup_in_database(
+        database_url: String,
+        include_product: bool,
+        owned_fixture: Option<PostgresDatabase>,
+    ) -> TestResult<Self> {
+        let control = match &owned_fixture {
+            Some(fixture) => fixture.connect_single_session().await?,
+            None => connect(&database_url).await?,
+        };
         let suffix = Uuid::new_v4().simple().to_string();
         let schema_name = format!("rustok_index_link_availability_{suffix}");
         control
             .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema_name}""#))
             .await?;
-        let migration = scoped_connection(
+        let migration = scoped_fixture_connection(
+            owned_fixture.as_ref(),
             &database_url,
             &schema_name,
             &format!("idx_link_availability_migration_{suffix}"),
@@ -115,34 +142,39 @@ impl TestDatabase {
                 .await?;
         }
 
-        Ok(Some(Self {
+        Ok(Self {
             control,
             migration,
-            work: scoped_connection(
+            work: scoped_fixture_connection(
+                owned_fixture.as_ref(),
                 &database_url,
                 &schema_name,
                 &format!("idx_link_availability_work_{suffix}"),
             )
             .await?,
-            source: scoped_connection(
+            source: scoped_fixture_connection(
+                owned_fixture.as_ref(),
                 &database_url,
                 &schema_name,
                 &format!("idx_link_availability_source_{suffix}"),
             )
             .await?,
-            mutation: scoped_connection(
+            mutation: scoped_fixture_connection(
+                owned_fixture.as_ref(),
                 &database_url,
                 &schema_name,
                 &format!("idx_link_availability_mutation_{suffix}"),
             )
             .await?,
-            query: scoped_connection(
+            query: scoped_fixture_connection(
+                owned_fixture.as_ref(),
                 &database_url,
                 &schema_name,
                 &format!("idx_link_availability_query_{suffix}"),
             )
             .await?,
-            writer: scoped_connection(
+            writer: scoped_fixture_connection(
+                owned_fixture.as_ref(),
                 &database_url,
                 &schema_name,
                 &format!("idx_link_availability_writer_{suffix}"),
@@ -150,12 +182,14 @@ impl TestDatabase {
             .await?,
             database_url,
             schema_name,
-        }))
+            owned_fixture,
+        })
     }
 
     async fn fresh_query_runtime(&self) -> TestResult<SharedIndexQueryRuntime> {
         let suffix = Uuid::new_v4().simple().to_string();
-        let query = scoped_connection(
+        let query = scoped_fixture_connection(
+            self.owned_fixture.as_ref(),
             &self.database_url,
             &self.schema_name,
             &format!("idx_link_availability_restart_query_{suffix}"),
@@ -9123,7 +9157,19 @@ async fn scoped_connection(
     schema_name: &str,
     application_name: &str,
 ) -> TestResult<DatabaseConnection> {
-    let db = connect(database_url).await?;
+    scoped_fixture_connection(None, database_url, schema_name, application_name).await
+}
+
+async fn scoped_fixture_connection(
+    fixture: Option<&PostgresDatabase>,
+    database_url: &str,
+    schema_name: &str,
+    application_name: &str,
+) -> TestResult<DatabaseConnection> {
+    let db = match fixture {
+        Some(fixture) => fixture.connect_single_session().await?,
+        None => connect(database_url).await?,
+    };
     db.execute_unprepared(&format!(r#"SET search_path TO "{schema_name}""#))
         .await?;
     db.execute_unprepared(&format!("SET application_name TO '{application_name}'"))

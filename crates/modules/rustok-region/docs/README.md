@@ -72,6 +72,11 @@ defines this shared-database contract.
 
 ## Verification
 
+The ignored PostgreSQL create/read and repeatable-snapshot scenario uses the
+shared exclusive disposable database supervisor and requires
+`RUSTOK_REGION_TEST_POSTGRES_URL`. The scoped Test utilities workflow executes
+that exact owner test on job-local PostgreSQL.
+
 - `cargo xtask module validate region`
 - `cargo xtask module test region`
 - `cargo test -p rustok-region --lib --test region_service_test --test module`

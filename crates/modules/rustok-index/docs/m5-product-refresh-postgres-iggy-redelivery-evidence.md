@@ -184,6 +184,17 @@ disposable PostgreSQL databases and uses a unique stream on a disposable Iggy br
 provisions a tenant, the runtime-selected Index schemas through the Index registration API, and an
 empty Flex snapshot in Product's local projection before startup. It does not exercise Flex refresh.
 
+Fixture ownership follow-up (2026-12-24): the three databases are now acquired
+exclusively under one `with_postgres_databases` supervisor. Each of the four
+direct processes is registered before its readiness wait; the readiness probe
+uses `PostgresChild::try_wait` without transferring cleanup ownership. On error,
+panic or cancellation, the supervisor joins the worker, reaps all direct
+children before closing pools and only then drops acquired databases. An
+unconfirmed child exit retains the databases for recovery. This is a fixture
+change, not new broker/host runtime evidence; repeat the existing maintainer
+command below. The two historical execution results still describe their
+original revisions.
+
 An authenticated `UpdateProduct` call changes a localized title. The test checks that the pending
 refresh names the committed root event and carries the exact Product revision from gRPC replay.
 Once the relay starts, the host fetches the projection over gRPC and applies the mutation under its

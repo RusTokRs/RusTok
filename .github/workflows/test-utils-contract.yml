@@ -8,12 +8,35 @@ on:
       - "Cargo.lock"
       - "crates/utils/rustok-test-utils/**"
       - "crates/modules/rustok-blog/tests/**"
+      - "crates/modules/rustok-blog/src/services/post/tests/admin_list_filters.rs"
+      - "crates/modules/rustok-blog/src/services/scheduler/scheduled_publish_worker_tests.rs"
       - "crates/modules/rustok-blog/Cargo.toml"
       - "crates/modules/rustok-digital-key/src/controllers/tests.rs"
       - "crates/modules/rustok-digital-key/src/controllers/tests/**"
       - "crates/modules/rustok-digital-key/Cargo.toml"
       - "crates/modules/rustok-outbox/tests/transactional_events_integration_test.rs"
+      - "crates/modules/rustok-outbox/tests/service_iggy.rs"
+      - "crates/modules/rustok-outbox/tests/support/**"
       - "crates/modules/rustok-outbox/Cargo.toml"
+      - "crates/modules/rustok-taxonomy/tests/translation_target_postgres.rs"
+      - "crates/modules/rustok-channel/tests/**"
+      - "crates/modules/rustok-channel/Cargo.toml"
+      - "crates/modules/rustok-region/tests/**"
+      - "crates/modules/rustok-region/Cargo.toml"
+      - "crates/modules/rustok-pricing/tests/storefront_process.rs"
+      - "crates/modules/rustok-product/tests/flex_schema_projection.rs"
+      - "crates/modules/rustok-pricing/Cargo.toml"
+      - "crates/modules/rustok-distribution/src/product_index/storefront_federation_postgres.rs"
+      - "crates/modules/rustok-distribution/src/product_index/variant_replay_postgres_tests.rs"
+      - "crates/modules/rustok-distribution/src/inventory_index/tests/**"
+      - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"
+      - "crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres/federated*.rs"
+      - "crates/utils/rustok-migrations/src/execution.rs"
+      - "crates/utils/rustok-migrations/src/verification.rs"
+      - "crates/modules/rustok-modules/Cargo.toml"
+      - "crates/modules/rustok-modules/src/distribution_rollout.rs"
+      - "crates/utils/rustok-installer-persistence/tests/postgres_base_distribution_import.rs"
+      - "crates/utils/rustok-installer-persistence/tests/support/native_handoff.rs"
       - "crates/libs/rustok-core/src/events/**"
       - "scripts/verify/verify-code-quality.sh"
   workflow_dispatch:
@@ -90,6 +113,13 @@ jobs:
             cargo tree --locked -p "$package" -e normal,build,dev --prefix none > "$package-test-tree.txt"
             grep -m1 -F 'rustok-test-utils v' "$package-test-tree.txt"
           done
+          cargo tree --locked -p rustok-test-utils --no-default-features -e features -i rustok-core > strict-core-features.txt
+          if grep -F 'feature "test-transport-fallback"' strict-core-features.txt; then
+            echo "::error::strict fixture graph activated the fallback"
+            exit 1
+          fi
+          cargo tree --locked -p rustok-test-utils --no-default-features --features test-transport-fallback -e features -i rustok-core > opt-in-core-features.txt
+          grep -F 'rustok-core feature "test-transport-fallback"' opt-in-core-features.txt
           cargo tree --locked -p rustok-test-utils --no-default-features -e normal,build --depth 1 --prefix none > default-direct.txt
           cargo tree --locked -p rustok-test-utils --no-default-features --features axum,jwt -e normal,build --depth 1 --prefix none > opt-in-direct.txt
           for dependency in axum aws-lc-rs pem; do
@@ -105,6 +135,14 @@ jobs:
       - name: Repeat fixture isolation serially
         if: matrix.profile == 'shared'
         run: cargo test --locked -p rustok-test-utils --no-default-features --test fixtures --test events --test calls -- --test-threads=1
+      - name: Verify explicit opt-in mock transport fallback
+        if: matrix.profile == 'shared'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --no-default-features --features test-transport-fallback --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee fallback-opt-in.log
+          grep -Eq '^running 1 test$' fallback-opt-in.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' fallback-opt-in.log
       - name: Documentation tests
         if: matrix.profile == 'shared'
         run: cargo test --locked -p rustok-test-utils --doc
@@ -139,6 +177,18 @@ jobs:
           cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact | tee outbox-rejection.log
           grep -Eq '^running 1 test$' outbox-rejection.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' outbox-rejection.log
+
+      - name: Type-check independent Outbox relay fixture without external services
+        if: matrix.profile == 'outbox'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p rustok-outbox --no-default-features --features service -e features > outbox-service-feature-tree.txt
+          if grep -F 'feature "test-transport-fallback"' outbox-service-feature-tree.txt; then
+            echo "::error::Outbox relay fixture must not activate the test transport fallback"
+            exit 1
+          fi
+          cargo check --locked -p rustok-outbox --no-default-features --features service --test service_iggy
 
   disposable-postgres:
     name: Disposable PostgreSQL fixture ownership
@@ -177,8 +227,163 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           cargo test --locked -p rustok-test-utils --no-default-features --test postgres_fixture -- --ignored | tee postgres-fixture.log
-          grep -Eq '^running 6 tests$' postgres-fixture.log
-          grep -Eq 'test result: ok\. 6 passed; 0 failed; 0 ignored' postgres-fixture.log
+          grep -Eq '^running 8 tests$' postgres-fixture.log
+          grep -Eq 'test result: ok\. 8 passed; 0 failed; 0 ignored' postgres-fixture.log
+
+      - name: Verify isolated Taxonomy journal late-commit fixture
+        env:
+          RUSTOK_TAXONOMY_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-taxonomy --test translation_target_postgres change_cursor_keeps_a_write_that_commits_after_a_later_insert -- --exact --nocapture | tee taxonomy-journal.log
+          grep -Eq '^running 1 test$' taxonomy-journal.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' taxonomy-journal.log
+
+      - name: Verify small Channel owner fixtures and task cancellation
+        env:
+          RUSTOK_MIGRATION_SMOKE_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-channel --test lifecycle_invariants_postgres fixture_tasks_abort_when_owner_is_dropped -- --exact | tee channel-task.log
+          grep -Eq '^running 1 test$' channel-task.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' channel-task.log
+          for scenario in historical_channel_lifecycle_migration_rolls_back_on_its_own_schema channel_write_reference_port_pins_identity_until_consumer_commit channel_translation_provider_round_trip_on_postgres; do
+            cargo test --locked -p rustok-channel --test lifecycle_invariants_postgres "$scenario" -- --ignored --exact | tee "channel-$scenario.log"
+            grep -Eq '^running 1 test$' "channel-$scenario.log"
+            grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' "channel-$scenario.log"
+          done
+          cargo test --locked -p rustok-channel --test lifecycle_invariants_sqlite channel_translation_provider_round_trip_on_sqlite -- --exact | tee channel-translation-sqlite.log
+          grep -Eq '^running 1 test$' channel-translation-sqlite.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' channel-translation-sqlite.log
+          cargo check --locked -p rustok-channel --features service --test index_identity_postgres
+
+      - name: Verify isolated Region PostgreSQL owner read snapshot
+        env:
+          RUSTOK_REGION_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-region --test region_service_test postgres_create_and_resolve_region_by_country -- --ignored --exact | tee region-snapshot.log
+          grep -Eq '^running 1 test$' region-snapshot.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' region-snapshot.log
+
+      - name: Type-check supervised standalone Pricing processes
+        run: cargo check --locked -p rustok-pricing --features service --test storefront_process
+
+      - name: Verify supervised migration writer retry
+        env:
+          RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-migrations --no-default-features --lib execution::tests::postgres_installer_retries_with_the_shared_writer_lock -- --ignored --exact | tee migration-writer.log
+          grep -Eq '^running 1 test$' migration-writer.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' migration-writer.log
+
+      - name: Verify template0 migration observation on supervised independent databases
+        env:
+          RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Use the exact PostgreSQL 16 client already in the job-local service.
+          # The runner image need not provide a particular PostgreSQL client.
+          [[ "$POSTGRES_CONTAINER" =~ ^[[:xdigit:]]{64}$ ]]
+          docker_bin="$(command -v docker)"
+          wrapper="$RUNNER_TEMP/rustok-pg16-dump"
+          {
+            printf '#!/bin/bash\n'
+            # The observer clears the environment, then passes libpq connection
+            # fields explicitly. Forward their names, not secret values in argv.
+            printf 'exec %q exec --user postgres --env PGHOST --env PGPORT --env PGDATABASE --env PGUSER --env PGPASSWORD --env PGCLIENTENCODING --env PGCONNECT_TIMEOUT --env PGOPTIONS --env LC_ALL %q pg_dump "$@"\n' "$docker_bin" "$POSTGRES_CONTAINER"
+          } > "$wrapper"
+          chmod 700 "$wrapper"
+          export RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP="$wrapper"
+          "$RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP" --version | grep -E 'PostgreSQL\) 16\.'
+          cargo test --locked -p rustok-migrations --no-default-features --lib verification::tests::postgres_detects_schema_data_privilege_and_enforcement_changes -- --ignored --exact | tee migration-observation.log
+          grep -Eq '^running 1 test$' migration-observation.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' migration-observation.log
+
+      - name: Verify database-only Modules native drain without test transport fallback
+        env:
+          RUSTOK_MODULES_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p rustok-modules --no-default-features -e features -i rustok-core > modules-features.txt
+          if grep -F 'feature "test-transport-fallback"' modules-features.txt; then
+            echo "::error::Modules owner evidence must not enable the non-transactional fallback"
+            exit 1
+          fi
+          cargo test --locked -p rustok-modules --no-default-features --lib distribution_rollout::tests::postgres_native_drain_database_only_ownership -- --ignored --exact | tee modules-native-db.log
+          grep -Eq '^running 1 test$' modules-native-db.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' modules-native-db.log
+
+  distribution-postgres:
+    name: Independent Distribution PostgreSQL ownership
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-distribution-postgres
+      - name: Verify independent Product and Index database federation
+        env:
+          RUSTOK_INDEX_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-distribution --features mod-product --lib product_index::storefront_shadow_postgres_tests::federation::postgres_federates_display_tags_over_separate_databases -- --ignored --exact | tee index-federation.log
+          grep -Eq '^running 1 test$' index-federation.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' index-federation.log
+
+      - name: Compile supervised Inventory and Index owner lifecycle without execution
+        run: cargo test --locked -p rustok-distribution --features mod-inventory --lib --no-run
+
+      - name: Type-check separate Commerce and Index comparison with marketplace witnesses
+        run: cargo check --locked -p rustok-distribution --features mod-inventory,mod-pricing,mod-region,mod-marketplace_listing --test product_linked_target_availability_equivalence_postgres
+
+  installer-persistence-typecheck:
+    name: Supervised Installer fixture type-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-installer-persistence-typecheck
+      - name: Compile signed and native prepared Core fixture without execution
+        run: cargo check --locked -p rustok-installer-persistence --test postgres_base_distribution_import --no-default-features
 
   blog-postgres:
     name: Blog owner PostgreSQL contracts
@@ -222,3 +427,25 @@ jobs:
           cargo test --locked -p rustok-blog --test widgets postgres_widget_owner_preview_contract -- --ignored --exact | tee blog-widgets-postgres.log
           grep -Eq '^running 1 test$' blog-widgets-postgres.log
           grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-widgets-postgres.log
+
+      - name: Verify remaining supervised Blog PostgreSQL owner scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-blog --test post_edit_postgres postgres_execution_requires_explicit_test_database_configuration -- --exact | tee blog-explicit-admission.log
+          grep -Eq '^running 1 test$' blog-explicit-admission.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-explicit-admission.log
+          for target_count in database_profiles:5 storage_identity_profiles:3 post_creation_postgres:2 post_edit_postgres:1; do
+            target="${target_count%:*}"
+            count="${target_count##*:}"
+            cargo test --locked -p rustok-blog --test "$target" -- --ignored --test-threads=1 | tee "blog-$target.log"
+            grep -Eq "^running $count tests?$" "blog-$target.log"
+            grep -Eq "test result: ok\. $count passed; 0 failed; 0 ignored" "blog-$target.log"
+          done
+          cargo test --locked -p rustok-blog --lib services::post::tests::admin_list_filters::postgres_title_filter_and_locale_storage_contract -- --ignored --exact | tee blog-owner-lib.log
+          grep -Eq '^running 1 test$' blog-owner-lib.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-owner-lib.log
+          # Scheduler is runtime-gated; do not mistake a zero-match run for proof.
+          cargo test --locked -p rustok-blog --features runtime --lib services::scheduler::scheduled_publish_worker_tests::postgres_cursor_cas_between_worker_connections -- --ignored --exact | tee blog-scheduler-lib.log
+          grep -Eq '^running 1 test$' blog-scheduler-lib.log
+          grep -Eq 'test result: ok\. 1 passed; 0 failed; 0 ignored' blog-scheduler-lib.log

@@ -254,11 +254,21 @@ walkDirectory(
   },
 );
 
-const localePorts = readWorkspaceFile("crates/modules/rustok-tenant/src/ports.rs");
-const sharedLocalePort = localePorts.match(
+// The portable Tenant ports package owns the contract; the native runtime
+// must reexport it rather than redeclare a potentially writable variant.
+const portableLocalePorts = readWorkspaceFile("crates/modules/rustok-tenant/ports/src/lib.rs");
+const nativeLocalePorts = readWorkspaceFile("crates/modules/rustok-tenant/src/ports.rs");
+const sharedLocalePort = portableLocalePorts.match(
   /pub trait TenantLocalePolicyPort[^\{]*\{([^}]*)\}/s,
-)?.[1];
-if (!sharedLocalePort?.includes("read_locale_policy") || sharedLocalePort.includes("replace_locale_policy")) {
+)?.[1] ?? "";
+const localeMethods = [...sharedLocalePort.matchAll(/\bfn\s+(\w+)\b/g)].map((match) => match[1]);
+if (
+  localeMethods.length !== 1 ||
+  localeMethods[0] !== "read_locale_policy" ||
+  !/async\s+fn\s+read_locale_policy\s*\(\s*&self,\s*context:\s*PortContext,?\s*\)\s*->\s*Result<TenantLocalePolicyProjection,\s*PortError>\s*;/.test(sharedLocalePort) ||
+  !/pub\s+use\s+rustok_tenant_ports::\*\s*;/.test(nativeLocalePorts) ||
+  /pub\s+trait\s+TenantLocalePolicyPort\b/.test(nativeLocalePorts)
+) {
   failures.push("TenantLocalePolicyPort must expose only the read-only locale policy to modules");
 }
 

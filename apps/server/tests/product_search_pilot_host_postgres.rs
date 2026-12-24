@@ -6,10 +6,7 @@ mod product_axes_browser;
 mod product_create_publication;
 mod support;
 
-use std::{
-    error::Error, net::SocketAddr, panic::AssertUnwindSafe, path::Path, process::Stdio, sync::Arc,
-    time::Duration,
-};
+use std::{error::Error, net::SocketAddr, path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -17,7 +14,6 @@ use axum::{
     extract::ConnectInfo,
     http::{Request, StatusCode},
 };
-use futures_util::FutureExt;
 use rustok_channel::{ChannelService, CreateChannelInput, CreateChannelTargetInput};
 use rustok_core::events::TransactionalEventBus;
 use rustok_migrations::Migrator;
@@ -42,15 +38,16 @@ use rustok_server::{
 };
 use rustok_taxonomy::{SyncModuleCategoryInput, sync_module_category_in_tx};
 use rustok_test_utils::{
-    assert_postgres_url, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+    assert_postgres_url,
+    postgres_fixture::{PostgresChild, PostgresDatabase, with_postgres_database},
+    unique_postgres_database_name,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::MigratorTrait;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
-    process::{Child, ChildStdout, Command},
+    process::{ChildStdin, ChildStdout, Command},
 };
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -89,33 +86,18 @@ async fn full_host_mounts_exact_product_search_over_both_transports() -> TestRes
     {
         return Err("RUSTOK_INSTANCE_ROOT must be an empty, absolute fixture directory".into());
     }
-    with_disposable_database(&admin_url, "product_search_pilot_host", run_contract).await
+    assert_postgres_url(&admin_url);
+    let db_name = unique_postgres_database_name("product_search_pilot_host");
+    with_postgres_database(&admin_url, &db_name, |fixture| async move {
+        run_contract(&fixture).await
+    })
+    .await?;
+    Ok(())
 }
 
-async fn with_disposable_database(
-    admin_url: &str,
-    prefix: &str,
-    run: impl AsyncFnOnce(&str) -> TestResult<()>,
-) -> TestResult<()> {
-    assert_postgres_url(admin_url);
-    let db_name = unique_postgres_database_name(prefix);
-    let admin = connect_postgres(admin_url).await?;
-    create_postgres_database(&admin, &db_name).await?;
-    let database_url = postgres_database_url(admin_url, &db_name);
-    let result = AssertUnwindSafe(run(&database_url)).catch_unwind().await;
-    let cleanup = drop_postgres_database_if_exists(&admin, &db_name).await;
-    match result {
-        Ok(result) => {
-            result?;
-            cleanup?;
-            Ok(())
-        }
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
-}
-
-async fn run_contract(url: &str) -> TestResult<()> {
-    let db = connect_postgres(url).await?;
+async fn run_contract(fixture: &PostgresDatabase) -> TestResult<()> {
+    let url = fixture.url();
+    let db = fixture.connection();
     Migrator::up(&db, None).await?;
     let registry = build_registry();
     let mut manifest = ManifestManager::load()?;
@@ -187,6 +169,7 @@ async fn run_contract(url: &str) -> TestResult<()> {
     let router = build_application_router(settings.runtime.host_mode, &settings)
         .with_state(ServerAuthRuntime::new(ctx.clone(), auth.clone()));
     let deadline = Duration::from_secs(if use_next_browser { 180 } else { 90 });
+    let runtime_completion = fixture.require_external_completion();
     let outcome = tokio::time::timeout(deadline, async {
         initialize_server_context(&ctx, "test-only-mac-root", url).await?;
         let app = bootstrap_application_router(router, ctx.clone(), auth, json!({}), settings).await?;
@@ -195,7 +178,7 @@ async fn run_contract(url: &str) -> TestResult<()> {
         verify_leptos_document(&app, MATCHING_SKU, true, false).await?;
         verify_leptos_document(&app, CROSSED_SKUS, false, false).await?;
         let browser = if use_next_browser {
-            let mut browser = NextBrowser::start(app.clone()).await?;
+            let mut browser = NextBrowser::start(app.clone(), fixture).await?;
             browser.expect_stage("fresh").await?;
             Some(browser)
         } else {
@@ -215,7 +198,9 @@ async fn run_contract(url: &str) -> TestResult<()> {
         Ok::<_, Box<dyn Error + Send + Sync>>(())
     }).await;
     let shutdown = shutdown_runtime_workers(&ctx).await;
-    db.close().await?;
+    if shutdown.is_ok() {
+        runtime_completion.confirm();
+    }
     outcome??;
     shutdown?;
     Ok(())
@@ -687,17 +672,20 @@ async fn wait_for_publication_delivery(
 }
 
 struct NextBrowser {
-    child: Child,
+    child: PostgresChild,
+    input: Option<ChildStdin>,
     stages: Lines<BufReader<ChildStdout>>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
+    server: tokio::task::JoinSet<std::io::Result<()>>,
 }
 
 impl NextBrowser {
-    async fn start(app: Router) -> TestResult<Self> {
+    async fn start(app: Router, fixture: &PostgresDatabase) -> TestResult<Self> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let upstream = format!("http://{}", listener.local_addr()?);
         let (stop, shutdown) = tokio::sync::oneshot::channel::<()>();
-        tokio::spawn(async move {
+        let mut server = tokio::task::JoinSet::new();
+        server.spawn(async move {
             axum::serve(
                 listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -706,7 +694,8 @@ impl NextBrowser {
             .await
         });
         let frontend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../next-frontend");
-        let mut child = Command::new("node")
+        let mut command = Command::new("node");
+        command
             .arg("tests/product-search-pilot-browser.mjs")
             .current_dir(frontend)
             .arg(upstream)
@@ -717,13 +706,16 @@ impl NextBrowser {
                     .to_string(),
             )
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let stages = BufReader::new(child.stdout.take().ok_or("missing browser stdout")?).lines();
+            .stdout(Stdio::piped());
+        let child = fixture.spawn_child_with_completion_contract(&mut command)?;
+        let (input, stdout) = child.take_piped_io().await?;
+        let stages = BufReader::new(stdout).lines();
         Ok(Self {
             child,
+            input: Some(input),
             stages,
             stop: Some(stop),
+            server,
         })
     }
 
@@ -734,11 +726,15 @@ impl NextBrowser {
     }
 
     async fn verify_stale(mut self) -> TestResult<()> {
-        let mut input = self.child.stdin.take().ok_or("missing browser stdin")?;
+        let mut input = self.input.take().ok_or("missing browser stdin")?;
         input.write_all(b"stale\n").await?;
         self.expect_stage("stale").await?;
         assert!(self.child.wait().await?.success(), "Next browser failed");
         drop(self.stop.take());
+        tokio::time::timeout(Duration::from_secs(5), self.server.join_next())
+            .await?
+            .ok_or("missing browser HTTP listener")???;
+        self.child.confirm_descendant_completion().await?;
         Ok(())
     }
 }

@@ -3943,3 +3943,12 @@ is empty, with working alternative facets; a missing copy is unavailable.
 The browser fixture raises only its general HTTP burst allowance for
 back-to-back page loads from one loopback client. Search's own quota and
 all deployed defaults stay unchanged.
+
+
+The Product Search pilot and owned recovery email acceptance PostgreSQL
+fixtures use the shared exclusive database supervisor. The optional Next
+browser has registered interactive pipes and explicit descendant/HTTP
+listener completion; the host and Events workers require shutdown proof
+before database removal. Externally prepared Events databases remain
+borrowed, validated and never dropped. Heavy server, browser and SMTP
+acceptance execution remains a maintainer gate.

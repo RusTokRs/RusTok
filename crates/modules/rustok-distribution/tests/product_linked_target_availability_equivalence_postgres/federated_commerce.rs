@@ -25,10 +25,7 @@ use rustok_distribution::pricing_index::{
 };
 use rustok_index::{IndexQueryExecutionError, MutationApplyOutcome};
 use rustok_inventory::services::public_channel::load_available_inventory_by_variant_for_public_channel;
-use rustok_test_utils::{
-    create_postgres_database, drop_postgres_database_if_exists, postgres_database_url,
-    unique_postgres_database_name,
-};
+use rustok_test_utils::{postgres_fixture::with_postgres_databases, unique_postgres_database_name};
 use tokio::sync::oneshot;
 
 use super::{
@@ -45,30 +42,25 @@ async fn standalone_index_compares_scoped_price_and_stock_before_pagination() ->
     if !(admin_url.starts_with("postgres://") || admin_url.starts_with("postgresql://")) {
         return Err("M8 commerce comparison requires explicit disposable PostgreSQL".into());
     }
-    let index = TestDatabase::setup_with_product(false)
-        .await?
-        .ok_or("missing disposable Index database")?;
     let owner_name = unique_postgres_database_name("m8_commerce_owner");
-    let result = async {
-        create_postgres_database(&index.control, &owner_name).await?;
-        let owner_url = postgres_database_url(&admin_url, &owner_name);
-        let owner = connect(&owner_url).await?;
-        let result = exercise(&owner, &index, &owner_url).await;
-        owner.close().await?;
-        result
-    }
-    .await;
-    let owner_cleanup = drop_postgres_database_if_exists(&index.control, &owner_name).await;
-    let index_cleanup = index.cleanup().await;
-    result?;
-    owner_cleanup?;
-    index_cleanup
+    let index_name = unique_postgres_database_name("m8_commerce_index");
+    with_postgres_databases(
+        &admin_url,
+        [&owner_name, &index_name],
+        |[owner_fixture, index_fixture]| async move {
+            let index = TestDatabase::setup_owned(&index_fixture).await?;
+            let owner = owner_fixture.connect_single_session().await?;
+            exercise(&owner, &index, &owner_fixture).await
+        },
+    )
+    .await?;
+    Ok(())
 }
 
 async fn exercise(
     owner: &DatabaseConnection,
     index: &TestDatabase,
-    _owner_url: &str,
+    _owner_fixture: &PostgresDatabase,
 ) -> TestResult<()> {
     create_migration_prerequisites(owner).await?;
     let manager = SchemaManager::new(owner);
@@ -389,7 +381,7 @@ async fn exercise(
             owner,
             index,
             storage,
-            _owner_url,
+            _owner_fixture,
             (&port, &query, &initial),
             (&pricing, &context),
         )

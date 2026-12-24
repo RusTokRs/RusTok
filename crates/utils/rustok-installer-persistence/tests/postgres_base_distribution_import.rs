@@ -35,9 +35,11 @@ use rustok_modules::{
     ModuleStaticDistributionTopologyResolveError, ModuleStaticDistributionTopologyResolver,
     ModuleStaticDistributionTopologySnapshot, module_static_distribution_topology_digest,
 };
-use rustok_test_utils::db::{
-    assert_postgres_table_missing, connect_postgres, create_postgres_database,
-    drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
+#[cfg(target_os = "linux")]
+use rustok_test_utils::postgres_fixture::{PostgresDatabase, with_postgres_databases};
+use rustok_test_utils::{
+    assert_postgres_table_missing, connect_postgres, postgres_database_url,
+    postgres_fixture::with_postgres_database, unique_postgres_database_name,
 };
 use sea_orm_migration::MigratorTrait;
 use sha2::{Digest, Sha256};
@@ -49,7 +51,8 @@ mod native_handoff;
 
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL and RUSTOK_MIGRATION_SMOKE_ADMIN_URL"]
-async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(), Box<dyn Error>> {
+async fn postgres_signed_base_distribution_survives_install_schema()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     verify_signed_base_distribution(
         #[cfg(target_os = "linux")]
         None,
@@ -61,15 +64,15 @@ async fn postgres_signed_base_distribution_survives_install_schema() -> Result<(
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and native execution mTLS fixtures"]
 async fn postgres_native_health_handoff_records_healthy_without_active()
--> Result<(), Box<dyn Error>> {
+-> Result<(), Box<dyn Error + Send + Sync>> {
     verify_signed_base_distribution(Some(native_handoff::Fixture::from_env()?)).await
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "requires isolated PostgreSQL, pg_dump/pg_restore, and the live controller TLS fixture"]
-async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result<(), Box<dyn Error>>
-{
+async fn prepared_core_submits_only_for_the_verified_postgres_target()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     use rustok_artifact_node_transport::GrpcInstallerController;
     use rustok_installer::InstallDeploymentPort;
     use rustok_installer_persistence::{
@@ -87,9 +90,22 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
         time::{sleep, timeout},
     };
 
+    async fn fixture_output(
+        fixture: &PostgresDatabase,
+        command: &mut Command,
+        limit: StdDuration,
+    ) -> Result<std::process::Output, Box<dyn Error + Send + Sync>> {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let child = fixture.spawn_child(command)?;
+        Ok(timeout(limit, child.wait_with_output_bounded(16 * 1024 * 1024)).await??)
+    }
+
     async fn probe_composition(
         binary: &std::path::Path,
-    ) -> Result<rustok_runtime::NativeStartupProbeResponse, Box<dyn Error>> {
+    ) -> Result<rustok_runtime::NativeStartupProbeResponse, Box<dyn Error + Send + Sync>> {
         let nonce = Uuid::new_v4();
         let output = timeout(
             StdDuration::from_secs(15),
@@ -159,33 +175,27 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
     let tmp = tempfile::tempdir()?;
     let db_name = unique_postgres_database_name("core_prepared");
     let restore_name = unique_postgres_database_name("core_rehearsal");
-    let admin = connect_postgres(&admin_url).await?;
-    create_postgres_database(&admin, &db_name).await?;
-    let result: Result<(), Box<dyn Error>> = async {
-        create_postgres_database(&admin, &restore_name).await?;
-        let db_url = postgres_database_url(&admin_url, &db_name);
-        let restore_url = postgres_database_url(&admin_url, &restore_name);
+    let restore_evidence_reference = format!("fixture:successful-restore:{restore_name}");
+    with_postgres_databases(&admin_url, [&db_name, &restore_name], move |[source_fixture, restore_fixture]| async move {
+        let db_url = source_fixture.url().to_owned();
+        let restore_url = restore_fixture.url().to_owned();
         let backup = tmp.path().join("source.dump");
-        let dumped = Command::new(pg_bin.join("pg_dump"))
+        let dumped = fixture_output(&source_fixture, Command::new(pg_bin.join("pg_dump"))
             .args(["--format=custom", "--dbname", &db_url])
             .arg("--file")
-            .arg(&backup)
-            .output()
-            .await?;
+            .arg(&backup), StdDuration::from_secs(120)).await?;
         if !dumped.status.success() {
             return Err("failed to archive the disposable target".into());
         }
-        let restored = Command::new(pg_bin.join("pg_restore"))
+        let restored = fixture_output(&restore_fixture, Command::new(pg_bin.join("pg_restore"))
             .args(["--exit-on-error", "--dbname", &restore_url])
-            .arg(&backup)
-            .output()
-            .await?;
+            .arg(&backup), StdDuration::from_secs(120)).await?;
         if !restored.status.success() {
             return Err("failed to rehearse recovery into a separate database".into());
         }
 
-        let target_db = connect_postgres(&db_url).await?;
-        let wrong_db = connect_postgres(&restore_url).await?;
+        let target_db = source_fixture.connection();
+        let wrong_db = restore_fixture.connection();
         assert_postgres_table_missing(&target_db, "users").await?;
         assert_postgres_table_missing(&wrong_db, "users").await?;
         let hash = |bytes: &[u8]| format!("sha256:{}", hex::encode(Sha256::digest(bytes)));
@@ -193,7 +203,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
         let public_key = signer.verifying_key().to_bytes();
         let signer_digest = hash(&public_key);
         let now = Utc::now();
-        let signed = |payload: &serde_json::Value| -> Result<String, Box<dyn Error>> {
+        let signed = |payload: &serde_json::Value| -> Result<String, Box<dyn Error + Send + Sync>> {
             let bytes = rustok_api::manifest_hash::canonical_json_bytes(payload)?;
             Ok(STANDARD.encode(signer.sign(&bytes).to_bytes()))
         };
@@ -237,7 +247,8 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             "trusted_signer_public_key": STANDARD.encode(public_key),
             "allowed_certificate_fingerprints": [fingerprint.trim()],
         });
-        let mut process = Command::new(&controller)
+        let mut controller_command = Command::new(&controller);
+        controller_command
             .env(
                 "RUSTOK_ARTIFACT_NODE_CONTROLLER_INSTALLER_IDENTITY_JSON",
                 identity.to_string(),
@@ -261,9 +272,8 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 "RUSTOK_ARTIFACT_NODE_CONTROLLER_CLIENT_CA_PEM",
                 tls.join("ca.crt"),
             )
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
+            .stdin(Stdio::null());
+        let process = source_fixture.spawn_child(&mut controller_command)?;
         let tls_config = MutualTlsClientConfig::new(
             std::fs::read(tls.join("allowed.crt"))?,
             std::fs::read(tls.join("allowed.key"))?,
@@ -350,7 +360,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             distribution_release_id: binding.distribution_release_id,
             artifact_digest,
             backup_digest: hash(&std::fs::read(&backup)?),
-            restore_evidence_reference: format!("fixture:successful-restore:{restore_name}"),
+            restore_evidence_reference,
             operations_release_id: operations.payload.release_id,
             signer_key_digest: signer_digest,
             node_id: Uuid::parse_str(FIXTURE_NODE)?,
@@ -377,6 +387,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             agent,
         };
         if let (Some(cli), Some((_, _, native, identity))) = (&stock_cli, &stock) {
+            let external_completion = source_fixture.require_external_completion();
             use std::collections::BTreeMap;
             let layout = rustok_runtime::InstanceLayout::resolve(plan.placement.clone(), tmp.path())?;
             rustok_runtime::prepare_instance_layout(&layout)?;
@@ -462,11 +473,7 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 for table in tables {
                     assert_postgres_table_missing(&target_db, table).await?;
                 }
-                let refused = timeout(
-                    StdDuration::from_secs(15),
-                    apply_command(&refused_root, &other_receipt_path, &other_key).output(),
-                )
-                .await??;
+                let refused = fixture_output(&source_fixture, &mut apply_command(&refused_root, &other_receipt_path, &other_key), StdDuration::from_secs(15)).await?;
                 assert!(!refused.status.success(), "installer accepted another composition");
                 assert!(refused.stdout.is_empty(), "failed apply emitted an installation receipt");
                 let diagnostic = String::from_utf8_lossy(&refused.stderr);
@@ -485,9 +492,10 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
             }
 
             let mut command = apply_command(&root, &receipt_path, &base_key);
+            let stock_fixture = source_fixture.clone();
             native.verify_supervised(owner.static_distribution_agent(), layout, &env, tools.agent, |ingress| async move {
                 use sea_orm::{ConnectionTrait, DbBackend, Statement};
-                let output = timeout(StdDuration::from_secs(65), command.output()).await??;
+                let output = fixture_output(&stock_fixture, &mut command, StdDuration::from_secs(65)).await?;
                 if !output.status.success() {
                     return Err(format!("stock install apply did not finish: {}", String::from_utf8_lossy(&output.stderr)).into());
                 }
@@ -574,11 +582,11 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                            (SELECT count(*) FROM public.install_sessions) AS sessions,
                            (SELECT count(*) FROM public.seaql_migrations) AS migrations",
                     )).await?.ok_or("missing installer snapshot")?;
-                    Ok::<_, Box<dyn Error>>((row.try_get::<i64>("", "sessions")?,
+                    Ok::<_, Box<dyn Error + Send + Sync>>((row.try_get::<i64>("", "sessions")?,
                         row.try_get::<i64>("", "migrations")?))
                 };
                 let before = snapshot().await?;
-                let refused = timeout(StdDuration::from_secs(15), command.output()).await??;
+                let refused = fixture_output(&stock_fixture, &mut command, StdDuration::from_secs(15)).await?;
                 assert!(!refused.status.success(), "first-install evidence replaced a live installation");
                 assert!(refused.stdout.is_empty(), "failed apply emitted an installation receipt");
                 let diagnostic = String::from_utf8_lossy(&refused.stderr);
@@ -634,9 +642,9 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
                 assert!(!versions.iter().any(|version| version == "m20250101_000000_bind_iggy_installation_schema"));
                 writeln!(std::io::stdout().lock(), "Content Standard journal: {}", serde_json::to_string(&versions)?)?;
             }
-            process.kill().await?;
-            wrong_db.close().await?;
-            target_db.close().await?;
+            process.terminate().await?;
+            // verify_supervised returned after graceful agent drain and closed listener checks.
+            external_completion.confirm();
             return Ok(());
         }
 
@@ -736,24 +744,17 @@ async fn prepared_core_submits_only_for_the_verified_postgres_target() -> Result
         );
         assert_eq!(owner.state().await?.desired_id, Some(id));
 
-        process.kill().await?;
-        wrong_db.close().await?;
-        target_db.close().await?;
-        Ok(())
-    }
-    .await;
-    let source_cleanup = drop_postgres_database_if_exists(&admin, &db_name).await;
-    let restore_cleanup = drop_postgres_database_if_exists(&admin, &restore_name).await;
-    result?;
-    source_cleanup?;
-    restore_cleanup?;
+        process.terminate().await?;
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    }).await?;
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "only the managed Core pilot may supply its disposable PostgreSQL fixture"]
-async fn postgres_owner_assignment_launches_real_managed_core() -> Result<(), Box<dyn Error>> {
+async fn postgres_owner_assignment_launches_real_managed_core()
+-> Result<(), Box<dyn Error + Send + Sync>> {
     use rustok_artifact_node_agent::NativeServingStatus;
     use rustok_installer_persistence::{
         CORE_INSTALL_PREPARATION_CONTRACT, CoreInstallPreparation, CoreInstallPreparationPayload,
@@ -1059,7 +1060,7 @@ async fn postgres_owner_assignment_launches_real_managed_core() -> Result<(), Bo
 
 async fn verify_signed_base_distribution(
     #[cfg(target_os = "linux")] native: Option<native_handoff::Fixture>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn Error + Send + Sync>> {
     let admin_url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
     #[cfg(target_os = "linux")]
     let artifact_digest = native.as_ref().map(|fixture| fixture.digest.clone());
@@ -1098,10 +1099,8 @@ async fn verify_signed_base_distribution(
         binding.clone(),
     );
 
-    let admin = connect_postgres(&admin_url).await?;
-    create_postgres_database(&admin, &name).await?;
-    let result: Result<(), Box<dyn Error>> = async {
-        let db = connect_postgres(&db_url).await?;
+    with_postgres_database(&admin_url, &name, move |fixture_db| async move {
+        let db = fixture_db.connection();
         let ports = SeaOrmInstallerPorts;
         ports.apply_owner_schema(&db).await?;
         assert_postgres_table_missing(&db, "users").await?;
@@ -1280,6 +1279,7 @@ async fn verify_signed_base_distribution(
             if phase == ModuleReconciliationPhase::Healthy
                 && let Some(fixture) = native.as_ref()
             {
+                let completion = fixture_db.require_external_completion();
                 let (claim_id, receipt) =
                     fixture.verify(agent.clone(), submitted.rollout_id).await?;
                 let rollout = owner.get(submitted.rollout_id).await?;
@@ -1317,7 +1317,7 @@ async fn verify_signed_base_distribution(
                     .await?
                     .is_none()
                 );
-                db.close().await?;
+                completion.confirm();
                 return Ok(());
             }
 
@@ -1435,18 +1435,10 @@ async fn verify_signed_base_distribution(
         assert!(!retry.created);
         assert_eq!(retry.rollout_id, submitted.rollout_id);
 
-        db.close().await?;
-        Ok(())
-    }
-    .await;
-
-    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
-    match (result, cleanup) {
-        (Err(error), Err(cleanup)) => Err(format!("{error}; database cleanup: {cleanup}").into()),
-        (Err(error), Ok(())) => Err(error),
-        (Ok(()), Err(error)) => Err(error.into()),
-        (Ok(()), Ok(())) => Ok(()),
-    }
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    })
+    .await?;
+    Ok(())
 }
 
 const FIXTURE_NODE: &str = "b87f44ff-02ab-4dd7-b686-b4022d36c0dd";
@@ -1545,7 +1537,7 @@ impl ModuleStaticDistributionTopologyResolver for MonolithFixtureTopology {
 
 fn signed_base_distribution(
     artifact_digest: String,
-) -> Result<(InstallDistributionBinding, String), Box<dyn Error>> {
+) -> Result<(InstallDistributionBinding, String), Box<dyn Error + Send + Sync>> {
     signed_base_distribution_for(artifact_digest, "test-distribution@1", &"a".repeat(64))
 }
 
@@ -1553,7 +1545,7 @@ fn signed_base_distribution_for(
     artifact_digest: String,
     host_revision: &str,
     host_hash: &str,
-) -> Result<(InstallDistributionBinding, String), Box<dyn Error>> {
+) -> Result<(InstallDistributionBinding, String), Box<dyn Error + Send + Sync>> {
     let key = SigningKey::from_bytes(&[7; 32]);
     let public_key = key.verifying_key().to_bytes();
     let platform_source_digest = test_digest('1');
@@ -1644,7 +1636,7 @@ fn signed_base_distribution_for(
     let written = file.write_all(&bytes);
     drop(file);
     let loaded = written
-        .map_err(Into::<Box<dyn Error>>::into)
+        .map_err(Into::<Box<dyn Error + Send + Sync>>::into)
         .and_then(
             |()| Ok(load_base_distribution_receipt(&path, &public_key, now)?.into_binding()?),
         );

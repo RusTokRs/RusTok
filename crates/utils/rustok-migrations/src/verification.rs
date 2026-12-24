@@ -754,25 +754,28 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires isolated PostgreSQL 16 and RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL / RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP"]
     async fn postgres_detects_schema_data_privilege_and_enforcement_changes()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
-        use sea_orm_migration::sea_orm::Database;
+    -> std::result::Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use rustok_test_utils::postgres_fixture::with_postgres_databases_from_template0;
         let admin_url = std::env::var("RUSTOK_MIGRATION_VERIFY_TEST_ADMIN_URL")?;
-        let pg_dump = std::env::var("RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP")?;
-        let admin = Database::connect(&admin_url).await?;
+        let pg_dump = std::path::PathBuf::from(
+            std::env::var_os("RUSTOK_MIGRATION_VERIFY_TEST_PG_DUMP")
+                .ok_or("pg_dump fixture path missing")?,
+        );
         let id = uuid::Uuid::new_v4().simple().to_string();
         let names = [
             format!("rustok_observe_a_{id}"),
             format!("rustok_observe_b_{id}"),
         ];
-        let test = async {
-            for name in &names { admin.execute_unprepared(&format!("CREATE DATABASE {name} TEMPLATE template0")).await?; }
-            let mut a_url = url::Url::parse(&admin_url)?;
-            a_url.set_path(&format!("/{}", names[0]));
-            let mut b_url = url::Url::parse(&admin_url)?;
-            b_url.set_path(&format!("/{}", names[1]));
-            let a = Database::connect(a_url.as_str()).await?;
-            let b = Database::connect(b_url.as_str()).await?;
-            let body = async {
+        let read_only = format!(
+            "ALTER DATABASE {} SET default_transaction_read_only=on",
+            names[1]
+        );
+        with_postgres_databases_from_template0(
+            &admin_url,
+            [&names[0], &names[1]],
+            move |[a_fixture, b_fixture]| async move {
+                let a = a_fixture.connection();
+                let b = b_fixture.connection();
                 for (db, version, old_column) in [(&a, "original", true), (&b, "baseline", false)] {
                     let wide_columns = (0..101).map(|index| format!("col{index} integer")).collect::<Vec<_>>().join(", ");
                     db.execute_unprepared(&format!("CREATE TABLE wide_records ({wide_columns}); INSERT INTO wide_records DEFAULT VALUES")).await?;
@@ -784,10 +787,10 @@ mod tests {
                     db.execute_unprepared("INSERT INTO records VALUES (1, 9007199254740993.123456789012345678, '{\"a\":1,\"a\":2}', NULL), (1, 9007199254740993.123456789012345678, '{\"a\":1,\"a\":2}', NULL)").await?;
                     db.execute_unprepared("CREATE TABLE parent (id integer PRIMARY KEY); CREATE TABLE child (id integer REFERENCES parent(id)); INSERT INTO parent VALUES (1); INSERT INTO child VALUES (1); CREATE SEQUENCE record_sequence").await?;
                 }
-                let original = observe_database(&a, a_url.as_str(), Path::new(&pg_dump)).await?;
+                let original = observe_owned_fixture(&a_fixture, &pg_dump).await?;
                 let reference_plan = vec!["original".into()];
                 let candidate_plan = vec!["baseline".into()];
-                let candidate = observe_database(&b, b_url.as_str(), Path::new(&pg_dump)).await?;
+                let candidate = observe_owned_fixture(&b_fixture, &pg_dump).await?;
                 let report = compare(&original, &candidate, &reference_plan, &candidate_plan)?;
                 assert!(report.equivalent, "{:?}", report.differences);
                 for (change, restore, expected) in [
@@ -798,33 +801,33 @@ mod tests {
                     ("SELECT nextval('record_sequence')", "SELECT setval('record_sequence', 1, false)", "sequence"),
                 ] {
                     b.execute_unprepared(change).await?;
-                    let changed = observe_database(&b, b_url.as_str(), Path::new(&pg_dump)).await?;
+                    let changed = observe_owned_fixture(&b_fixture, &pg_dump).await?;
                     let report = compare(&original, &changed, &reference_plan, &candidate_plan)?;
                     assert!(!report.equivalent, "missed {expected}");
                     b.execute_unprepared(restore).await?;
                 }
-                b.execute_unprepared(&format!("ALTER DATABASE {} SET default_transaction_read_only=on", names[1])).await?;
-                let changed = observe_database(&b, b_url.as_str(), Path::new(&pg_dump)).await?;
+                b.execute_unprepared(&read_only).await?;
+                let changed = observe_owned_fixture(&b_fixture, &pg_dump).await?;
                 assert!(!compare(&original, &changed, &reference_plan, &candidate_plan)?.equivalent);
-                Ok::<_, Box<dyn std::error::Error>>(())
-            }.await;
-            a.close().await?;
-            b.close().await?;
-            body
-        }.await;
-        let mut cleanup = Vec::new();
-        for name in &names {
-            if let Err(error) = admin
-                .execute_unprepared(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
-                .await
-            {
-                cleanup.push(error.to_string());
-            }
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn observe_owned_fixture(
+        fixture: &rustok_test_utils::postgres_fixture::PostgresDatabase,
+        pg_dump: &Path,
+    ) -> Result<DatabaseSnapshot> {
+        // The owner observer runs a bounded synchronous pg_dump, including its
+        // reader threads. Until success proves settlement, retain the databases:
+        // an error during process reaping must never authorize a forced drop.
+        let settlement = fixture.require_external_completion();
+        let result = observe_database(&fixture.connection(), fixture.url(), pg_dump).await;
+        if result.is_ok() {
+            settlement.confirm();
         }
-        admin.close().await?;
-        if !cleanup.is_empty() {
-            return Err(format!("test: {test:?}; cleanup: {cleanup:?}").into());
-        }
-        test
+        result
     }
 }

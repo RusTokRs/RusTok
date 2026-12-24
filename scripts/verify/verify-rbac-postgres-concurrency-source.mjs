@@ -149,7 +149,7 @@ for (const marker of [
 
 for (const marker of [
   "pub async fn with_postgres_database",
-  "create_postgres_database(&admin, &name).await",
+  "create_postgres_database_with_template(&admin, &name, template0).await",
   "worker.abort()",
   "worker.await",
   "close_connection(pool).await",

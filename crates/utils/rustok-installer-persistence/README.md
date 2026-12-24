@@ -221,3 +221,13 @@ A signed first-install `install apply` cannot update an
 installed database: it stops before schema, session or rollout writes, even
 when the original evidence is still valid. The stock fixture exercises that
 refusal while the existing rollout remains Active and serving.
+
+
+The ignored signed-base and prepared Core PostgreSQL fixtures use the shared
+exclusive supervisor for their one or two independently acquired databases.
+Archive, restore and controller/CLI processes are registered before waiting;
+native owner-managed work requires verified drain or successful settlement
+before it can release the fixture's database retention obligation. The
+externally supplied managed Core pilot remains borrowed, not destroyed.
+The scoped Test utilities workflow compiles the fixture without running
+the heavy native/TLS/backup/restore scenarios.

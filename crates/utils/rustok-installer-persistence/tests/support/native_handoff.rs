@@ -49,11 +49,13 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    pub(super) fn from_env() -> Result<Self, Box<dyn Error>> {
+    pub(super) fn from_env() -> Result<Self, Box<dyn Error + Send + Sync>> {
         Self::from_executable(std::env::current_exe()?)
     }
 
-    pub(super) fn from_executable(executable: PathBuf) -> Result<Self, Box<dyn Error>> {
+    pub(super) fn from_executable(
+        executable: PathBuf,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let dir = std::env::var("RUSTOK_NATIVE_AGENT_TEST_TLS_DIR")?;
         let mut digest = Sha256::new();
         let mut binary = File::open(&executable)?;
@@ -76,7 +78,8 @@ impl Fixture {
         &self,
         owner: impl ModuleStaticDistributionAgentPort + 'static,
         rollout_id: Uuid,
-    ) -> Result<(Uuid, ModuleStaticDistributionAssignmentReportReceipt), Box<dyn Error>> {
+    ) -> Result<(Uuid, ModuleStaticDistributionAssignmentReportReceipt), Box<dyn Error + Send + Sync>>
+    {
         self.with_controller(owner, |endpoint, tls, node| async move {
             let mut control = NativeDistributionAgentServiceClient::new(
                 endpoint.clone().tls_config(tls.clone())?.connect().await?,
@@ -178,7 +181,7 @@ impl Fixture {
         wrong_database: &str,
         release_id: Uuid,
         node_id: Uuid,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let reserve = TcpListener::bind("127.0.0.1:0").await?;
         let port = reserve.local_addr()?.port();
         let mut child = Command::new(&self.executable)
@@ -222,7 +225,7 @@ impl Fixture {
         db: &sea_orm::DatabaseConnection,
         release_id: Uuid,
         node_id: Uuid,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
         let mut url = url::Url::parse(&environment["DATABASE_URL"])?;
@@ -299,10 +302,10 @@ impl Fixture {
         environment: &BTreeMap<String, String>,
         agent: PathBuf,
         verify_active: F,
-    ) -> Result<(), Box<dyn Error>>
+    ) -> Result<(), Box<dyn Error + Send + Sync>>
     where
         F: FnOnce(u16) -> Fut,
-        Fut: std::future::Future<Output = Result<(), Box<dyn Error>>>,
+        Fut: std::future::Future<Output = Result<(), Box<dyn Error + Send + Sync>>>,
     {
         self.with_controller(owner, |endpoint, _tls, node| async move {
             let staged = layout.deployment_cache_entry(&self.digest)?;
@@ -366,7 +369,7 @@ impl Fixture {
         }).await
     }
 
-    pub(super) async fn verify_local_http(port: u16) -> Result<(), Box<dyn Error>> {
+    pub(super) async fn verify_local_http(port: u16) -> Result<(), Box<dyn Error + Send + Sync>> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         for route in ["/health", "/health/ready"] {
             let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
@@ -391,7 +394,7 @@ impl Fixture {
         port: u16,
         password: &str,
         profile: &str,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let token = Self::verify_installed_login(port, password).await?;
         let catalog = Self::install_fixture_json(
             port,
@@ -471,7 +474,7 @@ impl Fixture {
     pub(super) async fn verify_installed_content_demo(
         port: u16,
         import_demo: bool,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let data = Self::install_fixture_json(
             port,
             "/api/graphql",
@@ -583,7 +586,7 @@ impl Fixture {
     pub(super) async fn verify_installed_login(
         port: u16,
         password: &str,
-    ) -> Result<String, Box<dyn Error>> {
+    ) -> Result<String, Box<dyn Error + Send + Sync>> {
         let login = Self::install_fixture_json(
             port,
             "/api/auth/login",
@@ -608,7 +611,7 @@ impl Fixture {
         path: &str,
         token: Option<&str>,
         body: serde_json::Value,
-    ) -> Result<serde_json::Value, Box<dyn Error>> {
+    ) -> Result<serde_json::Value, Box<dyn Error + Send + Sync>> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let body = serde_json::to_vec(&body)?;
         let auth = token
@@ -642,8 +645,8 @@ impl Fixture {
         rollout_id: Uuid,
         layout: InstanceLayout,
         environment: &BTreeMap<String, String>,
-        while_owned: impl std::future::Future<Output = Result<(), Box<dyn Error>>>,
-    ) -> Result<NativeServingObservation, Box<dyn Error>> {
+        while_owned: impl std::future::Future<Output = Result<(), Box<dyn Error + Send + Sync>>>,
+    ) -> Result<NativeServingObservation, Box<dyn Error + Send + Sync>> {
         self.with_controller(owner, |endpoint, tls, node| async move {
             prepare_instance_layout(&layout)?;
             let staged = layout.deployment_cache_entry(&self.digest)?;
@@ -701,10 +704,10 @@ impl Fixture {
         &self,
         owner: impl ModuleStaticDistributionAgentPort + 'static,
         run: F,
-    ) -> Result<T, Box<dyn Error>>
+    ) -> Result<T, Box<dyn Error + Send + Sync>>
     where
         F: FnOnce(Endpoint, ClientTlsConfig, Uuid) -> Fut,
-        Fut: std::future::Future<Output = Result<T, Box<dyn Error>>>,
+        Fut: std::future::Future<Output = Result<T, Box<dyn Error + Send + Sync>>>,
     {
         let node = Uuid::parse_str(super::FIXTURE_NODE)?;
         let read = |name: &str| fs::read(self.tls_dir.join(name));
@@ -745,23 +748,23 @@ impl Fixture {
         .into_tonic_service(config.max_message_size);
         let server = config.server()?.add_service(service);
         let (shutdown, stopping) = tokio::sync::oneshot::channel::<()>();
-        let mut task = tokio::spawn(server.serve_with_incoming_shutdown(
-            TcpIncoming::from(listener),
-            async {
+        let mut task = tokio::task::JoinSet::new();
+        task.spawn(
+            server.serve_with_incoming_shutdown(TcpIncoming::from(listener), async {
                 // Closing the sender is the fixture's graceful shutdown signal.
                 assert!(
                     stopping.await.is_err(),
                     "fixture shutdown must close the sender"
                 );
-            },
-        ));
+            }),
+        );
 
         let result = run(endpoint, tls, node).await;
         drop(shutdown);
-        match timeout(Duration::from_secs(5), &mut task).await {
-            Ok(done) => done??,
+        match timeout(Duration::from_secs(5), task.join_next()).await {
+            Ok(done) => done.ok_or("missing registered native controller task")???,
             Err(error) => {
-                task.abort();
+                task.abort_all();
                 return Err(error.into());
             }
         }

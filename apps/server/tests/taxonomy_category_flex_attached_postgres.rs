@@ -4,25 +4,27 @@ use std::{collections::HashMap, sync::Arc};
 
 use flex::graphql::{AttachedValuesCommandError, AttachedValuesGraphqlPort};
 use flex::{
-    AttachedEntityRef, CreateFieldDefinitionCommand, FieldDefinitionService, FlexModule,
+    AttachedEntityRef, CreateFieldDefinitionCommand, FieldDefinitionService,
     GenericAttachedFieldDefinitionService, TAXONOMY_CATEGORY_ENTITY_TYPE, load_exact_locale_values,
     load_generic_attached_shared_values,
 };
 use rustok_api::{PortActor, PortContext};
 use rustok_core::{
-    MigrationSource, SecurityContext, UserRole,
+    SecurityContext, UserRole,
     field_schema::{FieldType, FlexError},
 };
+use rustok_migrations::Migrator;
 use rustok_outbox::OutboxTransport;
 use rustok_server::services::flex_attached_values::{
     FlexAttachedValuesGraphqlAdapter, FlexTaxonomyCategoryDeleteCleanup,
 };
 use rustok_taxonomy::{
-    CreateTaxonomyTermInput, TaxonomyModule, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
+    CreateTaxonomyTermInput, TaxonomyScopeType, TaxonomyService, TaxonomyTermKind,
     taxonomy_term_identity_exists,
 };
-use sea_orm::{ConnectionTrait, Database};
-use sea_orm_migration::{MigrationTrait, prelude::SchemaManager};
+use rustok_test_utils::{postgres_fixture::with_postgres_database, unique_postgres_database_name};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm_migration::MigratorTrait;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -75,58 +77,24 @@ async fn create_term(
 async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_values() {
     let url = std::env::var("RUSTOK_FLEX_TEST_POSTGRES_URL")
         .expect("RUSTOK_FLEX_TEST_POSTGRES_URL must be set");
-    let db = Database::connect(url)
-        .await
-        .expect("PostgreSQL Category Flex fixture should connect");
-    let manager = SchemaManager::new(&db);
-    rustok_outbox::SysEventsMigration
-        .up(&manager)
-        .await
-        .expect("outbox migration should apply on PostgreSQL");
-
-    if !manager
-        .has_table("flex_attached_field_definitions")
-        .await
-        .expect("Flex table inspection should succeed")
-    {
-        for migration in FlexModule.migrations() {
-            migration
-                .up(&manager)
-                .await
-                .expect("Flex migration should apply on PostgreSQL");
+    let name = unique_postgres_database_name("taxonomy_category_flex");
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
+        // Use the actual selected server migration graph on the newly owned
+        // database, rather than filling missing historical tables by hand.
+        Migrator::up(&db, None).await?;
+        let tenant_id = Uuid::new_v4();
+        let other_tenant_id = Uuid::new_v4();
+        for (id, name, slug) in [
+            (tenant_id, "Category Flex fixture", "category-flex-fixture"),
+            (other_tenant_id, "Unrelated tenant", "category-flex-other"),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO tenants (id, name, slug) VALUES ($1, $2, $3)",
+                [id.into(), name.into(), slug.into()],
+            )).await?;
         }
-    }
-    if !manager
-        .has_table("taxonomy_terms")
-        .await
-        .expect("Taxonomy table inspection should succeed")
-    {
-        for migration in TaxonomyModule.migrations() {
-            migration
-                .up(&manager)
-                .await
-                .expect("Taxonomy migration should apply on PostgreSQL");
-        }
-    }
-    db.execute_unprepared(
-        "CREATE TABLE IF NOT EXISTS flex_attached_localized_values (\
-            id UUID PRIMARY KEY, \
-            tenant_id UUID NOT NULL, \
-            entity_type VARCHAR(64) NOT NULL, \
-            entity_id UUID NOT NULL, \
-            field_key VARCHAR(128) NOT NULL, \
-            locale VARCHAR(32) NOT NULL, \
-            value JSONB NOT NULL, \
-            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, \
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, \
-            UNIQUE (tenant_id, entity_type, entity_id, field_key, locale)\
-        )",
-    )
-    .await
-    .expect("localized attached storage should exist");
-
-    let tenant_id = Uuid::new_v4();
-    let other_tenant_id = Uuid::new_v4();
     let taxonomy = TaxonomyService::new(db.clone());
     let category_id = create_term(
         &taxonomy,
@@ -283,4 +251,8 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
         .expect("Arabic localized lookup should succeed")
         .is_none()
     );
+    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await
+    .expect("exclusive Category Flex fixture should finish and clean up");
 }

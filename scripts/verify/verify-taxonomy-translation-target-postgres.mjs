@@ -15,6 +15,7 @@ const files = {
   provider: 'crates/modules/rustok-taxonomy/src/translation_target.rs',
   owner: 'crates/modules/rustok-taxonomy/src/services.rs',
   changeWriter: 'crates/modules/rustok-taxonomy/src/translation_evidence.rs',
+  journalMigration: 'crates/modules/rustok-taxonomy/src/migrations/m20261124_000012_order_taxonomy_translation_changes.rs',
   plan: 'crates/modules/rustok-taxonomy/docs/implementation-plan.md',
 };
 const runtimeInputPaths = [
@@ -212,7 +213,7 @@ requireMarkers(
     'assert!(drained.changes.is_empty())',
     'progress.owner_change_cursor, Some(deleted_cursor)',
     'tokio::time::sleep(Duration::from_millis(2))',
-    'does not claim arbitrary concurrent transaction commit ordering',
+    'change_cursor_keeps_a_write_that_commits_after_a_later_insert',
   ],
   files.test,
 );
@@ -228,6 +229,44 @@ forbidMarkers(
   ],
   files.test,
 );
+
+// The first two owner tests still require the canonical server schema.
+// The later commit-order test is a separate disposable, module-owned
+// migration case and must register both pools under the shared supervisor.
+const lateStart = test.indexOf('async fn change_cursor_keeps_a_write_that_commits_after_a_later_insert(');
+const lateEnd = test.indexOf('async fn create_source_term(', lateStart + 1);
+if (lateStart < 0 || lateEnd <= lateStart) {
+  failures.push(`${files.test}: commit-order fixture boundaries are required`);
+} else {
+  const canonical = test.slice(0, lateStart);
+  const late = test.slice(lateStart, lateEnd);
+  forbidMarkers(canonical, ['TaxonomyMigrationSource.migrations()', 'SysEventsMigration.up(&manager)'], files.test);
+  requireMarkers(late, [
+    'with_postgres_database(&url, &database_name',
+    'let db = fixture.connection();',
+    'let independent = fixture.connect().await?;',
+    'SysEventsMigration.up(&manager).await?',
+    'TaxonomyMigrationSource.migrations()',
+    'let slow = db.begin().await?',
+    'fast_id.to_string()',
+    '"position:1"',
+    'slow.commit().await?',
+    'after: first.next_cursor',
+    'slow_id.to_string()',
+    '"position:2"',
+    'assert_change_cursor_replay(&provider',
+  ], files.test);
+  forbidMarkers(late, ['create_postgres_database', 'drop_postgres_database_if_exists', 'tokio::spawn('], files.test);
+  const fast = late.indexOf('fast_id.to_string()');
+  const first = late.indexOf('"position:1"');
+  const commit = late.indexOf('slow.commit().await?');
+  const after = late.indexOf('after: first.next_cursor');
+  const slow = late.indexOf('slow_id.to_string()');
+  const second = late.indexOf('"position:2"');
+  if (!(fast >= 0 && fast < first && first < commit && commit < after && after < slow && slow < second)) {
+    failures.push(`${files.test}: late commit must be observed after resuming the fast commit cursor`);
+  }
+}
 
 const rawStatementCount = (test.match(/Statement::from_sql_and_values\(/g) ?? []).length;
 if (rawStatementCount !== 1) {
@@ -316,24 +355,50 @@ requireMarkers(
   [
     'm20260803_000001_create_owner_operation_receipts',
     'Box::new(m20260803_000001_create_owner_operation_receipts::Migration)',
-    '&rustok_taxonomy::TaxonomyModule',
-    'MigrationInventory::compose(platform_migrations(), &module_migration_sources())',
+    '&rustok_taxonomy::migrations::TaxonomyMigrationSource',
+    'rustok_taxonomy::migrations::MODULE_SLUG',
   ],
   files.serverMigrator,
 );
+requireMarkers(normalizeWhitespace(serverMigrator), [
+  'MigrationInventory::compose( platform_migrations(self), &module_migration_sources(self), )',
+  'ModuleMigrationSource::from_source( rustok_taxonomy::migrations::MODULE_SLUG, &rustok_taxonomy::migrations::TaxonomyMigrationSource, )',
+], files.serverMigrator);
 requireMarkers(
   provider,
   [
     'idempotency::admit(',
     'apply_exact_translation_in_tx(',
     'async fn read_changes(',
-    'order_by_asc(ChangeColumn::Id)',
-    'filter(ChangeColumn::Id.gt(after))',
+    'order_by_asc(ChangeColumn::Position)',
+    'filter(ChangeColumn::Position.gt(after))',
     'PROGRESS_STABILITY_ATTEMPTS',
     'owner_change_cursor',
   ],
   files.provider,
 );
+const changesStart = provider.indexOf('async fn read_changes(');
+const cursorStart = provider.indexOf('fn parse_change_cursor(', changesStart + 1);
+if (changesStart < 0 || cursorStart <= changesStart) {
+  failures.push(`${files.provider}: current journal cursor boundaries are required`);
+} else {
+  const changesBody = provider.slice(changesStart, cursorStart);
+  requireMarkers(changesBody, [
+    'filter(ChangeColumn::TenantId.eq(tenant_id))',
+    'filter(ChangeColumn::Position.gt(after))',
+    'order_by_asc(ChangeColumn::Position)',
+    'rows.last().map(change_cursor)',
+  ], files.provider);
+  forbidMarkers(changesBody, ['filter(ChangeColumn::Id.gt(after))', 'order_by_asc(ChangeColumn::Id)'], files.provider);
+}
+requireMarkers(read(files.journalMigration), [
+  'CREATE UNIQUE INDEX idx_taxonomy_translation_changes_tenant_position',
+  'ON taxonomy_translation_changes (tenant_id, position)',
+  'ON CONFLICT (tenant_id) DO UPDATE',
+  'SET position = taxonomy_translation_journal_heads.position + 1',
+  'DEFERRABLE INITIALLY DEFERRED',
+  'FOR EACH ROW EXECUTE FUNCTION taxonomy_assign_translation_change_position()',
+], files.journalMigration);
 requireMarkers(
   owner,
   [
@@ -347,7 +412,7 @@ requireMarkers(
 );
 requireMarkers(
   changeWriter,
-  ['id: Set(generate_id())', 'operation == "delete"', '"deleted"'],
+  ['id: Set(generate_id())', 'position: NotSet', 'operation == "delete"', '"deleted"'],
   files.changeWriter,
 );
 requireMarkers(

@@ -11,14 +11,8 @@ use rustok_blog::{
 };
 use rustok_core::{SecurityContext, UserRole};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use rustok_test_utils::db::{
-    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
-    postgres_database_url, unique_postgres_database_name,
-};
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
-    TransactionTrait,
-};
+use rustok_test_utils::{postgres_fixture::with_postgres_database, unique_postgres_database_name};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
@@ -95,12 +89,9 @@ async fn outbox_count(db: &DatabaseConnection) -> i64 {
 #[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
 async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
     let url = postgres_support::postgres_database_url().unwrap();
-    let control = connect_postgres(&url).await.unwrap();
     let name = unique_postgres_database_name("blog_edit_cas");
-    create_postgres_database(&control, &name).await.unwrap();
-    let url = postgres_database_url(&url, &name);
-    let result = tokio::spawn(async move {
-        let db = connect_postgres(&url).await.unwrap();
+    with_postgres_database(&url, &name, |fixture| async move {
+        let db = fixture.connection();
         support::apply_blog_schema(&db).await.unwrap();
         let tenant_id = Uuid::new_v4();
         let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
@@ -122,14 +113,10 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
             [tenant_id.into(), id.into()])).await.unwrap().unwrap();
 
         let start = Arc::new(Barrier::new(2));
-        let mut workers = Vec::new();
+        let mut workers = tokio::task::JoinSet::new();
         let prefix = format!("blog_edit_{}", Uuid::new_v4().simple());
         for (index, title) in ["Writer A", "Writer B"].into_iter().enumerate() {
-            let mut options = ConnectOptions::new(url.clone());
-            options.max_connections(1).min_connections(1)
-                .connect_timeout(Duration::from_secs(5))
-                .acquire_timeout(Duration::from_secs(5)).sqlx_logging(false);
-            let worker = Database::connect(options).await.unwrap();
+            let worker = fixture.connect_single_session().await.unwrap();
             worker.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
                 "SELECT set_config('application_name', $1, false)",
                 [format!("{prefix}_{index}").into()])).await.unwrap();
@@ -139,10 +126,10 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
             let start = start.clone();
             let actor = actor.clone();
             let version = original.version;
-            workers.push(tokio::spawn(async move {
+            workers.spawn(async move {
                 start.wait().await;
-                worker.update_post(tenant_id, id, actor, uuid::Uuid::new_v4(), edit(version, title)).await
-            }));
+                (title, worker.update_post(tenant_id, id, actor, uuid::Uuid::new_v4(), edit(version, title)).await)
+            });
         }
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -154,11 +141,10 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
             }
         }).await.expect("both editors must reach competing updates before the lock is released");
         lock.commit().await.unwrap();
-        let first = workers.remove(0).await.unwrap();
-        let second = workers.remove(0).await.unwrap();
+        let first = workers.join_next().await.unwrap().unwrap();
+        let second = workers.join_next().await.unwrap().unwrap();
         let (expected, loser) = match (first, second) {
-            (Ok(_), Err(error)) => ("Writer A", error),
-            (Err(error), Ok(_)) => ("Writer B", error),
+            ((title, Ok(_)), (_, Err(error))) | ((_, Err(error)), (title, Ok(_))) => (title, error),
             results => panic!("exactly one editor must commit: {results:?}"),
         };
         assert!(matches!(loser, BlogError::EditRejected(ref public) if public.status == 409), "{loser:?}");
@@ -180,8 +166,8 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
         // Duplicate logical edits on independent pools may race at admission.
         // At least one commits; replay after the race must acknowledge both
         // without advancing the revision or appending another event.
-        let left = service(connect_postgres(&url).await.unwrap());
-        let right = service(connect_postgres(&url).await.unwrap());
+        let left = service(fixture.connect().await.unwrap());
+        let right = service(fixture.connect().await.unwrap());
         let key = Uuid::new_v4();
         let patch = edit(saved.version, "Same logical command");
         let (first, second) = tokio::join!(
@@ -195,11 +181,6 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
         assert_eq!(replayed.version, saved.version + 1);
         assert_eq!(replayed.title, "Same logical command");
         assert_eq!(outbox_count(&db).await, before + 2);
-    }).await;
-    drop_postgres_database_if_exists(&control, &name)
-        .await
-        .unwrap();
-    if let Err(error) = result {
-        std::panic::resume_unwind(error.into_panic());
-    }
+        Ok::<(), std::convert::Infallible>(())
+    }).await.unwrap();
 }

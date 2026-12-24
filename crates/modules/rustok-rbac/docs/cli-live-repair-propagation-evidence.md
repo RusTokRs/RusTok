@@ -166,3 +166,18 @@ Required environment:
 ```text
 RUSTOK_MIGRATION_SMOKE_ADMIN_URL=postgres://...
 ```
+
+
+### Disposable fixture ownership follow-up (2026-12-24)
+
+The parent harness now requires an explicit `RUSTOK_MIGRATION_SMOKE_ADMIN_URL`
+and acquires its uniquely named database exclusively through
+`rustok-test-utils::postgres_fixture::with_postgres_database`. A colliding
+database is never pre-dropped. Both observer processes and the CLI process
+are synchronously registered before any wait; cancellation, panic, or
+timeout leaves the supervisor responsible for joining/reaping them before
+closing registered pools and dropping only its acquired database. The
+independent process identifiers, permissions, durable generation, and
+watchdog bounds are unchanged. This is a fixture-only source change; repeat
+the existing full runtime evidence command on a disposable PostgreSQL
+server to certify it. No new RBAC runtime evidence is claimed.

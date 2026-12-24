@@ -46,14 +46,35 @@ name, URL, create, force-drop, and information-schema assertion helpers for
 module migration tests. Prefer `postgres_fixture::with_postgres_database` for
 an explicit disposable server: it reaps registered direct children, closes
 registered replica pools and drops only an exclusively created database,
-including on failure or cancellation. Spawn subprocesses with
-`PostgresDatabase::spawn_child`; a failed reap retains the database and
-reports a typed cleanup error. Detached descendants are not supported. For a test using multiple databases or
+including on failure or cancellation. For lock observations needing
+a single physical session, use `PostgresDatabase::connect_single_session().await`
+so even a retained pool clone is closed during supervised cleanup. Spawn subprocesses with
+`PostgresDatabase::spawn_child`; use `PostgresChild::try_wait().await` for a
+readiness-loop exit probe without relinquishing ownership. A failed reap retains the database and
+reports a typed cleanup error. A trusted nested process may use the explicit
+completion contract; missing successful exit and verified descendant
+completion retains the owned database group even after direct-child reap.
+The supervisor never promises to enumerate or kill unknown grandchildren.
+Use `require_external_completion` before opaque owner-managed runtime work;
+only verified owner drain/shutdown permits confirmation, otherwise databases
+are retained with a typed cleanup failure.
+Bound captured streams using `wait_with_output_bounded`. Interactive tests
+can take the configured stdin/stdout with `take_piped_io` without taking
+ownership of the process. For a test using multiple databases or
 processes across independent database owners, use `with_postgres_databases` with
 a fixed array of distinct names, rather than nesting independent supervisors.
 One worker and shared child registry prevent early deletion of a sibling database.
+Use `with_postgres_databases_from_template0` for migration comparisons requiring
+pristine PostgreSQL databases; it uses the identical acquisition and cleanup
+supervisor, with only the fixed template changed.
 Do not use this helper against a production server. A whole-process or runtime
 shutdown may leave database recovery to the maintainer.
+
+Existing consumers retain the default `test-transport-fallback` feature.
+An owner using only fixture database/process APIs may explicitly disable
+defaults on this same package. In that profile a non-transactional event
+transport is rejected by the canonical writer; no in-memory publication is
+accepted as transactional proof. The scoped CI verifies both profiles.
 
 The opt-in `jwt` feature provides `jwt::JwtKeyringFixture::generate()` for
 four independent in-memory RSA-2048 key pairs and

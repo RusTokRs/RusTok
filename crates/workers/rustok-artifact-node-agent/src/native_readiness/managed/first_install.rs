@@ -497,7 +497,7 @@ impl NativeReadinessObserver {
                                 Ok(true) => {}
                                 Ok(false) => {
                                     return Err(
-                                        "managed Core process group is no longer live".into(),
+                                        "managed Core process group is no longer live".into()
                                     );
                                 }
                                 Err(error) => {

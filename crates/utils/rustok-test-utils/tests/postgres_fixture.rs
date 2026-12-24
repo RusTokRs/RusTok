@@ -4,10 +4,12 @@ use rustok_test_utils::{
     connect_postgres,
     postgres_fixture::{
         FixtureFailure, PostgresFixtureError, PostgresFixtureGroupError, with_postgres_database,
-        with_postgres_databases,
+        with_postgres_databases, with_postgres_databases_from_template0,
     },
     unique_postgres_database_name,
 };
+#[cfg(unix)]
+use rustok_test_utils::{drop_postgres_database_if_exists, postgres_fixture::CleanupFailure};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement};
 use std::time::Duration;
 
@@ -54,7 +56,36 @@ async fn exclusive_create_never_drops_preexisting_sentinel() {
         assert!(matches!(failure.primary, Some(FixtureFailure::Create(_))));
         assert!(failure.cleanup.is_empty());
 
-        let replica = database.connect().await?;
+        let replica = database.connect_single_session().await?;
+        replica
+            .execute_unprepared("SET application_name = 'fixture_single_session'")
+            .await?;
+        let witness = replica
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_setting('application_name') AS name, pg_backend_pid() AS pid",
+            ))
+            .await?
+            .unwrap();
+        let same = replica
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT current_setting('application_name') AS name, pg_backend_pid() AS pid",
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(
+            witness.try_get::<String>("", "name")?,
+            "fixture_single_session"
+        );
+        assert_eq!(
+            same.try_get::<String>("", "name")?,
+            "fixture_single_session"
+        );
+        assert_eq!(
+            witness.try_get::<i32>("", "pid")?,
+            same.try_get::<i32>("", "pid")?
+        );
         let row = replica
             .query_one_raw(Statement::from_string(
                 DbBackend::Postgres,
@@ -114,19 +145,22 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
     let (started, wait) = tokio::sync::oneshot::channel();
     let caller = tokio::spawn(async move {
         with_postgres_database(&url, &worker_name, move |database| async move {
-            let _replica = database.connect().await?;
+            let replica = database.connect_single_session().await?;
             #[cfg(unix)]
             let child = database
                 .spawn_child(tokio::process::Command::new("sleep").arg("60"))
                 .unwrap();
             #[cfg(not(unix))]
             let child = ();
-            assert!(started.send(child).is_ok(), "caller should be alive");
+            assert!(
+                started.send((child, replica)).is_ok(),
+                "caller should be alive"
+            );
             std::future::pending::<Result<(), DbErr>>().await
         })
         .await
     });
-    let child = tokio::time::timeout(Duration::from_secs(15), wait)
+    let (child, replica) = tokio::time::timeout(Duration::from_secs(15), wait)
         .await
         .unwrap()
         .unwrap();
@@ -151,6 +185,10 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
     );
     #[cfg(not(unix))]
     let () = child;
+    assert!(
+        replica.ping().await.is_err(),
+        "retained single-session handle must be closed"
+    );
     admin.close().await.unwrap();
 }
 
@@ -198,6 +236,76 @@ async fn group_partial_acquisition_never_drops_a_foreign_database() {
     .await
     .unwrap();
 
+    let admin = connect_postgres(&url).await.unwrap();
+    assert!(!exists(&admin, &first_name).await);
+    assert!(!exists(&admin, &sentinel_name).await);
+    admin.close().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn template0_group_preserves_foreign_sentinel_and_cleans_confirmed_names() {
+    let url = disposable_admin_url();
+    let first_name = unique_postgres_database_name("rustok_tpl0_first");
+    let sentinel_name = unique_postgres_database_name("rustok_tpl0_sentinel");
+    let first = first_name.clone();
+    let sentinel = sentinel_name.clone();
+    let admin_url = url.clone();
+    with_postgres_database(&url, &sentinel_name, move |fixture| async move {
+        let db = fixture.connection();
+        db.execute_unprepared(
+            "CREATE TABLE sentinel (id INTEGER PRIMARY KEY); INSERT INTO sentinel VALUES (77)",
+        )
+        .await?;
+        let collision: Result<(), PostgresFixtureGroupError<DbErr>> =
+            with_postgres_databases_from_template0(&admin_url, [&first, &sentinel], |_| async {
+                panic!("partial acquisition must not execute fixture work")
+            })
+            .await;
+        let failure = collision.unwrap_err();
+        assert!(matches!(failure.primary, Some(FixtureFailure::Create(_))));
+        assert_eq!(failure.confirmed_names, [first.clone()]);
+        assert_eq!(failure.failed_database.as_deref(), Some(sentinel.as_str()));
+        assert!(failure.cleanup.is_empty());
+        assert!(!exists(&db, &first).await);
+        assert!(exists(&db, &sentinel).await);
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT id FROM sentinel",
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(row.try_get::<i32>("", "id")?, 77);
+        Ok::<_, DbErr>(())
+    })
+    .await
+    .unwrap();
+
+    // Both former names can now be acquired from template0. Their contents are
+    // independent; the first failed request did not leave a database behind.
+    with_postgres_databases_from_template0(
+        &url,
+        [&first_name, &sentinel_name],
+        |[first, second]| async move {
+            first
+                .connection()
+                .execute_unprepared("CREATE TABLE isolated (id INTEGER)")
+                .await?;
+            let row = second
+                .connection()
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT to_regclass('public.isolated') IS NULL AS absent",
+                ))
+                .await?
+                .unwrap();
+            assert!(row.try_get::<bool>("", "absent")?);
+            Ok::<_, DbErr>(())
+        },
+    )
+    .await
+    .unwrap();
     let admin = connect_postgres(&url).await.unwrap();
     assert!(!exists(&admin, &first_name).await);
     assert!(!exists(&admin, &sentinel_name).await);
@@ -303,4 +411,52 @@ async fn group_success_preserves_handle_order_and_drops_all_owned_databases() {
     assert!(!exists(&admin, &first_name).await);
     assert!(!exists(&admin, &second_name).await);
     admin.close().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires explicitly disposable PostgreSQL admin target"]
+async fn missing_descendant_completion_retains_every_owned_database() {
+    let url = disposable_admin_url();
+    let owner = unique_postgres_database_name("fixture_tree_owner");
+    let target = unique_postgres_database_name("fixture_tree_target");
+    let result = with_postgres_databases(&url, [&owner, &target], |[owner, _target]| async move {
+        let child = owner
+            .spawn_child_with_completion_contract(
+                tokio::process::Command::new("sh").args(["-c", "exit 0"]),
+            )
+            .unwrap();
+        assert!(child.wait().await.unwrap().success());
+        // Intentionally omit both completion witnesses. The synthetic process
+        // has no descendants and the opaque work is a test double.
+        let unfinished = owner.require_external_completion();
+        drop(unfinished);
+        Ok::<(), DbErr>(())
+    })
+    .await;
+    let error = result.unwrap_err();
+    let admin = connect_postgres(&url).await.unwrap();
+    let expected = vec![owner.clone(), target.clone()];
+    // Only this test's exact, confirmed acquisitions may be cleaned up after
+    // proving the retention outcome. The synthetic child has no descendants.
+    assert_eq!(error.confirmed_names, expected);
+    assert!(error.cleanup.iter().any(|entry| matches!(
+        &entry.failure,
+        CleanupFailure::UnconfirmedDescendantCompletion
+    )));
+    assert!(error.cleanup.iter().any(|entry| matches!(
+        &entry.failure,
+        CleanupFailure::UnconfirmedExternalCompletion
+    )));
+    let retained = [exists(&admin, &owner).await, exists(&admin, &target).await];
+    assert_eq!(retained, [true, true]);
+    // The retention error and existence checks confirm the supervisor did not
+    // release ownership; never drop a name if the expected retention failed.
+    for name in &expected {
+        drop_postgres_database_if_exists(&admin, name)
+            .await
+            .unwrap();
+    }
+    admin.close().await.unwrap();
+    assert!(error.primary.is_none());
 }

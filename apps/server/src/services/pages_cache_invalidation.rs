@@ -210,8 +210,7 @@ mod tests {
 
     #[tokio::test]
     async fn unavailable_required_redis_never_acknowledges_pages_invalidation() {
-        let cache =
-            CacheService::from_mode(CacheDeploymentMode::Redis, Some("://invalid-target"));
+        let cache = CacheService::from_mode(CacheDeploymentMode::Redis, Some("://invalid-target"));
         let port = ServerPagesCachePort::new(&cache);
         let event = request(PageCacheInvalidationCause::Published);
 
