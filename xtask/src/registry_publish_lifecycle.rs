@@ -21,8 +21,16 @@ pub(crate) fn publish_via_registry_live(
 ) -> Result<String> {
     let create_endpoint = format!("{}/v2/catalog/publish", registry_url.trim_end_matches('/'));
     let create_request = build_live_publish_registry_request(preview);
-    let create_response: RegistryMutationHttpResponse =
-        post_registry_json_parsed(&create_endpoint, &create_request, Some(auth_token))?;
+    let create_key = uuid::Uuid::new_v4().to_string();
+    let create_response: RegistryMutationHttpResponse = post_registry_json_with_idempotency_parsed(
+        &create_endpoint,
+        &create_request,
+        Some(auth_token),
+        Some(&create_key),
+    )
+    .with_context(|| {
+        format!("Publish request outcome not confirmed; Idempotency-Key {create_key}")
+    })?;
     if !create_response.accepted {
         anyhow::bail!(
             "Registry publish request was not accepted: {}",
@@ -46,12 +54,17 @@ pub(crate) fn publish_via_registry_live(
         "{}/v2/catalog/publish/{request_id}/artifact",
         registry_url.trim_end_matches('/')
     );
+    let upload_key = uuid::Uuid::new_v4().to_string();
     let upload_response: RegistryMutationHttpResponse = put_registry_bytes_parsed(
         &upload_endpoint,
         &artifact_bytes,
         "application/json",
         Some(auth_token),
-    )?;
+        &upload_key,
+    )
+    .with_context(|| {
+        format!("Upload outcome not confirmed; request {request_id}, Idempotency-Key {upload_key}")
+    })?;
     ensure_publish_step_accepted(
         "artifact upload",
         upload_response.accepted,
@@ -63,12 +76,29 @@ pub(crate) fn publish_via_registry_live(
         "{}/v2/catalog/publish/{request_id}/validate",
         registry_url.trim_end_matches('/')
     );
+    let reviewed =
+        fetch_registry_publish_status_with_actor(registry_url, request_id, Some(auth_token))?;
+    if reviewed.request_id != request_id
+        || reviewed.slug != preview.slug
+        || reviewed.version != preview.version
+        || !(1..i64::MAX).contains(&reviewed.revision)
+        || !publish_status_action_available(&reviewed, "validate")
+        || !matches!(reviewed.status.as_str(), "artifact_uploaded" | "submitted")
+    {
+        anyhow::bail!(
+            "Registry validation requires the exact submitted publish request and its positive revision"
+        );
+    }
+    let validation_key = uuid::Uuid::new_v4().to_string();
     let validate_request = RegistryPublishValidationHttpRequest {
+        expected_request_revision: reviewed.revision,
+        retry_rejected: false,
         schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
         dry_run: false,
     };
     let validate_response: RegistryMutationHttpResponse =
-        post_registry_json_parsed(&validate_endpoint, &validate_request, Some(auth_token))?;
+        post_registry_json_with_idempotency_parsed(&validate_endpoint, &validate_request, Some(auth_token), Some(&validation_key))
+            .with_context(|| format!("Validation outcome not confirmed; request {request_id}, reviewed revision {}, Idempotency-Key {validation_key}", reviewed.revision))?;
     ensure_publish_step_accepted(
         "validation",
         validate_response.accepted,
@@ -159,8 +189,10 @@ pub(crate) fn publish_via_registry_live(
         reason: approve_reason,
         reason_code: approve_reason_code,
     };
+    let approve_key = uuid::Uuid::new_v4().to_string();
     let approve_response: RegistryMutationHttpResponse =
-        post_registry_json_parsed(&approve_endpoint, &approve_request, Some(auth_token))?;
+        post_registry_json_with_idempotency_parsed(&approve_endpoint, &approve_request, Some(auth_token), Some(&approve_key))
+            .with_context(|| format!("Approval outcome not confirmed; request {request_id}, Idempotency-Key {approve_key}"))?;
     ensure_publish_step_accepted(
         "approval",
         approve_response.accepted,

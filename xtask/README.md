@@ -52,6 +52,12 @@ cargo xtask module yank <slug> <version> --dry-run --auth-token <token> --reason
 ```
 
 Use `--dry-run` first for commands that would contact the registry or mutate publish lifecycle state. For live `request-changes`, `hold` and `resume`, inspect the exact request status with `GET /v2/catalog/publish/{request_id}`, then supply `--expected-revision <reviewed-revision>` and `--idempotency-key <non-nil-uuid>`. Retain both values for an uncertain retry of the same decision; a new review must use a new key. The CLI does not substitute a newly fetched revision.
+The live publish orchestration supplies distinct idempotency UUIDs to creation,
+artifact upload, validation and approval. Validation reads and verifies the exact
+submitted request and forwards that reviewed revision; it does not retry a
+rejected request implicitly. On an ambiguous HTTP result, the CLI reports the
+operation key and available request identity for manual reconciliation.
+
 The live remote runner consumes the canonical camelCase claim contract and
 reconstructs the local publish bundle before every executable stage. It refuses
 the claim unless the bundle SHA-256 and crate identity match the owner-issued

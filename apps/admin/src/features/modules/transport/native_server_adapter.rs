@@ -104,6 +104,10 @@ where
 #[cfg(feature = "ssr")]
 #[derive(Clone, Debug, Serialize)]
 pub struct RegistryValidationRequestPayload {
+    #[serde(rename = "expectedRequestRevision")]
+    pub expected_request_revision: i64,
+    #[serde(rename = "retryRejected")]
+    pub retry_rejected: bool,
     #[serde(rename = "schema_version")]
     pub schema_version: u32,
     #[serde(rename = "dry_run")]
@@ -1068,26 +1072,28 @@ pub async fn fetch_registry_publish_request_status_native(
 pub async fn validate_registry_publish_request_native(
     token: String,
     tenant: String,
-    request_id: String,
-    dry_run: bool,
+    validation: RegistryPublishValidationInput,
 ) -> Result<RegistryMutationResult, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        registry_governance_request_native(
+        registry_governance_http_request_native(
             reqwest::Method::POST,
-            format!("/v2/catalog/publish/{request_id}/validate"),
+            format!("/v2/catalog/publish/{}/validate", validation.request_id),
             token,
             tenant,
-            &RegistryValidationRequestPayload {
+            Some(&RegistryValidationRequestPayload {
+                expected_request_revision: validation.expected_revision,
+                retry_rejected: validation.retry_rejected,
                 schema_version: REGISTRY_MUTATION_SCHEMA_VERSION,
-                dry_run,
-            },
+                dry_run: validation.dry_run,
+            }),
+            Some(&validation.idempotency_key),
         )
         .await
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (token, tenant, request_id, dry_run);
+        let _ = (token, tenant, validation);
         Err(ServerFnError::new(
             "admin/registry-validate-publish-request requires the `ssr` feature",
         ))

@@ -1412,15 +1412,8 @@ pub fn registry_live_api_action_lines(
                 )
                 .to_string(),
             ),
-            body_hint: Some(
-                tr(
-                    locale,
-                    "{ \"schema_version\": 1, \"dry_run\": false }",
-                    "{ \"schema_version\": 1, \"dry_run\": false }",
-                )
-                .to_string(),
-            ),
-            header_hint: Some(bearer_header_hint()),
+            body_hint: Some(format!("{{ \"schema_version\": 1, \"dry_run\": false, \"expectedRequestRevision\": {}, \"retryRejected\": false }}", request.revision)),
+            header_hint: Some(review_header_hint()),
             xtask_hint: Some(format!(
                 "cargo xtask module publish {} --registry-url <registry-url> --auth-token <token>",
                 module.slug

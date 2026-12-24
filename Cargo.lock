@@ -22738,6 +22738,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "url",
+ "uuid",
 ]
 
 [[package]]

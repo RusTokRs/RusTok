@@ -751,6 +751,13 @@ impl From<RegistryValidationStageLifecycle> for RegistryPublishStatusValidationS
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RegistryPublishValidationRequest {
+    /// Required on live validation admission; must be the reviewed status.
+    #[serde(default, rename = "expectedRequestRevision")]
+    pub expected_request_revision: Option<i64>,
+    /// Explicit retry of a reviewed rejected request. The owner checks the
+    /// durable rejection origin and never trusts this flag as authority.
+    #[serde(default, rename = "retryRejected")]
+    pub retry_rejected: bool,
     #[serde(default = "default_registry_mutation_schema_version")]
     pub schema_version: u32,
     #[serde(default)]

@@ -318,6 +318,7 @@ pub(crate) fn derive_governance_request_actions(
     request: &ModuleGovernanceRequestSnapshot,
     authorization: &ModuleGovernanceRequestAuthorizationSnapshot,
     approval_override_required: bool,
+    rejected_retry_allowed: bool,
 ) -> Vec<ModuleGovernanceAction> {
     let can_manage = authorization.can_manage;
     let can_review = authorization.can_review;
@@ -332,7 +333,10 @@ pub(crate) fn derive_governance_request_actions(
             false,
         ));
     }
-    if can_manage && matches!(request.status.as_str(), "artifact_uploaded" | "submitted") {
+    if can_manage
+        && (matches!(request.status.as_str(), "artifact_uploaded" | "submitted")
+            || (request.status == "rejected" && rejected_retry_allowed))
+    {
         actions.push(governance_action("validate", false, false, &[], false));
     }
     if can_review && request.status == "approved" {
@@ -486,17 +490,16 @@ pub(crate) fn governance_pending_stage_labels(
 }
 
 pub(crate) fn governance_rejected_request_can_retry(
-    latest_event_type: Option<&str>,
-    rejection_reason: Option<&str>,
+    validation_failed: bool,
+    manually_rejected: bool,
 ) -> bool {
-    matches!(latest_event_type, Some("validation_failed"))
-        || rejection_reason
-            .is_some_and(|reason| !reason.trim().starts_with("Governance rejection reason:"))
+    validation_failed && !manually_rejected
 }
 
 pub(crate) fn publish_request_next_action(
     request: &ModuleGovernanceRequestSnapshot,
     approval_override_required: bool,
+    rejected_retry_allowed: bool,
 ) -> Result<Option<ModuleGovernancePublishRequestNextAction>, ModuleGovernanceError> {
     if request.status == "approved" {
         if !approval_override_required {
@@ -532,7 +535,10 @@ pub(crate) fn publish_request_next_action(
         }
         "validating" => ModuleGovernancePublishRequestNextAction::PollStatus,
         "on_hold" => ModuleGovernancePublishRequestNextAction::Resume,
-        "rejected" => ModuleGovernancePublishRequestNextAction::RetryRejected,
+        "rejected" if rejected_retry_allowed => {
+            ModuleGovernancePublishRequestNextAction::RetryRejected
+        }
+        "rejected" => return Ok(None),
         "published" => return Ok(None),
         status => {
             return Err(ModuleGovernanceError::InvalidPublishRequestStatus(

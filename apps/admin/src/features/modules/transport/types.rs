@@ -406,3 +406,13 @@ pub struct RollbackModuleTransitionResponse {
     #[serde(rename = "rollbackModuleTransition")]
     pub rollback: rustok_api::ArtifactRollbackView,
 }
+
+/// Validation admission binds the reviewed revision and explicit retry intent.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegistryPublishValidationInput {
+    pub request_id: String,
+    pub expected_revision: i64,
+    pub retry_rejected: bool,
+    pub dry_run: bool,
+    pub idempotency_key: String,
+}

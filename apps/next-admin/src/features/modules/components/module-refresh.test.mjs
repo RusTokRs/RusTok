@@ -293,6 +293,30 @@ test('governance replay identity binds the reviewed revision and excludes unrela
   const validate = { ...governanceCommand, action: 'validate' };
   assert.notEqual(
     governanceCommandIdentity({
+      ...validate,
+      expectedRequestRevision: 7,
+      retryRejected: false
+    }),
+    governanceCommandIdentity({
+      ...validate,
+      expectedRequestRevision: 7,
+      retryRejected: true
+    })
+  );
+  assert.notEqual(
+    governanceCommandIdentity({
+      ...validate,
+      expectedRequestRevision: 7,
+      retryRejected: true
+    }),
+    governanceCommandIdentity({
+      ...validate,
+      expectedRequestRevision: 8,
+      retryRejected: true
+    })
+  );
+  assert.notEqual(
+    governanceCommandIdentity({
       ...governanceCommand,
       expectedRequestRevision: 7
     }),

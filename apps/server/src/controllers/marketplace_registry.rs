@@ -1103,11 +1103,12 @@ async fn validate_publish_request_step(
                 version: snapshot.request.version,
                 warnings: vec!["Dry-run preview only. Re-run with dry_run=false to execute publish validation outside the upload path.".to_string()],
                 errors: Vec::new(),
-                next_step: Some("Use the same endpoint with dry_run=false after artifact upload completes.".to_string()),
+                next_step: Some("Use the same endpoint with dry_run=false and expectedRequestRevision from the reviewed status after artifact upload completes.".to_string()),
             }),
         ));
     }
 
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1116,7 +1117,13 @@ async fn validate_publish_request_step(
         })?;
     let governance = RegistryGovernanceService::new(ctx.db_clone());
     let validation = governance
-        .validate_publish_request(&request_id, &authority, command_context)
+        .validate_publish_request(
+            &request_id,
+            &authority,
+            command_context,
+            expected_revision,
+            request.retry_rejected,
+        )
         .await
         .map_err(map_registry_governance_error)?;
     let validated = validation.status;
@@ -1516,7 +1523,7 @@ async fn reject_publish_request(
             )
         })?;
 
-    let expected_revision = required_review_revision(&request)?;
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1659,7 +1666,7 @@ async fn request_changes_publish_request(
             )
         })?;
 
-    let expected_revision = required_review_revision(&request)?;
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1800,7 +1807,7 @@ async fn hold_publish_request(
             )
         })?;
 
-    let expected_revision = required_review_revision(&request)?;
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -1943,7 +1950,7 @@ async fn resume_publish_request(
             )
         })?;
 
-    let expected_revision = required_review_revision(&request)?;
+    let expected_revision = required_registry_expected_revision(request.expected_request_revision)?;
     let idempotency_key = required_non_nil_idempotency_key(&headers)?;
     let command_context = auth
         .map(|auth| registry_platform_command_context(auth, idempotency_key))
@@ -2983,12 +2990,11 @@ fn validate_yank_request(request: &RegistryYankRequest) -> Result<Vec<String>, E
 
 /// Review decisions must be bound to the revision supplied by the reviewer.
 /// The owner performs the actual CAS under lock, after replay lookup.
-fn required_review_revision(request: &RegistryPublishDecisionRequest) -> Result<i64, Error> {
-    request
-        .expected_request_revision
+fn required_registry_expected_revision(expected_revision: Option<i64>) -> Result<i64, Error> {
+    expected_revision
         .filter(|revision| (1..i64::MAX).contains(revision))
         .ok_or_else(|| Error::BadRequest(
-            "Live registry review requires a positive expectedRequestRevision from the reviewed status".to_string()
+            "Live registry command requires a positive expectedRequestRevision from the reviewed status".to_string()
         ))
 }
 
@@ -3645,7 +3651,10 @@ mod marketplace_registry_tests {
         ] {
             let request: super::RegistryPublishDecisionRequest =
                 serde_json::from_value(value).expect("review payload");
-            assert!(super::required_review_revision(&request).is_err());
+            assert!(
+                super::required_registry_expected_revision(request.expected_request_revision)
+                    .is_err()
+            );
         }
         let request: super::RegistryPublishDecisionRequest =
             serde_json::from_value(serde_json::json!({
@@ -3653,8 +3662,29 @@ mod marketplace_registry_tests {
             }))
             .expect("review payload");
         assert_eq!(
-            super::required_review_revision(&request).expect("reviewed revision"),
+            super::required_registry_expected_revision(request.expected_request_revision)
+                .expect("reviewed revision"),
             7
+        );
+    }
+
+    #[test]
+    fn validation_admission_decodes_explicit_retry_and_reviewed_revision() {
+        let request: super::RegistryPublishValidationRequest = serde_json::from_value(
+            serde_json::json!({"expectedRequestRevision": 9, "retryRejected": true}),
+        )
+        .expect("validation payload");
+        assert!(request.retry_rejected);
+        assert_eq!(
+            super::required_registry_expected_revision(request.expected_request_revision)
+                .expect("reviewed revision"),
+            9
+        );
+        let omitted: super::RegistryPublishValidationRequest =
+            serde_json::from_value(serde_json::json!({})).expect("validation payload");
+        assert!(!omitted.retry_rejected);
+        assert!(
+            super::required_registry_expected_revision(omitted.expected_request_revision).is_err()
         );
     }
 

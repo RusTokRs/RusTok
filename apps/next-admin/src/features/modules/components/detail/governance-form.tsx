@@ -36,7 +36,7 @@ import {
 import type { BeginWorkspaceWrite } from '../workspace-command';
 import {
   REQUEST_GOVERNANCE_ACTIONS,
-  REVISION_FENCED_REVIEW_ACTIONS,
+  REVISION_FENCED_REQUEST_ACTIONS,
   governanceCommandIdentity,
   governanceConfirmationIdentity,
   governanceDetailEvidence,
@@ -181,9 +181,10 @@ export function GovernanceForm({
   };
   const commandFor = (action: string): GovernanceCommand => ({
     action,
-    expectedRequestRevision: REVISION_FENCED_REVIEW_ACTIONS.has(action)
+    expectedRequestRevision: REVISION_FENCED_REQUEST_ACTIONS.has(action)
       ? status?.revision
       : undefined,
+    retryRejected: action === 'validate' && status?.status === 'rejected',
     slug: module.slug,
     requestId: REQUEST_GOVERNANCE_ACTIONS.has(action) ? requestId : null,
     version: REQUEST_GOVERNANCE_ACTIONS.has(action)
@@ -336,6 +337,8 @@ export function GovernanceForm({
         case 'validate':
           res = await validateRegistryPublishRequest(
             requestId!,
+            command.expectedRequestRevision!,
+            command.retryRejected === true,
             dryRun,
             apiOpts,
             key

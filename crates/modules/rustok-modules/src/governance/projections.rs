@@ -500,8 +500,6 @@ impl SeaOrmModuleGovernanceService {
                 .iter()
                 .any(|stage| !stage.status.eq_ignore_ascii_case("passed"));
         let pending_stage_labels = governance_pending_stage_labels(&validation_stages);
-        let next_action =
-            publish_request_next_action(&request.snapshot, approval_override_required)?;
         let approval_override_warning = approval_override_required.then(|| {
             format!(
                 "Approval override is required because these follow-up validation stages are not passed yet: {}. Live approve must include both reason and reason_code ({}).",
@@ -522,33 +520,18 @@ impl SeaOrmModuleGovernanceService {
             .map(|owner| owner.owner_principal.clone())
             .or_else(|| request.snapshot.publisher_principal.clone())
             .or_else(|| actor.map(|actor| actor.principal.clone()));
-        let rejected_retry_allowed = if request.snapshot.status == "rejected" {
-            let latest_event_type = self
-                .db
-                .query_one_raw(Statement::from_sql_and_values(
-                    backend.db_backend(),
-                    format!(
-                        "SELECT event_type FROM registry_governance_events \
-                         WHERE request_id = {} ORDER BY created_at DESC, id DESC LIMIT 1",
-                        mark(1)
-                    ),
-                    vec![request.snapshot.id.clone().into()],
-                ))
-                .await
-                .map_err(store_error)?
-                .map(|row| required_column::<String>(&row, "event_type"))
-                .transpose()?;
-            governance_rejected_request_can_retry(
-                latest_event_type.as_deref(),
-                request.snapshot.rejection_reason.as_deref(),
-            )
-        } else {
-            false
-        };
+        let rejected_retry_allowed = request.snapshot.status == "rejected"
+            && rejected_request_retry_allowed(&self.db, backend, &request.snapshot.id).await?;
+        let next_action = publish_request_next_action(
+            &request.snapshot,
+            approval_override_required,
+            rejected_retry_allowed,
+        )?;
         let governance_actions = derive_governance_request_actions(
             &request.snapshot,
             &authorization,
             approval_override_required,
+            rejected_retry_allowed,
         );
         let accepted = request.snapshot.status != "rejected";
 

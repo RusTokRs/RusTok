@@ -288,23 +288,47 @@ fn lifecycle_rejects_unknown_durable_artifact_origin() {
 fn publish_status_next_action_is_owner_derived_and_finishes_after_required_stages_pass() {
     let request = governance_request_snapshot("approved", "external_prebuilt");
     assert_eq!(
-        publish_request_next_action(&request, true).expect("pending stage action"),
+        publish_request_next_action(&request, true, false).expect("pending stage action"),
         Some(ModuleGovernancePublishRequestNextAction::StageExternalPrebuilt)
     );
     assert_eq!(
-        publish_request_next_action(&request, false).expect("completed stage action"),
+        publish_request_next_action(&request, false, false).expect("completed stage action"),
         Some(ModuleGovernancePublishRequestNextAction::FinalizePublication)
     );
 
     let changes_requested = governance_request_snapshot("changes_requested", "external_prebuilt");
     assert_eq!(
-        publish_request_next_action(&changes_requested, false).expect("revision action"),
+        publish_request_next_action(&changes_requested, false, false).expect("revision action"),
         Some(ModuleGovernancePublishRequestNextAction::UploadArtifactRevision)
+    );
+
+    let rejected = governance_request_snapshot("rejected", "external_prebuilt");
+    assert_eq!(
+        publish_request_next_action(&rejected, false, false).expect("terminal rejection"),
+        None
+    );
+    assert_eq!(
+        publish_request_next_action(&rejected, false, true).expect("worker retry"),
+        Some(ModuleGovernancePublishRequestNextAction::RetryRejected)
+    );
+    let manager = ModuleGovernanceRequestAuthorizationSnapshot {
+        can_manage: true,
+        can_review: true,
+    };
+    assert!(
+        !derive_governance_request_actions(&rejected, &manager, false, false)
+            .iter()
+            .any(|action| action.key == "validate")
+    );
+    assert!(
+        derive_governance_request_actions(&rejected, &manager, false, true)
+            .iter()
+            .any(|action| action.key == "validate")
     );
 
     let invalid = governance_request_snapshot("unknown", "external_prebuilt");
     assert!(matches!(
-        publish_request_next_action(&invalid, false),
+        publish_request_next_action(&invalid, false, false),
         Err(ModuleGovernanceError::InvalidPublishRequestStatus(status)) if status == "unknown"
     ));
 }
@@ -484,18 +508,10 @@ fn author_signature_evidence_requires_platform_context_and_canonical_signature_d
 
 #[test]
 fn rejected_request_retry_policy_stays_owner_derived() {
-    assert!(governance_rejected_request_can_retry(
-        Some("validation_failed"),
-        Some("Governance rejection reason: validation failed"),
-    ));
-    assert!(governance_rejected_request_can_retry(
-        None,
-        Some("Validation job failed before bundle checks: missing artifact"),
-    ));
-    assert!(!governance_rejected_request_can_retry(
-        Some("request_rejected"),
-        Some("Governance rejection reason: owner mismatch"),
-    ));
+    assert!(governance_rejected_request_can_retry(true, false));
+    assert!(!governance_rejected_request_can_retry(false, false));
+    assert!(!governance_rejected_request_can_retry(true, true));
+    assert!(!governance_rejected_request_can_retry(false, true));
 }
 
 #[test]

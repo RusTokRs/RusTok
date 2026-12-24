@@ -132,6 +132,10 @@ pub(crate) struct RegistryPublishStatusValidationStage {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct RegistryPublishValidationHttpRequest {
+    #[serde(rename = "expectedRequestRevision")]
+    pub(crate) expected_request_revision: i64,
+    #[serde(rename = "retryRejected")]
+    pub(crate) retry_rejected: bool,
     pub(crate) schema_version: u32,
     pub(crate) dry_run: bool,
 }

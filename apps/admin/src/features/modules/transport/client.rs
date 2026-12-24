@@ -610,20 +610,14 @@ pub async fn upgrade_module(
 }
 
 pub async fn validate_registry_publish_request(
-    request_id: String,
-    dry_run: bool,
+    validation: RegistryPublishValidationInput,
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<RegistryMutationResult, ApiError> {
     let token = token.ok_or(ApiError::Unauthorized)?;
-    validate_registry_publish_request_native(
-        token,
-        tenant_slug.unwrap_or_default(),
-        request_id,
-        dry_run,
-    )
-    .await
-    .map_err(|error| ApiError::Graphql(error.to_string()))
+    validate_registry_publish_request_native(token, tenant_slug.unwrap_or_default(), validation)
+        .await
+        .map_err(|error| ApiError::Graphql(error.to_string()))
 }
 
 pub async fn fetch_registry_publish_request_status(

@@ -567,3 +567,25 @@ mod validation_lock_tests {
             .unwrap();
     }
 }
+
+/// A rejected aggregate can be retried only when the owner has durable
+/// validation-failure evidence and no manual rejection fact. A free-text
+/// reason and same-timestamp event ordering cannot establish retry authority.
+pub(crate) async fn rejected_request_retry_allowed<C: ConnectionTrait>(
+    db: &C,
+    backend: SupportedBackend,
+    request_id: &str,
+) -> Result<bool, ModuleGovernanceError> {
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!(
+            "SELECT COUNT(CASE WHEN event_type = 'validation_failed' THEN 1 END) AS failures,             COUNT(CASE WHEN event_type = 'request_rejected' THEN 1 END) AS rejections             FROM registry_governance_events WHERE request_id = {} AND event_type IN ('validation_failed', 'request_rejected')",
+            backend.placeholder(1)
+        ),
+        vec![request_id.to_string().into()],
+    )).await.map_err(store_error)?.ok_or_else(|| ModuleGovernanceError::Store("Missing retry-evidence aggregate".into()))?;
+    Ok(super::mapping::governance_rejected_request_can_retry(
+        required_column::<i64>(&row, "failures")? > 0,
+        required_column::<i64>(&row, "rejections")? > 0,
+    ))
+}

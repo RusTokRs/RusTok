@@ -111,6 +111,14 @@ receipt replay, then compares the original revision before any new mutation.
 A former owner cannot use a previous successful review receipt to bypass
 current authority. No new persistence schema is required.
 
+Validation enqueue similarly receives the caller-reviewed revision and
+explicit rejected-retry intent. It validates current management authority
+under the request lock before replay. Both status projection and enqueue
+derive retry eligibility from durable failure evidence and the absence of
+a manual rejection event, not the newest timestamp or the rejection reason.
+A manually rejected or unproven historical request is terminal; the host
+must create a new request rather than retrying it.
+
 Registry publication now persists the exact reviewed `expected_revision` with
 its operation receipt and verifies it, the actor, semantic evidence, and the
 same request–release–artifact identity on replay. Migration 000338 preserves

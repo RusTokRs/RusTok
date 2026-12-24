@@ -502,6 +502,13 @@ credentials. Two enforcement shapes exist:
   Receipt lookup precedes the reviewed-revision CAS; no server snapshot may
   replace the caller's reviewed revision.
 
+Validation enqueue carries the authenticated platform capability and the
+caller-reviewed revision. Non-platform actors must still match the live
+owner binding, or the original requester/publisher when no binding exists;
+the owner checks this under the request lock before replay. Retry of rejected
+requests requires explicit retry intent and durable automated validation
+failure evidence without manual rejection. A reason string is not authority.
+
 Computing capability facts from an authenticated principal is always the
 host's responsibility; the owner only enforces the facts it is given.
 

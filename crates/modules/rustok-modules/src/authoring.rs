@@ -522,6 +522,7 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
                 expected_revision: stage.request_revision,
                 context: command.context.clone(),
                 actor_principal,
+                actor_can_manage_modules: false,
                 allow_rejected_retry: false,
             })
             .await?;

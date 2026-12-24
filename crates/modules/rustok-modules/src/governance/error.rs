@@ -237,6 +237,8 @@ pub enum ModuleGovernanceError {
     PublishRequestArtifactUploadUnauthorized,
     #[error("actor is not authorized to review this registry publish request")]
     PublishRequestReviewUnauthorized,
+    #[error("actor is not authorized to enqueue validation for this registry publish request")]
+    PublishRequestValidationUnauthorized,
     #[error(
         "registry publish artifact replay does not match the already attached immutable artifact"
     )]
@@ -400,6 +402,7 @@ impl ModuleGovernanceError {
             | Self::OwnerTransferUnauthorized
             | Self::PublishRequestArtifactUploadUnauthorized
             | Self::PublishRequestReviewUnauthorized
+            | Self::PublishRequestValidationUnauthorized
             | Self::RemoteValidationLeaseRunnerMismatch => {
                 ModuleGovernanceErrorCategory::PermissionDenied
             }

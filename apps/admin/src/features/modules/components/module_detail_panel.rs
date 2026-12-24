@@ -679,7 +679,9 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                             .any(|surface| surface == &admin_surface);
                         let on_validate_request = {
                             let request_id = request_id.clone();
+                            let module_slug_for_actions = module_slug_for_actions.clone();
                             Callback::new(move |_| {
+                                if governance_submitting.get_untracked() || governance_status_contract_loading.get_untracked() { return; }
                                 set_governance_intent_action.set(Some("validate".to_string()));
                                 set_governance_confirmation_action.set(None);
                                 let Some(request_id) = request_id.clone() else {
@@ -689,34 +691,54 @@ pub fn ModuleDetailPanel(input: ModuleDetailPanelInput) -> impl IntoView {
                                     ));
                                     return;
                                 };
+                                let Some(status) = governance_status_contract.get_untracked().filter(|status|
+                                    is_reviewed_request_status(status, &request_id, &module_slug_for_actions, request_revision_floor, "validate")
+                                ) else {
+                                    set_governance_error.set(Some(tr(locale, "Refresh the registry status before validating.", "Обновите статус registry перед валидацией.").to_string()));
+                                    return;
+                                };
+                                let dry_run = governance_dry_run.get_untracked();
+                                let retry_rejected = status.status == "rejected";
+                                let identity = serde_json::json!([
+                                    "validate", tenant_slug.get_untracked(), request_id, status.slug, status.version,
+                                    status.revision, retry_rejected, dry_run
+                                ]).to_string();
+                                let idempotency_key = review_keys.with_untracked(|keys| keys.get(&identity).cloned()).unwrap_or_else(|| {
+                                    let key = uuid::Uuid::new_v4().to_string();
+                                    review_keys.update(|keys| { keys.insert(identity.clone(), key.clone()); });
+                                    key
+                                });
+                                let validation = transport::RegistryPublishValidationInput {
+                                    request_id, expected_revision: status.revision, retry_rejected, dry_run, idempotency_key,
+                                };
                                 set_governance_submitting.set(true);
                                 set_governance_feedback.set(None);
                                 set_governance_error.set(None);
-                                let dry_run = governance_dry_run.get_untracked();
                                 let token = access_token.get_untracked();
                                 let tenant = tenant_slug.get_untracked();
                                 spawn_local(async move {
-                                    match transport::validate_registry_publish_request(
-                                        request_id,
-                                        dry_run,
-                                        token,
-                                        tenant,
-                                    )
-                                    .await
-                                    {
-                                        Ok(result) => {
+                                    let requested_token = token.clone();
+                                    let requested_tenant = tenant.clone();
+                                    let outcome = transport::validate_registry_publish_request(validation, token, tenant).await;
+                                    if access_token.get_untracked() != requested_token || tenant_slug.get_untracked() != requested_tenant {
+                                        set_governance_submitting.set(false);
+                                        return;
+                                    }
+                                    match outcome {
+                                        Ok(result) if is_registry_review_receipt(&result, "validate", &status, dry_run) => {
+                                            review_keys.update(|keys| { keys.remove(&identity); });
                                             set_governance_feedback.set(Some(
                                                 registry_mutation_result_summary(&result, locale),
                                             ));
                                             set_governance_result.set(Some(result));
-                                            set_governance_contract_refresh_nonce.update(|value| *value += 1);
-                                            on_refresh_detail.run(());
                                         }
+                                        Ok(_) => set_governance_error.set(Some(tr(locale, "Registry validation outcome not confirmed: mismatched receipt.", "Результат validation не подтверждён: ответ не соответствует запросу.").into())),
                                         Err(error) => {
-                                            set_governance_error
-                                                .set(Some(error.to_string()));
+                                            set_governance_error.set(Some(format!("{}: {error}", tr(locale, "Registry validation outcome not confirmed", "Результат validation не подтверждён"))));
                                         }
                                     }
+                                    set_governance_contract_refresh_nonce.update(|value| *value += 1);
+                                    on_refresh_detail.run(());
                                     set_governance_submitting.set(false);
                                 });
                             })

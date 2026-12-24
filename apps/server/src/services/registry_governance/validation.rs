@@ -9,6 +9,8 @@ impl RegistryGovernanceService {
         request_id: &str,
         authority: &RegistryAuthority,
         context: ModuleCommandContext,
+        expected_revision: i64,
+        retry_rejected: bool,
     ) -> anyhow::Result<RegistryValidationQueueResult> {
         let request = self
             .authorized_publish_request_status_snapshot(
@@ -19,28 +21,15 @@ impl RegistryGovernanceService {
             )
             .await?;
 
-        let was_requeued = match request.request.status.as_str() {
-            "rejected" => {
-                if request.rejected_retry_allowed {
-                    true
-                } else {
-                    return Err(conflict_error(format!(
-                        "Registry publish request '{}' was manually rejected by governance review and cannot be revalidated; create a new publish request instead",
-                        request_id
-                    )));
-                }
-            }
-            _ => false,
-        };
-
         let result = self
             .publication_service()
             .enqueue_validation_job(ModuleValidationJobEnqueueCommand {
                 request_id: request.request.id.clone(),
-                expected_revision: request.request.revision,
+                expected_revision,
                 context,
                 actor_principal: authority.principal().to_json_value(),
-                allow_rejected_retry: was_requeued,
+                actor_can_manage_modules: authority.can_manage_modules(),
+                allow_rejected_retry: retry_rejected,
             })
             .await
             .map_err(anyhow::Error::new)?;

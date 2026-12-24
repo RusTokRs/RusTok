@@ -1679,6 +1679,8 @@ export async function fetchRegistryPublishRequestStatus(
 
 export async function validateRegistryPublishRequest(
   requestId: string,
+  expectedRequestRevision: number,
+  retryRejected: boolean,
   dryRun = false,
   opts: GqlOpts = {},
   idempotencyKey?: string
@@ -1686,7 +1688,12 @@ export async function validateRegistryPublishRequest(
   return governanceRestRequest(
     'POST',
     `publish/${encodeURIComponent(requestId)}/validate`,
-    { schema_version: 1, dry_run: dryRun },
+    {
+      schema_version: 1,
+      dry_run: dryRun,
+      expectedRequestRevision,
+      retryRejected
+    },
     opts,
     idempotencyKey
   );

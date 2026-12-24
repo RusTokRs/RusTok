@@ -1232,8 +1232,7 @@ and must not be used as artifact identity or durable artifact policy state.
   ledger binds operation kind, reviewed revision, actor and reason code; trace,
   correlation and free-text reason are audit evidence. A matching authorized
   retry succeeds after the request state has changed; a changed semantic
-  identity conflicts. Final approval and validation enqueue still require
-  separate caller-reviewed revision admission. Static-promotion request and approval reserve a global
+  identity conflicts. Validation enqueue now uses caller-reviewed revision/explicit retry intent and rechecks owner authority and rejection origin under the request lock. Final approval still requires separate caller-reviewed revision admission. Static-promotion request and approval reserve a global
   operation key with the complete command digest and actor, persist the original
   status/revision receipt, replay only an exact retry, and reject any conflicting
   reuse. Future distribution-selection commands must use the same operation

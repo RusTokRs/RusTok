@@ -280,6 +280,41 @@ test('governance rejects duplicate dispatch, retains exact key across panel remo
   }
 });
 
+test('worker-failure retry sends the reviewed rejected revision and explicit retry intent', async () => {
+  const mount = document.createElement('div');
+  document.body.append(mount);
+  const root = createRoot(mount);
+  const shared = coordinator();
+  let writes = 0;
+  fetchHandler = async (_input, init) => {
+    if (init?.method === 'GET')
+      return json({
+        ...status(9),
+        status: 'rejected',
+        accepted: false,
+        governanceActions: [validatePolicy]
+      });
+    writes++;
+    const command = JSON.parse(String(init?.body));
+    assert.equal(command.expectedRequestRevision, 9);
+    assert.equal(command.retryRejected, true);
+    assert.equal(command.dry_run, false);
+    assert.ok(new Headers(init?.headers).get('Idempotency-Key'));
+    return json(receipt('validate', false));
+  };
+  try {
+    await act(async () => root.render(content(shared, ownerModule())));
+    await act(async () =>
+      mount.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click()
+    );
+    await act(async () => button(mount, 'Validate').click());
+    assert.equal(writes, 1);
+  } finally {
+    await act(async () => root.unmount());
+    mount.remove();
+  }
+});
+
 test('destructive confirmation is invalidated when reviewed request revision changes', async () => {
   const mount = document.createElement('div');
   document.body.append(mount);

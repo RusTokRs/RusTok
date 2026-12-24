@@ -246,6 +246,7 @@ pub struct ModuleValidationJobEnqueueCommand {
     pub expected_revision: i64,
     pub context: ModuleCommandContext,
     pub actor_principal: serde_json::Value,
+    pub actor_can_manage_modules: bool,
     pub allow_rejected_retry: bool,
 }
 

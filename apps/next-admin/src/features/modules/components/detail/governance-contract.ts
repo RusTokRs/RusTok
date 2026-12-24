@@ -14,7 +14,8 @@ export const REQUEST_GOVERNANCE_ACTIONS = new Set([
   'resume'
 ]);
 
-export const REVISION_FENCED_REVIEW_ACTIONS = new Set([
+export const REVISION_FENCED_REQUEST_ACTIONS = new Set([
+  'validate',
   'reject',
   'request_changes',
   'hold',
@@ -23,6 +24,7 @@ export const REVISION_FENCED_REVIEW_ACTIONS = new Set([
 
 export interface GovernanceCommand {
   expectedRequestRevision?: number;
+  retryRejected?: boolean;
   action: string;
   slug: string;
   requestId: string | null;
@@ -56,10 +58,12 @@ export function governanceCommandIdentity(command: GovernanceCommand): string {
     action,
     target,
     dryRun,
-    ...(REVISION_FENCED_REVIEW_ACTIONS.has(action)
+    ...(REVISION_FENCED_REQUEST_ACTIONS.has(action)
       ? [command.expectedRequestRevision]
       : []),
-    ...(action === 'validate' ? [] : [reason, reasonCode])
+    ...(action === 'validate'
+      ? [command.retryRejected === true]
+      : [reason, reasonCode])
   ]);
 }
 
