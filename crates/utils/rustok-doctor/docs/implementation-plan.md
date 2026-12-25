@@ -5605,6 +5605,34 @@ Formatting and Repository Ruleset Contract passed. No full
 package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: reserve admitted Git blob payload size — 2026-12-25
+
+Input main `2b4f691a8f57c3036d98f8e049f80d9731e78297`.
+Bounded Git source reads previously grew an initially empty byte
+vector despite knowing the declared blob size. Pass the admitted
+size to the bounded consumer and use fallible exact reservation before
+reading the complete frame. Streaming consumers still ignore the size
+and retain their streaming behavior. Preserve the header and source
+limits, incomplete-frame and separator checks, and cleanup/restart for
+skipped oversized blobs. No measured RSS or throughput improvement is
+claimed.
+
+**Verification:** [Doctor Focused Tests run 51803327636](https://github.com/RusTokRs/RusTok/actions/runs/51803327636)
+(job 160151368592) on `f0a53716fa8227395ddc4a327cf3cb9d74986633`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::git_batch_reuses_bounded_header_storage_across_blob_frames`,
+`discovery::tests::bounded_git_blob_reads_reserve_declared_payload_and_recover_after_skip`,
+and `oversized_git_blob_does_not_poison_following_index_or_baseline_reads`.
+The real-Git control compares returned buffer capacity with a single
+size-based reservation for empty, small and larger admitted payloads,
+and checks that over-limit frames are skipped and later reads recover.
+Existing header reuse and oversized snapshot controls pass. Initial
+run 51803174184 stopped at formatting before compiling; a formatting-only
+correction repeated the exact set. Test commands took about 22 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting was cancelled. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
