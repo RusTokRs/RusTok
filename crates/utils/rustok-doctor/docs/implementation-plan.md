@@ -4350,10 +4350,17 @@ No general Markdown parser, new diagnostic or gate is introduced.
 
 A static comparison on the current catalog produced the same 866
 distinct IDs before and after exclusion, with no change in membership.
-Focused tests exercise fence width, delimiter kind, unclosed examples,
-a missing active rule mentioned only within a fenced example, and
-ordinary/security inventory reconciliation. Exact-revision CI evidence
-is pending.
+**Verification:** [Doctor Focused Tests run 51706590857](https://github.com/RusTokRs/RusTok/actions/runs/51706590857)
+(job 159840349548) on `acbe860f3eafd3abb2dbb7e7f98125570781e28a`
+passed Doctor formatting and exactly three tests with zero failures:
+`catalog::tests::catalog_entries_ignore_fenced_examples`,
+`coverage_reports_the_repository_catalog_and_detects_missing_documentation`,
+and `security_coverage_reconciles_every_rule_with_family_and_full_catalog`.
+The tests cover fence width and delimiter kind, unclosed examples,
+a missing active rule mentioned only inside a fence, and both
+inventories. The three exact test commands took approximately 23 seconds
+including compilation. Repository Ruleset Contract passed. No full test
+suite, Clippy, local build or external analyzer was run.
 
 ### Verified state
 
