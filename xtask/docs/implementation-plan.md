@@ -111,6 +111,47 @@ contracts; do not generate the earlier illustrative fluent wrapper.
 The separate generator implementation and its acceptance runs remain with
 the scaffold owner.
 
+Native admin GraphQL increment: the generated migrated record test adopts
+`GraphqlCheck` with independent, typed response shapes and verifies denied and
+foreign writes, stale-revision replay rejection, unchanged record/outbox
+effects and publication. The dedicated `--generated-api-tests-only` matrix
+runs the named admin and public SQLite cases unchanged, excludes the platform host graph and
+requires a deliberate disposable response regression to fail at its title
+assertion. Its non-mutating `--dry-run` previews the same named commands,
+explicit fixtures, providers and lack of external services before execution.
+The first generated-owner build exposed the retired Channel module-admission
+port in the native public reader and fixtures. Follow the current Channel
+active identity selection contract plus the host's effective module policy
+and owner discovery settings; do not recreate the retired Channel module
+binding. The fixture-local policy is explicit and is not host policy evidence.
+This is not mounted HTTP, FBA receipt replay or PostgreSQL evidence; those
+gates remain open. Record execution results separately.
+
+**Native generated GraphQL evidence, 2026-12-25.** On implementation
+head `f8129d0c1dfef226c45dde13b71ea3b826a2cfe5`, the dedicated
+`cargo xtask module verify-scaffold --generated-api-tests-only` exited
+successfully from disposable source snapshot
+`9be05caef06cd5a71e848538bd5d8b1eee91af306b41c7cfff179f6c2183bc36`.
+Both scaffold aliases agreed; generated native lint and publish metadata
+passed. The dependency graph excluded the default server, Distribution,
+UI hosts and the named unrelated owner controls. Both named native SQLite
+GraphQL integration tests passed unchanged (2/2). Changing only the
+disposable generated response title made the admin case fail at the
+specified assertion (1/1 expected failure). Two narrowly filtered xtask
+renderer/preview unit tests passed separately. No mounted HTTP, FBA
+receipt replay, PostgreSQL, full scaffold matrix or workspace result is
+claimed.
+
+**Native GraphQL database profile.** The dedicated generated API matrix
+accepts explicit `--postgres` with `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL`.
+The two independent ignored cases execute the same generated admin and
+public schema contract functions as SQLite, each against an exclusively
+created, supervised disposable database. Dry-run describes both commands,
+the required service and the fixture-local Channel selection and module
+policy providers without reading the actual connection URL. This profile is
+native schema evidence only, not mounted HTTP, external provider or FBA
+receipt replay evidence. Record execution results separately.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

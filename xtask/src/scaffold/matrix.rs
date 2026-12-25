@@ -10,7 +10,120 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+
+const GENERATED_API_OWNER: &str = "rustok-scaffold-matrix-localized";
+const GENERATED_API_TEST: &str =
+    "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands";
+const GENERATED_PUBLIC_TEST: &str =
+    "graphql::public_graphql_requires_active_channel_and_effective_policy";
+const GENERATED_POSTGRES_ADMIN_TEST: &str = "graphql::postgres_admin_graphql_contract";
+const GENERATED_POSTGRES_PUBLIC_TEST: &str = "graphql::postgres_public_graphql_contract";
+const GENERATED_POSTGRES_URL: &str = "RUSTOK_SCAFFOLD_TEST_POSTGRES_URL";
+const GENERATED_API_FIXTURE: &[&str] = &[
+    "scaffold_matrix_localized",
+    "--with-db",
+    "--entity",
+    "product",
+    "--admin-resource",
+    "Posts",
+    "--ui",
+    "dual",
+];
+const GENERATED_API_TREE_ARGS: &[&str] = &[
+    "-p",
+    GENERATED_API_OWNER,
+    "--no-default-features",
+    "--features",
+    "graphql",
+    "--edges",
+    "normal,build,dev",
+    "--prefix",
+    "none",
+    "--format",
+    "{p}",
+];
+const GENERATED_API_TEST_ARGS: &[&str] = &[
+    "--locked",
+    "-p",
+    GENERATED_API_OWNER,
+    "--no-default-features",
+    "--features",
+    "graphql",
+    "--test",
+    "record",
+    GENERATED_API_TEST,
+    "--",
+    "--exact",
+];
+
+fn generated_api_test_args(case: &'static str, postgres: bool) -> Vec<&'static str> {
+    let mut args: Vec<_> = GENERATED_API_TEST_ARGS
+        .iter()
+        .map(|arg| {
+            if *arg == GENERATED_API_TEST {
+                case
+            } else {
+                *arg
+            }
+        })
+        .collect();
+    if postgres {
+        args.push("--ignored");
+    }
+    args
+}
+
+fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
+    let cargo = |command: &str, args: &[&str]| {
+        let mut argv = vec!["cargo".to_owned(), command.to_owned()];
+        if offline {
+            argv.push("--offline".to_owned());
+        }
+        argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+        argv
+    };
+    let postgres_commands = if postgres {
+        [
+            GENERATED_POSTGRES_ADMIN_TEST,
+            GENERATED_POSTGRES_PUBLIC_TEST,
+        ]
+        .into_iter()
+        .map(|case| cargo("test", &generated_api_test_args(case, true)))
+        .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    serde_json::json!({
+        "profile": "generated-api-tests-only",
+        "owner_package": GENERATED_API_OWNER,
+        "integration_target": "record",
+        "case": GENERATED_API_TEST,
+        "fixture": GENERATED_API_FIXTURE,
+        "database": if postgres {
+            "disposable in-memory SQLite and two exclusively created PostgreSQL databases"
+        } else {
+            "disposable in-memory SQLite"
+        },
+        "providers": ["owner migrations", "native module settings", "transactional Outbox writer",
+            "fixture active Channel selection", "fixture effective module policy"],
+        "actor_fixture": "explicit tenant and actor; two independent tenants",
+        "external_services": if postgres {
+            vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}")]
+        } else {
+            Vec::new()
+        },
+        "dependency_graph": cargo("tree", GENERATED_API_TREE_ARGS),
+        "positive": cargo("test", GENERATED_API_TEST_ARGS),
+        "public_positive": cargo("test", &generated_api_test_args(GENERATED_PUBLIC_TEST, false)),
+        "postgres_positive": postgres_commands,
+        "negative": {
+            "mutation": "replace generated GraphQL response title mapping in disposable source",
+            "command": cargo("test", GENERATED_API_TEST_ARGS),
+            "expected_failure": "generated create response title"
+        }
+    })
+}
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -25,11 +138,16 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let mut offline = false;
+    let mut dry_run = false;
+    let mut generated_postgres = false;
     let mut profile = None;
     for arg in args {
         match arg.as_str() {
             "--offline" if !offline => offline = true,
-            "--record-ports-only"
+            "--dry-run" if !dry_run => dry_run = true,
+            "--postgres" if !generated_postgres => generated_postgres = true,
+            "--generated-api-tests-only"
+            | "--record-ports-only"
             | "--flex-donor-only"
             | "--public-index-only"
             | "--public-search-only"
@@ -46,6 +164,31 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             }
             _ => anyhow::bail!("Usage: {USAGE}"),
         }
+    }
+    ensure!(
+        !(dry_run || generated_postgres) || profile == Some("--generated-api-tests-only"),
+        "Usage: {USAGE}"
+    );
+    if dry_run {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&generated_api_preview(offline, generated_postgres))?
+        );
+        return Ok(());
+    }
+    if generated_postgres {
+        ensure!(
+            std::env::var(GENERATED_POSTGRES_URL).is_ok_and(|url| {
+                url.starts_with("postgres://") || url.starts_with("postgresql://")
+            }),
+            "--postgres requires an explicitly disposable {GENERATED_POSTGRES_URL} with CREATE DATABASE"
+        );
+    }
+    if profile == Some("--generated-api-tests-only") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&generated_api_preview(offline, generated_postgres))?
+        );
     }
     ensure!(
         !matches!(
@@ -111,7 +254,18 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         cli.success(),
         "Disposable scaffold CLI build exited with {cli}"
     );
-    if profile == Some("--record-ports-only") {
+    if profile == Some("--generated-api-tests-only") {
+        matrix.generated_api_tests(generated_postgres)?;
+        if generated_postgres {
+            println!(
+                "Generated native admin/public GraphQL contracts passed on SQLite and PostgreSQL; SQLite response regression rejected."
+            );
+        } else {
+            println!(
+                "Generated native admin/public GraphQL contracts passed (SQLite); response regression rejected. PostgreSQL not selected."
+            );
+        }
+    } else if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root, record_postgres)?;
         if record_postgres {
             println!(
@@ -658,6 +812,112 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "Scaffold dry-run changed files"
         );
         self.xtask(&[&["module", "new"], options].concat())
+    }
+
+    fn generated_api_tests(&self, postgres: bool) -> Result<()> {
+        self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
+        // Resolve the complete test graph, including development dependencies,
+        // before locking it for execution. A generated UI is not a test host.
+        let graph = self
+            .cargo_process("tree")
+            .args(GENERATED_API_TREE_ARGS)
+            .output()?;
+        ensure!(
+            graph.status.success(),
+            "Generated test graph failed: {}",
+            String::from_utf8_lossy(&graph.stderr)
+        );
+        let dependencies = String::from_utf8(graph.stdout)?;
+        for forbidden in [
+            "rustok-server",
+            "rustok-distribution",
+            "rustok-admin",
+            "rustok-storefront",
+            "rustok-blog",
+            "rustok-forum",
+            "rustok-accounting",
+            "rustok-product",
+            "rustok-scaffold-matrix-localized-admin",
+            "rustok-scaffold-matrix-localized-storefront",
+        ] {
+            ensure!(
+                !dependencies
+                    .lines()
+                    .any(|line| line.split_whitespace().next() == Some(forbidden)),
+                "Generated API test unexpectedly selects {forbidden}"
+            );
+        }
+        let mut cases = vec![(GENERATED_API_TEST, false), (GENERATED_PUBLIC_TEST, false)];
+        if postgres {
+            cases.extend([
+                (GENERATED_POSTGRES_ADMIN_TEST, true),
+                (GENERATED_POSTGRES_PUBLIC_TEST, true),
+            ]);
+        }
+        for (name, postgres_case) in cases {
+            let positive = self
+                .cargo_process("test")
+                .args(generated_api_test_args(name, postgres_case))
+                .output()?;
+            let positive_log = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&positive.stdout),
+                String::from_utf8_lossy(&positive.stderr)
+            );
+            ensure!(
+                positive.status.success()
+                    && positive_log.contains(format!("test {name} ... ok").as_str())
+                    && positive_log.contains("test result: ok. 1 passed; 0 failed"),
+                "Expected one successful generated GraphQL test:\n{positive_log}"
+            );
+            println!("Generated API contract {name}: 1 passed, 0 failed.");
+        }
+
+        // Prove the actual generated consumer detects a changed response, not
+        // just a failed build or arbitrary nonzero command. The positive case
+        // above runs unchanged; this mutation is confined to the disposable
+        // scaffold checkout and never changes a handwritten owner.
+        let types = self
+            .source
+            .join("crates/modules")
+            .join(GENERATED_API_OWNER)
+            .join("src/graphql/types.rs");
+        let original = fs::read_to_string(&types)?;
+        let marker = "title: view.title,";
+        ensure!(
+            original.matches(marker).count() == 1,
+            "Expected one generated GraphQL title mapping"
+        );
+        fs::write(
+            &types,
+            original.replace(
+                marker,
+                "title: String::from(\"wrong scaffold response title\"),",
+            ),
+        )?;
+        let broken = self
+            .cargo_process("test")
+            .args(GENERATED_API_TEST_ARGS)
+            .output();
+        fs::write(&types, original)?;
+        let broken = broken?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&broken.stdout),
+            String::from_utf8_lossy(&broken.stderr)
+        );
+        ensure!(
+            !broken.status.success()
+                && combined.contains(format!("test {GENERATED_API_TEST} ... FAILED").as_str())
+                && combined.contains("test result: FAILED. 0 passed; 1 failed")
+                && combined.contains("generated create response title")
+                && combined.contains("wrong scaffold response title"),
+            "Expected the generated title assertion to fail, not another error:\n{combined}"
+        );
+        println!(
+            "Disposable response regression rejected by the generated create response title assertion."
+        );
+        Ok(())
     }
 
     fn public_index(&self) -> Result<()> {
@@ -1220,5 +1480,99 @@ mod tests {
                 .get_program(),
             executable.as_os_str()
         );
+    }
+}
+
+#[cfg(test)]
+mod generated_api_tests {
+    use super::*;
+
+    #[test]
+    fn generated_api_preview_selects_only_named_target_and_same_negative_command() {
+        let online = generated_api_preview(false, false);
+        let offline = generated_api_preview(true, false);
+        assert_eq!(online["positive"], online["negative"]["command"]);
+        assert_eq!(offline["positive"], offline["negative"]["command"]);
+        assert_eq!(online["external_services"], serde_json::json!([]));
+        assert_eq!(
+            online["public_positive"],
+            serde_json::json!([
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                GENERATED_API_OWNER,
+                "--no-default-features",
+                "--features",
+                "graphql",
+                "--test",
+                "record",
+                GENERATED_PUBLIC_TEST,
+                "--",
+                "--exact"
+            ])
+        );
+        assert_eq!(
+            online["positive"],
+            serde_json::json!([
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                GENERATED_API_OWNER,
+                "--no-default-features",
+                "--features",
+                "graphql",
+                "--test",
+                "record",
+                GENERATED_API_TEST,
+                "--",
+                "--exact"
+            ])
+        );
+        assert_eq!(offline["positive"][2], "--offline");
+        assert_eq!(offline["dependency_graph"][2], "--offline");
+        assert_eq!(online["postgres_positive"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn generated_api_postgres_preview_selects_only_explicit_ignored_cases() {
+        let plan = generated_api_preview(true, true);
+        assert_eq!(plan["positive"], plan["negative"]["command"]);
+        let commands = plan["postgres_positive"].as_array().unwrap();
+        assert_eq!(commands.len(), 2);
+        for (command, case) in commands.iter().zip([
+            GENERATED_POSTGRES_ADMIN_TEST,
+            GENERATED_POSTGRES_PUBLIC_TEST,
+        ]) {
+            assert_eq!(
+                command,
+                &serde_json::json!([
+                    "cargo",
+                    "test",
+                    "--offline",
+                    "--locked",
+                    "-p",
+                    GENERATED_API_OWNER,
+                    "--no-default-features",
+                    "--features",
+                    "graphql",
+                    "--test",
+                    "record",
+                    case,
+                    "--",
+                    "--exact",
+                    "--ignored"
+                ])
+            );
+        }
+        assert_eq!(plan["external_services"].as_array().unwrap().len(), 1);
+        assert!(
+            plan["external_services"][0]
+                .as_str()
+                .unwrap()
+                .contains(GENERATED_POSTGRES_URL)
+        );
+        assert_eq!(plan["providers"].as_array().unwrap().len(), 5);
     }
 }
