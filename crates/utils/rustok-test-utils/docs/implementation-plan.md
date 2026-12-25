@@ -980,7 +980,7 @@ the concurrent Forum/Moderation migration; do not duplicate those changes.
   named composite FK for each child row (topic translation, reply body,
   channel access). Require identical rows with only tenant corrected to insert;
   a missing-column error must not satisfy the assertion. No migration changes.
-- [ ] Run the exact Forum tenant-child job through GitHub Actions, record
+- [x] Run the exact Forum tenant-child job through GitHub Actions, record
   the executed count and evidence. The remaining core/relation and other
   legacy Forum schema fixtures remain separate owner work.
 
@@ -990,7 +990,12 @@ workflow selects only this new exact owner job for relevant main pushes.
 Base `137233977224c1ed502e39130461aea23bd6cc02`: pinned rustfmt, locked
 metadata (31 direct dev-only consumers), architecture dependency and diff
 guards, Forum baseline source validation, all 21 scope selector regressions,
-workflow YAML/shell syntax passed. Rust execution remains CI evidence.
+workflow YAML/shell syntax passed. Exact [run 51704407200](https://github.com/RusTokRs/RusTok/actions/runs/51704407200)
+on `8696b9d1c9f8ac2787306f7e96ccd8b3d56835e8` passed the named PostgreSQL
+contract: 1 executed, 0 failed, 0 ignored, 0 filtered (0.81 s), including
+all three precise FK/positive-row cases and the malformed-SQL control.
+The job confirmed its checkout and rustfmt check, used the disposable
+PostgreSQL service and completed cleanup. Eight unrelated jobs were skipped.
 
 ## Forum tenant-relation fixture ownership (2026-12-25)
 
