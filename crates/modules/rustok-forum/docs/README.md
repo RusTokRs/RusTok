@@ -191,7 +191,12 @@ tenant_relation_integrity_postgres -- --ignored --exact
 postgres_rejects_cross_tenant_forum_relation_rows`. It verifies exact FK
 violations for votes, subscriptions and tags, the preceding named owner trigger
 diagnoses for invalid solutions, unchanged outbox count and no leaked relation
-rows, followed by valid same-tenant inserts. No production schema changes.
+rows, followed by valid same-tenant inserts. The core target now uses its own
+exclusive database as well (`--test tenant_integrity postgres_rejects_cross_tenant_forum_core_relations -- --ignored --exact`).
+It exercises hierarchy, localized Taxonomy identity, topic/category, reply/topic
+and parent-reply admission with exact FK/trigger evidence and positive controls.
+Taxonomy owns the separate append-only localized tenant-identity migration;
+Forum does not alter Taxonomy storage.
 
 ## Related documents
 

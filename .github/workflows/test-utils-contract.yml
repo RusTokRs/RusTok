@@ -6,6 +6,9 @@ on:
     paths:
       - "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/tenant_relation_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/tenant_integrity.rs"
+      - "crates/modules/rustok-taxonomy/tests/localized_tenant_integrity.rs"
+      - "crates/modules/rustok-taxonomy/src/migrations/m20261225_000020_enforce_taxonomy_localized_tenant_identity.rs"
       - "crates/modules/rustok-forum/tests/support/postgres.rs"
   pull_request:
     paths:
@@ -45,6 +48,9 @@ on:
       - "crates/modules/rustok-forum/Cargo.toml"
       - "crates/modules/rustok-forum/tests/tenant_child_integrity_postgres.rs"
       - "crates/modules/rustok-forum/tests/tenant_relation_integrity_postgres.rs"
+      - "crates/modules/rustok-forum/tests/tenant_integrity.rs"
+      - "crates/modules/rustok-taxonomy/tests/localized_tenant_integrity.rs"
+      - "crates/modules/rustok-taxonomy/src/migrations/m20261225_000020_enforce_taxonomy_localized_tenant_identity.rs"
       - "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs"
       - "crates/modules/rustok-forum/tests/moderation_revision_concurrency_postgres.rs"
       - "crates/modules/rustok-forum/tests/moderation_terminal_concurrency_postgres.rs"
@@ -730,7 +736,7 @@ jobs:
   forum-tenant-child-postgres:
     needs: scope
     if: ${{ always() && !cancelled() && (github.event_name == 'push' || needs.scope.outputs.forum_moderation_postgres == 'true') }}
-    name: Forum tenant child and relation integrity
+    name: Forum and Taxonomy tenant integrity
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -750,6 +756,7 @@ jobs:
     env:
       RUSTOK_FORUM_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
       TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      RUSTOK_TAXONOMY_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -764,11 +771,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: test-utils-forum-moderation-postgres
-      - name: Execute exact disposable PostgreSQL tenant-child and relation contracts
+      - name: Execute exact tenant-integrity owner contracts
         shell: bash
         run: |
           set -euo pipefail
-          rustfmt --edition 2024 --config skip_children=true --check crates/modules/rustok-forum/tests/{tenant_child_integrity_postgres.rs,tenant_relation_integrity_postgres.rs,support/postgres.rs}
+          rustfmt --edition 2024 --config skip_children=true --check crates/modules/rustok-forum/tests/{tenant_child_integrity_postgres.rs,tenant_relation_integrity_postgres.rs,tenant_integrity.rs,support/postgres.rs}
           cargo test --locked -p rustok-forum --no-default-features --features server \
             --test tenant_child_integrity_postgres postgres_rejects_cross_tenant_forum_child_rows \
             -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-child.log"
@@ -779,3 +786,18 @@ jobs:
             -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-relation.log"
           grep -F 'test postgres_rejects_cross_tenant_forum_relation_rows ... ok' "$RUNNER_TEMP/forum-tenant-relation.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-tenant-relation.log"
+          cargo test --locked -p rustok-taxonomy --no-default-features --features migrations \
+            --test localized_tenant_integrity localized_tenant_upgrade_on_sqlite \
+            -- --exact | tee "$RUNNER_TEMP/taxonomy-tenant-sqlite.log"
+          grep -F 'test localized_tenant_upgrade_on_sqlite ... ok' "$RUNNER_TEMP/taxonomy-tenant-sqlite.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/taxonomy-tenant-sqlite.log"
+          cargo test --locked -p rustok-taxonomy --no-default-features --features migrations \
+            --test localized_tenant_integrity localized_tenant_upgrade_on_postgres \
+            -- --ignored --exact | tee "$RUNNER_TEMP/taxonomy-tenant-postgres.log"
+          grep -F 'test localized_tenant_upgrade_on_postgres ... ok' "$RUNNER_TEMP/taxonomy-tenant-postgres.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/taxonomy-tenant-postgres.log"
+          cargo test --locked -p rustok-forum --no-default-features --features server \
+            --test tenant_integrity postgres_rejects_cross_tenant_forum_core_relations \
+            -- --ignored --exact | tee "$RUNNER_TEMP/forum-tenant-core.log"
+          grep -F 'test postgres_rejects_cross_tenant_forum_core_relations ... ok' "$RUNNER_TEMP/forum-tenant-core.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/forum-tenant-core.log"

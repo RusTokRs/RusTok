@@ -19,9 +19,9 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::taxonomy_term::Entity",
-        from = "Column::TermId",
-        to = "super::taxonomy_term::Column::Id",
-        on_update = "Cascade",
+        from = "(Column::TenantId, Column::TermId)",
+        to = "(super::taxonomy_term::Column::TenantId, super::taxonomy_term::Column::Id)",
+        on_update = "Restrict",
         on_delete = "Cascade"
     )]
     Term,

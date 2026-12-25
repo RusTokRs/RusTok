@@ -1026,6 +1026,33 @@ Checkout identity, scoped rustfmt, and disposable PostgreSQL service/cleanup
 steps succeeded. Eight unrelated jobs were skipped. The earlier child-only
 run is recorded above; this is the combined exact-head execution.
 
+## Forum core tenant fixture and Taxonomy owner defect (2026-12-25)
+
+- [x] Move the existing Forum `tenant_integrity` target to an explicitly
+  disposable template0 fixture. Preserve all five cross-tenant denials with
+  named composite FKs or precise owner-trigger diagnostics and paired valid
+  inserts. Compare owner row, Outbox and position-allocation counts on rejection.
+- [x] Repair an actual owner schema gap discovered by the old test: Taxonomy
+  translations and aliases had only single-column `term_id` foreign keys;
+  the separately stored `tenant_id` was not enforced. Add a forward-only
+  migration in Taxonomy, not a change to published history or shared migration
+  infrastructure. Clean upgrades retain rows, dirty upgrades refuse without
+  rewriting data. PostgreSQL composite FKs and SQLite equivalent guards plus
+  entity relation parity prevent mismatched identity while retaining cascades.
+- [ ] Verify the exact Forum child/relation/core targets and both Taxonomy
+  minimal localized-schema upgrade contracts (SQLite and disposable PostgreSQL)
+  in CI; the Forum target uses the full owner schema.
+  Record exact-head execution counts and failures. Other legacy fixtures and
+  heavy native acceptance remain separate.
+
+The earlier Forum child/relation results remain valid for their exact heads.
+No production database was contacted or changed. The owner migration can
+require reviewed data reconciliation if an installation already has mismatches.
+Base `54379420f356d9d198fe27ced79be3e49314115f`: pinned rustfmt, locked
+metadata (31 direct dev-only consumers), architecture dependency guard,
+diff checks, Forum baseline source validation, 21 routing tests and
+workflow YAML/shell syntax passed. Rust execution is pending CI.
+
 ## Verification
 
 Run in the agent's checkout. Record revision, features, command, executed

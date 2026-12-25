@@ -10,6 +10,8 @@ See [CRATE_API.md](CRATE_API.md) for the verified public crate API specification
 
 - Provide tenant-scoped taxonomy terms that can be either shared across modules or limited to one module.
 - Keep canonical term identity separate from localized names and slugs.
+- Fence translation and alias ownership by the term tenant in storage; a
+  forward upgrade refuses pre-existing mismatches without rewriting data.
 - Own taxonomy storage (`taxonomy_terms`, `taxonomy_term_translations`,
   `taxonomy_term_aliases`, `taxonomy_translation_changes`) and migrations.
 - Expose CRUD/list/lookup services for shared and module-local taxonomy terms.
