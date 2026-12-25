@@ -381,8 +381,17 @@ directives only after owner confirmation. The
 checks the staging boundary against the locked Next classes and repeats the
 single real browser case. [Run 51847889524](https://github.com/RusTokRs/RusTok/actions/runs/51847889524)
 on `720cc903f4584cc383515c38ded80a48f8b9bf3c` passed both targeted cookie
-staging tests and the scoped lint. The real Next browser rerun remains
-pending; the rest of the suite remains authored but unverified here.
+staging tests and the scoped lint. Its real Next rerun then passed the
+logout HTTP 200 assertion but failed the following response JSON read/check
+after the sign-out interaction. The fixture now clones and observes the
+actual browser fetch response before the UI can navigate, returning the
+original unmodified response to the UI. It retains only the bounded status
+and receipt classification plus the Set-Cookie names/count, never cookie
+values or raw bodies. It still requires explicit `status: ok`, the expected
+expirations, confirmed sign-in navigation and signed-out state in both
+tabs; no synthetic logout or bypass is introduced. The exact browser
+confirmation is pending after this observation change; the rest of the
+suite remains authored but unverified here.
 These scenarios use one owner instance and do not cover cross-replica timing,
 a refresh response arriving after logout, or failure during local cookie cleanup.
 

@@ -267,8 +267,13 @@ logout after both recovered reads but did not confirm the exit. The
 and [focused logout workflow](../../.github/workflows/next-admin-logout-cookie.yml)
 track the raw cookie staging correction and exact rerun. [Run 51847889524](https://github.com/RusTokRs/RusTok/actions/runs/51847889524)
 passed two targeted cookie staging cases against locked Next classes and
-scoped lint on `720cc903f4584cc383515c38ded80a48f8b9bf3c`; mounted Next
-runtime acceptance remains open. The independent Leptos job in
+scoped lint on `720cc903f4584cc383515c38ded80a48f8b9bf3c`; the actual
+Next rerun reached HTTP 200 on logout, then failed the receipt JSON
+read/assertion. The existing browser fixture now observes the exact real
+fetch response before UI navigation can release the Playwright response
+body and preserves the same status, receipt, expiration and both-tab
+sign-out assertions. Mounted Next runtime acceptance is still open.
+The independent Leptos job in
 [run 51843452665](https://github.com/RusTokRs/RusTok/actions/runs/51843452665)
 completed one passing Chromium case with zero failures/skips on
 `77ac965fbf536cf285c274aa5ae4dc6e58fadf0d`. This is one
