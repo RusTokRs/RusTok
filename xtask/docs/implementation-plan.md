@@ -403,8 +403,15 @@ features. The Core manifest describes a Windows dev build; the CI check
 remains Linux feedback, not a Windows release. The module-plan workflow
 compares the three real CLI previews with the existing installer
 `--plan-only` output and checks explicit refusal controls; no full tests,
-host lifecycle or release admission are run by this step. CI evidence for
-this preview is pending; installed Platform acceptance remains open.
+host lifecycle or release admission are run by this step.
+[Run 51857757028](https://github.com/RusTokRs/RusTok/actions/runs/51857757028)
+on `e4b60fcca2fde763fd20ba3f20f1ccb2592edbd1` passed the eight exact
+planner/runner regressions (including required-owner drift), the three real
+Platform previews and canonical installer plan comparisons (Core 13,
+Content 30, Digital Case 18 owners), all Platform refusal controls,
+the existing exact Accounting cases and scoped formatting. The preview
+workflow executed no platform suite or selected release build. Installed
+Platform acceptance remains open.
 
 ### Generated API tests
 

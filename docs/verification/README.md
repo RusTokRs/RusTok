@@ -335,8 +335,11 @@ Preview an explicit Platform handoff with
 It reads the reviewed manifest and reports its byte digest and full owner
 set, refusing omitted owners and any local platform execution. The preview
 runs no commands; compare its digest to the separate selected CI run at the
-reviewed revision. The existing independent plan CI compares the previews
-against the canonical installer plan, not against a full test suite.
+reviewed revision. The independent plan CI
+([run 51857757028](https://github.com/RusTokRs/RusTok/actions/runs/51857757028))
+passed all three previews against the canonical installer plan, including
+the exact required-owner drift and refusal controls on `e4b60fc`. It did
+not run a full test suite or a selected platform release build.
 
 For iterative backend changes, dispatch [Selected Composition CI](../../.github/workflows/selected-composition-ci.yml)
 with `core`, `content`, or `digital-case` (Content is the default).
