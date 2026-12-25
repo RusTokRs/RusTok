@@ -5056,6 +5056,30 @@ Contract and automatic workspace Rust Formatting passed.
 No full package/workspace test, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: account for Cargo alias-cache record slots — 2026-12-25
+
+Input main `071161f1fcb5af0f028a433c254cf8f04b4c2e0c`.
+The opportunistic span-path alias cache previously charged only path
+bytes. Charge the owned path and logical map-record slot once, including
+negative resolutions, within the existing 1 MiB and 4,096-record limits.
+Exhaustion prevents additional caching without blocking uncached
+resolution; exact selected-path precedence and evidence validation
+remain unchanged. This is accounting rather than a process RSS ceiling.
+
+**Verification:** [Doctor Focused Tests run 51778281308](https://github.com/RusTokRs/RusTok/actions/runs/51778281308)
+(job 160071480863) on `535e3154cab6ef9ac2d3e0e417648cd50614c12b`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_alias_cache_accounts_paths_and_slots_without_changing_resolution`,
+`compiler::tests::cargo_import_bounds_selected_path_index_and_preserves_exact_precedence`,
+and `cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order`.
+The new unit control checks exact and below-limit admission, duplicate
+and negative entries, the count cap and equivalent verified findings
+with caching disabled. The existing exact precedence and worker-order
+controls pass. Test commands took about 19 seconds including compilation.
+Repository Ruleset Contract and automatic Rust Formatting passed.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
