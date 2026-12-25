@@ -658,16 +658,17 @@ impl CargoDiagnostics {
                         {
                             continue;
                         }
+                        // SpanLine also includes temporary highlight bounds.
+                        // Allocate only the retained String slots rather than
+                        // reusing its potentially larger Vec allocation.
+                        let mut text = Vec::with_capacity(span.text.len());
+                        text.extend(span.text.into_iter().map(|line| line.text.into_owned()));
                         let key = ObservationKey {
                             line_start: span.line_start,
                             column_start: span.column_start,
                             code: code.to_owned(),
                             line_end: span.line_end,
-                            text: span
-                                .text
-                                .into_iter()
-                                .map(|line| line.text.into_owned())
-                                .collect(),
+                            text,
                         };
                         // Borrow the existing file key for duplicate checks.
                         // Charge its owned path and map slot only on first use,
@@ -1277,6 +1278,9 @@ mod tests {
             CargoDiagnostics::read_with_limits(root, &path, &targets, limits).unwrap();
         assert_eq!(diagnostics.by_file.len(), 1);
         assert_eq!(diagnostics.by_file[&first].len(), 2);
+        for key in diagnostics.by_file[&first].keys() {
+            assert_eq!(key.text.capacity(), key.text.len());
+        }
 
         let below = ImportLimits {
             evidence_bytes: exact - 1,
