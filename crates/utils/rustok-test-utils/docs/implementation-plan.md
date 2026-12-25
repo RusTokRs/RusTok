@@ -2287,7 +2287,7 @@ passed. Slice E is closed for the tested opt-in contracts.
   regression and a public CI source guard against the retired owner helper.
   No concrete native schema fixture, module/runtime dependency or owner key
   purpose remains in the public utility.
-- [ ] Verify the final boundary cleanup through exact public, disposable
+- [x] Verify the final boundary cleanup through exact public, disposable
   PostgreSQL and selected Payment owner Actions. Record the final revision
   and precise invocation counts (not distinct test counts).
 
@@ -2299,13 +2299,33 @@ workflow YAML/Bash syntax, documentation-relative link destinations,
 public source scan and diff checks passed. No local Rust tests executed.
 No new dependencies or module production code were added.
 
+The [final public CI 51803436232](https://github.com/RusTokRs/RusTok/actions/runs/51803436232)
+on `a4e209c8ee79637ebc3028ade7f5a36c2b067614` passed **187 Rust
+invocations**, zero failed or ignored; the new generic blank-schema case
+executed and passed, and the retired native fixture source guard, all six
+independent Cargo profiles, seven Python architecture checks, formatting
+and all-feature Clippy passed. The [final job-local PostgreSQL run
+51803436323](https://github.com/RusTokRs/RusTok/actions/runs/51803436323)
+passed **13/13** (eleven fixture tests plus two serial blocked-acquisition
+tests). The [exact detached Payment owner run 51803436376](https://github.com/RusTokRs/RusTok/actions/runs/51803436376)
+passed the one previously selected real refund-list scenario with the
+relocated schema setup (one passed, zero failed or ignored).
+[Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51803436326),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51803436269)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51803436294)
+passed on the same code revision. All 105 plan checklist items are closed
+for this scoped implementation and adversarial review. This final plan
+update is documentation only; runtime results refer to the tested code
+revisions below, not to the documentation commit.
+
 #### Scoped verification and deliberate limits
 
 | Scope | Verified code revision | Evidence |
 | --- | --- | --- |
-| Public SDK and independent consumer profiles, direct/default/strict/optional feature graph, redaction, error and concurrency contracts | `96456e94363fa681930d1bf64b44ce6d68100b4c` | [186 pass, 0 failed/ignored](https://github.com/RusTokRs/RusTok/actions/runs/51800881478) |
+| Public SDK and independent consumer profiles, direct/default/strict/optional feature graph, redaction, error and concurrency contracts | `a4e209c8ee79637ebc3028ade7f5a36c2b067614` | [187 pass, 0 failed/ignored](https://github.com/RusTokRs/RusTok/actions/runs/51803436232) |
 | Child subprocess supervision, cancellation, output, EOF, sealed admission | `ca1738ce06a282fc1419d2908efcfb6389e7609a` | [14 pass](https://github.com/RusTokRs/RusTok/actions/runs/51797227349) |
-| Real PostgreSQL fixture ownership, cleanup, blocked CREATE and cancellation | `15b9da051a295d8e2d0d42aecbafb8d3a1574e95` | [13 pass](https://github.com/RusTokRs/RusTok/actions/runs/51799072827) |
+| Real PostgreSQL fixture ownership, cleanup, blocked CREATE and cancellation | `a4e209c8ee79637ebc3028ade7f5a36c2b067614` | [13 pass](https://github.com/RusTokRs/RusTok/actions/runs/51803436323) |
+| Detached Payment/Order owner schema compatibility | `a4e209c8ee79637ebc3028ade7f5a36c2b067614` | [1 exact pass](https://github.com/RusTokRs/RusTok/actions/runs/51803436376) |
 | Translation owner compatibility | `96456e94363fa681930d1bf64b44ce6d68100b4c` | [3 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51800881437) |
 | RSA/Auth fixture composition | `96456e94363fa681930d1bf64b44ce6d68100b4c` | [6 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51800881444) |
 | Event owner profile, actual commit/rollback, strict vs explicit fallback | `413a36be679e9680e0d01fa2495da841843ae79c` | [11 exact cases](https://github.com/RusTokRs/RusTok/actions/runs/51795803372) |
@@ -2313,8 +2333,8 @@ No new dependencies or module production code were added.
 | Strict production writer profile and composed Events publisher | `34a4fd20fbad8d8b835774eb3f84b229ac6f354c` | [4 exact cases and Flex/Taxonomy host compile](https://github.com/RusTokRs/RusTok/actions/runs/51780830841) |
 
 All these are successful invocations on the stated revisions (overlapping
-cases are not unique tests). The newest code-only boundary cleanup remains
-pending above. No full workspace, all-host feature graph, external
+cases are not unique tests). The final boundary cleanup is verified above.
+No full workspace, all-host feature graph, external
 Iggy/Redis, production load or browser E2E verification is claimed.
 The SDK checkout recipe works for independently resolved Cargo projects;
 separate registry publication and foundational locale patch packaging are
@@ -2331,9 +2351,11 @@ remain caller responsibilities.
 
 ## Verification
 
-Run in the agent's checkout. Record revision, features, command, executed
-count, skips and failures per step. A filter matching zero tests or an
-unavailable service leaves the corresponding check open.
+Run focused Rust checks through GitHub Actions at the exact tested checkout;
+local static metadata, formatting and boundary gates are separate evidence.
+Record revision, features, command, executed count, skips and failures per
+step. A filter matching zero tests or an unavailable service leaves the
+corresponding check open.
 
 | When | Scoped checks |
 | --- | --- |
@@ -2342,7 +2364,9 @@ unavailable service leaves the corresponding check open.
 | SQLite baseline | `cargo test --locked -p rustok-test-utils --lib test_setup_test_db -- --include-ignored`. After resolving the skip, require it in the ordinary run. |
 | Blog | `cargo test --locked -p rustok-blog --test post_edit_transport` |
 | Digital Keys | `cargo test --locked -p rustok-digital-key --lib bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_client` plus the new replay cases |
-| PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` on an explicitly disposable server only |
+| PostgreSQL fixture | `cargo test --locked -p rustok-test-utils --test postgres_fixture -- --ignored` and the serial `--test postgres_acquisition -- --ignored --test-threads=1` on an explicitly disposable job-local server only. |
+| Child process fixture | `cargo test --locked -p rustok-test-utils --lib postgres_fixture::child::tests::` in the targeted child-output workflow. |
+| Public adapter profile | Use `test-utils-public-boundary.yml` for separately resolved consumers and exact default/opt-in Translation, RSA and Axum targets. |
 | Transaction evidence | `cargo test --locked -p rustok-outbox --test transactional_events_integration_test` in a separate invocation. Confirm the rejection case actually runs: `cargo test --locked -p rustok-outbox --no-default-features --test transactional_events_integration_test test_transactional_publish_rejects_non_transactional_transport -- --exact`. |
 
 Use `cargo metadata --locked --no-deps --format-version 1` to check every
