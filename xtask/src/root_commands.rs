@@ -91,7 +91,9 @@ fn workspace_package_inventory(manifest_path: &Path, stock: &Manifest) -> Result
     };
     for profile in [
         "modules.browser-smoke.toml",
+        "modules.content.toml",
         "modules.digital-case.toml",
+        "modules.marketplace.toml",
         "modules.runtime-local.toml",
         "modules.toml.example",
     ] {
@@ -253,14 +255,43 @@ mod inventory_tests {
     use super::*;
 
     #[test]
+    fn shipped_inventory_matches_host_ui_and_central_registry() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules.toml");
+        let stock = load_manifest_from(&path).unwrap();
+        let inventory = workspace_package_inventory(&path, &stock).unwrap();
+        validate_host_ui_inventory_contract(&path, &inventory).unwrap();
+        validate_central_module_registry_inventory_contract(&path, &inventory).unwrap();
+    }
+
+    #[test]
     fn workspace_inventory_keeps_dedicated_packages_out_of_stock_selection() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules.toml");
         let mut stock = load_manifest_from(&path).unwrap();
         let inventory = workspace_package_inventory(&path, &stock).unwrap();
         assert!(inventory.settings.is_none() && inventory.build.is_none());
-        for slug in ["digital_key", "digiseller_connector"] {
+        for slug in [
+            "digital_key",
+            "digiseller_connector",
+            "marketplace_seller",
+            "marketplace_listing",
+            "marketplace_allocation",
+            "marketplace_commission",
+            "marketplace_balance",
+            "marketplace_payout",
+            "marketplace",
+        ] {
             assert!(inventory.modules.contains_key(slug));
             assert!(!stock.modules.contains_key(slug));
+        }
+        let digital_case =
+            load_manifest_from(&path.with_file_name("modules.digital-case.toml")).unwrap();
+        let marketplace =
+            load_manifest_from(&path.with_file_name("modules.marketplace.toml")).unwrap();
+        for (slug, spec) in &marketplace.modules {
+            assert_eq!(inventory.modules.get(slug), Some(spec));
+            if slug.starts_with("marketplace") {
+                assert!(!digital_case.modules.contains_key(slug));
+            }
         }
         assert!(!inventory.modules.contains_key("ai_order_connector"));
         stock.modules.get_mut("ai").unwrap().crate_name = "other".into();

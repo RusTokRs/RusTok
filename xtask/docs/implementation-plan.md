@@ -65,6 +65,11 @@ not execute them. Resolve two failures before relying on these checks.
   Reconcile the [package inventory](../src/root_commands.rs) with shipped
   profiles. Test conflicting declarations and genuinely undeclared UI.
   Inventory membership must never activate the package in Core or Digital Case.
+  The inventory now includes Content and Marketplace alongside the other
+  tracked profiles. The [focused CI](../../../.github/workflows/xtask-inventory.yml)
+  checks the shipped host UI and central registry, absence from stock and
+  Digital Case, conflicts, and the existing undeclared-UI control. CI evidence
+  is pending; this does not establish build or runtime acceptance.
 - [ ] Exercise [module semantics](../src/module_semantics.rs) with each
   checked-in project manifest. [Manifest loading](../src/manifest_io.rs)
   defaults to stock. The inventory also reads browser-smoke, Digital Case,
