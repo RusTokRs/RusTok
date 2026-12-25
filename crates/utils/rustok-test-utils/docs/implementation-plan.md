@@ -939,14 +939,20 @@ treat the synthetic group cases or compilation alone as proof of those flows.
   the child lock, keep the claim after failure/cancellation, and allow
   subsequent status inspection and reap. Add synthetic tests for success,
   overflow and cancellation; synchronize API and owner documentation.
-- [ ] Execute the exact child-output regressions via scoped GitHub Actions.
+- [x] Execute the exact child-output regressions via scoped GitHub Actions.
   The main-only [child output workflow](../../../../.github/workflows/test-utils-child-output.yml)
   runs the child registry suite, not the full workspace or live services.
   Do not infer native acceptance or PostgreSQL runtime evidence from it.
 
 Pinned rustfmt 1.100.1, locked Cargo metadata (29 direct consumers, all dev),
 architecture dependency guard, diff invariants and diff whitespace checks
-passed locally. Rust test execution and clippy remain CI evidence. Main
+passed locally. Exact [child-output run 51702469190](https://github.com/RusTokRs/RusTok/actions/runs/51702469190)
+on `58c067993db19e5b98208b7b3843d8df619998b8` passed all 11 selected
+child registry tests (0 failed, 0 ignored, 22 filtered). The five named
+regression witnesses ran successfully, including repeated output rejection after
+success, cancellation and overflow. Strict library clippy with `-D warnings`
+and the pinned rustfmt check also passed. No PostgreSQL or native owner runtime
+was executed by this run. Main
 advanced to `1b996b8b22838dfb4d3b55b476a9bf62eafaf67c`; the affected crate,
 plan and original workflow are unchanged between those base revisions.
 
