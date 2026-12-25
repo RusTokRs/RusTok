@@ -364,6 +364,23 @@ drops only that database; no external service is selected by default. The
 the name of the required environment variable, never its value. The
 intentional response regression still executes only the SQLite case.
 
+For the generated FBA admin GraphQL contract, use
+`cargo xtask module verify-scaffold --generated-fba-api-tests-only`.
+This tests only the generated `fba_graphql` integration target against the
+actual registered embedded administration provider with explicit fixture-local
+delegation and static settings. The generated documents carry the caller
+operation UUID: create, edit and publication must replay their completed
+owner receipt without duplicating records or Outbox facts, and permission
+revocation must deny the replay. A foreign tenant cannot read or edit the
+record. The profile rejects default server, unrelated owner and UI host
+dependencies and checks a disposable response mutation fails at its title
+assertion. Append `--postgres` with the same explicitly disposable
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` for a supervised PostgreSQL database;
+`--dry-run` previews both commands without printing any credential.
+This is native GraphQL with an embedded FBA provider, not mounted HTTP,
+production credential revalidation or remote gRPC evidence.
+
+
 
 To verify the generated, embedded Index browse profile separately, set
 `RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` to a disposable PostgreSQL role/database
