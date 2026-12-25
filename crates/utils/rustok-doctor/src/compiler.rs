@@ -79,6 +79,43 @@ fn retain_selected_path<'a>(
     Ok(())
 }
 
+// Cache positive and negative alias resolutions opportunistically. Its
+// byte budget includes each owned key and logical map-record slot;
+// exhaustion disables additional caching, not source resolution.
+fn alias_entry_bytes(path: &Path) -> usize {
+    std::mem::size_of::<(PathBuf, Option<&PathBuf>)>().saturating_add(path.as_os_str().len())
+}
+
+struct AliasCache<'a> {
+    paths: BTreeMap<PathBuf, Option<&'a PathBuf>>,
+    remaining: usize,
+    max_entries: usize,
+}
+
+impl<'a> AliasCache<'a> {
+    fn new(max_entries: usize, bytes: usize) -> Self {
+        Self {
+            paths: BTreeMap::new(),
+            remaining: bytes,
+            max_entries,
+        }
+    }
+
+    fn get(&self, path: &Path) -> Option<Option<&'a PathBuf>> {
+        self.paths.get(path).copied()
+    }
+
+    fn remember(&mut self, path: PathBuf, resolved: Option<&'a PathBuf>) {
+        if self.paths.len() >= self.max_entries || self.paths.contains_key(&path) {
+            return;
+        }
+        if let Some(remaining) = self.remaining.checked_sub(alias_entry_bytes(&path)) {
+            self.remaining = remaining;
+            self.paths.insert(path, resolved);
+        }
+    }
+}
+
 pub(crate) struct CargoDiagnostics {
     pub build_succeeded: bool,
     by_file: BTreeMap<PathBuf, BTreeMap<ObservationKey, Lint>>,
@@ -481,12 +518,11 @@ impl CargoDiagnostics {
             .map_err(|error| format!("{}: {error}", target.path.display()))?;
         }
         // Cache resolutions of non-exact span paths across repeated diagnostics.
-        let mut aliases = BTreeMap::new();
+        let mut aliases = AliasCache::new(limits.aliases, limits.alias_bytes);
         let mut by_file: BTreeMap<PathBuf, BTreeMap<ObservationKey, Lint>> = BTreeMap::new();
         let mut build_succeeded = None;
         let mut retained_observations = 0;
         let mut retained_evidence_bytes = 0;
-        let mut cached_alias_bytes = 0;
         let mut input = BufReader::new(input.take(limits.capture_bytes as u64 + 1));
         let mut record = Vec::new();
         let mut line_number = 0;
@@ -555,18 +591,12 @@ impl CargoDiagnostics {
                         let span_path = root.join(&span.file_name);
                         let target = selected.get(&span_path).copied().or_else(|| {
                             if let Some(cached) = aliases.get(&span_path) {
-                                return *cached;
+                                return cached;
                             }
                             let resolved = fs::canonicalize(&span_path)
                                 .ok()
                                 .and_then(|canonical| selected.get(&canonical).copied());
-                            let bytes = span_path.as_os_str().len();
-                            if aliases.len() < limits.aliases
-                                && bytes <= limits.alias_bytes - cached_alias_bytes
-                            {
-                                cached_alias_bytes += bytes;
-                                aliases.insert(span_path, resolved);
-                            }
+                            aliases.remember(span_path, resolved);
                             resolved
                         });
                         let Some(target) = target else { continue };
@@ -808,6 +838,74 @@ mod tests {
             .unwrap()
             .contains("capture.jsonl:4: Cargo capture exceeds")
         );
+    }
+
+    #[test]
+    fn cargo_alias_cache_accounts_paths_and_slots_without_changing_resolution() {
+        let first = PathBuf::from("first/alias.rs");
+        let second = PathBuf::from("second/alias.rs");
+        let target = PathBuf::from("source.rs");
+        let first_bytes = alias_entry_bytes(&first);
+        let second_bytes = alias_entry_bytes(&second);
+        let mut cache = AliasCache::new(2, first_bytes + second_bytes);
+        cache.remember(first.clone(), Some(&target));
+        assert_eq!(cache.remaining, second_bytes);
+        cache.remember(first.clone(), None);
+        assert_eq!(cache.remaining, second_bytes);
+        assert_eq!(cache.get(&first), Some(Some(&target)));
+        cache.remember(second.clone(), None);
+        assert_eq!(cache.remaining, 0);
+        assert_eq!(cache.get(&second), Some(None));
+        cache.remember(PathBuf::from("extra.rs"), Some(&target));
+        assert_eq!(cache.paths.len(), 2);
+
+        let mut too_small = AliasCache::new(2, first_bytes - 1);
+        too_small.remember(first.clone(), Some(&target));
+        assert_eq!(too_small.get(&first), None);
+        let mut count_limited = AliasCache::new(1, first_bytes + second_bytes);
+        count_limited.remember(first, Some(&target));
+        count_limited.remember(second.clone(), None);
+        assert_eq!(count_limited.get(&second), None);
+        assert_eq!(count_limited.remaining, second_bytes);
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join(&target), "// example").unwrap();
+        let targets = [Target {
+            path: target.clone(),
+            blob: None,
+        }];
+        let record = serde_json::json!({
+            "reason": "compiler-message",
+            "message": {
+                "code": {"code": "clippy::cast_possible_truncation"},
+                "level": "warning",
+                "spans": [{
+                    "file_name": "nested/../source.rs",
+                    "line_start": 1, "line_end": 1, "column_start": 1,
+                    "is_primary": true, "text": [{"text": "// example"}]
+                }]
+            }
+        });
+        let capture = format!(
+            "{record}\n{record}\n{}",
+            r#"{"reason":"build-finished","success":true}"#
+        );
+        let path = root.join("capture.jsonl");
+        let uncached = ImportLimits {
+            alias_bytes: 0,
+            ..IMPORT_LIMITS
+        };
+        let read = |limits| {
+            CargoDiagnostics::read_capture(root, &path, &targets, limits, capture.as_bytes())
+                .unwrap()
+                .findings(&target, "// example")
+                .unwrap()
+        };
+        let normal = read(IMPORT_LIMITS);
+        assert_eq!(normal.len(), 1);
+        assert_eq!(read(uncached), normal);
     }
 
     #[test]

@@ -1000,7 +1000,8 @@ and checked. The retained evidence budget is 100,000 observations and 32 MiB
 of accounted observation/text storage plus the owned path and map slot of
 each retained file group. A group's storage is charged once, before insertion;
 duplicate witnesses do not create extra file keys. Alias caching is bounded to 4,096
-paths and 1 MiB of path bytes, with uncached resolution still available.
+paths and 1 MiB of accounted path and map-record storage, including positive
+and negative resolutions. Uncached resolution remains available.
 Each selected source also admits at most 32 MiB of expanded compiler finding
 records using the same accounted payload model as native findings, plus the
 compiler code bytes. Repeating a long selected path or adding rendered lint
