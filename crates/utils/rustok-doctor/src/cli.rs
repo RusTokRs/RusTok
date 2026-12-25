@@ -477,6 +477,9 @@ fn load_dev_only_crates_by_manifest<'a>(
     let mut absent = BTreeSet::<&Path>::new();
     let mut absent_bytes = 0;
     let result = (|| -> Result<(), String> {
+        // The lookup path is temporary. Retain one reusable allocation
+        // for all currently uncached directories in this snapshot.
+        let mut path = PathBuf::new();
         for target in targets {
             let mut dir = target.path.parent();
             while let Some(current) = dir {
@@ -487,7 +490,9 @@ fn load_dev_only_crates_by_manifest<'a>(
                 if manifests.contains_key(current) {
                     break;
                 }
-                let path = current.join("Cargo.toml");
+                path.clear();
+                path.push(current);
+                path.push("Cargo.toml");
                 let content = match manifest_blobs {
                     Some(tree) => tree
                         .get(&path)
@@ -1979,6 +1984,33 @@ mod scan_worker_tests {
         );
         assert_eq!(
             dev_only_crates_for_target(Path::new("src-other/a.rs"), &nested),
+            Some(&expected)
+        );
+        std::fs::create_dir_all(root.join("child/deep")).unwrap();
+        std::fs::write(
+            root.join("child/Cargo.toml"),
+            "[dev-dependencies]\nchild-helper = \"1\"",
+        )
+        .unwrap();
+        let mixed_targets = ["child/deep/a.rs", "src/a.rs", "child/deep/b.rs"]
+            .map(|path| discovery::Target {
+                path: PathBuf::from(path),
+                blob: None,
+            });
+        let mut mixed_budget = ManifestContextBudget::new(4096);
+        let mixed = load_dev_only_crates_by_manifest(
+            root,
+            &mixed_targets,
+            None,
+            &mut mixed_budget,
+        )
+        .unwrap();
+        assert_eq!(
+            dev_only_crates_for_target(Path::new("child/deep/a.rs"), &mixed),
+            Some(&BTreeSet::from(["child_helper".to_owned()]))
+        );
+        assert_eq!(
+            dev_only_crates_for_target(Path::new("src/a.rs"), &mixed),
             Some(&expected)
         );
         assert!(

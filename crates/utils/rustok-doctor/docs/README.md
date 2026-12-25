@@ -531,6 +531,8 @@ the filesystem against concurrent replacements.
 
 Loaded manifest contexts are keyed by their directory, so nearest-context
 lookups borrow existing ancestor paths without constructing manifest filenames.
+During context loading, uncached ancestor paths reuse a single temporary
+manifest-path buffer rather than allocating a new path for every lookup.
 The required manifest context cache admits at most 32 MiB of accounted
 records and owned text across current and baseline loading. Charge each
 manifest directory key, dependency-set slot and normalized dependency name once
