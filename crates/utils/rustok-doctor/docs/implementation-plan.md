@@ -5689,6 +5689,110 @@ compilation. Automatic Rust Formatting and Repository Ruleset Contract
 passed. No full package/workspace tests, Clippy, local build or external
 analyzer was manually initiated.
 
+### D09: share bounded physical-line admission with hotspots — 2026-12-25
+
+Input main `d02a4238b60f0a6c6621ddfb268952aeb474cc8a`.
+Move bounded physical-line reading to discovery and reuse it for both
+Cargo records (cleared individually) and the accumulated hotspots
+header. Cap requested buffer capacity at the existing 2 MiB header
+limit without retaining the overflow probe byte. An exact-size header
+ending at the twentieth newline still permits streaming the body.
+Preserve UTF-8 validation, complete header admission, generated-file
+classification, line counts, Cargo record limits and error reporting.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51806605263](https://github.com/RusTokRs/RusTok/actions/runs/51806605263)
+(job 160161753874) on `7cacf535c4dab8a9dc77e31851e9d6ed4fe76023`
+passed Doctor formatting and exactly three tests with zero failures:
+`hotspots::tests::complete_generated_header_is_required_within_byte_limit`,
+`compiler::tests::cargo_record_buffer_caps_growth_and_does_not_retain_probe_byte`,
+and `hotspots_stream_long_body_lines_and_fail_closed_on_large_headers`.
+The header control checks bounded capacity and consumption of the probe,
+an exact-size twenty-line header followed by a streamed body, and
+rejection of an oversized header. Existing Cargo framing and hotspots
+long-body controls pass. Test commands took about 18 seconds including
+compilation, excluding runner queue time. Automatic Rust Formatting
+passed; Repository Ruleset Contract was still pending at verification.
+Concurrent owner changes were retained. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
+### D09: account retained source buffer capacity — 2026-12-25
+
+Input main `edfaaba52619901b1af961c431e312fbb1553f5b`.
+After source admission the read/wait permit formerly shrank to the
+text length, even if a short read or buffer growth left additional
+allocated capacity. Shrink to the owned String capacity instead.
+Lexical/AST work remains weighted by admitted text length; the
+four-read admission envelope, floor, release order and findings
+remain unchanged. This is logical buffer accounting, not measured
+RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51809445144](https://github.com/RusTokRs/RusTok/actions/runs/51809445144)
+(job 160170774421) on `393b6ba804b8e59e5ca839bcb8070214384e9d7c`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::buffered_source_admission_charges_retained_capacity_not_short_read_length`,
+`cli::scan_worker_tests::buffered_source_admission_reserves_before_read_and_releases_unused_payload`,
+and `weighted_admission_preserves_heavy_index_and_baseline_reports`.
+The new control checks a short string with 256 KiB allocated capacity,
+the independent parsing floor, and reservation release. Existing
+wait/release and heavy staged/baseline report parity controls pass.
+Test commands took about 46 seconds including compilation, excluding
+runner queue time. Automatic Rust Formatting passed; Repository
+Ruleset Contract was cancelled. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
+### D09: retain patch source buffer capacity in report accounting — 2026-12-25
+
+Input main `e416598c54557a790b49340d98537676c8e5d250`.
+Source buffers retained for advisory patch generation are moved from
+the read/wait permit to aggregate report retention. The report budget
+formerly charged only the text length, dropping the spare-capacity
+charge while the allocation was still owned. Account its String
+capacity and the existing copied path charge before releasing the
+read/wait reservation. Preserve findings, patch bytes and existing
+aggregate budget semantics. This is logical buffer accounting, not
+measured RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51810423379](https://github.com/RusTokRs/RusTok/actions/runs/51810423379)
+(job 160173921463) on `27992c5d5d828c46650da22c06deadc75c484c0b`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::retained_report_accounts_compiler_evidence_patch_source_and_failures`,
+`cli::scan_worker_tests::retained_report_budget_accepts_exact_concurrent_total_and_stays_exhausted`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The expanded unit control checks a short source with 256 KiB capacity,
+exact retained report budget admission and rejection at one byte less;
+existing compiler evidence, failure accounting, concurrent admission,
+baseline and patch parity controls pass. Test commands took about
+24 seconds including compilation. Automatic Rust Formatting and Repository
+Ruleset Contract passed. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
+### D09: account retained finding slots and owned text capacities — 2026-12-25
+
+Input main `01eb6e06225bb820cb709e0a0d108e6f93994ab6`.
+Aggregate report retention formerly charged only initialized finding
+slots and text lengths. Charge spare vector slots after filtering, the
+owned capacity of finding strings (including optional fixes and compiler
+codes) and AST failure strings. The pre-materialization native/compiler
+finding estimates remain length-based; the aggregate limit and sticky
+rejection behavior remain unchanged. Preserve diagnostic content and
+report schemas. This is logical retained-buffer accounting, not measured
+RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51811416870](https://github.com/RusTokRs/RusTok/actions/runs/51811416870)
+(job 160177073806) on `762781b616a093530ae0b686fca5c3ec2652fc62`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::retained_report_accounts_spare_finding_slots_and_owned_text_capacity`,
+`cli::scan_worker_tests::retained_report_accounts_compiler_evidence_patch_source_and_failures`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The new control checks spare finding slots, strings including compiler
+code and failure details with excess capacity, exact budget acceptance
+and rejection one byte below. Existing patch source and evidence
+accounting, baseline/patch output parity pass. Test commands took about
+42 seconds including compilation. Automatic Rust Formatting and
+Repository Ruleset Contract passed. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

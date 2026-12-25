@@ -48,9 +48,30 @@ for verified CI revisions and remaining limitations.
 
 ## Independent module usage
 
-Check out the pinned RusToK SDK revision next to an independent Cargo project.
-Use a dev-only path dependency and repeat its two foundational locale patches:
-Cargo does not inherit `[patch.crates-io]` from a dependency's workspace.
+An independent Cargo project can use a pinned Git dependency without
+checking out RusToK alongside its source. Replace `<full-sdk-commit>` with
+one exact SDK revision, including in every direct RusToK contract dependency
+and both foundational locale patches:
+
+```toml
+[dev-dependencies]
+rustok-test-utils = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-sdk-commit>" }
+
+[patch.crates-io]
+fluent-bundle = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-sdk-commit>" }
+fluent-syntax = { git = "https://github.com/RusTokRs/RusTok.git", rev = "<full-sdk-commit>" }
+```
+
+For a new edition-2024 project, set its `rust-version` to at least the SDK
+revision's declared Rust version and use resolver 3 at the consumer workspace
+root. Run `cargo generate-lockfile` once from that consumer; keep its own
+`Cargo.lock` and run tests using `cargo test --locked`. The platform's lockfile
+is not required for an external project. Do not mix Git and path identities of the same SDK contract: Rust treats
+types from different package sources as different types. Cargo does not
+inherit `[patch.crates-io]` from a dependency's workspace; the patches
+belong at the consumer workspace root, even if the utility is dev-only.
+For local SDK development, check out the same revision beside the consumer
+and use the equivalent path recipe:
 
 ```toml
 [dev-dependencies]
@@ -97,10 +118,22 @@ an explicit non-durable recorder uses the feature-gated
 `TransactionalEventBus::new_with_test_fallback`. Keep actual commit/rollback proofs on a real transactional
 writer. The existing Core `new` constructor remains feature-dependent
 while historical non-durable callers migrate.
-This external-project SDK checkout recipe is distinct from publishing separate
-registry packages. The two locale patches are foundation dependencies, not
-stock module implementations; registry packaging/standalone distribution
-must account for them separately. The supervised database guarantees
+The Git and path recipes are distinct from publishing separate registry
+packages. The two locale patches are foundation dependencies, not stock module
+implementations. Registry publication is not supported yet: the workspace
+dependencies on `rustok-api`, `rustok-core`, `rustok-events`, and optional
+`rustok-translation-targets` are path-only, so Cargo rejects the utility's
+registry package manifest. Versioned foundation packages and a locale
+distribution decision must precede registry publication. This does not
+prevent the Git dependency from resolving at a pinned repository revision.
+The public boundary workflow checks two Git-source profiles: one seeds the
+SDK's locked registry versions, and one starts with no lock, using the
+declared version requirements and resolver 3. Both execute the independent
+consumer with its own resolved lock. The fresh profile retains the exact
+manifest, generated lock, checksum and integration tests as a CI artifact.
+A successful fresh resolution is evidence for that revision and generated
+graph, not a promise about all future registry versions or optional feature
+combinations. The supervised database guarantees
 assume a live runtime and explicitly disposable server, not whole-process
 failure recovery or arbitrary external administrator actions.
 

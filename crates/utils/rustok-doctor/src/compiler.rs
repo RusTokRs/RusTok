@@ -211,13 +211,19 @@ struct ObservationKey {
 
 impl ObservationKey {
     fn evidence_bytes(&self) -> usize {
-        // Include empty span-line slots as well as their text, so a large
-        // vector of empty source snippets cannot evade the retained budget.
-        std::mem::size_of::<Self>()
-            + std::mem::size_of::<Lint>()
-            + self.code.len()
-            + self.text.len() * std::mem::size_of::<String>()
-            + self.text.iter().map(String::len).sum::<usize>()
+        // Charge owned capacity, including spare span-line slots and
+        // empty strings with allocated text. Identity still uses contents.
+        let slots = self
+            .text
+            .capacity()
+            .saturating_mul(std::mem::size_of::<String>());
+        let bytes = std::mem::size_of::<Self>()
+            .saturating_add(std::mem::size_of::<Lint>())
+            .saturating_add(self.code.capacity())
+            .saturating_add(slots);
+        self.text
+            .iter()
+            .fold(bytes, |total, line| total.saturating_add(line.capacity()))
     }
 }
 
@@ -499,46 +505,13 @@ fn lint(code: &str, message: &Diagnostic<'_>) -> Option<Lint> {
     })
 }
 
-// The extra byte detects an over-limit physical record but is not part
-// of the retained JSON buffer. Preserve newline framing, including an
-// exact-size unterminated final record followed by EOF.
 fn read_cargo_record(
     input: &mut impl BufRead,
     record: &mut Vec<u8>,
     limit: usize,
 ) -> io::Result<usize> {
     record.clear();
-    loop {
-        let available = match input.fill_buf() {
-            Ok([]) => return Ok(record.len()),
-            Ok(available) => available,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        let remaining = limit - record.len();
-        let available = &available[..available.len().min(remaining.saturating_add(1))];
-        let count = available
-            .iter()
-            .position(|&byte| byte == b'\n')
-            .map_or(available.len(), |index| index + 1);
-        let complete = available[count - 1] == b'\n';
-        let retained = count.min(remaining);
-        let needed = record.len() + retained;
-        if needed > record.capacity() {
-            let capacity = needed.max(record.capacity().saturating_mul(2)).min(limit);
-            record
-                .try_reserve_exact(capacity - record.len())
-                .map_err(io::Error::other)?;
-        }
-        record.extend_from_slice(&available[..retained]);
-        input.consume(count);
-        if count > retained {
-            return Ok(record.len() + 1);
-        }
-        if complete {
-            return Ok(record.len());
-        }
-    }
+    crate::discovery::append_bounded_line(input, record, limit)
 }
 
 impl CargoDiagnostics {
@@ -1212,6 +1185,41 @@ mod tests {
             .is_err()
         );
         assert_eq!(selected.len(), 1);
+    }
+
+    #[test]
+    fn cargo_observation_evidence_charges_spare_slots_and_string_capacity() {
+        let mut code = String::with_capacity(128);
+        code.push_str("let_underscore_lock");
+        let mut line = String::with_capacity(256);
+        line.push_str("let _ = lock;");
+        let empty = String::with_capacity(64);
+        let mut text = Vec::with_capacity(8);
+        text.push(line);
+        text.push(empty);
+        let expected = std::mem::size_of::<ObservationKey>()
+            + std::mem::size_of::<Lint>()
+            + code.capacity()
+            + text.capacity() * std::mem::size_of::<String>()
+            + text.iter().map(String::capacity).sum::<usize>();
+        let key = ObservationKey {
+            line_start: 1,
+            column_start: 1,
+            line_end: 2,
+            code,
+            text,
+        };
+        assert_eq!(key.evidence_bytes(), expected);
+
+        let compact = ObservationKey {
+            line_start: 1,
+            column_start: 1,
+            line_end: 2,
+            code: "let_underscore_lock".to_owned(),
+            text: vec!["let _ = lock;".to_owned(), String::new()],
+        };
+        assert!(key == compact);
+        assert!(key.evidence_bytes() > compact.evidence_bytes());
     }
 
     #[test]
