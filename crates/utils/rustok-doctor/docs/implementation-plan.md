@@ -6204,6 +6204,30 @@ was still running at verification. Concurrent owner changes were retained.
 No full package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: borrow unchanged report paths in hotspots ranking — 2026-12-25
+
+Input main `8951d3507996b4bef360b72b4c160b8444fa06f5`.
+Hotspots previously duplicated each ranked path even when its report
+spelling was already available in the selected target. Share a borrowing
+path renderer that owns text only when lossy or platform separator
+conversion is required; keep the existing owned renderer for other
+consumers. Retain ranked paths as Cow values, preserving complete input
+validation, heap ordering, selection and exact JSON/text spelling.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51825371737](https://github.com/RusTokRs/RusTok/actions/runs/51825371737)
+(job 160221610880) on `f39d11741facab65ff30b5ed608dcc41fbe9ace0`
+passed Doctor formatting and exactly three tests with zero failures:
+`source::tests::report_path_cow_borrows_and_preserves_platform_separators`,
+`hotspots_keeps_only_the_requested_prefix_with_stable_ties`,
+and `hotspots_json_keeps_the_existing_pretty_report_bytes`.
+The unit control checks borrowed Unicode, platform-specific separator
+spelling and Unix lossy paths. Existing ranking and JSON byte controls
+pass. Test commands took about 24 seconds including compilation.
+Repository Ruleset Contract passed; automatic workspace Rust Formatting
+failed while Doctor formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
