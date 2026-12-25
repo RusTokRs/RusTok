@@ -1887,7 +1887,7 @@ was cancelled (not success evidence). This closes Slice A only.
   collisions, array/object path controls, valid and invalid media types,
   invalid equal status, mounted repeated headers and zero/multi-chunk limit,
   synthetic secret diagnostics, two deadline overshoots and role matrices.
-- [ ] Verify the exact public/default/optional HTTP cases and existing
+- [x] Verify the exact public/default/optional HTTP cases and existing
   three owner consumers through scoped Actions. Re-evaluate ordinary
   content/header admission separately from transport/event receipt.
 
@@ -1920,6 +1920,17 @@ entire exact retry passes. Base
 pinned formatting, locked metadata, seven Python architecture regressions,
 relocation-aware staged remediation/dependency gate and YAML/Bash syntax
 passed. No local Rust tests executed.
+
+The [final public retry 51790270021](https://github.com/RusTokRs/RusTok/actions/runs/51790270021)
+on `cc4c9b78533ba6078d168f0b2deaab20ddb624fb` passed **150** Rust
+test invocations (zero failed or ignored), including the ten new regressions,
+13 Axum response tests, three separate trace-process witnesses, six independent
+consumer profiles, seven Python architecture cases, format and all-feature
+Clippy. The earlier three exact owner cases in run 51788696596 passed.
+[Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51790270010),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51790270023)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51790270139)
+also passed. This closes Slice B, not all repository tests.
 
 ### Further slices (not yet claimed)
 - [ ] Call/event follow-up: concurrent closure/admission linearization,
