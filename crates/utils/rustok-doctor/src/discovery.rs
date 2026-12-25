@@ -159,11 +159,7 @@ fn capture_command(
             return Err(if stopped {
                 error
             } else {
-                with_command_cleanup_context(
-                    error,
-                    stop_command_child(&mut child, label),
-                    label,
-                )
+                with_command_cleanup_context(error, stop_command_child(&mut child, label), label)
             });
         }
         let [Some(stdout), Some(stderr)] = captures else {
@@ -1600,7 +1596,12 @@ mod tests {
                 "cargo metadata stderr exceeds",
             ),
             ("printf '{'", 16, 0, "invalid cargo metadata"),
-            ("printf 'failed' >&2; exit 1", 0, 16, "cargo metadata failed"),
+            (
+                "printf 'failed' >&2; exit 1",
+                0,
+                16,
+                "cargo metadata failed",
+            ),
         ] {
             let error = workspace_packages_from_command(&mut command(script), stdout, stderr)
                 .err()
