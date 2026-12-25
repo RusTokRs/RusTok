@@ -96,3 +96,42 @@ fn runtime_extensions_registration_succeeds() {
     let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
     assert!(module.register_runtime_extensions(&mut extensions).is_ok());
 }
+
+#[test]
+fn collaborative_snapshot_and_concurrent_deltas_converge() {
+    use crate::domain::{BlockType, CollaborativeDoc};
+
+    let left = CollaborativeDoc::with_peer_id(11);
+    let right = CollaborativeDoc::with_peer_id(22);
+    let block = left
+        .create_block(None, BlockType::Paragraph, "shared")
+        .expect("create block");
+
+    let snapshot = left.export_snapshot().expect("export initial snapshot");
+    right.import_updates(&snapshot).expect("import snapshot");
+    assert_eq!(left.get_blocks(), right.get_blocks());
+
+    let base = left.oplog_vv();
+    left.insert_block_text(block, 6, " left")
+        .expect("left edit");
+    right
+        .insert_block_text(block, 6, " right")
+        .expect("right edit");
+    let left_delta = left.export_updates_from(&base).expect("left delta");
+    let right_delta = right.export_updates_from(&base).expect("right delta");
+
+    left.apply_delta(&right_delta).expect("merge right delta");
+    right.apply_delta(&left_delta).expect("merge left delta");
+    let merged = left.get_block_text(block);
+    assert!(merged.contains("shared"));
+    assert!(merged.contains("left"));
+    assert!(merged.contains("right"));
+    assert_eq!(merged, right.get_block_text(block));
+    assert_eq!(left.get_blocks(), right.get_blocks());
+
+    left.apply_delta(&right_delta).expect("idempotent replay");
+    assert_eq!(left.get_block_text(block), merged);
+    let merged_snapshot = left.export_snapshot().expect("export merged snapshot");
+    let restored = CollaborativeDoc::from_snapshot(&merged_snapshot).expect("restore merged snapshot");
+    assert_eq!(restored.get_blocks(), left.get_blocks());
+}
