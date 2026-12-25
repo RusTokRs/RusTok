@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/xtask-inventory.yml'
       - 'xtask/src/root_commands.rs'
+      - 'xtask/src/main.rs'
       - 'xtask/src/module_semantics.rs'
       - 'xtask/src/ui_inventory_contracts.rs'
       - 'xtask/src/docs_registry_contracts.rs'
@@ -50,8 +51,19 @@ jobs:
             cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/xtask-inventory.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/xtask-inventory.log"
           done
-      - name: Verify stock manifest
-        run: cargo run --locked -p xtask -- validate-manifest
+      - name: Verify stock and explicit local manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'rm -f modules.local.toml' EXIT
+          cp modules.digital-case.toml modules.local.toml
+          cargo run --locked -p xtask -- validate-manifest --manifest modules.local.toml
+          printf 'invalid manifest' > modules.local.toml
+          cargo run --locked -p xtask -- validate-manifest
+          if cargo run --locked -p xtask -- validate-manifest --manifest modules.local.toml; then
+            echo "Invalid explicit local manifest was accepted" >&2
+            exit 1
+          fi
       - name: Check xtask formatting
         if: always()
         run: cargo fmt -p xtask -- --check

@@ -91,8 +91,14 @@ not execute them. Resolve two failures before relying on these checks.
   package identity, semantics, mandatory edges and declared provider versions
   before contributing to the package inventory. The new exact Digital Case
   regression covers missing providers, missing/spurious edges and version
-  mismatch; [focused CI](../../../.github/workflows/xtask-inventory.yml) is
-  pending. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  mismatch. [Run 51822094010](https://github.com/RusTokRs/RusTok/actions/runs/51822094010)
+  on `26f32ce539e5c42282ad3d5b99b712c1df6195d2` passed four exact
+  regressions, the stock CLI validation and scoped formatting.
+  `cargo xtask validate-manifest --manifest modules.local.toml` now checks
+  only the explicitly named project's graph, local package semantics and
+  provider versions; the default inventory still ignores local overrides.
+  The [focused CI](../../../.github/workflows/xtask-inventory.yml) local
+  override control is pending. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
 
 ### Extend the planner
 

@@ -119,7 +119,24 @@ fn workspace_package_inventory(manifest_path: &Path, stock: &Manifest) -> Result
     Ok(inventory)
 }
 
-pub(crate) fn validate_manifest() -> Result<()> {
+pub(crate) fn validate_manifest(args: &[String]) -> Result<()> {
+    match args {
+        [] => {}
+        [flag, path] if flag == "--manifest" && !path.is_empty() && !path.starts_with('-') => {
+            let path = Path::new(path);
+            let manifest = load_manifest_from(path)?;
+            rustok_manifest::validate_modules_manifest(&manifest)?;
+            validate_project_package_dependencies(path, &manifest)?;
+            println!(
+                "[ok] Selected project manifest is valid: {}",
+                path.display()
+            );
+            println!("  Modules: {}", manifest.modules.len());
+            return Ok(());
+        }
+        _ => anyhow::bail!("Usage: cargo xtask validate-manifest [--manifest <path>]"),
+    }
+
     println!("Validating modules.toml and rustok-module.toml...");
 
     let manifest_path = manifest_path();
