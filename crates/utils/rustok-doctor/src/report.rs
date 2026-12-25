@@ -260,7 +260,10 @@ pub(crate) fn print(
 }
 
 pub(crate) fn csv(findings: &[Finding], output: &mut impl Write) -> io::Result<()> {
-    let mut writer = csv::Writer::from_writer(output);
+    // The explicit header is required even when there are no findings.
+    let mut writer = csv::WriterBuilder::new()
+        .has_headers(false)
+        .from_writer(output);
     writer.write_record([
         "pattern_id",
         "rule_name",
@@ -275,19 +278,21 @@ pub(crate) fn csv(findings: &[Finding], output: &mut impl Write) -> io::Result<(
         "column",
     ])?;
     for finding in findings {
-        writer.write_record([
+        // Let the CSV serializer write numeric fields directly rather
+        // than allocating decimal strings. None remains an empty column.
+        writer.serialize((
             finding.pattern_id,
             finding.rule_name,
             severity(finding.severity),
             &finding.file,
-            &finding.line.to_string(),
+            finding.line,
             finding.content.trim(),
             &finding.message,
             finding.suggested_fix.as_deref().unwrap_or(""),
             confidence(finding.confidence),
             finding.evidence.label(),
-            &column(finding).map_or_else(String::new, |value| value.to_string()),
-        ])?;
+            column(finding),
+        ))?;
     }
     writer.flush()
 }
@@ -847,6 +852,79 @@ mod tests {
             );
             assert_eq!(String::from_utf8(output).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn csv_numeric_fields_preserve_existing_record_bytes() {
+        let findings = [
+            Finding {
+                pattern_id: "P-FIXTURE",
+                rule_name: "Fixture",
+                severity: Severity::High,
+                confidence: Confidence::High,
+                file: "日本語,\"name\".rs".to_owned(),
+                line: 1,
+                content: "  fixture  ".to_owned(),
+                message: "review,\nnext".to_owned(),
+                suggested_fix: None,
+                evidence: Evidence::Lexical,
+            },
+            Finding {
+                pattern_id: "P-FIXTURE",
+                rule_name: "Fixture",
+                severity: Severity::Medium,
+                confidence: Confidence::Heuristic,
+                file: "compiler.rs".to_owned(),
+                line: usize::MAX,
+                content: "fixture".to_owned(),
+                message: "review".to_owned(),
+                suggested_fix: Some("fix \"quoted\"".to_owned()),
+                evidence: Evidence::Clippy {
+                    code: "clippy::fixture".to_owned(),
+                    column: usize::MAX,
+                },
+            },
+        ];
+        let mut actual = Vec::new();
+        csv(&findings, &mut actual).unwrap();
+
+        let mut expected = Vec::new();
+        csv(&[], &mut expected).unwrap();
+        let mut writer = csv::Writer::from_writer(&mut expected);
+        writer
+            .write_record([
+                "P-FIXTURE",
+                "Fixture",
+                "P1-HIGH",
+                "日本語,\"name\".rs",
+                "1",
+                "fixture",
+                "review,\nnext",
+                "",
+                "high",
+                findings[0].evidence.label(),
+                "",
+            ])
+            .unwrap();
+        let maximum = usize::MAX.to_string();
+        writer
+            .write_record([
+                "P-FIXTURE",
+                "Fixture",
+                "P2-MEDIUM",
+                "compiler.rs",
+                &maximum,
+                "fixture",
+                "review",
+                "fix \"quoted\"",
+                "heuristic",
+                findings[1].evidence.label(),
+                &maximum,
+            ])
+            .unwrap();
+        writer.flush().unwrap();
+        drop(writer);
+        assert_eq!(actual, expected);
     }
 
     #[test]

@@ -866,7 +866,8 @@ JSON includes an `evidence` object on each finding. Its `kind` is `lexical`, `as
 `rustc`, or `clippy`. Compiler findings also include the lint `code` and the
 one-based, character-counted primary `column`. Text, CSV, Markdown, and GitHub
 annotations display the source-check kind or lint code and the compiler column
-when available. Source-only findings leave the column unspecified.
+when available. CSV writes numeric line and column fields directly, preserving
+empty columns for source-only findings and the existing CSV field order.
 Git selections examine full files. Patches preserve
 the scanned content and append comments with the original line numbers.
 Git patch paths format directly into the output, preserving plain paths and
