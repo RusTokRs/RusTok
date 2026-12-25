@@ -10521,3 +10521,1983 @@ impl std::fmt::Debug for AuthSession {
         [4]
     );
 }
+
+#[test]
+fn secret_debug_siem_webhook_credentials_are_owner_bound() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-DEBUG-CONFIG-SECRET-REDACTION")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    let derived = r#"use std::collections::HashMap;
+#[derive(Debug)] struct SiemWebhookConfig { url: String, auth_header: Option<String>, extra_headers: HashMap<String, String>, timeout_secs: u64 }
+#[derive(Debug)] enum SiemConfig { Webhook(SiemWebhookConfig) }
+#[derive(Debug)] struct OtherWebhook { extra_headers: HashMap<String, String> }
+"#;
+    assert_eq!(selected(path, derived), [2]);
+    assert!(selected("src/security/audit.rs", derived).is_empty());
+    for field in [
+        "url: String",
+        "auth_header: Option<String>",
+        "extra_headers: HashMap<String, String>",
+        "extra_headers: std::collections::HashMap<String, String>",
+    ] {
+        assert_eq!(
+            selected(
+                path,
+                &format!("#[derive(Debug)] struct SiemWebhookConfig {{ {field} }}")
+            ),
+            [1]
+        );
+    }
+    for field in [
+        "url: SecretUrl",
+        "auth_header: Option<SecretString>",
+        "extra_headers: HashMap<String, SecretString>",
+        "extra_headers: HashMap<String, String, CustomHasher>",
+        "extra_headers: RedactedHeaders",
+        "metadata: HashMap<String, String>",
+        "batch_size: usize",
+    ] {
+        assert!(
+            selected(
+                path,
+                &format!("#[derive(Debug)] struct SiemWebhookConfig {{ {field} }}")
+            )
+            .is_empty()
+        );
+    }
+    assert!(
+        selected(
+            "crates/modules/rustok-iggy/src/config.rs",
+            "#[derive(Debug)] struct BundledConfig { environment: HashMap<String, String> }"
+        )
+        .is_empty()
+    );
+    let custom = r#"struct SiemWebhookConfig { url: String, auth_header: Option<String>, extra_headers: std::collections::HashMap<String, String>, batch_size: usize }
+impl std::fmt::Debug for SiemWebhookConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiemWebhookConfig")
+            .field("url_configured", &!self.url.is_empty())
+            .field("auth_configured", &self.auth_header.is_some())
+            .field("extra_header_count", &self.extra_headers.len())
+            .field("batch_size", &self.batch_size)
+            .finish()
+    }
+}
+"#;
+    assert!(selected(path, custom).is_empty());
+    assert_eq!(
+        selected(
+            path,
+            &custom
+                .replace("&!self.url.is_empty()", "&self.url")
+                .replace("&self.auth_header.is_some()", "&self.auth_header")
+                .replace("&self.extra_headers.len()", "&self.extra_headers")
+        ),
+        [5, 6, 7]
+    );
+    assert!(
+        selected(
+            path,
+            &derived.replace(
+                "#[derive(Debug)] struct SiemWebhookConfig",
+                "#[cfg(test)] #[derive(Debug)] struct SiemWebhookConfig"
+            )
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn host_deployment_yaml_whole_file_read_requires_visible_owner_chain() {
+    let path = "apps/server/src/host.rs";
+    let source = r#"use tokio::io::AsyncReadExt;
+async fn load_config() -> Result<HostConfig> {
+    let environment = resolve_environment()?;
+    let config_dir = resolve_config_dir()?;
+    let path = config_dir.join(format!("{environment}.yaml"));
+    let raw = tokio::fs::read_to_string(&path).await.map_err(|e| wrap(e))?;
+    parse_host_config(&raw, &path)
+}
+async fn read_jwt_keyring_file(path: &Path) -> Result<Vec<u8>> {
+    let file = tokio::fs::File::open(path).await?;
+    let mut bytes = Vec::new();
+    file.take((MAX + 1) as u64).read_to_end(&mut bytes).await?;
+    if bytes.len() > MAX { return Err(too_large()); }
+    Ok(bytes)
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [6]);
+    assert!(selected("src/host.rs", source).is_empty());
+    for variant in [
+        source.replace(
+            "tokio::fs::read_to_string(&path)",
+            "read_bounded_yaml(&path)",
+        ),
+        source.replace(
+            "tokio::fs::read_to_string(&path)",
+            "tokio::fs::read_to_string(&other)",
+        ),
+        source.replace(
+            "parse_host_config(&raw, &path)",
+            "parse_host_config(&other, &path)",
+        ),
+        source.replace(
+            "parse_host_config(&raw, &path)",
+            "parse_host_config(&raw, &other)",
+        ),
+        source.replace(
+            "parse_host_config(&raw, &path)",
+            "parse_config(&raw, &path)",
+        ),
+        source.replace("{environment}.yaml", "{environment}.toml"),
+        source.replace("let path = config_dir.join", "let path = other_dir.join"),
+        source.replace("async fn load_config()", "async fn load_other()"),
+        source.replace(
+            "async fn load_config()",
+            "#[cfg(test)] async fn load_config()",
+        ),
+        source.replace("async fn load_config()", "async fn load_config<T>()"),
+        source.replace(
+            "async fn load_config()",
+            "async fn load_config(path: PathBuf)",
+        ),
+        source.replace("let raw =", "let mut raw ="),
+        source.replace("let raw =", "use fake as tokio;\n    let raw ="),
+        source.replace("let raw =", "let path = other_path;\n    let raw ="),
+        format!("mod tokio {{}}\n{source}"),
+        format!("use fake::tokio::{{self}};\n{source}"),
+        format!("use fake as tokio;\n{source}"),
+    ] {
+        assert!(selected(path, &variant).is_empty(), "{variant}");
+    }
+}
+
+#[test]
+fn server_manifest_read_budgets_are_limited_to_canonical_readers() {
+    let manager_path = "apps/server/src/modules/manifest/mod.rs";
+    let core_path = "apps/server/src/modules/manifest/corequisites.rs";
+    let validation_path = "apps/server/src/modules/manifest/validation.rs";
+    let manager = r#"pub use plans::*;
+pub use types::*;
+pub use validation::*;
+struct ManifestManager;
+impl ManifestManager {
+    fn read_module_package_manifest(path: impl AsRef<Path>) -> Result<ModulePackageManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = std::fs::read_to_string(path).map_err(|e| wrap(e))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+    fn load_from_path(path: impl AsRef<Path>) -> Result<ModulesManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = std::fs::read_to_string(path).map_err(|e| wrap(e))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+    async fn load_from_path_async(path: impl AsRef<Path>) -> Result<ModulesManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = tokio::fs::read_to_string(path).await.map_err(|e| wrap(e))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+    fn elsewhere(path: impl AsRef<Path>) -> Result<ModulesManifest, ManifestError> {
+        let path = path.as_ref();
+        let raw = std::fs::read_to_string(path).map_err(|e| wrap(e))?;
+        toml::from_str(&raw).map_err(|e| wrap(e))
+    }
+}
+"#;
+    let core = r#"fn load_package_corequisites(spec: &ManifestModuleSpec) -> Result<Map, ManifestError> {
+    let Some(path) = module_package_manifest_path(spec) else { return Ok(empty()); };
+    if !path.exists() { return Ok(empty()); }
+    let raw = std::fs::read_to_string(&path).map_err(|e| wrap(e))?;
+    rustok_manifest::parse_package_corequisites(&raw).map_err(|e| wrap(e))
+}
+"#;
+    let validation = r#"use super::types::*;
+fn module_package_ui_surface_flags(spec: &ManifestModuleSpec) -> Result<ModuleUiSurfaceFlags, ManifestError> {
+    let Some(path) = module_package_manifest_path(spec) else { return Ok(empty()); };
+    if !path.exists() { return Ok(empty()); }
+    let raw = std::fs::read_to_string(&path).map_err(|e| wrap(e))?;
+    let package_manifest: ModulePackageManifest = toml::from_str(&raw).map_err(|e| wrap(e))?;
+    Ok(flags(package_manifest))
+}
+fn apply_module_package_manifest_inner(slug: &str, spec: &ManifestModuleSpec, required: bool) -> Result<ManifestModuleSpec, ManifestError> {
+    let Some(path) = module_package_manifest_path(spec) else { return missing(required); };
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => { return missing(required); }
+        Err(error) => { return Err(wrap(error)); }
+    };
+    let package_manifest: ModulePackageManifest = toml::from_str(&raw).map_err(|e| wrap(e))?;
+    merge(spec, package_manifest)
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(manager_path, manager), [8, 13, 18]);
+    assert_eq!(selected(core_path, core), [4]);
+    assert_eq!(selected(validation_path, validation), [5, 11]);
+    for (path, source) in [
+        (manager_path, manager),
+        (core_path, core),
+        (validation_path, validation),
+    ] {
+        assert!(selected("src/manifest.rs", source).is_empty());
+        for variant in [
+            source
+                .replace("std::fs::read_to_string", "bounded_read")
+                .replace("tokio::fs::read_to_string", "bounded_read_async"),
+            source
+                .replace("read_to_string(path)", "read_to_string(other)")
+                .replace("read_to_string(&path)", "read_to_string(&other)"),
+            source
+                .replace("from_str(&raw)", "from_str(&other)")
+                .replace(
+                    "parse_package_corequisites(&raw)",
+                    "parse_package_corequisites(&other)",
+                ),
+            format!("use unknown::*;\n{source}"),
+            format!("use fake::std::{{self}};\n{source}"),
+            format!("mod tokio {{}}\n{source}"),
+            source.replace("let raw =", "use fake as std;\n        let raw ="),
+        ] {
+            assert!(selected(path, &variant).is_empty(), "{variant}");
+        }
+    }
+    assert!(
+        selected(
+            manager_path,
+            &manager.replace("impl ManifestManager", "impl Other")
+        )
+        .is_empty()
+    );
+    assert!(
+        selected(
+            core_path,
+            &core.replace(
+                "module_package_manifest_path(spec)",
+                "module_package_manifest_path(other)"
+            )
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        selected(
+            validation_path,
+            &validation.replace("Ok(raw) => raw", "Ok(raw) => redact(raw)")
+        ),
+        [5]
+    );
+    assert_eq!(
+        selected(
+            validation_path,
+            &validation.replace(
+                "let package_manifest: ModulePackageManifest",
+                "let package_manifest: OtherManifest"
+            )
+        ),
+        Vec::<usize>::new()
+    );
+    assert_eq!(
+        selected(
+            manager_path,
+            &manager.replace(
+                "async fn load_from_path_async",
+                "#[cfg(test)] async fn load_from_path_async"
+            )
+        ),
+        [8, 13]
+    );
+}
+
+#[test]
+fn file_type_regular_file_guard_does_not_bound_whole_file_read() {
+    let source = r#"use std::fs;
+fn read_retained_packet(path: &Path) -> Result<Vec<u8>, Error> {
+    let metadata = fs::symlink_metadata(path).map_err(error)?;
+    if !metadata.file_type().is_file() || metadata.file_type().is_symlink()
+        || metadata.len() == 0 || metadata.len() > MAX_ACCEPTANCE_PACKET_BYTES {
+        return Err(Error::Invalid);
+    }
+    let bytes = fs::read(path).map_err(error)?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_ACCEPTANCE_PACKET_BYTES { return Err(Error::Invalid); }
+    Ok(bytes)
+}
+"#;
+    let selected = |source: &str| {
+        rustok_doctor::scan_source(Path::new("src/provider_health_binding.rs"), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-FULL-STREAM-BUFFER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(source), [8]);
+    assert_eq!(selected(&source.replace("fs::", "std::fs::")), [8]);
+    let async_source = source
+        .replace("fn read_retained_packet", "async fn read_retained_packet")
+        .replace(
+            "fs::symlink_metadata(path).map_err",
+            "tokio::fs::symlink_metadata(path).await.map_err",
+        )
+        .replace(
+            "fs::read(path).map_err",
+            "tokio::fs::read(path).await.map_err",
+        );
+    assert_eq!(selected(&async_source), [8]);
+
+    for clean in [
+        source.replace("!metadata.file_type().is_file()", "!other.file_type().is_file()"),
+        source.replace("!metadata.file_type().is_file()", "!metadata.file_type().is_dir()"),
+        source.replace("!metadata.file_type().is_file()", "!check(metadata.file_type())"),
+        source.replace(" || metadata.len() > MAX_ACCEPTANCE_PACKET_BYTES", ""),
+        source.replace("fs::read(path)", "fs::read(other)"),
+        source.replace("let bytes = fs::read", "use custom::fs; let bytes = fs::read"),
+        source.replace("use std::fs", "use custom::fs"),
+        source.replace("fs::read(path).map_err(error)?", "read_bounded(path, MAX_ACCEPTANCE_PACKET_BYTES)?"),
+        source.replace("let bytes = fs::read(path).map_err(error)?;",
+            "let file = fs::File::open(path).map_err(error)?; let mut bytes = Vec::new(); file.take(MAX_ACCEPTANCE_PACKET_BYTES + 1).read_to_end(&mut bytes).map_err(error)?;"),
+    ] {
+        assert!(selected(&clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn graphql_ai_assignment_join_only_reviews_adjacent_raw_result() {
+    let path = "crates/modules/rustok-ai/src/graphql/query.rs";
+    let source = r#"use async_graphql::{Context, Error, Object, Result};
+#[Object]
+impl AiQuery {
+    async fn ai_agent_model_assignments(&self, ctx: &Context<'_>, agent_principal_id: Option<Uuid>) -> Result<Vec<Assignment>> {
+        let assignments = match agent_principal_id {
+            Some(agent_principal_id) => { crate::AiManagementService::list_agent_model_assignments(db, tenant, agent_principal_id).await }
+            None => { crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await }
+        };
+        Ok(assignments
+            .map_err(|error| async_graphql::Error::new(error.to_string()))?
+            .into_iter().map(Into::into).collect())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [10]);
+    assert_eq!(
+        selected(
+            path,
+            &source.replace("async_graphql::Error::new", "Error::new")
+        ),
+        [10]
+    );
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    for clean in [
+        source.replace("impl AiQuery", "impl OtherQuery"),
+        source.replace("#[Object]", "#[Other]"),
+        source.replace("async fn ai_agent_model_assignments", "async fn unrelated"),
+        source.replace("async fn ai_agent_model_assignments", "#[cfg(test)] async fn ai_agent_model_assignments"),
+        source.replace("ctx: &Context<'_>", "ctx: &OtherContext<'_>"),
+        source.replace("match agent_principal_id", "match other_id"),
+        source.replace("Some(agent_principal_id)", "Some(other)"),
+        source.replace("tenant, agent_principal_id", "tenant, other"),
+        source.replace("Some(agent_principal_id) =>", "Some(agent_principal_id) if checked() =>"),
+        source.replace("list_tenant_agent_model_assignments(db, tenant)", "list_tenant_agent_model_assignments(db)"),
+        source.replace("list_tenant_agent_model_assignments", "list_provider_profiles"),
+        source.replace("crate::AiManagementService::list_tenant_agent_model_assignments", "crate::OtherService::list_tenant_agent_model_assignments"),
+        source.replace("None => { crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await }", "None => unknown()"),
+        source.replace("None => { crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await }", "None => { audit(); crate::AiManagementService::list_tenant_agent_model_assignments(db, tenant).await }"),
+        source.replace("let assignments =", "let mut assignments ="),
+        source.replace("Ok(assignments", "let assignments = other_result; Ok(assignments"),
+        source.replace("Ok(assignments", "audit(); Ok(assignments"),
+        source.replace("Ok(assignments", "Ok(other_result"),
+        source.replace("Ok(assignments", "Ok(async { assignments").replace(".collect())", ".collect() }.await)"),
+        source.replace("error.to_string()", "\"assignments unavailable\""),
+        source.replace("error.to_string()", "error.code"),
+        source.replace("error.to_string()", "redact(error)"),
+        format!("mod async_graphql {{}}\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn graphql_newsletter_error_disclosure_requires_typed_runtime_and_direct_service() {
+    let query = "crates/modules/rustok-newsletter/src/graphql/query.rs";
+    let mutation = "crates/modules/rustok-newsletter/src/graphql/mutation.rs";
+    let source = r#"use async_graphql::*;
+use crate::NewsletterGraphqlRuntimeData;
+use crate::graphql::types::*;
+use crate::services::{CampaignService, SubscriberService};
+#[Object]
+impl NewsletterQuery {
+    async fn subscriber(&self, ctx: &Context<'_>) -> Result<GqlSubscriber> {
+        let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
+        let tenant = tenant(ctx)?;
+        let service = SubscriberService::new(runtime.db.clone());
+        let response = service.get(tenant, id).await.map_err(|e| Error::new(e.to_string()))?;
+        Ok(response.into())
+    }
+    async fn campaign(&self, ctx: &Context<'_>) -> Result<GqlCampaign> {
+        let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
+        let tenant = tenant(ctx)?;
+        let service = CampaignService::new(runtime.db.clone());
+        let response = service.list(tenant, query).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(response.into())
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(query, source), [11, 18]);
+    assert_eq!(
+        selected(
+            mutation,
+            &source.replace("NewsletterQuery", "NewsletterMutation")
+        ),
+        [11, 18]
+    );
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    for clean in [
+        source.replace("impl NewsletterQuery", "impl OtherQuery"),
+        source.replace("#[Object]", "#[Other]"),
+        source.replace("ctx: &Context<'_>", "ctx: &OtherContext<'_>"),
+        source.replace("Arc<NewsletterGraphqlRuntimeData>", "Arc<OtherRuntime>"),
+        source.replace(
+            "crate::NewsletterGraphqlRuntimeData",
+            "other::NewsletterGraphqlRuntimeData",
+        ),
+        source.replace("crate::services", "other::services"),
+        source.replace("runtime.db.clone()", "other.db.clone()"),
+        source.replace(
+            "let tenant = tenant(ctx)?;",
+            "let runtime = unknown(); let tenant = tenant(ctx)?;",
+        ),
+        source.replace("let response =", "audit(); let response ="),
+        source.replace(
+            "let response =",
+            "let service = another_service(); let response =",
+        ),
+        source
+            .replace("service.get(tenant, id)", "service.get(tenant)")
+            .replace("service.list(tenant, query)", "service.list(tenant)"),
+        source
+            .replace("service.get", "unknown.get")
+            .replace("service.list", "unknown.list"),
+        source
+            .replace("service.get", "service.other")
+            .replace("service.list", "service.other"),
+        source.replace("e.to_string()", "\"unavailable\""),
+        source.replace("e.to_string()", "e.code"),
+        source
+            .replace("let response = service", "let response = async { service")
+            .replace(
+                "))?;\n        Ok(response.into())",
+                "))? }.await;\n        Ok(response.into())",
+            ),
+        format!("use other::*;\n{source}"),
+        format!("use other::Error;\n{source}"),
+        format!("mod async_graphql {{}}\n{source}"),
+        source.replace("use async_graphql::*", "use unknown::*"),
+    ] {
+        assert!(selected(query, &clean).is_empty(), "{clean}");
+    }
+
+    let confirmation = r#"use async_graphql::*;
+use crate::NewsletterGraphqlRuntimeData;
+use crate::services::SubscriberService;
+#[Object]
+impl NewsletterMutation {
+    async fn newsletter_confirm_subscription(&self, ctx: &Context<'_>) -> Result<bool> {
+        let runtime = ctx.data::<std::sync::Arc<NewsletterGraphqlRuntimeData>>()?;
+        let service = SubscriberService::new(runtime.db.clone());
+        service.confirm(tenant, id, token).await.map_err(|error| match error {
+            crate::NewsletterError::InvalidConfirmation => Error::new(error.to_string()),
+            _ => Error::new("temporarily unavailable")
+        })?;
+        Ok(true)
+    }
+}
+"#;
+    assert!(selected(mutation, confirmation).is_empty());
+    let raw_confirmation = confirmation.replace("match error {\n            crate::NewsletterError::InvalidConfirmation => Error::new(error.to_string()),\n            _ => Error::new(\"temporarily unavailable\")\n        }", "Error::new(error.to_string())");
+    assert_eq!(selected(mutation, &raw_confirmation), [9]);
+}
+
+#[test]
+fn graphql_pages_authoring_errors_require_selected_typed_services() {
+    let scenario_path = "crates/modules/rustok-pages/src/graphql/scenario_baseline.rs";
+    let template_path = "crates/modules/rustok-pages/src/graphql/templates.rs";
+    let symbol_path = "crates/modules/rustok-pages/src/graphql/symbols.rs";
+    let direct = r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use crate::PageTemplateService;
+#[Object]
+impl PageTemplateQuery {
+    async fn preview(&self, ctx: &Context<'_>) -> Result<String> {
+        let project = PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .preview_document(tenant, security, key, locale, document).await
+            .map_err(|err| async_graphql::Error::new(err.to_string()))?;
+        serde_json::to_string(&project).map_err(|err| async_graphql::Error::new(err.to_string()))
+    }
+    async fn list(&self, ctx: &Context<'_>) -> Result<Vec<Template>> {
+        PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .list(tenant, security, locale).await.map(|rows| rows.into_iter().map(Into::into).collect())
+            .map_err(|err| async_graphql::Error::new(err.to_string()))
+    }
+    async fn safe(&self, ctx: &Context<'_>) -> Result<Vec<Template>> {
+        PageTemplateService::new(ctx.data::<DatabaseConnection>()?.clone())
+            .list(tenant, security, locale).await.map_err(|_| async_graphql::Error::new("unavailable"))
+    }
+}
+"#;
+    let scenario = r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use crate::PageBuilderScenarioBaselineService;
+#[Object]
+impl PageBuilderScenarioBaselineQuery {
+    async fn status(&self, ctx: &Context<'_>) -> Result<Status> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let service = PageBuilderScenarioBaselineService::new(db.clone());
+        let record = service.get_record(tenant, security, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        if record.is_none() { return Ok(empty()); }
+        let evaluation = service.evaluate_publish(tenant, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(status(evaluation, record))
+    }
+    async fn delete(&self, ctx: &Context<'_>) -> Result<bool> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        PageBuilderScenarioBaselineService::new(db.clone()).delete_if_current(tenant, security, page, hash).await
+            .map_err(|err| async_graphql::Error::new(err.to_string()))
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(template_path, direct), [9, 15]);
+    let symbol = direct
+        .replace("PageTemplateService", "SiteSymbolService")
+        .replace("PageTemplateQuery", "SiteSymbolQuery");
+    assert_eq!(selected(symbol_path, &symbol), [15]);
+    assert_eq!(selected(scenario_path, scenario), [9, 11, 17]);
+    assert_eq!(
+        selected(
+            scenario_path,
+            &scenario.replace(
+                "PageBuilderScenarioBaselineQuery",
+                "PageBuilderScenarioBaselineMutation"
+            )
+        ),
+        [9, 11, 17]
+    );
+    assert!(selected("src/graphql/templates.rs", direct).is_empty());
+    for clean in [
+        direct.replace("impl PageTemplateQuery", "impl OtherQuery"),
+        direct.replace(
+            "use crate::PageTemplateService",
+            "use other::PageTemplateService",
+        ),
+        direct.replace(
+            "use sea_orm::DatabaseConnection",
+            "use other::DatabaseConnection",
+        ),
+        direct.replace(
+            "ctx.data::<DatabaseConnection>()?",
+            "ctx.data::<OtherConnection>()?",
+        ),
+        direct.replace(
+            "ctx.data::<DatabaseConnection>()?",
+            "other.data::<DatabaseConnection>()?",
+        ),
+        direct.replace("ctx: &Context<'_>", "ctx: &OtherContext<'_>"),
+        direct
+            .replace(
+                ".preview_document(tenant, security, key, locale, document)",
+                ".preview_document(tenant, key, locale, document)",
+            )
+            .replace(".list(tenant, security, locale)", ".list(tenant, locale)"),
+        direct
+            .replace(".preview_document", ".unknown")
+            .replace(".list(", ".unknown("),
+        direct.replace("err.to_string()", "\"safe\""),
+        direct.replace("err.to_string()", "redact(err)"),
+        format!("use other::*;\n{direct}"),
+        format!("mod async_graphql {{}}\n{direct}"),
+    ] {
+        assert!(selected(template_path, &clean).is_empty(), "{clean}");
+    }
+    assert!(
+        selected(
+            scenario_path,
+            &scenario.replace(
+                "let db = ctx.data::<DatabaseConnection>()?",
+                "let db = unknown()"
+            )
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        selected(
+            scenario_path,
+            &scenario.replace(
+                "let evaluation =",
+                "let service = other(); let evaluation ="
+            )
+        ),
+        [17]
+    );
+    assert_eq!(selected(scenario_path, &scenario.replace("let evaluation = service.evaluate_publish(tenant, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))?;", "let evaluation = async { service.evaluate_publish(tenant, page).await.map_err(|e| async_graphql::Error::new(e.to_string()))? }.await;")), [9, 17]);
+}
+
+#[test]
+fn graphql_pages_query_reads_require_owned_database_and_bus() {
+    let path = "crates/modules/rustok-pages/src/graphql/query.rs";
+    let source = r#"use async_graphql::{Context, Object, Result};
+use sea_orm::DatabaseConnection;
+use rustok_core::events::TransactionalEventBus;
+use crate::{PageService, PageBuilderArtifactService};
+use super::types::*;
+#[Object(name = "PagesDomainQuery")]
+impl PagesQuery {
+    async fn page(&self, ctx: &Context<'_>) -> Result<Option<Page>> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = PageService::new(db.clone(), event_bus.clone());
+        let page = match service.get_with_locale_fallback(tenant, security, id, locale, fallback).await {
+            Ok(page) => page,
+            Err(crate::PagesError::PageNotFound(_)) => return Ok(None),
+            Err(crate::PagesError::Forbidden(_)) if public(ctx) => return Ok(None),
+            Err(error) => return Err(async_graphql::Error::new(error.to_string())), // report
+        };
+        Ok(Some(page))
+    }
+    async fn page_by_slug(&self, ctx: &Context<'_>) -> Result<Option<Page>> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = PageService::new(db.clone(), event_bus.clone());
+        let page = if can_read_non_public_pages(&security) {
+            service.get_by_slug_with_locale_fallback(tenant, security, locale, slug, fallback).await
+        } else {
+            let channel_slug = public_channel_slug(ctx);
+            service.get_public_by_slug_with_locale_fallback(tenant, security, locale, slug, fallback, channel_slug.as_deref()).await
+        }.map_err(|err| async_graphql::Error::new(err.to_string()))?; // report
+        Ok(page)
+    }
+    async fn pages(&self, ctx: &Context<'_>) -> Result<List> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        let service = PageService::new(db.clone(), event_bus.clone());
+        let started = Instant::now();
+        let rows = service.list(tenant, security, filter).await.map_err(|err| async_graphql::Error::new(err.to_string()))?; // report
+        Ok(rows)
+    }
+    async fn history(&self, ctx: &Context<'_>) -> Result<Vec<Revision>> {
+        let db = ctx.data::<DatabaseConnection>()?;
+        let event_bus = ctx.data::<TransactionalEventBus>()?;
+        PageService::new(db.clone(), event_bus.clone()).body_revision_history(tenant, security, id, locale).await
+            .map(|rows| rows.into_iter().map(Into::into).collect())
+            .map_err(|err| async_graphql::Error::new(err.to_string())) // report
+    }
+}
+async fn list_public_visible_pages(db: &DatabaseConnection, event_bus: &TransactionalEventBus, tenant: Uuid) -> Result<List> {
+    let service = PageService::new(db.clone(), event_bus.clone());
+    let rows = service.list_public_visible_with_locale_fallback(tenant, filter, fallback, channel).await
+        .map_err(|err| async_graphql::Error::new(err.to_string()))?; // report
+    Ok(rows)
+}
+async fn published_landing(ctx: &Context<'_>, page: &Page) -> Result<Option<Landing>> {
+    let db = ctx.data::<DatabaseConnection>()?;
+    PageBuilderArtifactService::new(db.clone()).with_cache(cache(ctx))
+        .load_public_bound_artifact_with_fallback(tenant, id, locale, fallback, channel).await
+        .map(|artifact| artifact.map(Into::into))
+        .map_err(|err| async_graphql::Error::new(err.to_string())) // report
+}
+"#;
+    let expected: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(i, line)| line.contains("// report").then_some(i + 1))
+        .collect();
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), expected);
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    for clean in [
+        source
+            .replace(
+                "async_graphql::Error::new(err.to_string())",
+                "async_graphql::Error::new(\"unavailable\")",
+            )
+            .replace(
+                "async_graphql::Error::new(error.to_string())",
+                "async_graphql::Error::new(\"unavailable\")",
+            ),
+        source.replace(
+            "use crate::{PageService, PageBuilderArtifactService}",
+            "use other::{PageService, PageBuilderArtifactService}",
+        ),
+        source.replace("db.clone()", "unknown.clone()"),
+        format!("use unknown::*;\n{source}"),
+        format!("mod async_graphql {{}}\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    let unknown_branch =
+        source.replace("get_public_by_slug_with_locale_fallback", "unknown_by_slug");
+    assert_eq!(
+        selected(path, &unknown_branch),
+        expected
+            .iter()
+            .copied()
+            .filter(|n| *n != expected[1])
+            .collect::<Vec<_>>()
+    );
+    let safe_match = source.replace(
+        "Err(error) => return Err(async_graphql::Error::new(error.to_string()))",
+        "Err(error) => return Err(map_pages_error(error))",
+    );
+    assert_eq!(selected(path, &safe_match), expected[1..]);
+    let alternate_bus = source.replace("event_bus.clone()", "other_bus.clone()");
+    assert_eq!(selected(path, &alternate_bus), [expected[5]]);
+    let alternate_builder =
+        source.replace(".with_cache(cache(ctx))", ".unknown_builder(cache(ctx))");
+    assert_eq!(selected(path, &alternate_builder), expected[..5]);
+    let shadowed = source.replace(
+        "let rows = service.list(tenant",
+        "let service = unknown(); let rows = service.list(tenant",
+    );
+    assert_eq!(
+        selected(path, &shadowed),
+        expected
+            .iter()
+            .copied()
+            .filter(|n| *n != expected[2])
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn search_admin_raw_core_error_requires_propagated_database_read() {
+    let path = "crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+#[path = "native_server_adapter/mapping.rs"]
+mod mapping;
+#[cfg(feature = "ssr")]
+use mapping::*;
+#[cfg(feature = "ssr")]
+fn map_core_error(error: rustok_core::Error) -> ServerFnError {
+    ServerFnError::new(error.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "search/bootstrap")]
+async fn search_admin_bootstrap_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_api::{AuthContext, TenantContext};
+        let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(db, tenant, extensions).await.map_err(map_core_error)?;
+        Ok(payload(diagnostics))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [9]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("rustok_core::Error", "rustok_core::OtherError"),
+        source.replace("error.to_string()", "\"unavailable\""),
+        source.replace("map_core_error)?", "map_core_error)"),
+        source.replace("snapshot(db, tenant, extensions)", "snapshot(db, tenant)"),
+        source.replace("SearchDiagnosticsService", "OtherService"),
+        source.replace(
+            "rustok_search::SearchDiagnosticsService",
+            "other::SearchDiagnosticsService",
+        ),
+        source.replace("native_server_adapter/mapping.rs", "other_mapping.rs"),
+        source.replace(
+            "#[cfg(feature = \"ssr\")]\nuse mapping::*;",
+            "use mapping::*;",
+        ),
+        source.replace("use leptos::prelude::expect_context;", "use other::*;"),
+        source.replace(
+            "use leptos::prelude::expect_context;",
+            "use other::map_core_error;",
+        ),
+        source.replace(
+            "let diagnostics =",
+            "let map_core_error = bounded_mapper; let diagnostics =",
+        ),
+        source
+            .replace(
+                "let diagnostics = rustok_search",
+                "let diagnostics = async { rustok_search",
+            )
+            .replace(
+                "map_err(map_core_error)?;",
+                "map_err(map_core_error)? }.await;",
+            ),
+        source.replace("#[server(prefix", "#[server(input = CustomCodec, prefix"),
+        format!("use other as rustok_search;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    let tail_unknown = source.replace(
+        "let diagnostics = rustok_search::SearchDiagnosticsService::snapshot(db, tenant, extensions).await.map_err(map_core_error)?;\n        Ok(payload(diagnostics))",
+        "unknown().await.map_err(map_core_error)"
+    );
+    assert!(selected(path, &tail_unknown).is_empty());
+}
+
+#[test]
+fn search_storefront_raw_display_requires_qualified_audience_result() {
+    let path = "crates/modules/rustok-search/storefront/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+fn server_error(error: impl std::fmt::Display) -> ServerFnError {
+    ServerFnError::new(error.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "search/storefront-search")]
+async fn storefront() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_search::{SearchQuery, PgSearchEngine};
+        let result = rustok_search::execute_audience_eligible_search(db, engine, query, channel, context).await.map_err(server_error)?;
+        Ok(payload(result))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [4]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("error.to_string()", "\"unavailable\""),
+        source.replace("impl std::fmt::Display", "impl other::Display"),
+        source.replace("map_err(server_error)?", "map_err(server_error)"),
+        source.replace(
+            "db, engine, query, channel, context",
+            "db, engine, query, channel",
+        ),
+        source.replace(
+            "rustok_search::execute_audience_eligible_search",
+            "other::execute_audience_eligible_search",
+        ),
+        source.replace(
+            "execute_audience_eligible_search",
+            "resolve_trusted_storefront_channel",
+        ),
+        source.replace(
+            "use leptos::prelude::expect_context;",
+            "use other::server_error;",
+        ),
+        source.replace(
+            "use leptos::prelude::expect_context;",
+            "use other as rustok_search;",
+        ),
+        source.replace("let result =", "let server_error = bounded; let result ="),
+        source
+            .replace(
+                "let result = rustok_search",
+                "let result = async { rustok_search",
+            )
+            .replace("map_err(server_error)?;", "map_err(server_error)? }.await;"),
+        source.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn search_admin_settings_constructor_requires_direct_dberr_propagation() {
+    let path = "crates/modules/rustok-search/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+#[path = "native_server_adapter/mapping.rs"]
+mod mapping;
+#[cfg(feature = "ssr")]
+use mapping::*;
+#[server(prefix = "/api/fn", endpoint = "search/bootstrap")]
+async fn bootstrap() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_api::TenantContext;
+        let settings = rustok_search::SearchSettingsService::load_effective(db, tenant).await.map_err(ServerFnError::new)?;
+        Ok(payload(settings))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [12]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace(
+            "ServerFnError::new)?",
+            "|_| ServerFnError::new(\"unavailable\"))?",
+        ),
+        source.replace("ServerFnError::new)?", "ServerFnError::new)"),
+        source.replace("load_effective(db, tenant)", "load_effective(db)"),
+        source.replace("SearchSettingsService", "OtherService"),
+        source.replace("load_effective", "other_method"),
+        source.replace(
+            "rustok_search::SearchSettingsService",
+            "other::SearchSettingsService",
+        ),
+        source.replace(
+            "use rustok_api::TenantContext;",
+            "use other::ServerFnError;",
+        ),
+        source.replace(
+            "use rustok_api::TenantContext;",
+            "use other as rustok_search;",
+        ),
+        source.replace("native_server_adapter/mapping.rs", "unreviewed.rs"),
+        source.replace("#[server(prefix", "#[server(input = CustomCodec, prefix"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn ai_native_display_mapper_requires_reviewed_client_and_management_result() {
+    let path = "crates/modules/rustok-ai/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+fn server_error(error: impl std::fmt::Display) -> ServerFnError {
+    ServerFnError::new(error.to_string())
+}
+#[server(prefix = "/api/fn", endpoint = "ai/session", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
+async fn detail() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let item = rustok_ai::AiManagementService::chat_session_detail(db, tenant, session).await.map_err(server_error)?;
+        Ok(payload(item))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [4]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    let second_call = source.replace(
+        "Ok(payload(item))",
+        "let profile = rustok_ai::AiManagementService::deactivate_provider_profile(db, operator, id).await.map_err(server_error)?; Ok(payload(item, profile))",
+    );
+    assert_eq!(selected(path, &second_call), [4]);
+    let default_client = source.replace(
+        ", client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient",
+        "",
+    );
+    assert_eq!(selected(path, &default_client), [4]);
+    for clean in [
+        source.replace("error.to_string()", "\"unavailable\""),
+        source.replace("impl std::fmt::Display", "impl other::Display"),
+        source.replace("map_err(server_error)?", "map_err(server_error)"),
+        source.replace(
+            "chat_session_detail(db, tenant, session)",
+            "chat_session_detail(db, tenant)",
+        ),
+        source.replace("chat_session_detail", "unknown_method"),
+        source.replace("AiManagementService", "OtherService"),
+        source.replace(
+            "rustok_ai::AiManagementService",
+            "other::AiManagementService",
+        ),
+        source.replace("let item =", "let server_error = bounded; let item ="),
+        source.replace("let item =", "use other as rustok_ai; let item ="),
+        source.replace("let item =", "use other as rustok_auth_ui; let item ="),
+        source.replace("AuthorizedBrowserClient", "OtherClient"),
+        source.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        source.replace("#[server(prefix", "#[server(client = OtherClient, prefix"),
+        source
+            .replace("let item = rustok_ai", "let item = async { rustok_ai")
+            .replace("map_err(server_error)?;", "map_err(server_error)? }.await;"),
+        format!("use other as rustok_ai;\n{source}"),
+        format!("use other as rustok_auth_ui;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn region_native_raw_errors_require_direct_typed_service_and_returned_helper() {
+    let path = "crates/modules/rustok-region/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[cfg(feature = "ssr")]
+async fn load_region_detail(region_service: &rustok_region::RegionService, tenant: Tenant, id: Id, locale: Locale) -> Result<Payload, ServerFnError> {
+    let region = region_service.get_region(tenant, id, locale, fallback).await.map_err(ServerFnError::new)?;
+    Ok(payload(region))
+}
+#[server(prefix = "/api/fn", endpoint = "region/create")]
+async fn create() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_region::{RegionService, CreateRegionInput};
+        let service = RegionService::new(db);
+        let created = service.create_region(tenant, input).await.map_err(ServerFnError::new)?;
+        load_region_detail(&service, tenant, created.id, locale).await
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+#[server(prefix = "/api/fn", endpoint = "region/list")]
+async fn list() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_region::RegionService;
+        let service = RegionService::new(db);
+        let items = service.list_regions(tenant, locale, fallback).await.map_err(ServerFnError::new)?.into_iter().map(map_region_list_item).collect();
+        Ok(payload(items))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [4, 13, 25]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("rustok_region::", "other::"),
+        source.replace(
+            "ServerFnError::new)?",
+            "|_| ServerFnError::new(\"unavailable\"))?",
+        ),
+        source.replace("RegionService::new(db)", "OtherService::new(db)"),
+        source.replace("let service =", "let mut service ="),
+        format!("use other as rustok_region;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    for (replacement, expected) in [
+        (
+            source.replace(
+                "load_region_detail(&service, tenant, created.id, locale).await",
+                "Ok(payload(created))",
+            ),
+            vec![13, 25],
+        ),
+        (
+            source.replace(
+                "region_service: &rustok_region::RegionService",
+                "region_service: &other::RegionService",
+            ),
+            vec![13, 25],
+        ),
+        (
+            source.replace(
+                "let region = region_service",
+                "let region_service = other; let region = region_service",
+            ),
+            vec![13, 25],
+        ),
+        (
+            source.replace(
+                "let created = service",
+                "let service = other; let created = service",
+            ),
+            vec![25],
+        ),
+        (
+            source.replace("create_region(tenant, input)", "create_region(tenant)"),
+            vec![4, 25],
+        ),
+        (
+            source.replace("map(map_region_list_item)", "map(other_projection)"),
+            vec![4, 13],
+        ),
+        (
+            source
+                .replace("let items = service", "let items = async { service")
+                .replace(
+                    ".map(map_region_list_item).collect();",
+                    ".map(map_region_list_item).collect() }.await;",
+                ),
+            vec![4, 13],
+        ),
+        (
+            source.replace(
+                "endpoint = \"region/create\"",
+                "endpoint = \"region/create\", output = CustomCodec",
+            ),
+            vec![25],
+        ),
+    ] {
+        assert_eq!(selected(path, &replacement), expected, "{replacement}");
+    }
+}
+
+#[test]
+fn brand_native_raw_error_closures_require_owner_port_constructor_and_visible_branch() {
+    let path = "crates/modules/rustok-brand/admin/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "brand/detail")]
+async fn detail() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_brand::{BrandPort, BrandService};
+        let service = BrandService::new(db);
+        let brand = service.get_brand(tenant, id, locale).await.map_err(|e| ServerFnError::new(e.to_string()))?;
+        Ok(payload(brand))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+#[server(prefix = "/api/fn", endpoint = "brand/command")]
+async fn brand_command_native(command: BrandAdminCommand) -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_brand::{BrandPort, BrandService, CreateBrandInput, UpdateBrandInput};
+        let service = BrandService::new(db).with_logo_provider(images).with_event_bus(bus, actor);
+        match command {
+            BrandAdminCommand::Create { draft } => {
+                let item = service.create_brand(tenant, draft).await.map_err(|e| ServerFnError::new(e.to_string()))?;
+                Ok(payload(item))
+            }
+            BrandAdminCommand::Update { id, draft } => {
+                let item = service.update_brand(tenant, id, draft).await.map_err(|e| ServerFnError::new(e.to_string()))?;
+                Ok(payload(item))
+            }
+            BrandAdminCommand::Delete { id } => {
+                service.delete_brand(tenant, id).await.map_err(|e| ServerFnError::new(e.to_string()))?;
+                Ok(payload(()))
+            }
+        }
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [8, 22, 26, 30]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("e.to_string()", "\"unavailable\""),
+        source.replace("BrandPort,", "BrandPublicReadPort,"),
+        source.replace("rustok_brand::{", "other::{"),
+        source.replace("BrandService::new", "OtherService::new"),
+        source.replace("let service =", "let mut service ="),
+        source.replace(
+            "use rustok_brand::{",
+            "use other::UnknownTrait; use rustok_brand::{",
+        ),
+        source.replace(
+            "map_err(|e| ServerFnError::new(e.to_string()))?",
+            "map_err(|e| ServerFnError::new(e.to_string()))",
+        ),
+        format!("use other as rustok_brand;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    for (replacement, expected) in [
+        (
+            source.replace("get_brand(tenant, id, locale)", "get_brand(tenant, id)"),
+            vec![22, 26, 30],
+        ),
+        (
+            source.replace("with_event_bus(bus, actor)", "unknown_builder(bus, actor)"),
+            vec![8],
+        ),
+        (
+            source.replace(
+                "BrandAdminCommand::Create { draft }",
+                "BrandAdminCommand::Create { draft } if allowed",
+            ),
+            vec![8, 26, 30],
+        ),
+        (
+            source.replace(
+                "let item = service.update_brand",
+                "let service = other; let item = service.update_brand",
+            ),
+            vec![8],
+        ),
+        (
+            source.replace(
+                "endpoint = \"brand/command\"",
+                "endpoint = \"brand/command\", output = CustomCodec",
+            ),
+            vec![8],
+        ),
+    ] {
+        assert_eq!(selected(path, &replacement), expected, "{replacement}");
+    }
+}
+
+#[test]
+fn pages_public_route_raw_errors_require_reviewed_owner_and_visible_return_boundary() {
+    let path = "crates/modules/rustok-pages/storefront/src/transport/host_route_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "pages/route-decision")]
+async fn storefront_page_route_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_pages::{PageRouteService, PageService, PageBuilderArtifactService, PagesError};
+        use rustok_tenant::TenantService;
+        let tenant = if let Some(tenant) = context {
+            tenant
+        } else {
+            let tenant = TenantService::new(db).get_tenant_by_slug(slug).await.map_err(ServerFnError::new)?;
+            tenant
+        };
+        let route_service = PageRouteService::new(db);
+        for candidate_locale in locale_candidates {
+            let route = match route_service.resolve(tenant, candidate_locale, slug).await {
+                Ok(route) => route,
+                Err(error) if page_error_code(&error) == Some(PAGE_ROUTE_NOT_FOUND) => continue,
+                Err(error) => return Err(ServerFnError::new(error.to_string())),
+            };
+            let page = match PageService::new(db, bus).get_with_locale_fallback(tenant, security, id, candidate_locale, fallback).await {
+                Ok(page) => page,
+                Err(PagesError::PageNotFound(_)) | Err(PagesError::Forbidden(_)) => return Ok(not_found()),
+                Err(error) => return Err(ServerFnError::new(error.to_string())),
+            };
+            let landing = PageBuilderArtifactService::new(db).has_public_bound_artifact_with_fallback(tenant, id, candidate_locale, fallback, channel).await.map_err(|error| ServerFnError::new(error.to_string()))?;
+            return Ok(payload(route, page, landing));
+        }
+        Ok(not_found())
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [11, 19, 24, 26]);
+    assert!(selected("src/host_route_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("use rustok_pages::", "use other::"),
+        source.replace("use rustok_tenant::", "use other::"),
+        source
+            .replace("error.to_string()", "\"unavailable\"")
+            .replace(
+                "map_err(ServerFnError::new)?",
+                "map_err(|_| ServerFnError::new(\"unavailable\"))?",
+            ),
+        source.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        source
+            .replace("let route_service =", "let mut route_service =")
+            .replace(
+                "map_err(ServerFnError::new)?",
+                "map_err(|_| ServerFnError::new(\"unavailable\"))?",
+            ),
+        format!("use other as rustok_pages;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    for (replacement, expected) in [
+        (source.replace("get_tenant_by_slug(slug)", "get_tenant_by_slug(slug, other)"), vec![19,24,26]),
+        (source.replace("resolve(tenant, candidate_locale, slug)", "resolve(tenant, slug)"), vec![11,24,26]),
+        (source.replace("PageService::new(db, bus)", "OtherService::new(db, bus)"), vec![11,19,26]),
+        (source.replace("has_public_bound_artifact_with_fallback(tenant, id, candidate_locale, fallback, channel)", "has_public_bound_artifact_with_fallback(tenant, id, channel)"), vec![11,19,24]),
+        (source.replace("Err(error) => return Err(ServerFnError::new(error.to_string()))", "Err(error) if allowed => return Err(ServerFnError::new(error.to_string()))"), vec![11,26]),
+        (source.replace("for candidate_locale in locale_candidates", "for candidate_locale in other_locales"), vec![11]),
+        (source.replace("let landing = PageBuilderArtifactService", "let landing = async { PageBuilderArtifactService").replace("map_err(|error| ServerFnError::new(error.to_string()))?;", "map_err(|error| ServerFnError::new(error.to_string()))? }.await;"), vec![11,19,24]),
+        (source.replace("let route = match route_service", "let route_service = other; let route = match route_service"), vec![]),
+    ] {
+        assert_eq!(selected(path, &replacement), expected, "{replacement}");
+    }
+}
+
+#[test]
+fn profiles_storefront_raw_error_requires_reviewed_presentation_chain() {
+    let path = "crates/modules/rustok-profiles/storefront/src/transport/native_server_adapter.rs";
+    let source = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "profiles/storefront/profile")]
+async fn profiles_storefront_profile_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_profiles::{ProfilePresentationService, ProfileError};
+        let profile = match ProfilePresentationService::for_audience(db, audience)
+            .with_social_graph_runtime(social)
+            .with_taxonomy_runtime(taxonomy)
+            .get_profile_by_handle(tenant, handle, locale, fallback).await
+        {
+            Ok(profile) => profile,
+            Err(ProfileError::ProfileByHandleNotFound(_)) => return Ok(not_found()),
+            Err(error) => return Err(ServerFnError::new(error.to_string())),
+        };
+        Ok(payload(profile))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [14]);
+    assert!(selected("src/native_server_adapter.rs", source).is_empty());
+    for clean in [
+        source.replace("error.to_string()", "\"unavailable\""),
+        source.replace("use rustok_profiles::", "use other::"),
+        source.replace(
+            "ProfilePresentationService::for_audience",
+            "OtherService::for_audience",
+        ),
+        source.replace("for_audience(db, audience)", "for_audience(db)"),
+        source.replace("with_taxonomy_runtime(taxonomy)", "other_builder(taxonomy)"),
+        source.replace(
+            "get_profile_by_handle(tenant, handle, locale, fallback)",
+            "get_profile_by_handle(tenant, handle)",
+        ),
+        source.replace("Err(error) =>", "Err(error) if allowed =>"),
+        source.replace(
+            "return Err(ServerFnError::new(error.to_string()))",
+            "Err(ServerFnError::new(error.to_string()))",
+        ),
+        source
+            .replace("let profile = match", "let profile = async { match")
+            .replace(
+                "};\n        Ok(payload(profile))",
+                "} }.await;\n        Ok(payload(profile))",
+            ),
+        source.replace(
+            "let profile = match",
+            "let ProfilePresentationService = other; let profile = match",
+        ),
+        source.replace("let profile = match", "use other::Err; let profile = match"),
+        source.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        format!("use other as rustok_profiles;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn profiles_graphql_grouped_database_classification_keeps_raw_message() {
+    let query = "crates/modules/rustok-profiles/src/graphql/query.rs";
+    let mutation = "crates/modules/rustok-profiles/src/graphql/mutation.rs";
+    let source = r#"use async_graphql::{FieldError, Object, Result};
+use rustok_api::{graphql::GraphQLError, TenantContext};
+use crate::ProfileError;
+use super::{MODULE_SLUG, types::*};
+fn map_profile_error(error: ProfileError) -> async_graphql::Error {
+    let message = error.to_string();
+    match error {
+        ProfileError::Validation(_) => <FieldError as GraphQLError>::bad_user_input(&message),
+        ProfileError::ProfileByHandleNotFound(_) => <FieldError as GraphQLError>::not_found(&message),
+        ProfileError::PresentationUnavailable | ProfileError::Database(_) => <FieldError as GraphQLError>::internal_error(&message),
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-GRAPHQL-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(query, source), [10]);
+    assert_eq!(selected(mutation, source), [10]);
+    assert!(selected("src/graphql/query.rs", source).is_empty());
+    let single = source.replace("ProfileError::PresentationUnavailable | ", "");
+    assert_eq!(selected(query, &single), [10]);
+    for clean in [
+        source.replace(
+            "internal_error(&message)",
+            "internal_error(\"unavailable\")",
+        ),
+        source.replace(
+            "let message = error.to_string();",
+            "let message = public_message(&error);",
+        ),
+        source.replace("ProfileError::Database(_)", "ProfileError::Validation(_)"),
+        source.replace(
+            "ProfileError::Database(_) =>",
+            "ProfileError::Database(_) if allowed =>",
+        ),
+        source.replace("use crate::ProfileError;", "use other::ProfileError;"),
+        source.replace("graphql::GraphQLError", "other::GraphQLError"),
+        source.replace("use async_graphql::{FieldError", "use other::{FieldError"),
+        source.replace("fn map_profile_error", "fn unrelated_mapper"),
+        source.replace("match error {", "match other {"),
+        source.replace("internal_error(&message)", "internal_error(&other)"),
+        source
+            .replace(
+                "ProfileError::Database(_) => <FieldError",
+                "ProfileError::Database(_) => { let message = \"bounded\"; <FieldError",
+            )
+            .replace("internal_error(&message),", "internal_error(&message) },"),
+        source.replace("types::*", "other_types::*"),
+        format!("use other::*;\n{source}"),
+        format!("use other as async_graphql;\n{source}"),
+        format!("mod rustok_api {{}}\n{source}"),
+    ] {
+        assert!(selected(query, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn pages_navigation_storefront_reads_require_reviewed_owner_and_propagation() {
+    let pages_path =
+        "crates/modules/rustok-pages/storefront/src/transport/native_server_adapter.rs";
+    let nav_path =
+        "crates/modules/rustok-navigation/storefront/src/transport/native_server_adapter.rs";
+    let pages = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "pages/storefront-data")]
+async fn storefront_pages_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_pages::{PageService, PageBuilderArtifactService};
+        use rustok_tenant::TenantService;
+        let tenant = if let Some(tenant) = context {
+            tenant
+        } else {
+            let tenant = TenantService::new(db).get_tenant_by_slug(slug).await.map_err(ServerFnError::new)?;
+            tenant
+        };
+        let service = PageService::new(db, bus);
+        let selected_page = service.get_public_by_slug_with_locale_fallback(tenant, security, locale, slug, fallback, channel).await.map_err(ServerFnError::new)?;
+        let selected_page = match selected_page {
+            Some(page) => {
+                let landing = PageBuilderArtifactService::new(db).with_cache(cache).load_public_bound_artifact_with_fallback(tenant, page.id, locale, fallback, channel).await.map_err(ServerFnError::new)?.map(published_landing);
+                Some(payload(page, landing))
+            }
+            None => None,
+        };
+        let items = service.list_public_visible_with_locale_fallback(tenant, filter, fallback, channel).await.map_err(ServerFnError::new)?;
+        Ok(payload(selected_page, items))
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let navigation = r#"use leptos::prelude::*;
+#[server(prefix = "/api/fn", endpoint = "navigation/active-menu")]
+async fn active_menu_native() -> Result<Payload, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use rustok_navigation::{MenuBindingService, NavigationError};
+        use rustok_tenant::TenantService;
+        let tenant = if let Some(tenant) = context {
+            tenant
+        } else {
+            let tenant = TenantService::new(db).get_tenant_by_slug(slug).await.map_err(ServerFnError::new)?;
+            tenant
+        };
+        match MenuBindingService::new(db).get_active(tenant, security, channel, location, locale).await {
+            Ok(menu) => Ok(payload(menu)),
+            Err(NavigationError::MenuNotFound(_)) => Ok(not_found()),
+            Err(error) => Err(ServerFnError::new(error)),
+        }
+    }
+    #[cfg(not(feature = "ssr"))]
+    { Err(ServerFnError::new("requires ssr")) }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-HTTP-INTERNAL-ERROR-DISCLOSURE")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(pages_path, pages), [11, 15, 18, 23]);
+    assert_eq!(selected(nav_path, navigation), [11, 17]);
+    assert!(selected("src/native_server_adapter.rs", pages).is_empty());
+    assert!(selected(pages_path, navigation).is_empty());
+    for clean in [
+        pages.replace(
+            "map_err(ServerFnError::new)?",
+            "map_err(|_| ServerFnError::new(\"unavailable\"))?",
+        ),
+        pages.replace("use rustok_pages::", "use other::"),
+        pages.replace("use rustok_tenant::", "use other::"),
+        pages.replace("#[server(prefix", "#[server(output = CustomCodec, prefix"),
+        format!("use other as rustok_pages;\n{pages}"),
+    ] {
+        assert!(selected(pages_path, &clean).is_empty(), "{clean}");
+    }
+    for (replacement, expected) in [
+        (
+            pages.replace("with_cache(cache)", "unknown_cache(cache)"),
+            vec![11, 15, 23],
+        ),
+        (
+            pages.replace("map(published_landing)", "map(other)"),
+            vec![11, 15, 23],
+        ),
+        (
+            pages.replace("let service =", "let mut service ="),
+            vec![11],
+        ),
+        (
+            pages.replace(
+                "list_public_visible_with_locale_fallback(tenant, filter, fallback, channel)",
+                "list_public_visible_with_locale_fallback(tenant, filter)",
+            ),
+            vec![11, 15, 18],
+        ),
+        (
+            pages.replace("Some(page) =>", "Some(page) if allowed =>"),
+            vec![11, 15, 23],
+        ),
+        (
+            pages
+                .replace(
+                    "let landing = PageBuilderArtifactService",
+                    "let landing = async { PageBuilderArtifactService",
+                )
+                .replace(
+                    ".map(published_landing);",
+                    ".map(published_landing) }.await;",
+                ),
+            vec![11, 15, 23],
+        ),
+    ] {
+        assert_eq!(
+            selected(pages_path, &replacement),
+            expected,
+            "{replacement}"
+        );
+    }
+    for (replacement, expected) in [
+        (
+            navigation.replace(
+                "ServerFnError::new(error)",
+                "ServerFnError::new(\"unavailable\")",
+            ),
+            vec![11],
+        ),
+        (
+            navigation.replace("MenuBindingService::new", "OtherService::new"),
+            vec![11],
+        ),
+        (
+            navigation.replace("Err(error) =>", "Err(error) if allowed =>"),
+            vec![11],
+        ),
+        (
+            navigation
+                .replace(
+                    "match MenuBindingService",
+                    "let discarded = match MenuBindingService",
+                )
+                .replace(
+                    "Err(error) => Err(ServerFnError::new(error)),\n        }",
+                    "Err(error) => Err(ServerFnError::new(error)),\n        }; Ok(not_found())",
+                ),
+            vec![11],
+        ),
+        (
+            navigation.replace("use rustok_navigation::", "use other::"),
+            vec![],
+        ),
+    ] {
+        assert_eq!(selected(nav_path, &replacement), expected, "{replacement}");
+    }
+}
+
+#[test]
+fn siem_webhook_diagnostics_report_raw_owner_url_and_request_error_only() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"use tracing::{info, warn};
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct SecurityAudit { siem: SiemConfig }
+impl SiemWebhookExporter {
+    async fn send_batch(&self, events: &[AuditEvent]) {
+        let mut req = self.client.post(&self.config.url).json(&payload);
+        match req.send().await {
+            Ok(resp) if resp.status().is_success() => {
+                tracing::debug!(url = %self.config.url, count = events.len(), "sent");
+            }
+            Ok(resp) => {
+                warn!(url = %self.config.url, status = %resp.status(), count = events.len(), "failed");
+            }
+            Err(e) => {
+                warn!(url = %self.config.url, error = %e, count = events.len(), "failed");
+            }
+        }
+    }
+}
+impl SecurityAudit {
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => {
+                tracing::info!(url = %cfg.url, batch_size = cfg.batch_size, "enabled");
+                Some(SiemWebhookExporter::new(cfg.clone()))
+            }
+            SiemConfig::Disabled => None,
+        };
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-BOUNDED-OWNER-FACTS")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [11, 14, 17, 26]);
+    assert!(selected("src/audit.rs", source).is_empty());
+    let url_redacted = source
+        .replace("%self.config.url", "true")
+        .replace("%cfg.url", "true");
+    assert_eq!(selected(path, &url_redacted), [17]);
+    assert!(selected(path, &url_redacted.replace("%e,", "%e.without_url(),")).is_empty());
+    for clean in [
+        source.replace("client: reqwest::Client", "client: other::Client"),
+        source.replace("url: String", "url: SafeUrl"),
+        source.replace("struct SiemWebhookExporter", "struct OtherExporter"),
+        format!("use other as tracing;\n{source}"),
+        format!("use other::*;\n{source}"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+    assert_eq!(
+        selected(
+            path,
+            &source.replace("req.send().await", "other.send().await")
+        ),
+        [26]
+    );
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                "tracing::info!(url = %cfg.url",
+                "tracing::info!(url = %cfg.url.len()"
+            )
+        ),
+        [11, 14, 17]
+    );
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                "SiemConfig::Webhook(cfg) => {",
+                "SiemConfig::Webhook(cfg) => { let cfg = other;"
+            )
+        ),
+        [11, 14, 17]
+    );
+    assert!(
+        selected(
+            path,
+            &url_redacted.replace("Err(e) => {", "Err(e) => { let e = other;")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn siem_batch_allocation_requires_an_upper_admission_bound() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct SecurityAudit { siem: SiemConfig }
+impl SecurityAudit {
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => {
+                tracing::info!(url = %cfg.url, batch_size = cfg.batch_size, "enabled");
+                Some(SiemWebhookExporter::new(cfg.clone()))
+            }
+            SiemConfig::Disabled => None,
+        };
+        let batch_size = match &self.siem {
+            SiemConfig::Webhook(cfg) => cfg.batch_size.max(1),
+            SiemConfig::Disabled => 1,
+        };
+        let mut batch: Vec<AuditEvent> = Vec::with_capacity(batch_size);
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-UNBOUNDED-ALLOC-OOM")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [19]);
+    assert_eq!(
+        selected(path, &source.replace("url = %cfg.url, ", "")),
+        [19]
+    );
+    assert_eq!(selected(path, &source.replace("%cfg.url", "true")), [19]);
+    assert_eq!(
+        selected(path, &source.replace("url: String", "url: SafeUrl")),
+        [19]
+    );
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace("cfg.batch_size.max(1)", "cfg.batch_size.clamp(1, 1024)"),
+        source.replace(
+            "cfg.batch_size.max(1)",
+            "cfg.batch_size.max(1).min(MAX_BATCH_SIZE)",
+        ),
+        source.replace(
+            "let mut batch:",
+            "if batch_size > MAX_BATCH_SIZE { return; }\n        let mut batch:",
+        ),
+        source.replace(
+            "let exporter =",
+            "validate_batch(&self.siem)?;\n        let exporter =",
+        ),
+        source.replace("Vec::with_capacity(batch_size)", "Vec::with_capacity(10)"),
+        source.replace("Vec<AuditEvent>", "Vec<OtherEvent>"),
+        source.replace("batch_size: usize", "batch_size: BoundedBatchSize"),
+        source.replace(
+            "struct SecurityAudit { siem: SiemConfig }",
+            "struct SecurityAudit { siem: OtherConfig }",
+        ),
+        format!("use other::Vec;\n{source}"),
+        source.replace("let mut batch:", "use other::Vec;\n        let mut batch:"),
+        source.replace(
+            "let exporter =",
+            "#[cfg(feature = \"other\")] let exporter =",
+        ),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn siem_webhook_redirect_review_requires_owned_json_event_send() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, auth_header: Option<String>, extra_headers: std::collections::HashMap<String, String>, timeout_secs: u64 }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+impl SiemWebhookExporter {
+    fn new(config: SiemWebhookConfig) -> Self {
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(config.timeout_secs)).build().unwrap_or_default();
+        Self { client, config }
+    }
+    async fn send_batch(&self, events: &[AuditEvent]) {
+        if events.is_empty() { return; }
+        let payload = match serde_json::to_value(events) {
+            Ok(v) => v,
+            Err(e) => { return; }
+        };
+        let mut req = self.client.post(&self.config.url).json(&payload);
+        if let Some(auth) = &self.config.auth_header {
+            req = req.header(reqwest::header::AUTHORIZATION, auth);
+        }
+        for (k, v) in &self.config.extra_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        match req.send().await { Ok(resp) => {}, Err(e) => {} }
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-RUST-CREDENTIAL-FORM-REDIRECT")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [6]);
+    assert_eq!(
+        selected(
+            path,
+            &source.replace(
+                ".build()",
+                ".redirect(reqwest::redirect::Policy::none()).build()"
+            )
+        ),
+        [6]
+    );
+    assert_eq!(selected(path, &source.replace(".build().unwrap_or_default()", ".redirect(reqwest::redirect::Policy::none()).redirect(reqwest::redirect::Policy::limited(2)).build().unwrap()")), [6]);
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace(
+            ".build().unwrap_or_default()",
+            ".redirect(reqwest::redirect::Policy::none()).build().unwrap()",
+        ),
+        source.replace(
+            ".build().unwrap_or_default()",
+            ".redirect(custom_policy()).build().unwrap()",
+        ),
+        source.replace("req.send().await", "other.send().await"),
+        source.replace("let mut req = self.client", "let mut req = other.client"),
+        source.replace(".json(&payload)", ".json(&other)"),
+        source.replace(
+            "serde_json::to_value(events)",
+            "serde_json::to_value(other)",
+        ),
+        source.replace("let mut req =", "let payload = sanitized; let mut req ="),
+        source.replace("match req.send()", "req = other; match req.send()"),
+        source.replace("client: reqwest::Client", "client: other::Client"),
+        source.replace("events: &[AuditEvent]", "events: &[OtherEvent]"),
+        format!("use other as reqwest;\n{source}"),
+        format!("use other as serde_json;\n{source}"),
+        source.replace("let client =", "use other as reqwest; let client ="),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}
+
+#[test]
+fn siem_audit_drain_detects_only_the_paired_retained_sender() {
+    let path = "crates/libs/rustok-core/src/security/audit.rs";
+    let source = r#"use tokio::sync::mpsc;
+struct AuditEvent { id: u64 }
+struct SiemWebhookConfig { url: String, batch_size: usize }
+struct SiemWebhookExporter { config: SiemWebhookConfig, client: reqwest::Client }
+enum SiemConfig { Disabled, Webhook(SiemWebhookConfig) }
+struct AuditLogger { sender: mpsc::Sender<AuditEvent>, enabled: bool }
+impl AuditLogger {
+    fn new(enabled: bool) -> (Self, mpsc::Receiver<AuditEvent>) {
+        let (sender, receiver) = mpsc::channel(1000);
+        (Self { sender, enabled }, receiver)
+    }
+}
+struct SecurityAudit { logger: AuditLogger, receiver: mpsc::Receiver<AuditEvent>, siem: SiemConfig }
+impl SecurityAudit {
+    fn with_siem(enabled: bool, siem: SiemConfig) -> Self {
+        let (logger, receiver) = AuditLogger::new(enabled);
+        Self { logger, receiver, siem }
+    }
+    async fn run(mut self) {
+        let exporter = match &self.siem {
+            SiemConfig::Webhook(cfg) => Some(SiemWebhookExporter::new(cfg.clone())),
+            SiemConfig::Disabled => None,
+        };
+        let mut batch = Vec::new();
+        while let Some(event) = self.receiver.recv().await {
+            tracing::info!("event");
+            batch.push(event);
+        }
+        if let Some(ref exp) = exporter && !batch.is_empty() {
+            exp.send_batch(&batch).await;
+        }
+    }
+}
+"#;
+    let selected = |path: &str, source: &str| {
+        rustok_doctor::scan_source(Path::new(path), source)
+            .into_iter()
+            .filter(|f| f.pattern_id == "P-SIEM-AUDIT-RETAINED-SENDER")
+            .map(|f| f.line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(path, source), [25]);
+    assert!(selected("src/audit.rs", source).is_empty());
+    for clean in [
+        source.replace("let mut batch =", "drop(self.logger); let mut batch ="),
+        source.replace("let mut batch =", "self.receiver.close(); let mut batch ="),
+        source.replace("let mut batch =", "self.release_logger(); let mut batch ="),
+        source.replace(
+            "batch.push(event);",
+            "batch.push(event); if finished() { break; }",
+        ),
+        source.replace(
+            "batch.push(event);",
+            "tokio::select! { _ = shutdown => break, }",
+        ),
+        source.replace(
+            "batch.push(event);",
+            "self.receiver.close(); batch.push(event);",
+        ),
+        source.replace("mpsc::Sender<AuditEvent>", "other::Sender<AuditEvent>"),
+        source.replace("mpsc::Receiver<AuditEvent>", "other::Receiver<AuditEvent>"),
+        source.replace("AuditLogger::new(enabled)", "other::new(enabled)"),
+        source.replace("mpsc::channel(1000)", "other::channel(1000)"),
+        source.replace(
+            "while let Some(event) = self.receiver.recv().await",
+            "while let Some(event) = other.recv().await",
+        ),
+        source.replace("exp.send_batch(&batch).await;", "drop(batch);"),
+        source.replace("use tokio::sync::mpsc;", "use other::mpsc;"),
+        format!("use other as tracing;\n{source}"),
+        source.replace("async fn run(mut self)", "async fn run(&mut self)"),
+    ] {
+        assert!(selected(path, &clean).is_empty(), "{clean}");
+    }
+}

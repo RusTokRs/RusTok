@@ -38,6 +38,11 @@ pub struct TopicService {
 }
 
 impl TopicService {
+    pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
+        self.inner = self.inner.with_flex_runtime(runtime);
+        self
+    }
+
     pub(super) fn event_bus(&self) -> &TransactionalEventBus {
         self.inner.event_bus()
     }
@@ -489,7 +494,8 @@ impl TopicService {
 
     /// Read attached values through the owner without exposing private models.
     pub async fn read_flex_attached_values_on(
-        db: &impl sea_orm::ConnectionTrait,
+        db: &DatabaseTransaction,
+        port: &dyn flex_ports::FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         topic_id: Uuid,
         preferred_locale: &str,
@@ -497,6 +503,7 @@ impl TopicService {
     ) -> Result<Option<serde_json::Value>, rustok_core::field_schema::FlexError> {
         super::topic::TopicService::read_flex_attached_values_on(
             db,
+            port,
             tenant_id,
             topic_id,
             preferred_locale,
@@ -509,13 +516,14 @@ impl TopicService {
     /// No private persistence model or storage lock crosses the owner facade.
     pub async fn update_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
+        port: &dyn flex_ports::FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         topic_id: Uuid,
         locale: &str,
         payload: Option<serde_json::Value>,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
         super::topic::TopicService::update_flex_attached_values_in_tx(
-            txn, tenant_id, topic_id, locale, payload,
+            txn, port, tenant_id, topic_id, locale, payload,
         )
         .await
     }
@@ -523,11 +531,14 @@ impl TopicService {
     /// Embedded Flex clear command in the caller's admitted transaction.
     pub async fn delete_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
+        port: &dyn flex_ports::FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         topic_id: Uuid,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
-        super::topic::TopicService::delete_flex_attached_values_in_tx(txn, tenant_id, topic_id)
-            .await
+        super::topic::TopicService::delete_flex_attached_values_in_tx(
+            txn, port, tenant_id, topic_id,
+        )
+        .await
     }
 
     pub(crate) async fn find_topic_for_update_in_tx(

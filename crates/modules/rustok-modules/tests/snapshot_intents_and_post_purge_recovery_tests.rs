@@ -260,6 +260,9 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .up(&SchemaManager::new(&db))
         .await
         .expect("outbox");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&db))
@@ -1170,6 +1173,9 @@ async fn snapshot_collection_failure_does_not_block_an_independent_claim() {
         .up(&SchemaManager::new(&db))
         .await
         .expect("outbox");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&db))
@@ -1302,6 +1308,9 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
         .up(&SchemaManager::new(&db))
         .await
         .expect("outbox");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&db))
@@ -1810,6 +1819,9 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
         .up(&SchemaManager::new(&db))
         .await
         .expect("outbox");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&db))

@@ -151,7 +151,9 @@ fn permanent_gate_retains_multi_replica_tenant_locale_evidence() {
     }
 
     for required in [
-        "apps/server/src/services/tenant_locale_generation*.rs",
+        "schedule:",
+        "workflow_dispatch:",
+        "--test tenant_locale_generation_guard",
         "cargo test -p rustok-server tenant_locale_generation --lib",
         "cargo test -p rustok-server tenant_locale_generation --lib -- --ignored --nocapture --test-threads=1",
         "RUSTOK_CACHE_REDIS_SERVER_BIN: /usr/bin/redis-server",

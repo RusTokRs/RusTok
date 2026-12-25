@@ -2042,3 +2042,278 @@ async fn target_lifecycle_retires_homepage_overrides_and_preserves_shared_profil
         Assignment::Unassigned
     );
 }
+
+#[tokio::test]
+async fn channel_language_policy_is_revisioned_and_never_widens_on_tenant_change() {
+    use crate::dto::{CreateChannelInput, UpdateChannelInput};
+    use rustok_api::TenantLocale;
+    use rustok_channel_ports::*;
+    use rustok_tenant_ports::{
+        TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
+    };
+    use sea_orm::{ConnectionTrait, Statement};
+    use std::sync::Arc;
+    struct TenantPolicy(Mutex<TenantLocalePolicyProjection>);
+    #[async_trait]
+    impl TenantLocalePolicyPort for TenantPolicy {
+        async fn read_locale_policy(
+            &self,
+            _: PortContext,
+        ) -> Result<TenantLocalePolicyProjection, PortError> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+    }
+    fn locale(tag: &str) -> TenantLocale {
+        TenantLocale::new(tag).unwrap()
+    }
+    let db = setup_db_for_port_tests().await;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    for (id, slug) in [(tenant, "languages"), (other, "other-languages")] {
+        db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+            "INSERT INTO tenants (id,name,slug,settings,default_locale,is_active,created_at,updated_at) VALUES (?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+            [id.into(),slug.into(),slug.into(),"{}".into(),"en".into(),true.into()])).await.unwrap();
+    }
+    let make_entry = |tag: &str| TenantLocalePolicyEntry {
+        locale: locale(tag),
+        name: tag.into(),
+        native_name: tag.into(),
+        is_default: tag == "en",
+        is_enabled: true,
+        fallback_locale: None,
+    };
+    let tenant_port = Arc::new(TenantPolicy(Mutex::new(TenantLocalePolicyProjection {
+        tenant_id: tenant,
+        revision: 0,
+        default_locale: locale("en"),
+        locales: ["en", "ru", "de", "fr", "sr-Latn-RS"]
+            .into_iter()
+            .map(make_entry)
+            .collect(),
+    })));
+    let port = crate::locale_policy::in_process_channel_locale_policy_port(
+        db.clone(),
+        None,
+        tenant_port.clone(),
+    );
+    let service = crate::ChannelService::new(db);
+    let read = |id: Uuid| {
+        PortContext::new(id.to_string(), PortActor::service("test"), "en", "read")
+            .with_deadline(std::time::Duration::from_secs(3))
+            .with_claim(CHANNEL_LOCALE_POLICY_READ_CLAIM)
+    };
+    let write = || {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(Uuid::new_v4().to_string()),
+            "en",
+            "write",
+        )
+        .with_deadline(std::time::Duration::from_secs(3))
+        .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+    };
+    let mut channels = Vec::new();
+    for (slug, tags, default) in [
+        ("web", vec!["ru"], "ru"),
+        ("shop", vec!["ru", "en"], "en"),
+        ("mobile", vec!["en", "de", "sr-Latn-RS"], "sr-Latn-RS"),
+    ] {
+        let channel = service
+            .create_channel(CreateChannelInput {
+                tenant_id: tenant,
+                slug: slug.into(),
+                name: slug.into(),
+                settings: Some(serde_json::json!({"keep":true})),
+            })
+            .await
+            .unwrap();
+        let policy = ChannelLocalePolicy {
+            locales: tags.into_iter().map(locale).collect(),
+            default_locale: locale(default),
+        };
+        let before = port
+            .read_locale_policy(read(tenant), channel.id)
+            .await
+            .unwrap();
+        assert_eq!(before.configuration, ChannelLocaleConfiguration::default());
+        let after = port
+            .replace_publication_locale_policy(
+                write(),
+                channel.id,
+                ReplaceChannelLocalePolicy {
+                    expected_revision: 0,
+                    policy: Some(policy.clone()),
+                },
+            )
+            .await
+            .unwrap();
+        after.verify_scope(tenant, channel.id, Some(slug)).unwrap();
+        assert_eq!(after.configuration.revision, 1);
+        assert_eq!(after.configuration.policy, Some(policy));
+        // The admitted pre-edit snapshot still contains inheritance. Reading
+        // the current row here would unexpectedly mix two resolution revisions.
+        let mut admitted = rustok_api::ChannelContext {
+            id: channel.id,
+            tenant_id: tenant,
+            slug: channel.slug.clone(),
+            name: channel.name.clone(),
+            is_active: true,
+            status: "active".into(),
+            target_type: None,
+            target_value: None,
+            settings: channel.settings.clone(),
+            resolution_source: rustok_api::ChannelResolutionSource::Default,
+            resolution_trace: vec![],
+        };
+        let snapshot = port
+            .read_resolved_locale_policy(read(tenant), &admitted)
+            .await
+            .unwrap();
+        assert_eq!(snapshot, before);
+        assert!(
+            port.read_resolved_locale_policy(read(other), &admitted)
+                .await
+                .is_err()
+        );
+        admitted.is_active = false;
+        assert!(
+            port.read_resolved_locale_policy(read(tenant), &admitted)
+                .await
+                .is_err()
+        );
+        admitted.is_active = true;
+        admitted.settings[CHANNEL_LOCALE_POLICY_KEY] = serde_json::json!({"invalid":true});
+        assert!(
+            port.read_resolved_locale_policy(read(tenant), &admitted)
+                .await
+                .is_err()
+        );
+        assert!(
+            port.replace_publication_locale_policy(
+                write(),
+                channel.id,
+                ReplaceChannelLocalePolicy {
+                    expected_revision: 0,
+                    policy: None
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            port.read_locale_policy(read(other), channel.id)
+                .await
+                .is_err()
+        );
+        // Ordinary generic settings edits cannot remove or forge the reserved policy.
+        service.update_channel(tenant,channel.id,UpdateChannelInput{name:None,settings:Some(serde_json::json!({"other":42,"channel_locale_policy":{"revision":999,"policy":null}}))}).await.unwrap();
+        let after_settings = port
+            .read_locale_policy(read(tenant), channel.id)
+            .await
+            .unwrap();
+        assert_eq!(after_settings.configuration, after.configuration);
+        channels.push((channel.id, after.configuration));
+    }
+    let get_enabled = || {
+        tenant_port
+            .0
+            .lock()
+            .unwrap()
+            .locales
+            .iter()
+            .filter(|entry| entry.is_enabled)
+            .map(|entry| entry.locale.clone())
+            .collect::<Vec<_>>()
+    };
+    tenant_port
+        .0
+        .lock()
+        .unwrap()
+        .locales
+        .push(make_entry("ga-IE"));
+    for (_, cfg) in &channels {
+        assert!(
+            !cfg.effective(&get_enabled(), &locale("en"))
+                .unwrap()
+                .locales
+                .contains(&locale("ga-IE"))
+        );
+    }
+    tenant_port
+        .0
+        .lock()
+        .unwrap()
+        .locales
+        .iter_mut()
+        .find(|entry| entry.locale == locale("sr-Latn-RS"))
+        .unwrap()
+        .is_enabled = false;
+    assert_eq!(
+        channels[2]
+            .1
+            .effective(&get_enabled(), &locale("en"))
+            .unwrap()
+            .default_locale,
+        locale("en")
+    );
+    tenant_port
+        .0
+        .lock()
+        .unwrap()
+        .locales
+        .iter_mut()
+        .find(|entry| entry.locale == locale("sr-Latn-RS"))
+        .unwrap()
+        .is_enabled = true;
+    assert_eq!(
+        channels[2]
+            .1
+            .effective(&get_enabled(), &locale("en"))
+            .unwrap()
+            .default_locale,
+        locale("sr-Latn-RS")
+    );
+    tenant_port
+        .0
+        .lock()
+        .unwrap()
+        .locales
+        .iter_mut()
+        .find(|entry| entry.locale == locale("ru"))
+        .unwrap()
+        .is_enabled = false;
+    assert!(
+        channels[0]
+            .1
+            .effective(&get_enabled(), &locale("en"))
+            .is_err()
+    );
+    assert_eq!(
+        channels[1]
+            .1
+            .effective(&get_enabled(), &locale("en"))
+            .unwrap()
+            .locales,
+        vec![locale("en")]
+    );
+    let inherited = port
+        .replace_publication_locale_policy(
+            write(),
+            channels[0].0,
+            ReplaceChannelLocalePolicy {
+                expected_revision: 1,
+                policy: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(inherited.configuration.revision, 2);
+    assert!(
+        inherited
+            .configuration
+            .effective(&get_enabled(), &locale("en"))
+            .unwrap()
+            .locales
+            .contains(&locale("ga-IE"))
+    );
+}

@@ -30,6 +30,11 @@ pub struct CheckoutOrderRecoveryAdapter {
 }
 
 impl CheckoutOrderRecoveryAdapter {
+    pub fn with_native_runtime(mut self, runtime: Option<crate::OrderServiceRuntime>) -> Self {
+        self.order_service = self.order_service.with_native_runtime(runtime);
+        self
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             order_service: OrderService::new(db.clone(), event_bus),

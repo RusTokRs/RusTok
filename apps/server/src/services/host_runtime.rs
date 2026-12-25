@@ -94,6 +94,67 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         } else {
             host
         };
+    let host = if registry.contains("auth") {
+        let read = ctx.shared_get_or_insert_with(|| {
+            rustok_auth::in_process_oauth_application_read_port(ctx.db_clone())
+        });
+        let reference =
+            ctx.shared_get_or_insert_with(rustok_auth::in_process_oauth_application_reference_port);
+        host.with_shared_value(read).with_shared_value(reference)
+    } else {
+        host
+    };
+    let host = if registry.contains("flex")
+        || registry.contains("order")
+        || registry.contains("forum")
+    {
+        let read = host.shared_get::<flex_ports::SharedFlexAttachedValuesReadPort<sea_orm::DatabaseConnection>>()
+                .unwrap_or_else(|| ctx.shared_get_or_insert_with(flex::in_process_attached_values_read_port));
+        let transaction = host.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<sea_orm::DatabaseTransaction>>()
+                .unwrap_or_else(|| ctx.shared_get_or_insert_with(flex::in_process_attached_values_transaction_port));
+        host.with_shared_value(read).with_shared_value(transaction)
+    } else {
+        host
+    };
+    #[cfg(feature = "mod-forum")]
+    let host = if registry.contains("forum") {
+        let runtime = host
+            .shared_get::<rustok_forum::ForumTopicFlexRuntime>()
+            .or_else(|| ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
+            .or_else(|| {
+                host.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                    sea_orm::DatabaseTransaction,
+                >>()
+                .map(rustok_forum::ForumTopicFlexRuntime::new)
+            });
+        match runtime {
+            Some(runtime) => host.with_shared_value(runtime),
+            None => host,
+        }
+    } else {
+        host
+    };
+    #[cfg(feature = "mod-order")]
+    let host = if registry.contains("order") {
+        let runtime = host
+            .shared_get::<rustok_order::OrderServiceRuntime>()
+            .or_else(|| ctx.shared_get::<rustok_order::OrderServiceRuntime>())
+            .or_else(|| {
+                host.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                    sea_orm::DatabaseTransaction,
+                >>()
+                .map(rustok_order::OrderServiceRuntime::new)
+            });
+        match runtime {
+            Some(runtime) => {
+                ctx.shared_insert(runtime.clone());
+                host.with_shared_value(runtime)
+            }
+            None => host,
+        }
+    } else {
+        host
+    };
     let host = match ctx
         .shared_get::<Arc<super::event_transport_factory::EventRuntime>>()
         .and_then(|runtime| runtime.outbox_queue_observer(ctx.db()))

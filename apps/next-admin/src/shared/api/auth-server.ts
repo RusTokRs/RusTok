@@ -31,6 +31,37 @@ const API_BASE_URL = (
 const REQUEST_TIMEOUT_MS = 10_000;
 const LOGOUT_TIMEOUT_MS = 5_000;
 
+export type LoginTenant = { mode: 'select' } | { mode: 'fixed'; slug: string };
+
+/** Pre-session discovery is public. Never forward cookies or a previous selector. */
+export async function fetchLoginTenant(): Promise<LoginTenant | null> {
+  try {
+    const response = await fetch(API_BASE_URL + '/api/auth/login-options', {
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+    if (response.status !== 200) return null;
+    const data: unknown = await response.json();
+    if (!data || typeof data !== 'object' || !('mode' in data)) return null;
+    if (data.mode === 'select' && Object.keys(data).length === 1)
+      return { mode: 'select' };
+    if (
+      data.mode === 'fixed' &&
+      Object.keys(data).length === 2 &&
+      'slug' in data &&
+      typeof data.slug === 'string' &&
+      data.slug.length > 0 &&
+      data.slug.trim() === data.slug
+    )
+      return { mode: 'fixed', slug: data.slug };
+    return null;
+  } catch {
+    // Discovery failure gates the form. A guessed tenant could target another site.
+    return null;
+  }
+}
+
 export interface RustokSessionUser {
   id: string;
   email: string;

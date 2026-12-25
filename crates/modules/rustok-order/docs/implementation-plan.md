@@ -98,14 +98,39 @@ digital order creation or historical reads. The canonical matrix is in
 
 ## Flex attached values
 
-- [ ] Trace [Order's attached value commands](../src/services/order.rs)
-  through the host. Compare [Flex ports](../../flex/ports/src/lib.rs) with
-  the schema, policy, preparation, localized persistence and cleanup calls.
-  Specify any missing operation with Flex before moving the runtime binding.
-- [ ] Keep the Order lock, metadata and localized writes in one admitted
+- [x] Trace [Order's attached value commands](../src/services/order.rs) through
+  the host (2026-12-24 CodeGraph callers, source and feature verification).
+  The earlier read-only portable Flex schema/policy contracts did not cover
+  `resolve_attached_payload`, exact-locale preparation, persistence or cleanup.
+  Create, regular reads, and host-admin update/delete all reach the shared
+  attached-value store. Order owns its schema definitions, row lock and
+  reserved metadata; Flex owns the localized-value persistence. Several
+  preparation/merge functions are pure shared field-schema logic, not
+  additional cross-owner commands.
+- [x] Publish the selected native Flex storage participant for the six admitted Order/Forum host-admin operations with storage-neutral scope/DTO/errors and explicit host wiring.
+- [x] Bind the same selected read/transaction participant into ordinary Order service, public owner factories and mounted Commerce composition.
+  Keep the Flex selection inside the Order owner at host composition. Commerce's
+  remaining concrete Order calls are bound to the selected Order native runtime,
+  without receiving a Flex dependency. Continue replacing remaining concrete
+  Commerce → Order compatibility calls with the selected public owner contracts.
+  Detached compatibility callers must explicitly select a native participant for localized use.
+  Second CodeGraph pass: classify the remaining direct Tenant default-locale SQL
+  in `load_tenant_default_locale` and move locale authority to the selected Tenant
+  contract rather than declaring Order fully migrated on layout alone.
+  Move create preparation and localized persistence into the admitted donor
+  transaction; keep metadata read resolution on one snapshot, including receipt
+  replay. Do not introduce a local Flex
+  service fallback or place SeaORM in the portable package.
+- [x] Keep the Order lock, metadata and localized writes in one admitted
   transaction. Test update, clear, rollback after a failed localized write,
   preservation of unrelated metadata, locale fallback, tenant isolation and
   withdrawal. Check the consumer graph and rerun the [layout check](../../../../docs/research/fluid-backend-architecture-unified-plan.md#contract-package-layout-checks).
+  Evidence: 57 successful Order Rust tests plus the donor transaction regression
+  on isolated PostgreSQL 16.13; all 43 Commerce checkout/cancellation tests passed.
+  The ordinary create/read/list path rejects missing authority and rolls back a
+  substituted proof, including the attached-value rows; the selected provider
+  resolves the committed localized payload. Order normal/build links no Flex owner.
+  Strict layout passes; detached and remote compatibility remain separate.
 
 ## FFA/FBA boundary
 

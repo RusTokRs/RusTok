@@ -193,7 +193,7 @@ async fn install_owner_schema_through(
 async fn verify_initial_channel_provisioning(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "initial-channel").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let (left, right) = tokio::join!(
         service.ensure_initial_default_channel(tenant),
         service.ensure_initial_default_channel(tenant),
@@ -211,7 +211,7 @@ async fn verify_initial_channel_provisioning(db: &DatabaseConnection) -> TestRes
 async fn verify_concurrent_reactivation(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "reactivation").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let mut ids = Vec::new();
     for slug in ["first", "second"] {
         let channel = service
@@ -249,7 +249,7 @@ async fn verify_concurrent_reactivation(db: &DatabaseConnection) -> TestResult {
 async fn verify_creation_waiting_on_default_deactivation(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "create-during-deactivation").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let old = service
         .get_default_channel(tenant)
@@ -309,7 +309,7 @@ async fn verify_manual_default_order(db: &DatabaseConnection, delete: bool) -> T
         "default-deactivate"
     };
     seed_tenant(db, tenant, slug).await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let previous_id = service
         .get_default_channel(tenant)
@@ -367,7 +367,7 @@ async fn verify_manual_default_order(db: &DatabaseConnection, delete: bool) -> T
 async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "primary-target-order").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let channel_id = service
         .get_default_channel(tenant)
@@ -525,7 +525,7 @@ async fn verify_child_write_after_parent_delete(
         },
     )
     .await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let channel_id = service
         .get_default_channel(tenant)
@@ -589,7 +589,7 @@ async fn verify_child_write_after_parent_delete(
 async fn verify_tenant_parent_precedes_channel_locks(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "tenant-parent-channel-admission").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let channel_id = service
         .get_default_channel(tenant)
@@ -654,7 +654,7 @@ async fn verify_tenant_parent_precedes_channel_locks(db: &DatabaseConnection) ->
 async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "oauth-after-deactivation").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let channel_id = service
         .get_default_channel(tenant)
@@ -721,7 +721,7 @@ async fn verify_channel_delete_rejects_pending_oauth_cascade(
 ) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "channel-delete-oauth-cascade").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let channel_id = service
         .get_default_channel(tenant)
@@ -829,7 +829,7 @@ async fn verify_channel_delete_rejects_pending_oauth_cascade(
 async fn verify_oauth_unbind_rejects_pending_auth_cascade(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "oauth-unbind-cascade").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let channel_id = service
         .create_channel(CreateChannelInput {
             tenant_id: tenant,
@@ -867,6 +867,65 @@ async fn verify_oauth_unbind_rejects_pending_auth_cascade(db: &DatabaseConnectio
             },
         )
         .await?;
+
+    // A selected provider returning a different, valid parent in the same
+    // namespace is not evidence for this binding. Neither that response nor
+    // a missing provider may change the association or generation.
+    use rustok_auth_ports::{OAuthApplicationReference, OAuthApplicationReferencePort};
+    struct SubstitutedParent(Uuid);
+    #[async_trait::async_trait]
+    impl OAuthApplicationReferencePort for SubstitutedParent {
+        type Transaction = sea_orm::DatabaseTransaction;
+        type StorageError = sea_orm::DbErr;
+        async fn lock_active_oauth_application(
+            &self,
+            _txn: &Self::Transaction,
+            _ns: Uuid,
+            _id: Uuid,
+        ) -> Result<Option<OAuthApplicationReference>, Self::StorageError> {
+            Ok(None)
+        }
+        async fn pin_oauth_application_references(
+            &self,
+            _txn: &Self::Transaction,
+            ns: Uuid,
+            _ids: &[Uuid],
+        ) -> Result<Option<Vec<OAuthApplicationReference>>, Self::StorageError> {
+            Ok(Some(vec![OAuthApplicationReference {
+                namespace_id: ns,
+                app_id: self.0,
+            }]))
+        }
+    }
+    let baseline = rustok_channel::read_resolution_invalidation_generation(db).await?;
+    let missing = ChannelService::new(db.clone());
+    assert!(matches!(
+        missing
+            .revoke_oauth_app_binding(channel_id, binding.id)
+            .await,
+        Err(ChannelError::OAuthReferenceUnavailable)
+    ));
+    let forged = service
+        .clone()
+        .with_oauth_reference(Some(std::sync::Arc::new(SubstitutedParent(other_app_id))));
+    assert!(matches!(
+        forged
+            .revoke_oauth_app_binding(channel_id, binding.id)
+            .await,
+        Err(ChannelError::OAuthReferenceInvalid)
+    ));
+    assert_eq!(
+        service
+            .get_channel_detail(channel_id)
+            .await?
+            .oauth_apps
+            .len(),
+        2
+    );
+    assert_eq!(
+        rustok_channel::read_resolution_invalidation_generation(db).await?,
+        baseline
+    );
 
     // Auth can own the app before its cascade reaches the binding. The owner
     // must reject before touching the binding or the global generation row.
@@ -945,7 +1004,7 @@ async fn verify_oauth_binding_tenant_scope(db: &DatabaseConnection) -> TestResul
     let other = Uuid::new_v4();
     seed_tenant(db, tenant, "oauth-scope").await?;
     seed_tenant(db, other, "oauth-scope-other").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let channel = service
         .create_channel(CreateChannelInput {
             tenant_id: tenant,
@@ -1055,7 +1114,7 @@ async fn channel_write_reference_port_pins_identity_until_consumer_commit() -> T
 async fn verify_consumer_identity_write_fence(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "consumer-identity-fence").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let channel_id = service
         .create_channel(CreateChannelInput {
             tenant_id: tenant,
@@ -1147,7 +1206,7 @@ async fn verify_binding_replay_preserves_generation(db: &DatabaseConnection) -> 
 
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "binding-replay").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let channel_id = service
         .get_default_channel(tenant)
@@ -1277,7 +1336,7 @@ fn web_target(host: &str, is_primary: bool) -> CreateChannelTargetInput {
 async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
     let tenant_id = Uuid::new_v4();
     seed_tenant(db, tenant_id, "rule-write-order").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant_id).await?;
     let retained = service
         .get_default_channel(tenant_id)
@@ -1441,7 +1500,7 @@ async fn verify_policy_activation_locks_before_generation(
         },
     )
     .await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let previous = service
         .create_resolution_policy_set(policy_set(tenant_id, "previous", true))
         .await?;
@@ -1494,7 +1553,7 @@ async fn verify_policy_rename_takes_generation_before_translation_clock(
 ) -> TestResult {
     let tenant_id = Uuid::new_v4();
     seed_tenant(db, tenant_id, "policy-rename-order").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let set = service
         .create_resolution_policy_set(policy_set(tenant_id, "routes", true))
         .await?;
@@ -1541,7 +1600,7 @@ fn policy_set(
 async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "resolution-snapshot").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let default = service
         .get_default_channel(tenant)
@@ -1612,7 +1671,7 @@ async fn verify_catalog_reads_one_committed_snapshot(
         "page-snapshot"
     };
     seed_tenant(db, tenant, slug).await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let channel_id = service
         .get_default_channel(tenant)
@@ -1702,7 +1761,7 @@ async fn verify_translation_listing_reads_one_committed_snapshot(
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "translation-list-snapshot").await?;
     let service =
-        ChannelService::new(db.clone()).with_effective_locale(TenantLocale::new("en")?.into());
+        selected_channel_service(db.clone()).with_effective_locale(TenantLocale::new("en")?.into());
     let channel = service
         .create_channel(CreateChannelInput {
             tenant_id: tenant,
@@ -1912,7 +1971,7 @@ async fn verify_up_invariants(db: &DatabaseConnection) -> TestResult {
     seed_tenant(db, tenant, "tenant").await?;
     seed_tenant(db, other_tenant, "other").await?;
 
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let first = service
         .create_channel(rustok_channel::CreateChannelInput {
             tenant_id: tenant,
@@ -2060,7 +2119,7 @@ async fn verify_up_invariants(db: &DatabaseConnection) -> TestResult {
 async fn verify_target_identity_migration(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "target-identity-migration").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let first = service
         .create_channel(CreateChannelInput {
             tenant_id: tenant,
@@ -2123,7 +2182,7 @@ async fn verify_rule_tenant_scope_migration_round_trip(db: &DatabaseConnection) 
     let other = Uuid::new_v4();
     seed_tenant(db, tenant, "rule-scope").await?;
     seed_tenant(db, other, "rule-scope-other").await?;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let mut channels = Vec::new();
     for (tenant_id, slug) in [
         (tenant, "default"),
@@ -2260,7 +2319,7 @@ async fn verify_rule_tenant_scope_migration_round_trip(db: &DatabaseConnection) 
 async fn verify_default_activity_migration_round_trip(db: &DatabaseConnection) -> TestResult {
     let tenant = Uuid::new_v4();
     seed_tenant(db, tenant, "default-activity-round-trip").await?;
-    let channel = ChannelService::new(db.clone())
+    let channel = selected_channel_service(db.clone())
         .create_channel(CreateChannelInput {
             tenant_id: tenant,
             slug: "default".into(),
@@ -2373,4 +2432,10 @@ async fn channel_translation_provider_round_trip_on_postgres() -> TestResult {
     })
     .await?;
     Ok(())
+}
+
+fn selected_channel_service(db: sea_orm::DatabaseConnection) -> ChannelService {
+    ChannelService::new(db).with_oauth_reference(Some(
+        rustok_auth::in_process_oauth_application_reference_port(),
+    ))
 }

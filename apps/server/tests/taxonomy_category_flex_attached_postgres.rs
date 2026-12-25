@@ -206,7 +206,7 @@ async fn category_flex_transport_roundtrips_real_owner_and_hard_delete_cleans_va
             tenant_id,
             category_id,
             admin(),
-            &FlexTaxonomyCategoryDeleteCleanup,
+            &FlexTaxonomyCategoryDeleteCleanup::detached(),
         )
         .await
         .expect("Category hard delete with Flex cleanup should commit atomically");

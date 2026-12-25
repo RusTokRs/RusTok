@@ -4867,3 +4867,33 @@ stdout result digest. Attestation v2 declares the required isolation controls;
 local scope v6 fences older receipts. Changes/uncertain checks fail closed
 without terminal settlement. Real gVisor/Kata copy/mount controls, complete
 resource limits, physical quiescence and operator recovery remain open.
+
+
+Local source-tree evidence continuation (2026-12-25): the shared archive
+parser yields per-entry bytes/digests and directory identities from the exact
+CAS stream. The dynamic worker rechecks the retained exact tree during
+validation, around dependency preparation, metadata and the OCI launcher.
+Source drift or missing evidence remains transport uncertainty; local receipt
+scope v7 refuses earlier results. The external OCI receipt v8 and isolation
+attestation v2 are unchanged. Physical read-only source mounts, protected
+ancestors and remote settlement still require deployment evidence.
+
+
+Terminal receipt persistence continuation (2026-12-25): reserve an unnamed
+private inode before launching, retain the attempt root, synchronize the
+exact inode and link it create-only. Read-only recovery rejects aliased,
+changed, unbounded or non-private receipts and syncs the existing name.
+Local scope v8 fences pathname-based receipts; external wire schemas are
+unchanged. Require Linux O_TMPFILE/linkat and durable sync support; actual
+remote settlement and audited operator reconciliation remain open.
+
+
+Owner settlement identity continuation (2026-12-25): migration 000353
+retains the exact original claim on completion and makes request and
+terminal evidence immutable against ordinary SQL writers. Owner completion
+rechecks the exact persisted row before the event, and completed replay
+requires the original claim/revision. Global diagnostic inventory includes
+the exact fence digest without granting authority. Historical completed rows
+remain readable without inventing lost claim evidence. Promotion uses the
+same completed lifecycle check. Physical provider settlement and audited
+operator reconciliation remain open.

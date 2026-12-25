@@ -469,11 +469,22 @@ for (const [name, identity] of [
 
 const oauthBind = childWrites.get("bind_oauth_app");
 const oauthAppLock = functionBody(service, "async fn lock_active_oauth_app(");
-requireOrder(oauthBind, "Self::lock_active_oauth_app", "exec_without_returning(&txn)",
+requireOrder(oauthBind, "self.lock_active_oauth_app", "exec_without_returning(&txn)",
   "OAuth binding locks the admitted app before the binding upsert");
-const authReferences = read("crates/modules/rustok-auth/ports/src/embedded.rs");
-requireText(oauthAppLock, "rustok_auth_ports::embedded::lock_active_oauth_application(", "Channel delegates OAuth admission to the Auth owner");
+const authReferences = read("crates/modules/rustok-auth/src/oauth_reference.rs");
+requirePattern(oauthAppLock, /reference\s*\.lock_active_oauth_application\(/, "Channel delegates OAuth admission to the Auth owner");
 requireText(authReferences, "id = $1 AND tenant_id = $2 AND is_active = TRUE AND revoked_at IS NULL", "OAuth app admission is active, unrevoked and namespace-scoped");
+requireText(oauthAppLock, "ChannelError::OAuthReferenceUnavailable", "OAuth admission fails closed when no Auth participant was selected");
+requireText(oauthAppLock, "active.matches(tenant_id, oauth_app_id)", "OAuth admission verifies the selected provider's exact identity");
+const parentPin = functionBody(service, "async fn pin_oauth_cascade_parents(");
+requireText(parentPin, "verify_pinned_oauth_applications(tenant_id, &app_ids, &pinned)", "OAuth parent pin verifies the exact ordered proof");
+const authPortsManifest = read("crates/modules/rustok-auth/ports/Cargo.toml");
+if (/^sea-orm(?:-migration)?\s*[.=]/m.test(authPortsManifest))
+  problems.push("Auth portable ports must not depend on storage");
+const host = read("apps/server/src/services/host_runtime.rs");
+requireText(host, "rustok_auth::in_process_oauth_application_read_port", "Host selects the Auth reader");
+requireText(host, "rustok_auth::in_process_oauth_application_reference_port", "Host selects the Auth transaction participant");
+requireText(host, "host.with_shared_value(read).with_shared_value(reference)", "Host publishes the same selected providers to native SSR");
 requireText(authReferences, "FOR SHARE NOWAIT", "OAuth app admission blocks concurrent deactivation without deadlock");
 requireText(authReferences, "tenant_id = $1 AND id IN ({binds}) ORDER BY id FOR KEY SHARE NOWAIT", "Auth pins cascade parents in deterministic order");
 requireText(service, "rustok_api::storage_namespace::pin_storage_namespace(", "Channel uses the platform namespace contract");
@@ -483,7 +494,8 @@ for (const source of [service.split("#[cfg(test)]")[0], nativeAdmin]) {
   if (/\b(?:FROM|JOIN)\s+(?:tenants|oauth_apps|oauth_app_translations)\b/i.test(source))
     problems.push("Channel runtime must not directly query private namespace or Auth tables");
 }
-requireText(nativeAdmin, "rustok_auth_ports::embedded::read_active_oauth_application_options(", "Native admin uses Auth directory");
+requirePattern(nativeAdmin, /oauth_reader\s*\.read_active_oauth_application_options\(/, "Native admin uses Auth directory");
+requirePattern(nativeAdmin, /directory\s*\.verify_scope\(tenant\.id\)/, "Native admin verifies the selected OAuth directory scope");
 const channelManifest = read("crates/modules/rustok-channel/Cargo.toml");
 const eventsManifest = read("crates/modules/rustok-events-module/Cargo.toml");
 const channelTranslation = read("crates/modules/rustok-channel/src/translation_target.rs");
@@ -494,7 +506,8 @@ requireText(eventsManifest, 'owner-operation-receipts = ["dep:rustok-outbox-stor
 requireText(channelTranslation, "rustok_events_module::owner_operation_receipts", "Channel receipts use the Events contract");
 if (channelTranslation.includes("rustok_outbox_storage"))
   problems.push("Channel translations must not call concrete Outbox storage");
-requireText(read(CONTROLLER), "rustok_auth_ports::embedded::read_active_oauth_application_options(", "REST admin uses Auth directory");
+requirePattern(read(CONTROLLER), /oauth_reader\s*\.read_active_oauth_application_options\(/, "REST admin uses Auth directory");
+requirePattern(read(CONTROLLER), /directory\s*\.verify_scope\(tenant\.id\)/, "REST admin verifies the selected OAuth directory scope");
 for (const name of ["revoke_oauth_app_binding"]) {
   const body = childWrites.get(name);
   requireOrder(body, ".begin_channel_child_write(tenant_id, channel_id)", "Self::lock_channel_child_selection", `${name} rechecks the channel and locks the response row`);

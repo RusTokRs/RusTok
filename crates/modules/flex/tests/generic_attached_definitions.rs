@@ -17,7 +17,7 @@ use rustok_core::{
     field_schema::{FieldType, FlexError},
 };
 use rustok_outbox::{OutboxModule, OutboxTransport};
-use sea_orm::{ConnectionTrait, Database, EntityTrait, PaginatorTrait};
+use sea_orm::{ColumnTrait, ConnectionTrait, Database, EntityTrait, PaginatorTrait, QueryFilter};
 use sea_orm_migration::prelude::SchemaManager;
 use uuid::Uuid;
 
@@ -318,4 +318,103 @@ async fn generic_definition_mutations_roll_back_when_outbox_is_unavailable() {
     assert_eq!(definitions[0].id, created.id);
     assert!(!definitions[0].is_required);
     assert!(definitions[0].is_active);
+}
+
+#[tokio::test]
+async fn generic_reactivation_obeys_same_capacity_and_scope_as_creation() {
+    let db = setup().await;
+    let tenant = Uuid::new_v4();
+    let service = GenericAttachedFieldDefinitionService::new(
+        TAXONOMY_CATEGORY_ENTITY_TYPE,
+        Arc::new(OutboxTransport::new(db.clone())),
+    );
+    let (inactive, _) = service
+        .create(&db, tenant, None, create_command("inactive", false))
+        .await
+        .unwrap();
+    service
+        .deactivate(&db, tenant, None, inactive.id)
+        .await
+        .unwrap();
+    let mut first = None;
+    for idx in 0..flex_ports::MAX_FLEX_ATTACHED_FIELDS {
+        let (def, _) = service
+            .create(
+                &db,
+                tenant,
+                None,
+                create_command(&format!("field_{idx}"), false),
+            )
+            .await
+            .unwrap();
+        if idx == 0 {
+            first = Some(def.id);
+        }
+    }
+    let input = UpdateFieldDefinitionCommand {
+        is_active: Some(true),
+        ..Default::default()
+    };
+    assert!(matches!(
+        service
+            .update(&db, tenant, None, inactive.id, input.clone())
+            .await,
+        Err(FlexError::TooManyFields {
+            max: flex_ports::MAX_FLEX_ATTACHED_FIELDS,
+            ..
+        })
+    ));
+    assert!(
+        !service
+            .find_by_id(&db, tenant, inactive.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_active
+    );
+    service
+        .deactivate(&db, tenant, None, first.unwrap())
+        .await
+        .unwrap();
+    let (activated, _) = service
+        .update(&db, tenant, None, inactive.id, input)
+        .await
+        .unwrap();
+    assert!(activated.is_active);
+    assert_eq!(
+        service
+            .get_schema(&db, tenant)
+            .await
+            .unwrap()
+            .active_definitions()
+            .len(),
+        flex_ports::MAX_FLEX_ATTACHED_FIELDS
+    );
+
+    // An invalid legacy/manual write must not produce a silently truncated schema.
+    use flex::attached_definitions::{Column, Entity};
+    Entity::update_many()
+        .col_expr(Column::IsActive, sea_orm::sea_query::Expr::value(true))
+        .filter(Column::Id.eq(first.unwrap()))
+        .exec(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        service.list_active(&db, tenant).await.unwrap().len(),
+        flex_ports::MAX_FLEX_ATTACHED_FIELDS + 1
+    );
+    assert!(matches!(
+        service.get_schema(&db, tenant).await,
+        Err(FlexError::TooManyFields { .. })
+    ));
+    let mut registry = FieldDefRegistry::new();
+    registry.register(Arc::new(service)).unwrap();
+    let provider = FlexAttachedFieldReadService::new(db, registry);
+    let context = PortContext::new(tenant.to_string(), PortActor::system(), "en", "overflow")
+        .with_deadline(Duration::from_secs(5));
+    let error = provider
+        .read_attached_schema(context, TAXONOMY_CATEGORY_ENTITY_TYPE)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "flex.attached_schema_invalid");
 }

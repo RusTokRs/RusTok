@@ -638,3 +638,244 @@ async fn postgres_verified_ledger_same_key_posts_once()
         .await?;
     result
 }
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL database in RUSTOK_BALANCE_TEST_DATABASE_URL"]
+async fn postgres_selected_accounting_bridge_exact_post_partial_and_full_storno()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use crate::{
+        ACCOUNT_COMMISSION_REVENUE, ACCOUNT_MARKETPLACE_CLEARING, ACCOUNT_SELLER_PAYABLE,
+        MarketplaceAccountingBridge,
+    };
+    use rustok_accounting::{AccountType, AccountingJournalService, CreateAccountInput};
+    use rustok_core::MigrationSource;
+    use rustok_marketplace_balance_ports::{
+        MarketplaceLedgerReversalKind, MarketplaceLedgerReversalLineInput,
+        MarketplaceSellerBalanceBucket, PostMarketplaceLedgerReversalInput,
+    };
+    use sea_orm::ConnectionTrait;
+    let url = std::env::var("RUSTOK_BALANCE_TEST_DATABASE_URL")?;
+    assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
+    let mut options = ConnectOptions::new(url);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let db = Database::connect(options).await?;
+    let schema = format!("balance_accounting_{}", Uuid::new_v4().simple());
+    db.execute_unprepared(&format!(
+        "CREATE SCHEMA \"{schema}\"; SET search_path TO \"{schema}\""
+    ))
+    .await?;
+    let result: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
+        db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY)")
+            .await?;
+        let manager = SchemaManager::new(&db);
+        for migration in rustok_accounting::AccountingModule.migrations() {
+            migration.up(&manager).await?;
+        }
+        for migration in crate::migrations::migrations() {
+            migration.up(&manager).await?;
+        }
+        let tenant = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let seller = Uuid::new_v4();
+        db.execute_unprepared(&format!("INSERT INTO tenants (id) VALUES ('{tenant}')"))
+            .await?;
+        let accounting = AccountingJournalService::new(db.clone());
+        for (code, account_type, track_party) in [
+            (ACCOUNT_MARKETPLACE_CLEARING, AccountType::Liability, false),
+            (ACCOUNT_COMMISSION_REVENUE, AccountType::Revenue, false),
+            (ACCOUNT_SELLER_PAYABLE, AccountType::Liability, true),
+        ] {
+            accounting
+                .create_account(
+                    port_context(tenant, actor, &format!("account-{code}")),
+                    CreateAccountInput {
+                        code: code.into(),
+                        name: code.into(),
+                        account_type,
+                        currency_code: Some("USD".into()),
+                        track_party: Some(track_party),
+                        track_contract: None,
+                        track_item: Some(true),
+                        track_warehouse: None,
+                    },
+                )
+                .await?;
+        }
+        let order1 = Uuid::new_v4();
+        let order2 = Uuid::new_v4();
+        let row1 = assessment(tenant, order1, seller, 1000, 100);
+        let row2 = assessment(tenant, order2, seller, 2000, 0);
+        let reader = Arc::new(FakeCommissionReader::new(vec![row1.clone(), row2.clone()]));
+        let balance = MarketplaceLedgerService::new(db.clone(), reader.clone());
+        let selected = rustok_accounting::in_process_accounting_journal_runtime(db.clone());
+        let bridge = MarketplaceAccountingBridge::new(selected.clone());
+        let mut originals = Vec::new();
+        for (index, row) in [row1.clone(), row2.clone()].iter().enumerate() {
+            let key = format!("ledger-{index}");
+            let ledger = balance
+                .post_order_with_receipt(
+                    port_context(tenant, actor, &key),
+                    tenant,
+                    actor,
+                    &key,
+                    PostMarketplaceOrderLedgerInput {
+                        order_id: row.order_id,
+                        posted_at: Utc::now().fixed_offset(),
+                        expected_assessment_set_hash: None,
+                        expected_currency_code: None,
+                    },
+                )
+                .await?;
+            let key = format!("gl-{index}");
+            let journal = bridge
+                .post_to_general_ledger(port_context(tenant, actor, &key), &ledger, "USD")
+                .await?;
+            assert_eq!(
+                journal,
+                bridge
+                    .post_to_general_ledger(port_context(tenant, actor, &key), &ledger, "USD")
+                    .await?
+            );
+            assert_eq!(
+                journal.postings.len(),
+                if row.commission_amount == 0 { 2 } else { 3 }
+            );
+            originals.push(journal);
+        }
+        assert!(
+            selected
+                .read_port()
+                .read_transaction(
+                    port_context(Uuid::new_v4(), actor, "foreign"),
+                    originals[0].id
+                )
+                .await
+                .is_err()
+        );
+
+        let reverse = |row: &MarketplaceCommissionAssessmentResponse, fee, proceeds| {
+            PostMarketplaceLedgerReversalInput {
+                kind: MarketplaceLedgerReversalKind::Refund,
+                source_id: Uuid::new_v4(),
+                order_id: row.order_id,
+                currency_code: "USD".into(),
+                reversed_at: Utc::now().fixed_offset(),
+                lines: vec![MarketplaceLedgerReversalLineInput {
+                    assessment_id: row.id,
+                    allocation_id: row.allocation_id,
+                    order_line_item_id: row.order_line_item_id,
+                    seller_id: row.seller_id,
+                    commission_amount: fee,
+                    seller_amount: proceeds,
+                    seller_balance_bucket: MarketplaceSellerBalanceBucket::Pending,
+                }],
+                metadata: serde_json::json!({}),
+            }
+        };
+        let partial = balance
+            .post_reversal_with_receipt(
+                port_context(tenant, actor, "partial"),
+                tenant,
+                actor,
+                "partial",
+                reverse(&row1, 10, 90),
+            )
+            .await?;
+        assert!(
+            bridge
+                .post_storno_reversal(
+                    port_context(tenant, actor, "partial-storno"),
+                    originals[0].id,
+                    &partial
+                )
+                .await
+                .is_err()
+        );
+        let header_count = |db: DatabaseConnection| async move {
+            db.query_one_raw(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT COUNT(*) AS n FROM accounting_journal_transactions",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get_by::<i64, _>("n")
+            .unwrap()
+        };
+        assert_eq!(header_count(db.clone()).await, 2);
+        let correction = bridge
+            .post_to_general_ledger(
+                port_context(tenant, actor, "partial-exact"),
+                &partial.transaction,
+                "USD",
+            )
+            .await?;
+        assert!(!correction.is_storno);
+        assert_eq!(
+            correction
+                .postings
+                .iter()
+                .filter(|p| p.direction.is_debit())
+                .map(|p| p.amount_minor)
+                .sum::<i64>(),
+            100
+        );
+        let full = balance
+            .post_reversal_with_receipt(
+                port_context(tenant, actor, "full"),
+                tenant,
+                actor,
+                "full",
+                reverse(&row2, 0, 2000),
+            )
+            .await?;
+        // Same other-tenant/order identity must fail before posting a full reversal.
+        assert!(
+            bridge
+                .post_storno_reversal(
+                    port_context(tenant, actor, "wrong-original"),
+                    originals[0].id,
+                    &full
+                )
+                .await
+                .is_err()
+        );
+        let storno = bridge
+            .post_storno_reversal(
+                port_context(tenant, actor, "full-storno"),
+                originals[1].id,
+                &full,
+            )
+            .await?;
+        assert!(storno.is_storno);
+        assert_eq!(storno.reverses_transaction_id, Some(originals[1].id));
+        assert_eq!(
+            storno,
+            bridge
+                .post_storno_reversal(
+                    port_context(tenant, actor, "full-storno"),
+                    originals[1].id,
+                    &full
+                )
+                .await?
+        );
+        assert_eq!(header_count(db.clone()).await, 4);
+        assert_eq!(
+            selected
+                .read_port()
+                .read_transaction(port_context(tenant, actor, "read"), originals[0].id)
+                .await?,
+            originals[0]
+        );
+        Ok(())
+    }
+    .await;
+    db.execute_unprepared(&format!(
+        "SET search_path TO public; DROP SCHEMA \"{schema}\" CASCADE"
+    ))
+    .await?;
+    result
+}

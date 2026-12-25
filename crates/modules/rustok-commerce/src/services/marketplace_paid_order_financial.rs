@@ -25,15 +25,15 @@ impl MarketplacePaidOrderFinancialHandler {
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,
         ledger_port: Arc<dyn MarketplaceLedgerCommandPort>,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
     ) -> Self {
         Self {
             payment_service: PaymentService::new(db.clone()),
             plan_journal: CheckoutOrderPlanJournal::new(db.clone()),
-            inbox: Arc::new(MarketplacePaidEventInboxService::new(
-                db.clone(),
-                event_bus,
-                ledger_port,
-            )),
+            inbox: Arc::new(
+                MarketplacePaidEventInboxService::new(db.clone(), event_bus, ledger_port)
+                    .with_order_native_runtime(runtime),
+            ),
             db,
         }
     }

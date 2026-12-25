@@ -236,6 +236,10 @@ values and commits them with the aggregate where atomicity requires it. For exam
 Flex owns field definitions and policies, and each donor owns values attached to
 its records. Extensions use donor ports for reads and writes. This is the general
 ownership rule for extensions, including those with existing shared storage.
+All Flex-enabled donors follow the same [uniform attached donor standard](../../crates/modules/flex/docs/README.md#uniform-attached-donor-standard);
+the provider is selected at composition, and GraphQL is an FFA adapter, not a
+backend schema or value transport. New donors reuse generic Flex definitions.
+
 
 An embedded adapter may compose [owner-published SQL](../../DECISIONS/2026-11-08-distribution-index-owner-read-contracts.md)
 when authorized for that exact operation, database and snapshot. Preserve

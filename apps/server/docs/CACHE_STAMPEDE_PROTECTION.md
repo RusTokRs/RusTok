@@ -4,6 +4,11 @@
 
 This server now includes **cache stampede protection** for tenant resolution, preventing database overload when multiple concurrent requests need the same uncached tenant data.
 
+The serialized lookup and negative cache below apply to request-derived
+profiles. [Single-site selection](../../../docs/operations/tenant-runtime-profiles.md#production-single-tenant)
+coalesces the active record in a typed process-local cache keyed by the
+trusted Tenant generation. It skips both shared value lookups.
+
 ## What Was Changed?
 
 Tenant cache schema version 2 stores the structured tenant `settings` value as

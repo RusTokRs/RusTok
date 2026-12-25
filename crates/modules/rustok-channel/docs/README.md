@@ -27,7 +27,7 @@ channel context for delivery surfaces and channel-aware runtime resolution.
 - used by `apps/server` as a mandatory `Core` module and as a runtime composition root;
 - `/api/channels/*` remains a server-mounted HTTP adapter, but request/response shape and rule-payload normalization belong to `rustok-channel`;
 - publishes a shared host contract through `rustok-api` (`ChannelContext`, request-level metadata, `resolution_trace`); when a host target resolves a channel, `target_type/target_value` represent the concrete matched target.
-- uses `rustok-auth` as the source of truth for OAuth applications and access tokens;
+- uses host-selected `rustok-auth-ports` as the source of truth for OAuth application references and directory reads; no direct Auth runtime or private SQL in Channel;
 - already serves as a runtime proof point for `rustok-pages`, `rustok-blog`, `rustok-commerce` and `rustok-forum`, with their source/docs synchronization locked by `npm run verify:channel:proof-points`.
 
 ## Verification
@@ -53,3 +53,12 @@ The large combined lifecycle and live standalone runtime remain manual.
 - [README crate](../README.md)
 - [Implementation plan](./implementation-plan.md)
 - [Manifest layer contract](../../../../docs/modules/manifest.md)
+
+## Delivery language reads
+
+`ChannelLocalePolicyPort::read_resolved_locale_policy` takes a trusted Channel
+already resolved for this HTTP request. The native adapter checks the read
+claim and tenant scope, then projects the admitted settings. Other adapters
+default to an owner read. WebSocket leases and editing still read current
+owner state. `replace_publication_locale_policy` changes only publication
+settings within the site languages that Tenant allows.

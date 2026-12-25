@@ -5164,6 +5164,8 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-outbox",
+ "rustok-taxonomy",
+ "rustok-taxonomy-ports",
  "rustok-translation-targets",
  "sea-orm",
  "sea-orm-migration",
@@ -5556,12 +5558,12 @@ dependencies = [
 
 [[package]]
 name = "generic-btree"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81c1f4752b6bdab6bb44ef67e713ddb2373ed04f73b1772ddf98294259c2fe0b"
+checksum = "3fc692835f5ce9d9d92b438641b9620608148bfd3a20551048771c262b8c4df3"
 dependencies = [
  "arref",
- "heapless 0.9.4",
+ "heapless",
  "itertools 0.11.0",
  "loro-thunderdome",
  "proc-macro2",
@@ -6131,16 +6133,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b4a22553d4242c49fddb9ba998a99962b5cc6f22cb5a3482bec22522403ce4"
 dependencies = [
  "http",
-]
-
-[[package]]
-name = "heapless"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
-dependencies = [
- "hash32",
- "stable_deref_trait",
 ]
 
 [[package]]
@@ -8708,14 +8700,14 @@ dependencies = [
 
 [[package]]
 name = "loro-delta"
-version = "1.19.0"
+version = "1.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6145e8f26d6b3d8ff2f35799daca72645bff643abd13144fdd28990b75a61c1e"
+checksum = "f6e24741119033574387c2412a50fe5ce044254407ac888dd97854858f77d67b"
 dependencies = [
  "arrayvec",
  "enum-as-inner 0.5.1",
  "generic-btree",
- "heapless 0.8.0",
+ "heapless",
 ]
 
 [[package]]
@@ -12634,6 +12626,8 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "flex",
+ "flex-ports",
  "rustok-accounting-ports",
  "rustok-api",
  "rustok-core",
@@ -12658,6 +12652,7 @@ dependencies = [
  "chrono",
  "rustok-api",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "utoipa",
  "uuid",
@@ -13016,6 +13011,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "flex",
+ "flex-ports",
  "hex",
  "hkdf",
  "hmac 0.13.0",
@@ -13026,6 +13022,7 @@ dependencies = [
  "rand 0.10.4",
  "rand_core 0.6.4",
  "rustok-api",
+ "rustok-auth-ports",
  "rustok-core",
  "rustok-events",
  "rustok-telemetry",
@@ -13094,9 +13091,9 @@ dependencies = [
 name = "rustok-auth-ports"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "rustok-api",
- "sea-orm",
- "tokio",
+ "serde",
  "uuid",
 ]
 
@@ -13117,6 +13114,7 @@ dependencies = [
  "leptos_router",
  "rand_core 0.6.4",
  "reqwest 0.13.5",
+ "rustok-api",
  "rustok-graphql",
  "rustok-ui-auth",
  "rustok-ui-transport",
@@ -13814,12 +13812,14 @@ dependencies = [
  "async-trait",
  "chrono",
  "rustok-api",
+ "rustok-auth",
  "rustok-auth-ports",
  "rustok-channel-embedded",
  "rustok-channel-ports",
  "rustok-core",
  "rustok-events",
  "rustok-events-module",
+ "rustok-tenant-ports",
  "rustok-test-utils",
  "rustok-translation-targets",
  "sea-orm",
@@ -13847,7 +13847,9 @@ dependencies = [
  "rustok-auth-ports",
  "rustok-auth-ui",
  "rustok-channel",
+ "rustok-channel-ports",
  "rustok-core",
+ "rustok-grid-leptos",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "rustok-ui-leptos",
@@ -13881,6 +13883,8 @@ dependencies = [
  "protoc-bin-vendored",
  "rustok-api",
  "sea-orm",
+ "serde",
+ "serde_json",
  "sha2 0.11.3",
  "subtle",
  "thiserror 2.0.21",
@@ -14901,6 +14905,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "flex",
+ "flex-ports",
  "hex",
  "prometheus",
  "rustok-api",
@@ -16390,6 +16395,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "flex",
+ "flex-ports",
  "futures-util",
  "hex",
  "rust_decimal",
@@ -17924,6 +17930,7 @@ dependencies = [
  "chrono",
  "eyre",
  "flex",
+ "flex-ports",
  "futures-util",
  "hex",
  "http-body",
@@ -17942,6 +17949,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rust-embed",
  "rustok-accounting",
+ "rustok-accounting-ports",
  "rustok-admin",
  "rustok-ai",
  "rustok-api",
@@ -18056,8 +18064,10 @@ dependencies = [
  "rustok-tax",
  "rustok-tax-ports",
  "rustok-taxonomy",
+ "rustok-taxonomy-ports",
  "rustok-telemetry",
  "rustok-tenant",
+ "rustok-tenant-ports",
  "rustok-test-utils",
  "rustok-translation",
  "rustok-translation-admin",
@@ -18434,6 +18444,8 @@ dependencies = [
  "chrono",
  "hex",
  "rustok-api",
+ "rustok-channel",
+ "rustok-channel-ports",
  "rustok-core",
  "rustok-events",
  "rustok-outbox",
@@ -19173,9 +19185,9 @@ checksum = "1bc711410fbe7399f390ca1c3b60ad0f53f80e95c5eb935e52268a0e2cd49acc"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -19227,18 +19239,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",

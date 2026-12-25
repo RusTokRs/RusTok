@@ -174,3 +174,135 @@ fn validate_revision(category_id: Uuid, revision: i64) -> TaxonomyResult<()> {
     }
     Ok(())
 }
+
+/// Native adapter for the portable Category revision contract.
+struct NativeCategoryRevision;
+pub fn in_process_taxonomy_category_revision_port()
+-> rustok_taxonomy_ports::SharedTaxonomyCategoryRevisionPort<DatabaseTransaction> {
+    std::sync::Arc::new(NativeCategoryRevision)
+}
+
+fn revision_port_error(error: TaxonomyError) -> rustok_api::PortError {
+    use rustok_api::PortError;
+    match error {
+        TaxonomyError::TermNotFound(_) => {
+            PortError::not_found("taxonomy.category_absent", "Category is absent")
+        }
+        TaxonomyError::Conflict(_) => PortError::conflict(
+            "taxonomy.category_revision_conflict",
+            "Category revision changed",
+        ),
+        TaxonomyError::Validation(_) => PortError::validation(
+            "taxonomy.category_revision_invalid",
+            "Category revision request is invalid",
+        ),
+        other => {
+            tracing::warn!(%other,"Category owner revision operation failed");
+            PortError::unavailable(
+                "taxonomy.category_revision_unavailable",
+                "Category owner revision is unavailable",
+            )
+        }
+    }
+}
+fn proof(
+    tenant_id: Uuid,
+    row: TaxonomyCategoryOwnerRevision,
+) -> rustok_taxonomy_ports::TaxonomyCategoryRevisionProof {
+    rustok_taxonomy_ports::TaxonomyCategoryRevisionProof {
+        tenant_id,
+        category_id: row.category_id,
+        revision: row.revision,
+    }
+}
+#[async_trait::async_trait]
+impl rustok_taxonomy_ports::TaxonomyCategoryRevisionPort<DatabaseTransaction>
+    for NativeCategoryRevision
+{
+    async fn read_on(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<rustok_taxonomy_ports::TaxonomyCategoryRevisionProof>, rustok_api::PortError>
+    {
+        rustok_taxonomy_ports::validate_category_revision_ids(tenant_id, ids)?;
+        let rows = load_category_owner_revisions_in(tx, tenant_id, ids)
+            .await
+            .map_err(revision_port_error)?
+            .into_iter()
+            .map(|row| proof(tenant_id, row))
+            .collect::<Vec<_>>();
+        rustok_taxonomy_ports::verify_category_revision_batch(tenant_id, ids, &rows)?;
+        Ok(rows)
+    }
+    async fn list_on(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        after: Option<Uuid>,
+        limit: u16,
+    ) -> Result<rustok_taxonomy_ports::TaxonomyCategoryRevisionPage, rustok_api::PortError> {
+        if tenant_id.is_nil()
+            || after.is_some_and(|id| id.is_nil())
+            || limit == 0
+            || limit > MAX_TAXONOMY_CATEGORY_OWNER_PAGE
+        {
+            return Err(rustok_api::PortError::validation(
+                "taxonomy.category_page_invalid",
+                "Category owner page is invalid",
+            ));
+        }
+        let rows = list_category_owner_revisions_in(tx, tenant_id, after, limit)
+            .await
+            .map_err(revision_port_error)?;
+        let page = rustok_taxonomy_ports::TaxonomyCategoryRevisionPage {
+            tenant_id,
+            after,
+            limit,
+            categories: rows
+                .categories
+                .into_iter()
+                .map(|row| proof(tenant_id, row))
+                .collect(),
+            next_after: rows.next_after,
+        };
+        page.verify(tenant_id, after, limit)?;
+        Ok(page)
+    }
+    async fn lock_in_tx(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+    ) -> Result<rustok_taxonomy_ports::TaxonomyCategoryRevisionProof, rustok_api::PortError> {
+        rustok_taxonomy_ports::validate_category_revision_ids(tenant_id, &[category_id])?;
+        let row = proof(
+            tenant_id,
+            lock_category_owner_revision_in_tx(tx, tenant_id, category_id)
+                .await
+                .map_err(revision_port_error)?,
+        );
+        row.verify(tenant_id, category_id)?;
+        Ok(row)
+    }
+    async fn advance_in_tx(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        expected: i64,
+    ) -> Result<rustok_taxonomy_ports::TaxonomyCategoryRevisionProof, rustok_api::PortError> {
+        rustok_taxonomy_ports::validate_category_revision_ids(tenant_id, &[category_id])?;
+        let revision = advance_category_owner_revision_in_tx(tx, tenant_id, category_id, expected)
+            .await
+            .map_err(revision_port_error)?;
+        let row = rustok_taxonomy_ports::TaxonomyCategoryRevisionProof {
+            tenant_id,
+            category_id,
+            revision,
+        };
+        row.verify_advanced(tenant_id, category_id, expected)?;
+        Ok(row)
+    }
+}

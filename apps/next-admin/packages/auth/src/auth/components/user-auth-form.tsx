@@ -1,4 +1,5 @@
 'use client';
+import type { LoginTenant } from '@/shared/api/auth-server';
 import { adminSignInDestination } from '@/shared/api/auth-session';
 import { submitAdminCredentials } from '@/shared/api/auth-credentials';
 import { Button } from '@/shared/ui/shadcn/button';
@@ -9,21 +10,22 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
 
-export default function UserAuthForm() {
+export default function UserAuthForm({ tenant }: { tenant: LoginTenant }) {
   const t = useTranslations('auth');
   const searchParams = useSearchParams();
   const callbackUrl = adminSignInDestination(searchParams.get('callbackUrl'));
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [tenantSlug, setTenantSlug] = useState('demo');
+  const [enteredSlug, setEnteredSlug] = useState('');
+  const tenantSlug = tenant.mode === 'fixed' ? tenant.slug : enteredSlug.trim();
   const [isLoading, setIsLoading] = useState(false);
   const submitting = useRef(false);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting.current) return;
-    if (!email.trim() || !password || !tenantSlug.trim()) {
+    if (!email.trim() || !password || !tenantSlug) {
       toast.error(t('errorRequired'));
       return;
     }
@@ -34,7 +36,7 @@ export default function UserAuthForm() {
       action: 'login',
       email: email.trim(),
       password,
-      tenantSlug: tenantSlug.trim()
+      tenantSlug
     });
 
     if (outcome.kind === 'confirmed') {
@@ -59,17 +61,19 @@ export default function UserAuthForm() {
 
   return (
     <form onSubmit={onSubmit} className='w-full space-y-4'>
-      <div className='space-y-2'>
-        <Label htmlFor='tenant'>{t('tenantLabel')}</Label>
-        <Input
-          id='tenant'
-          placeholder='demo'
-          value={tenantSlug}
-          onChange={(e) => setTenantSlug(e.target.value)}
-          disabled={isLoading}
-          required
-        />
-      </div>
+      {tenant.mode === 'select' && (
+        <div className='space-y-2'>
+          <Label htmlFor='tenant'>{t('tenantLabel')}</Label>
+          <Input
+            id='tenant'
+            placeholder='demo'
+            value={enteredSlug}
+            onChange={(e) => setEnteredSlug(e.target.value)}
+            disabled={isLoading}
+            required
+          />
+        </div>
+      )}
       <div className='space-y-2'>
         <Label htmlFor='email'>{t('emailLabel')}</Label>
         <Input

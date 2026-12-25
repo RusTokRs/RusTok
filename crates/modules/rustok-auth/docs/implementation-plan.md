@@ -1,5 +1,61 @@
 # Implementation plan for `rustok-auth`
 
+## Public Auth reference boundary (2026-12-24 CodeGraph review)
+
+The historical user-field trigger is Auth's only direct Flex source reference.
+Under MP-05 the shared DDL remains in the consolidated Flex owner. Auth imports
+only the migration feature; this is not a serving operation or a new public
+contract.
+
+The former strict port blocker was the embedded SeaORM adapter in
+[`rustok-auth-ports`](../ports/Cargo.toml). CodeGraph and source confirm four
+operations: Channel active OAuth reference admission, Channel ordered cascade
+parent pinning, the REST/native Admin localized application directory, and the
+server's trusted client-ID resolution. None needs the Auth credential engine.
+The native owner adapter now lives in Auth; the clean portable package declares
+selected read and generic transaction interfaces and verifies exact namespace,
+active/unrevoked evidence and ordered parent proofs. Auth owns the SQL and
+retains non-waiting locks and ambiguous-identity refusal. Channel uses only
+selected providers; the host publishes the same bindings to REST, native SSR
+and middleware. No remote transaction is claimed. Strict Auth layout passes.
+Real runtime verification is recorded in the unified plan.
+The native selected directory/identity and exact reference tests passed;
+Channel's PostgreSQL lifecycle matrix passed with absent and forged provider
+refusal before mutation. The broader Auth lib run has one independently
+reproduced unrelated JWT test failure (`cluster_drain_fences_old_holders_before_advancing`):
+the fixture still calls cluster `publish` without the granted lease deadline
+required by `publish_inner`. Reconcile the fixture with the durable grant
+contract separately; production JWT logic was unchanged.
+
+## Selected User/Flex value boundary (2026-12-24)
+
+Auth owns the user aggregate, identity and RBAC admission. The host's existing
+historical definition adapter supplies the schema under the shared generation
+fence, after the established tenant/user/module-policy/RBAC locks. The Auth
+`user_flex` owner adapter uses the pure field semantics and selected
+`flex-ports` native participant. Create prepares defaults inside each admitted
+transaction, explicit custom-field update reads the exact locale inside the
+locked user transaction, and ordinary unrelated updates leave fields unchanged.
+A disabled Flex policy rejects explicit edits but does not block account
+creation without custom fields. Exact replacement verifies scope and readback
+before commit. The Flex-admin update and clear route use the same owner helper;
+GraphQL reads the live scoped user, schema and localized values in one snapshot,
+not stale metadata from a previously materialized user or a locally constructed
+provider. Account deletion is reversible deactivation; fields are retained.
+No mounted hard-delete writer was found. Historical definition authority and
+Tenant locale standardization remain in the shared Flex conformity queue.
+Verification: the selected User native contract scenario passed on SQLite
+and real PostgreSQL 16.13, including exact-locale fallback, unrelated reserved
+keys, missing participant, foreign tenant/donor and forged write/read/cleanup
+evidence with transaction rollback. Auth strict FBA layout and locked normal/
+build graph (default and GraphQL) confirm only Flex migrations plus the public
+contract package. The focused source guard, Auth admin boundary and Flex
+multilingual/standalone verifiers, FBA table and documentation checks passed.
+The full CodeGraph second pass is not certified: the caller index was stale,
+so source/Cargo references were checked independently. Locked production server check (`mod-forum,mod-flex`) passed in 4m16s.
+The extended native administrative regression is authored but not executed by
+these owner-level scenarios.
+
 ## Current state
 
 `rustok-auth` is the mandatory core capability for JWT, claims, credential and

@@ -91,12 +91,17 @@ function assertChannelRequestFacts() {
   );
   assertContains(
     resolvedFactsBody,
-    /rustok_auth_ports::embedded::read_active_oauth_application_id_by_client\(\s*ctx\.db\(\),\s*tenant_id,\s*client_id,?\s*\)/,
+    /reader\s*\.read_active_oauth_application_id_by_client\(\s*tenant_id,\s*client_id,?\s*\)/,
     `${relativePath}: Custom routers must resolve a public client ID within the current tenant`,
   );
-  const authReference = readRepo("crates/modules/rustok-auth/ports/src/embedded.rs");
   assertContains(
-    functionBody(authReference, "read_active_oauth_application_id_by_client"),
+    resolvedFactsBody,
+    /identity\s*\.verify_scope\(tenant_id,\s*client_id\)/,
+    `${relativePath}: OAuth routing must verify the selected provider's exact tenant and client identity`,
+  );
+  const authReference = readRepo("crates/modules/rustok-auth/src/oauth_reference.rs");
+  assertContains(
+    functionBody(authReference, "read_active_oauth_application_id_by_client_on"),
     "SELECT id FROM oauth_apps WHERE tenant_id = $1 AND client_id = $2 AND is_active = TRUE AND revoked_at IS NULL LIMIT 2",
     "Auth must project only an exact active application identity, without reading private credentials",
   );

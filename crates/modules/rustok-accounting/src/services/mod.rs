@@ -1,5 +1,5 @@
 mod balance;
-pub mod document_fields;
+pub(crate) mod document_fields;
 mod journal;
 pub(crate) mod stock_links;
 mod storage;

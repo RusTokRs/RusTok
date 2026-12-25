@@ -242,7 +242,8 @@ mod tests {
             migration.up(&schema).await?;
         }
         // Forum's owner trigger requires the singleton generation owned by Flex.
-        flex::cache_generation::create_field_definition_cache_generation_table(&schema).await?;
+        crate::field_cache_test_support::create_field_definition_cache_generation_table(&schema)
+            .await?;
         for migration in ForumModule.migrations() {
             migration.up(&schema).await?;
         }

@@ -69,7 +69,8 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
                 request_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, \
                 idempotency_key TEXT NOT NULL, request_hash TEXT NOT NULL, request JSON NOT NULL, \
                 result JSON NOT NULL, result_hash TEXT NOT NULL, attempt INTEGER NOT NULL, \
-                status TEXT NOT NULL, revision INTEGER NOT NULL\
+                status TEXT NOT NULL, revision INTEGER NOT NULL, execution_claim_id TEXT NULL, \
+                settled_claim_id TEXT NULL, lease_expires_at TEXT NULL, claimed_at TEXT NULL, completed_at TEXT NULL\
              )",
         "CREATE TABLE registry_publish_requests (\
                 id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL, \
@@ -142,8 +143,8 @@ async fn platform_build_stage_receipt_rejects_changed_context_or_privilege() {
     database
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            "INSERT INTO module_build_requests (request_id, tenant_id, project_id, idempotency_key, request_hash, request, result, result_hash, attempt, status, revision) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'completed', 3)"
+            "INSERT INTO module_build_requests (request_id, tenant_id, project_id, idempotency_key, request_hash, request, result, result_hash, attempt, status, revision, settled_claim_id, claimed_at, completed_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'completed', 3, '00000000-0000-0000-0000-000000000001', '2000-01-01T00:00:00.000+00:00', '2000-01-01T00:01:00.000+00:00')"
                 .to_string(),
             vec![
                 build_request_id.to_string().into(),

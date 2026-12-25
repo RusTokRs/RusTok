@@ -80,6 +80,10 @@ const AUTH_GRAPHQL: Owners = &[
     ("ChangePasswordInput", &["current_password", "new_password"]),
     ("AcceptInviteInput", &["token", "password", "name"]),
 ];
+const SIEM_WEBHOOK: Owners = &[(
+    "SiemWebhookConfig",
+    &["url", "auth_header", "extra_headers"],
+)];
 const SECURITY_POLICY: Owners = &[("SecurityPolicy", &["captcha_secret_key"])];
 const SECURITY_POLICY_INPUT: Owners = &[("UpdateSecurityPolicyInput", &["captcha_secret_key"])];
 const SECURITY_POLICY_MODEL: Owners = &[("Model", &["captcha_secret_key"])];
@@ -162,7 +166,7 @@ fn string_type(ty: &Type) -> bool {
             || plain_path(&p.path, &["alloc", "string", "String"])))
 }
 
-fn raw_type(ty: &Type) -> bool {
+fn raw_type(ty: &Type, siem_headers: bool) -> bool {
     if string_type(ty) {
         return true;
     }
@@ -183,7 +187,10 @@ fn raw_type(ty: &Type) -> bool {
         || path_names(&p.path, &["alloc", "vec", "Vec"]);
     let string_map = path_names(&p.path, &["BTreeMap"])
         || path_names(&p.path, &["std", "collections", "BTreeMap"])
-        || path_names(&p.path, &["alloc", "collections", "BTreeMap"]);
+        || path_names(&p.path, &["alloc", "collections", "BTreeMap"])
+        || (siem_headers
+            && (path_names(&p.path, &["HashMap"])
+                || path_names(&p.path, &["std", "collections", "HashMap"])));
     if p.path
         .segments
         .iter()
@@ -472,6 +479,8 @@ pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding>
         AUTH_UI_SESSION
     } else if path.ends_with("crates/modules/rustok-auth/src/rest.rs") {
         AUTH_REST
+    } else if path.ends_with("crates/libs/rustok-core/src/security/audit.rs") {
+        SIEM_WEBHOOK
     } else if path.ends_with("crates/modules/rustok-security/src/domain/mod.rs") {
         SECURITY_POLICY
     } else if path.ends_with("crates/modules/rustok-security/src/dto/mod.rs") {
@@ -526,7 +535,10 @@ pub(in crate::hygiene) fn scan(path: &Path, file: &syn::File) -> Vec<AstFinding>
                 let name = field.ident.as_ref()?;
                 (!conditional_attributes(&field.attrs)
                     && names.iter().any(|expected| name == *expected)
-                    && raw_type(&field.ty))
+                    && raw_type(
+                        &field.ty,
+                        item.ident == "SiemWebhookConfig" && name == "extra_headers",
+                    ))
                 .then_some(name)
             })
             .collect();

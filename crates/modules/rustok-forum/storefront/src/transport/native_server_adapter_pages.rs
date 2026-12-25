@@ -137,6 +137,7 @@ async fn storefront_forum_topic_page_native(
                 ),
                 None => ForumStorefrontReadStateService::new(db.clone(), event_bus.clone()),
             }
+            .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
             .with_settings_providers(settings_providers.clone());
             let page = service
                 .list_topics_with_unread_audience_visible(
@@ -183,6 +184,7 @@ async fn storefront_forum_topic_page_native(
             ),
             None => ForumTopicAudienceListService::new(db.clone(), event_bus.clone()),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_settings_providers(settings_providers);
         let page = service
             .list_public_storefront_visible_with_locale_fallback(

@@ -295,6 +295,30 @@ async fn cookie_operation<T: 'static>(
     }
 }
 
+/// Bootstrap is a public host decision, before a tenant-bound transport
+/// can be selected. Embedded SSR supplies it on the admitted request.
+pub async fn login_tenant() -> Result<rustok_api::context::LoginTenant, AuthError> {
+    use rustok_api::context::LoginTenant;
+    #[cfg(feature = "ssr")]
+    if let Some(binding) = leptos::prelude::use_context::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<LoginTenant>().cloned())
+    {
+        return Ok(binding);
+    }
+    let discovery = cookie_adapter::login_tenant();
+    // Browser fetch stays on the originating WASM thread. Leptos resources
+    // require a Send future even for this single-threaded transport.
+    #[cfg(target_arch = "wasm32")]
+    let discovery = send_wrapper::SendWrapper::new(discovery);
+    let binding = discovery.await?;
+    if let LoginTenant::Fixed { slug } = &binding
+        && (slug.is_empty() || slug.trim() != slug)
+    {
+        return Err(AuthError::Network);
+    }
+    Ok(binding)
+}
+
 pub async fn sign_in(
     email: String,
     password: String,

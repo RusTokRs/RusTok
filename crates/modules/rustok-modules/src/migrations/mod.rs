@@ -178,6 +178,7 @@ mod m20261224_000349_registry_validation_job_claims;
 mod m20261224_000350_registry_decision_receipts;
 mod m20261224_000351_registry_command_receipts;
 pub(crate) mod m20261224_000352_module_build_execution_fence;
+pub(crate) mod m20261225_000353_module_build_settlement;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -363,7 +364,36 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261224_000350_registry_decision_receipts::Migration),
         Box::new(m20261224_000351_registry_command_receipts::Migration),
         Box::new(m20261224_000352_module_build_execution_fence::Migration),
+        Box::new(m20261225_000353_module_build_settlement::Migration),
     ]
+}
+
+/// Test-only host prerequisite for the full SQLite Modules migration chain.
+/// Production composition creates this table through the platform migrator.
+/// Keep it empty: absence of the active head must never grant build authority.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn install_sqlite_platform_state_fixture(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), sea_orm::DbErr> {
+    use sea_orm::{ConnectionTrait, DbBackend, DbErr};
+    if db.get_database_backend() != DbBackend::Sqlite {
+        return Err(DbErr::Custom(
+            "platform state fixture requires SQLite".into(),
+        ));
+    }
+    db.execute_unprepared(
+        "CREATE TABLE platform_state (
+            id TEXT PRIMARY KEY NOT NULL,
+            revision BIGINT NOT NULL DEFAULT 1,
+            manifest_json JSON NOT NULL,
+            manifest_hash TEXT NOT NULL,
+            updated_by TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )",
+    )
+    .await?;
+    Ok(())
 }
 
 fn artifact_data_storage_table(table: &str) -> Result<&str, sea_orm::DbErr> {

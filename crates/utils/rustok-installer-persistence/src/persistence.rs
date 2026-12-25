@@ -580,6 +580,29 @@ impl InstallerPersistenceService {
             .await
     }
 
+    /// Only a completed installation identifies a workspace. Repeated attempts for
+    /// that workspace agree, whereas missing or conflicting identities fail closed.
+    pub async fn installed_tenant_id(&self) -> Result<Option<Uuid>, sea_orm::DbErr> {
+        let ids = install_session::Entity::find()
+            .select_only()
+            .column(install_session::Column::TenantId)
+            .distinct()
+            .filter(
+                install_session::Column::Status.eq(install_state_value(InstallState::Completed)),
+            )
+            .limit(2)
+            .into_tuple::<Option<Uuid>>()
+            .all(&self.db)
+            .await?;
+        match ids.as_slice() {
+            [] => Ok(None),
+            [Some(id)] if !id.is_nil() => Ok(Some(*id)),
+            _ => Err(sea_orm::DbErr::Custom(
+                "Completed installations must identify one non-nil tenant".into(),
+            )),
+        }
+    }
+
     pub async fn has_completed_session(&self) -> Result<bool, sea_orm::DbErr> {
         install_session::Entity::find()
             .filter(

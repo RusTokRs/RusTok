@@ -1,6 +1,6 @@
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    QueryFilter, TransactionTrait,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -14,24 +14,78 @@ use flex::PRODUCT_ENTITY_TYPE;
     reason = "Imports conditionally consumed depending on activated module feature flags"
 )]
 use flex::{
-    AttachedEntityRef, FlexMappedErrorKind, ORDER_ENTITY_TYPE, TAXONOMY_CATEGORY_ENTITY_TYPE,
-    TOPIC_ENTITY_TYPE, USER_ENTITY_TYPE, delete_attached_localized_values,
-    delete_generic_attached_values, load_exact_locale_values, load_generic_attached_schema,
-    load_generic_attached_shared_values, load_localized_values_by_locale,
-    lock_attached_translation_schema_in_tx, map_flex_error, merge_donor_flex_metadata,
-    persist_localized_values, persist_prepared_generic_attached_values,
-    prepare_attached_values_create, prepare_attached_values_update,
-    prepare_generic_attached_values_update, record_flex_attached_translation_deleted_in_tx,
-    resolve_attached_payload, resolve_generic_attached_values, split_donor_metadata,
+    FlexMappedErrorKind, ORDER_ENTITY_TYPE, TAXONOMY_CATEGORY_ENTITY_TYPE, TOPIC_ENTITY_TYPE,
+    USER_ENTITY_TYPE, map_flex_error,
 };
-use rustok_core::field_schema::{CustomFieldsSchema, FlexError};
+use flex_ports::{
+    FlexAttachedValuesTransactionPort, FlexGenericDonor, FlexGenericScope, FlexGenericWriteKind,
+    SharedFlexAttachedValuesTransactionPort, SharedFlexGenericAttachedValuesTransactionPort,
+};
+#[cfg(test)]
+use rustok_core::field_schema::CustomFieldsSchema;
+use rustok_core::field_schema::FlexError;
+use rustok_taxonomy_ports::{SharedTaxonomyCategoryRevisionPort, verify_category_revision_batch};
+type DonorValuesPort = SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>;
+
+#[derive(Clone)]
+pub struct CategoryFlexRuntime {
+    storage: SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction>,
+    owner: SharedTaxonomyCategoryRevisionPort<DatabaseTransaction>,
+}
+impl CategoryFlexRuntime {
+    pub fn new(
+        storage: SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction>,
+        owner: SharedTaxonomyCategoryRevisionPort<DatabaseTransaction>,
+    ) -> Self {
+        Self { storage, owner }
+    }
+}
+#[cfg(feature = "mod-taxonomy")]
+fn category_scope(tenant_id: Uuid, entity_id: Uuid) -> FlexGenericScope {
+    FlexGenericScope {
+        tenant_id,
+        donor: FlexGenericDonor::TaxonomyCategory,
+        entity_id,
+    }
+}
+#[cfg(feature = "mod-taxonomy")]
+fn selected_category(runtime: Option<&CategoryFlexRuntime>) -> ServerResult<&CategoryFlexRuntime> {
+    runtime
+        .ok_or_else(|| Error::Message("Selected Category Flex/Taxonomy runtime unavailable".into()))
+}
+#[cfg(feature = "mod-taxonomy")]
+fn category_port_error(error: rustok_api::PortError) -> Error {
+    use rustok_api::PortErrorKind;
+    match error.kind {
+        PortErrorKind::NotFound => Error::NotFound,
+        PortErrorKind::Validation => Error::BadRequest(error.message),
+        PortErrorKind::Conflict => Error::Conflict(error.message),
+        PortErrorKind::Forbidden => Error::Forbidden(error.message),
+        _ => Error::Message(format!(
+            "Category attached provider rejected the operation: {}",
+            error.code
+        )),
+    }
+}
+
+#[cfg(any(feature = "mod-order", feature = "mod-forum"))]
+fn selected_donor_port(
+    port: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+) -> ServerResult<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>> {
+    port.ok_or_else(|| {
+        Error::Message("Selected native Flex attached-value participant is unavailable".into())
+    })
+}
+
 #[cfg(feature = "mod-product")]
 use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
 #[cfg(feature = "mod-product")]
 use std::sync::Arc;
 
 use crate::error::{Error, Result as ServerResult};
+#[cfg(test)]
 use crate::services::order_field_service::OrderFieldService;
+#[cfg(test)]
 use crate::services::topic_field_service::TopicFieldService;
 use crate::services::user_field_service::UserFieldService;
 
@@ -40,6 +94,7 @@ pub use flex::PreparedAttachedValuesWrite;
 pub struct FlexAttachedValuesService;
 
 impl FlexAttachedValuesService {
+    #[cfg(test)]
     pub async fn prepare_create(
         db: &DatabaseConnection,
         tenant_id: Uuid,
@@ -48,9 +103,10 @@ impl FlexAttachedValuesService {
         payload: Option<Value>,
     ) -> Result<PreparedAttachedValuesWrite, FlexError> {
         let schema = load_schema(db, tenant_id, entity_type).await?;
-        prepare_attached_values_create(schema, payload, locale)
+        rustok_auth::user_flex::prepare_create(schema, payload, locale)
     }
 
+    #[cfg(test)]
     pub async fn prepare_update(
         db: &DatabaseConnection,
         tenant_id: Uuid,
@@ -60,110 +116,36 @@ impl FlexAttachedValuesService {
         existing_metadata: &Value,
         payload: Option<Value>,
     ) -> Result<PreparedAttachedValuesWrite, FlexError> {
-        let schema = load_schema(db, tenant_id, entity_type).await?;
-        prepare_attached_values_update(
-            db,
-            AttachedEntityRef {
-                tenant_id,
-                entity_type,
-                entity_id,
-            },
-            schema,
-            locale,
-            existing_metadata,
-            payload,
-        )
-        .await
-    }
-
-    /// Prepare a user custom-field update against the caller's transaction.
-    ///
-    /// The user row must already be locked by the caller so localized values are
-    /// read after the mutation fence, preventing concurrent patches from
-    /// overwriting one another with stale locale snapshots.
-    pub async fn prepare_user_update<C>(
-        db: &C,
-        tenant_id: Uuid,
-        entity_id: Uuid,
-        locale: &str,
-        existing_metadata: &Value,
-        payload: Option<Value>,
-    ) -> Result<PreparedAttachedValuesWrite, FlexError>
-    where
-        C: ConnectionTrait,
-    {
-        let schema = UserFieldService::get_schema(db, tenant_id).await?;
-        prepare_attached_values_update(
-            db,
-            AttachedEntityRef {
-                tenant_id,
-                entity_type: USER_ENTITY_TYPE,
-                entity_id,
-            },
-            schema,
-            locale,
-            existing_metadata,
-            payload,
-        )
-        .await
-    }
-
-    pub async fn resolve_merged_payload(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-        shared_metadata: &Value,
-        preferred_locale: &str,
-        tenant_default_locale: &str,
-    ) -> Result<Option<Value>, FlexError> {
-        let schema = load_schema(db, tenant_id, entity_type).await?;
-        resolve_attached_payload(
-            db,
-            AttachedEntityRef {
-                tenant_id,
-                entity_type,
-                entity_id,
-            },
-            schema,
-            shared_metadata,
-            preferred_locale,
-            tenant_default_locale,
-        )
-        .await
-    }
-    /// Explicit detached exact-locale mutation for a registered local donor.
-    /// Serving GraphQL uses the same persistence path with transaction-bound
-    /// lifecycle admission. Category retains its schema-generation/revision law.
-    #[tracing::instrument(skip(db, payload), fields(tenant_id = %tenant_id, entity_type = %entity_type, entity_id = %entity_id, locale = %locale))]
-    pub async fn update_registered_generic_values(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-        locale: &str,
-        payload: Option<Value>,
-    ) -> ServerResult<()> {
-        let (txn, user) = AttachedWriteAdmission::Detached
-            .begin(db, tenant_id, entity_type, entity_id)
+        if entity_type != USER_ENTITY_TYPE {
+            return Err(FlexError::UnknownEntityType(entity_type.into()));
+        }
+        let txn = super::read_snapshot::begin_read_snapshot(db)
             .await
-            .map_err(map_flex_host_error)?;
-        Self::update_registered_generic_values_in_tx(
-            txn,
-            user,
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let schema = UserFieldService::get_schema(&txn, tenant_id).await?;
+        let port = flex::in_process_attached_values_transaction_port();
+        let prepared = rustok_auth::user_flex::prepare_update_in_tx(
+            &txn,
+            Some(port.as_ref()),
             tenant_id,
-            entity_type,
             entity_id,
+            schema,
             locale,
+            existing_metadata,
             payload,
         )
-        .await
-        .map(|_| ())
+        .await?;
+        txn.commit()
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(prepared)
     }
 
     async fn update_registered_generic_values_in_tx(
         txn: sea_orm::DatabaseTransaction,
         user: Option<crate::models::users::Model>,
+        donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+        category: Option<&CategoryFlexRuntime>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -173,28 +155,28 @@ impl FlexAttachedValuesService {
         match entity_type {
             USER_ENTITY_TYPE => {
                 let user = user.ok_or(Error::NotFound)?;
+                flex::lock_field_definition_generation_in_tx(&txn)
+                    .await
+                    .map_err(map_flex_host_error)?;
                 let schema = UserFieldService::get_schema(&txn, tenant_id)
                     .await
                     .map_err(map_flex_host_error)?;
-                let entity = attached_ref(tenant_id, entity_type, entity_id);
-                let prepared = prepare_attached_values_update(
+                let prepared = rustok_auth::user_flex::prepare_update_in_tx(
                     &txn,
-                    entity,
-                    schema.clone(),
+                    donor_values,
+                    tenant_id,
+                    entity_id,
+                    schema,
                     locale,
                     &user.metadata,
                     payload,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
-
-                let new_metadata = match prepared.metadata.as_ref() {
-                    Some(flex_meta) => {
-                        merge_donor_flex_metadata(&schema, &user.metadata, flex_meta)
-                    }
-                    None => user.metadata.clone(),
-                };
-
+                let new_metadata = prepared
+                    .metadata
+                    .clone()
+                    .unwrap_or_else(|| user.metadata.clone());
                 let mut active: crate::models::_entities::users::ActiveModel = user.into();
                 active.metadata = sea_orm::ActiveValue::Set(new_metadata);
                 active.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().into());
@@ -204,15 +186,27 @@ impl FlexAttachedValuesService {
                     prepared.locale.as_deref(),
                     prepared.localized_values.as_ref(),
                 ) {
-                    persist_localized_values(&txn, tenant_id, entity_type, entity_id, loc, values)
-                        .await
-                        .map_err(map_flex_host_error)?;
+                    rustok_auth::user_flex::persist_in_tx(
+                        &txn,
+                        donor_values,
+                        tenant_id,
+                        entity_id,
+                        loc,
+                        values,
+                    )
+                    .await
+                    .map_err(map_flex_host_error)?;
                 }
             }
             #[cfg(feature = "mod-order")]
             ORDER_ENTITY_TYPE => {
                 rustok_order::services::OrderService::update_flex_attached_values_in_tx(
-                    &txn, tenant_id, entity_id, locale, payload,
+                    &txn,
+                    selected_donor_port(donor_values)?,
+                    tenant_id,
+                    entity_id,
+                    locale,
+                    payload,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
@@ -220,14 +214,27 @@ impl FlexAttachedValuesService {
             #[cfg(feature = "mod-forum")]
             TOPIC_ENTITY_TYPE => {
                 rustok_forum::services::TopicService::update_flex_attached_values_in_tx(
-                    &txn, tenant_id, entity_id, locale, payload,
+                    &txn,
+                    selected_donor_port(donor_values)?,
+                    tenant_id,
+                    entity_id,
+                    locale,
+                    payload,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
             }
             #[cfg(feature = "mod-taxonomy")]
             TAXONOMY_CATEGORY_ENTITY_TYPE => {
-                update_category_values_in_tx(&txn, tenant_id, entity_id, locale, payload).await?;
+                update_category_values_in_tx(
+                    &txn,
+                    selected_category(category)?,
+                    tenant_id,
+                    entity_id,
+                    locale,
+                    payload,
+                )
+                .await?;
             }
             other => {
                 return Err(Error::BadRequest(format!(
@@ -240,6 +247,8 @@ impl FlexAttachedValuesService {
         // after the original write has already committed.
         let values = Self::resolve_registered_generic_values_in(
             &txn,
+            donor_values,
+            category,
             tenant_id,
             entity_type,
             entity_id,
@@ -251,8 +260,10 @@ impl FlexAttachedValuesService {
         Ok(values)
     }
 
-    pub async fn resolve_registered_generic_values(
+    pub(crate) async fn resolve_registered_generic_values_with_port(
         db: &DatabaseConnection,
+        donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+        category: Option<&CategoryFlexRuntime>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -263,6 +274,8 @@ impl FlexAttachedValuesService {
         let txn = super::read_snapshot::begin_read_snapshot(db).await?;
         let result = Self::resolve_registered_generic_values_in(
             &txn,
+            donor_values,
+            category,
             tenant_id,
             entity_type,
             entity_id,
@@ -274,8 +287,10 @@ impl FlexAttachedValuesService {
         Ok(result)
     }
 
-    async fn resolve_registered_generic_values_in<C: ConnectionTrait>(
-        db: &C,
+    async fn resolve_registered_generic_values_in(
+        db: &DatabaseTransaction,
+        donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+        category: Option<&CategoryFlexRuntime>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -284,7 +299,7 @@ impl FlexAttachedValuesService {
     ) -> ServerResult<Option<Value>> {
         match entity_type {
             USER_ENTITY_TYPE => {
-                let schema = load_schema(db, tenant_id, entity_type)
+                let schema = UserFieldService::get_schema(db, tenant_id)
                     .await
                     .map_err(map_flex_host_error)?;
                 let user = crate::models::_entities::users::Entity::find_by_id(entity_id)
@@ -292,10 +307,12 @@ impl FlexAttachedValuesService {
                     .one(db)
                     .await?
                     .ok_or(Error::NotFound)?;
-                resolve_attached_payload(
+                rustok_auth::user_flex::read_on(
                     db,
-                    attached_ref(tenant_id, entity_type, entity_id),
-                    schema,
+                    donor_values,
+                    tenant_id,
+                    entity_id,
+                    &schema,
                     &user.metadata,
                     preferred_locale,
                     tenant_default_locale,
@@ -307,6 +324,7 @@ impl FlexAttachedValuesService {
             ORDER_ENTITY_TYPE => {
                 rustok_order::services::OrderService::read_flex_attached_values_on(
                     db,
+                    selected_donor_port(donor_values)?,
                     tenant_id,
                     entity_id,
                     preferred_locale,
@@ -319,52 +337,36 @@ impl FlexAttachedValuesService {
             TOPIC_ENTITY_TYPE => {
                 rustok_forum::services::TopicService::read_flex_attached_values_on(
                     db,
+                    selected_donor_port(donor_values)?,
                     tenant_id,
                     entity_id,
                     preferred_locale,
                     tenant_default_locale,
                 )
-                .await
-                .map_err(map_flex_host_error)
-            }
-            #[cfg(feature = "mod-accounting")]
-            ACCOUNTING_DOCUMENT_ENTITY_TYPE => {
-                let schema = load_schema(db, tenant_id, entity_type)
-                    .await
-                    .map_err(map_flex_host_error)?;
-                rustok_accounting::document_fields::AccountingDocument {
-                    tenant_id,
-                    journal_id: entity_id,
-                }
-                .read_fields(db, &schema, preferred_locale, tenant_default_locale)
                 .await
                 .map_err(map_flex_host_error)
             }
             #[cfg(feature = "mod-taxonomy")]
             TAXONOMY_CATEGORY_ENTITY_TYPE => {
-                let schema = load_schema(db, tenant_id, entity_type)
+                let runtime = selected_category(category)?;
+                let scope = category_scope(tenant_id, entity_id);
+                let owner = runtime
+                    .owner
+                    .read_on(db, tenant_id, &[entity_id])
                     .await
-                    .map_err(map_flex_host_error)?;
-                let exists = rustok_taxonomy::taxonomy_term_identity_exists(
-                    db,
-                    tenant_id,
-                    rustok_taxonomy::TaxonomyTermKind::Category,
-                    entity_id,
-                )
-                .await
-                .map_err(map_taxonomy_owner_error)?;
-                if !exists {
+                    .map_err(category_port_error)?;
+                verify_category_revision_batch(tenant_id, &[entity_id], &owner)
+                    .map_err(category_port_error)?;
+                if owner.len() != 1 {
                     return Err(Error::NotFound);
                 }
-                resolve_generic_attached_values(
-                    db,
-                    attached_ref(tenant_id, entity_type, entity_id),
-                    schema,
-                    preferred_locale,
-                    tenant_default_locale,
-                )
-                .await
-                .map_err(map_flex_host_error)
+                runtime
+                    .storage
+                    .read_on(db, &scope, preferred_locale, tenant_default_locale)
+                    .await
+                    .map_err(category_port_error)?
+                    .verify(&scope, preferred_locale, tenant_default_locale)
+                    .map_err(category_port_error)
             }
             other => Err(Error::BadRequest(format!(
                 "generic Flex owner adapter is not registered for {other}"
@@ -372,24 +374,11 @@ impl FlexAttachedValuesService {
         }
     }
 
-    #[tracing::instrument(skip(db), fields(tenant_id = %tenant_id, entity_type = %entity_type, entity_id = %entity_id))]
-    pub async fn delete_registered_generic_values(
-        db: &DatabaseConnection,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-    ) -> ServerResult<()> {
-        let (txn, user) = AttachedWriteAdmission::Detached
-            .begin(db, tenant_id, entity_type, entity_id)
-            .await
-            .map_err(map_flex_host_error)?;
-        Self::delete_registered_generic_values_in_tx(txn, user, tenant_id, entity_type, entity_id)
-            .await
-    }
-
     async fn delete_registered_generic_values_in_tx(
         txn: sea_orm::DatabaseTransaction,
         user: Option<crate::models::users::Model>,
+        donor_values: Option<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>>,
+        category: Option<&CategoryFlexRuntime>,
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
@@ -397,16 +386,18 @@ impl FlexAttachedValuesService {
         match entity_type {
             USER_ENTITY_TYPE => {
                 let user = user.ok_or(Error::NotFound)?;
+                flex::lock_field_definition_generation_in_tx(&txn)
+                    .await
+                    .map_err(map_flex_host_error)?;
                 let schema = UserFieldService::get_schema(&txn, tenant_id)
                     .await
                     .map_err(map_flex_host_error)?;
-                let (reserved, _) = split_donor_metadata(&schema, &user.metadata);
+                let reserved = rustok_auth::user_flex::reserved_metadata(&schema, &user.metadata);
                 let mut active: crate::models::_entities::users::ActiveModel = user.into();
-                active.metadata = sea_orm::ActiveValue::Set(serde_json::Value::Object(reserved));
+                active.metadata = sea_orm::ActiveValue::Set(reserved);
                 active.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().into());
                 active.update(&txn).await?;
-
-                delete_attached_localized_values(&txn, tenant_id, entity_type, entity_id)
+                rustok_auth::user_flex::clear_in_tx(&txn, donor_values, tenant_id, entity_id)
                     .await
                     .map_err(map_flex_host_error)?;
                 txn.commit().await?;
@@ -415,7 +406,10 @@ impl FlexAttachedValuesService {
             #[cfg(feature = "mod-order")]
             ORDER_ENTITY_TYPE => {
                 rustok_order::services::OrderService::delete_flex_attached_values_in_tx(
-                    &txn, tenant_id, entity_id,
+                    &txn,
+                    selected_donor_port(donor_values)?,
+                    tenant_id,
+                    entity_id,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
@@ -425,7 +419,10 @@ impl FlexAttachedValuesService {
             #[cfg(feature = "mod-forum")]
             TOPIC_ENTITY_TYPE => {
                 rustok_forum::services::TopicService::delete_flex_attached_values_in_tx(
-                    &txn, tenant_id, entity_id,
+                    &txn,
+                    selected_donor_port(donor_values)?,
+                    tenant_id,
+                    entity_id,
                 )
                 .await
                 .map_err(map_flex_host_error)?;
@@ -434,127 +431,98 @@ impl FlexAttachedValuesService {
             }
             #[cfg(feature = "mod-taxonomy")]
             TAXONOMY_CATEGORY_ENTITY_TYPE => {
-                delete_category_values_in_tx(txn, tenant_id, entity_id).await
+                delete_category_values_in_tx(
+                    txn,
+                    selected_category(category)?,
+                    tenant_id,
+                    entity_id,
+                )
+                .await
             }
             other => Err(Error::BadRequest(format!(
                 "generic Flex owner adapter is not registered for {other}"
             ))),
         }
     }
-
-    pub async fn persist_localized_values<C>(
-        db: &C,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-        locale: &str,
-        values: &Value,
-    ) -> Result<(), FlexError>
-    where
-        C: ConnectionTrait,
-    {
-        persist_localized_values(db, tenant_id, entity_type, entity_id, locale, values).await
-    }
-
-    #[tracing::instrument(skip(db), fields(tenant_id = %tenant_id, entity_type = %entity_type, entity_id = %entity_id))]
-    pub async fn delete_localized_values<C>(
-        db: &C,
-        tenant_id: Uuid,
-        entity_type: &str,
-        entity_id: Uuid,
-    ) -> Result<u64, FlexError>
-    where
-        C: ConnectionTrait,
-    {
-        delete_attached_localized_values(db, tenant_id, entity_type, entity_id).await
-    }
 }
 
 #[cfg(feature = "mod-taxonomy")]
 async fn update_category_values_in_tx(
-    txn: &sea_orm::DatabaseTransaction,
+    txn: &DatabaseTransaction,
+    runtime: &CategoryFlexRuntime,
     tenant_id: Uuid,
     entity_id: Uuid,
     locale: &str,
     payload: Option<Value>,
 ) -> ServerResult<()> {
-    let entity_type = TAXONOMY_CATEGORY_ENTITY_TYPE;
-    let schema = lock_attached_translation_schema_in_tx(txn, tenant_id, entity_type)
+    let scope = category_scope(tenant_id, entity_id);
+    // Preserve schema generation -> Category owner row -> values -> revision.
+    let fence = runtime
+        .storage
+        .lock_schema_in_tx(txn, &scope)
         .await
-        .map_err(map_flex_host_error)?;
-    let owner = rustok_taxonomy::lock_category_owner_revision_in_tx(txn, tenant_id, entity_id)
+        .map_err(category_port_error)?;
+    fence.verify(&scope).map_err(category_port_error)?;
+    let owner = runtime
+        .owner
+        .lock_in_tx(txn, tenant_id, entity_id)
         .await
-        .map_err(map_taxonomy_owner_error)?;
-    let entity = attached_ref(tenant_id, entity_type, entity_id);
-    let before_shared = load_generic_attached_shared_values(txn, entity.clone())
+        .map_err(category_port_error)?;
+    owner
+        .verify(tenant_id, entity_id)
+        .map_err(category_port_error)?;
+    let locale = rustok_api::normalize_locale_tag(locale)
+        .ok_or_else(|| Error::BadRequest("Invalid custom field locale".into()))?;
+    let changed = runtime
+        .storage
+        .update_in_tx(txn, &scope, &fence, &locale, payload)
         .await
-        .map_err(map_flex_host_error)?;
-    let prepared =
-        prepare_generic_attached_values_update(txn, entity.clone(), schema.schema, locale, payload)
-            .await
-            .map_err(map_flex_host_error)?;
-    let before_localized = match prepared.locale.as_deref() {
-        Some(locale) if prepared.localized_values.is_some() => {
-            load_exact_locale_values(txn, tenant_id, entity_type, entity_id, locale)
-                .await
-                .map_err(map_flex_host_error)?
-        }
-        _ => None,
-    };
-    let changed = prepared_write_changed(&before_shared, before_localized.as_ref(), &prepared);
+        .map_err(category_port_error)?
+        .verify(&scope, FlexGenericWriteKind::Update, Some(&locale))
+        .map_err(category_port_error)?;
     if changed {
-        persist_prepared_generic_attached_values(txn, entity, &prepared)
+        runtime
+            .owner
+            .advance_in_tx(txn, tenant_id, entity_id, owner.revision)
             .await
-            .map_err(map_flex_host_error)?;
-        rustok_taxonomy::advance_category_owner_revision_in_tx(
-            txn,
-            tenant_id,
-            entity_id,
-            owner.revision,
-        )
-        .await
-        .map_err(map_taxonomy_owner_error)?;
+            .map_err(category_port_error)?
+            .verify_advanced(tenant_id, entity_id, owner.revision)
+            .map_err(category_port_error)?;
     }
     Ok(())
 }
 
 #[cfg(feature = "mod-taxonomy")]
 async fn delete_category_values_in_tx(
-    txn: sea_orm::DatabaseTransaction,
+    txn: DatabaseTransaction,
+    runtime: &CategoryFlexRuntime,
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> ServerResult<()> {
-    let entity_type = TAXONOMY_CATEGORY_ENTITY_TYPE;
-    let owner = rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
+    let scope = category_scope(tenant_id, entity_id);
+    let owner = runtime
+        .owner
+        .lock_in_tx(&txn, tenant_id, entity_id)
         .await
-        .map_err(map_taxonomy_owner_error)?;
-    let entity = attached_ref(tenant_id, entity_type, entity_id);
-    let before_shared = load_generic_attached_shared_values(&txn, entity.clone())
+        .map_err(category_port_error)?;
+    owner
+        .verify(tenant_id, entity_id)
+        .map_err(category_port_error)?;
+    let changed = runtime
+        .storage
+        .clear_in_tx(&txn, &scope)
         .await
-        .map_err(map_flex_host_error)?;
-    let before_localized = load_localized_values_by_locale(&txn, tenant_id, entity_type, entity_id)
-        .await
-        .map_err(map_flex_host_error)?;
-    let changed = !normalized_object(Some(&before_shared))
-        .as_object()
-        .is_some_and(|map| map.is_empty())
-        || !before_localized.is_empty();
-
-    // Always clean capability rows, including any legacy-invalid locale rows
-    // hidden by normalized read helpers. Only owner-visible semantic state bumps
-    // the Category revision.
-    delete_generic_attached_values(&txn, entity)
-        .await
-        .map_err(map_flex_host_error)?;
+        .map_err(category_port_error)?
+        .verify(&scope, FlexGenericWriteKind::Clear, None)
+        .map_err(category_port_error)?;
     if changed {
-        rustok_taxonomy::advance_category_owner_revision_in_tx(
-            &txn,
-            tenant_id,
-            entity_id,
-            owner.revision,
-        )
-        .await
-        .map_err(map_taxonomy_owner_error)?;
+        runtime
+            .owner
+            .advance_in_tx(&txn, tenant_id, entity_id, owner.revision)
+            .await
+            .map_err(category_port_error)?
+            .verify_advanced(tenant_id, entity_id, owner.revision)
+            .map_err(category_port_error)?;
     }
     txn.commit().await?;
     Ok(())
@@ -665,6 +633,10 @@ impl AttachedWriteAdmission {
 pub struct FlexAttachedValuesGraphqlAdapter {
     db: DatabaseConnection,
     write_admission: AttachedWriteAdmission,
+    donor_values: Option<DonorValuesPort>,
+    category: Option<CategoryFlexRuntime>,
+    #[cfg(feature = "mod-accounting")]
+    accounting: Option<AccountingAnnotations>,
     #[cfg(feature = "mod-product")]
     product_read: Option<Arc<dyn ProductAttachedValuesReadPort>>,
     #[cfg(feature = "mod-product")]
@@ -682,6 +654,18 @@ impl FlexAttachedValuesGraphqlAdapter {
         Self {
             db,
             write_admission: AttachedWriteAdmission::Detached,
+            donor_values: Some(flex::in_process_attached_values_transaction_port()),
+            #[cfg(feature = "mod-taxonomy")]
+            category: Some(CategoryFlexRuntime::new(
+                flex::in_process_generic_attached_values_transaction_port(),
+                rustok_taxonomy::in_process_taxonomy_category_revision_port(),
+            )),
+            #[cfg(not(feature = "mod-taxonomy"))]
+            category: None,
+            #[cfg(feature = "mod-accounting")]
+            accounting: Some(rustok_accounting::in_process_document_annotations_port(
+                flex::in_process_generic_schema_transaction_port(),
+            )),
             #[cfg(feature = "mod-product")]
             product_read: None,
             #[cfg(feature = "mod-product")]
@@ -694,9 +678,33 @@ impl FlexAttachedValuesGraphqlAdapter {
         registry: Option<rustok_core::ModuleRegistry>,
     ) -> Self {
         Self {
+            db,
             write_admission: AttachedWriteAdmission::Serving(registry),
-            ..Self::new(db)
+            donor_values: None,
+            category: None,
+            #[cfg(feature = "mod-accounting")]
+            accounting: None,
+            #[cfg(feature = "mod-product")]
+            product_read: None,
+            #[cfg(feature = "mod-product")]
+            product_write: None,
         }
+    }
+
+    pub fn with_donor_values_port(mut self, port: Option<DonorValuesPort>) -> Self {
+        self.donor_values = port;
+        self
+    }
+
+    pub fn with_category_runtime(mut self, runtime: Option<CategoryFlexRuntime>) -> Self {
+        self.category = runtime;
+        self
+    }
+
+    #[cfg(feature = "mod-accounting")]
+    pub fn with_accounting_annotations(mut self, port: Option<AccountingAnnotations>) -> Self {
+        self.accounting = port;
+        self
     }
 
     #[cfg(feature = "mod-product")]
@@ -735,8 +743,28 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
                 .map_err(|error| map_product_attached_error(error, entity_id));
         }
         let tenant_id = attached_values_tenant(&context)?;
-        FlexAttachedValuesService::resolve_registered_generic_values(
+        #[cfg(feature = "mod-accounting")]
+        if entity_type == ACCOUNTING_DOCUMENT_ENTITY_TYPE {
+            let owner = selected_accounting(self.accounting.as_ref())
+                .map_err(|e| accounting_read_error(e, entity_id))?;
+            let scope = accounting_scope(tenant_id, entity_id);
+            let tx = super::read_snapshot::begin_read_snapshot(&self.db)
+                .await
+                .map_err(|_| {
+                    FlexError::Database("Accounting annotation snapshot unavailable".into())
+                })?;
+            let values = owner
+                .read_on(&tx, scope, &context.locale, tenant_default_locale)
+                .await
+                .and_then(|proof| proof.verify(scope, &context.locale, tenant_default_locale))
+                .map_err(|e| accounting_read_error(e, entity_id))?;
+            tx.commit().await.map_err(accounting_annotation_db_error)?;
+            return Ok(values);
+        }
+        FlexAttachedValuesService::resolve_registered_generic_values_with_port(
             &self.db,
+            self.donor_values.as_deref(),
+            self.category.as_ref(),
             tenant_id,
             entity_type,
             entity_id,
@@ -776,14 +804,11 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
                 .write_admission
                 .begin(&self.db, tenant_id, entity_type, entity_id)
                 .await?;
-            let lease =
-                lock_attached_translation_schema_in_tx(&txn, tenant_id, entity_type).await?;
-            let values = rustok_accounting::document_fields::AccountingDocument {
-                tenant_id,
-                journal_id: entity_id,
-            }
-            .update_fields(&txn, actor, lease.schema, locale, payload)
-            .await?;
+            let scope = accounting_scope(tenant_id, entity_id);
+            let values = selected_accounting(self.accounting.as_ref())?
+                .update_in_tx(&txn, scope, actor, locale, payload)
+                .await?
+                .verify(scope, actor, Some(locale))?;
             txn.commit().await.map_err(accounting_annotation_db_error)?;
             return Ok(values);
         }
@@ -794,6 +819,8 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
         FlexAttachedValuesService::update_registered_generic_values_in_tx(
             txn,
             user,
+            self.donor_values.as_deref(),
+            self.category.as_ref(),
             tenant_id,
             entity_type,
             entity_id,
@@ -801,7 +828,7 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
             payload,
         )
         .await
-        .map_err(|error| map_host_error_to_flex(error, entity_id).into())
+        .map_err(|error| map_host_command_error(error, entity_id))
     }
 
     async fn delete_values(
@@ -831,12 +858,11 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
                 .write_admission
                 .begin(&self.db, tenant_id, entity_type, entity_id)
                 .await?;
-            rustok_accounting::document_fields::AccountingDocument {
-                tenant_id,
-                journal_id: entity_id,
-            }
-            .clear_fields(&txn, actor)
-            .await?;
+            let scope = accounting_scope(tenant_id, entity_id);
+            selected_accounting(self.accounting.as_ref())?
+                .clear_in_tx(&txn, scope, actor)
+                .await?
+                .verify(scope, actor, None)?;
             txn.commit().await.map_err(accounting_annotation_db_error)?;
             return Ok(());
         }
@@ -847,12 +873,47 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
         FlexAttachedValuesService::delete_registered_generic_values_in_tx(
             txn,
             user,
+            self.donor_values.as_deref(),
+            self.category.as_ref(),
             tenant_id,
             entity_type,
             entity_id,
         )
         .await
-        .map_err(|error| map_host_error_to_flex(error, entity_id).into())
+        .map_err(|error| map_host_command_error(error, entity_id))
+    }
+}
+
+#[cfg(all(feature = "mod-accounting", feature = "mod-flex"))]
+type AccountingAnnotations =
+    rustok_accounting_ports::SharedAccountingDocumentAnnotationsPort<DatabaseTransaction>;
+
+#[cfg(all(feature = "mod-accounting", feature = "mod-flex"))]
+fn accounting_scope(
+    tenant_id: Uuid,
+    journal_id: Uuid,
+) -> rustok_accounting_ports::AccountingAnnotationScope {
+    rustok_accounting_ports::AccountingAnnotationScope {
+        tenant_id,
+        journal_id,
+    }
+}
+#[cfg(all(feature = "mod-accounting", feature = "mod-flex"))]
+fn selected_accounting(
+    port: Option<&AccountingAnnotations>,
+) -> Result<&AccountingAnnotations, rustok_api::PortError> {
+    port.ok_or_else(|| {
+        rustok_api::PortError::unavailable(
+            "accounting.annotation_provider_unavailable",
+            "Selected Accounting annotation provider is unavailable",
+        )
+    })
+}
+#[cfg(all(feature = "mod-accounting", feature = "mod-flex"))]
+fn accounting_read_error(err: rustok_api::PortError, journal_id: Uuid) -> FlexError {
+    match err.kind {
+        rustok_api::PortErrorKind::NotFound => FlexError::NotFound(journal_id),
+        _ => FlexError::Database(err.message),
     }
 }
 
@@ -1383,84 +1444,44 @@ mod product_attached_values_tests {
 /// Taxonomy controls the owner transaction and calls this port before deleting the Category row;
 /// the host delegates only capability-owned attached rows to Flex.
 #[cfg(feature = "mod-taxonomy")]
-pub struct FlexTaxonomyCategoryDeleteCleanup;
-
+pub struct FlexTaxonomyCategoryDeleteCleanup {
+    storage: SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction>,
+}
+#[cfg(feature = "mod-taxonomy")]
+impl FlexTaxonomyCategoryDeleteCleanup {
+    pub fn new(
+        storage: SharedFlexGenericAttachedValuesTransactionPort<DatabaseTransaction>,
+    ) -> Self {
+        Self { storage }
+    }
+    /// Explicit detached test fixture.
+    pub fn detached() -> Self {
+        Self::new(flex::in_process_generic_attached_values_transaction_port())
+    }
+}
 #[cfg(feature = "mod-taxonomy")]
 #[async_trait::async_trait]
-impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for FlexTaxonomyCategoryDeleteCleanup {
+impl
+    rustok_taxonomy_ports::TaxonomyCategoryDeleteCleanupPort<
+        DatabaseTransaction,
+        rustok_taxonomy::TaxonomyError,
+    > for FlexTaxonomyCategoryDeleteCleanup
+{
     async fn cleanup_in_tx(
         &self,
-        txn: &sea_orm::DatabaseTransaction,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         category_id: Uuid,
     ) -> rustok_taxonomy::TaxonomyResult<()> {
-        delete_generic_attached_values(
-            txn,
-            attached_ref(tenant_id, TAXONOMY_CATEGORY_ENTITY_TYPE, category_id),
-        )
-        .await
-        .map_err(|error| {
-            rustok_taxonomy::TaxonomyError::Database(sea_orm::DbErr::Custom(error.to_string()))
-        })?;
-        record_flex_attached_translation_deleted_in_tx(
-            txn,
-            tenant_id,
-            TAXONOMY_CATEGORY_ENTITY_TYPE,
-            category_id,
-        )
-        .await
-        .map_err(|error| {
-            rustok_taxonomy::TaxonomyError::Database(sea_orm::DbErr::Custom(error.to_string()))
-        })?;
+        let scope = category_scope(tenant_id, category_id);
+        self.storage
+            .delete_donor_in_tx(txn, &scope)
+            .await
+            .and_then(|proof| proof.verify(&scope, FlexGenericWriteKind::DeleteDonor, None))
+            .map_err(|error| {
+                rustok_taxonomy::TaxonomyError::Database(sea_orm::DbErr::Custom(error.to_string()))
+            })?;
         Ok(())
-    }
-}
-
-fn attached_ref<'a>(
-    tenant_id: Uuid,
-    entity_type: &'a str,
-    entity_id: Uuid,
-) -> AttachedEntityRef<'a> {
-    AttachedEntityRef {
-        tenant_id,
-        entity_type,
-        entity_id,
-    }
-}
-
-#[cfg(feature = "mod-taxonomy")]
-fn prepared_write_changed(
-    before_shared: &Value,
-    before_localized: Option<&Value>,
-    prepared: &PreparedAttachedValuesWrite,
-) -> bool {
-    let desired_shared = normalized_object(prepared.metadata.as_ref());
-    if normalized_object(Some(before_shared)) != desired_shared {
-        return true;
-    }
-    match prepared.localized_values.as_ref() {
-        Some(desired) => normalized_object(before_localized) != normalized_object(Some(desired)),
-        None => false,
-    }
-}
-
-#[cfg(feature = "mod-taxonomy")]
-fn normalized_object(value: Option<&Value>) -> Value {
-    Value::Object(
-        value
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default(),
-    )
-}
-
-#[cfg(feature = "mod-taxonomy")]
-fn map_taxonomy_owner_error(error: rustok_taxonomy::TaxonomyError) -> Error {
-    match error {
-        rustok_taxonomy::TaxonomyError::TermNotFound(_) => Error::NotFound,
-        rustok_taxonomy::TaxonomyError::Validation(message) => Error::BadRequest(message),
-        rustok_taxonomy::TaxonomyError::Database(error) => Error::Database(error),
-        error => Error::Message(format!("Taxonomy Flex owner mutation failed: {error}")),
     }
 }
 
@@ -1470,6 +1491,22 @@ fn map_flex_host_error(error: FlexError) -> Error {
         FlexMappedErrorKind::Internal => Error::Message(mapped.message),
         FlexMappedErrorKind::NotFound => Error::NotFound,
         FlexMappedErrorKind::BadUserInput => Error::BadRequest(mapped.message),
+    }
+}
+
+#[cfg(feature = "mod-flex")]
+fn map_host_command_error(
+    error: Error,
+    entity_id: Uuid,
+) -> flex::graphql::AttachedValuesCommandError {
+    match error {
+        Error::Conflict(message) => {
+            rustok_api::PortError::conflict("flex.attached_revision_conflict", message).into()
+        }
+        Error::Forbidden(message) => {
+            rustok_api::PortError::forbidden("flex.attached_scope_forbidden", message).into()
+        }
+        error => map_host_error_to_flex(error, entity_id).into(),
     }
 }
 
@@ -1484,7 +1521,8 @@ fn map_host_error_to_flex(error: Error, entity_id: Uuid) -> FlexError {
     }
 }
 
-async fn load_schema<C: ConnectionTrait>(
+#[cfg(test)]
+async fn load_schema<C: sea_orm::ConnectionTrait>(
     db: &C,
     tenant_id: Uuid,
     entity_type: &str,
@@ -1499,11 +1537,11 @@ async fn load_schema<C: ConnectionTrait>(
         }
         #[cfg(feature = "mod-accounting")]
         ACCOUNTING_DOCUMENT_ENTITY_TYPE => {
-            load_generic_attached_schema(db, tenant_id, entity_type).await
+            flex::load_generic_attached_schema(db, tenant_id, entity_type).await
         }
         #[cfg(feature = "mod-taxonomy")]
         TAXONOMY_CATEGORY_ENTITY_TYPE => {
-            load_generic_attached_schema(db, tenant_id, entity_type).await
+            flex::load_generic_attached_schema(db, tenant_id, entity_type).await
         }
         other => Err(FlexError::UnknownEntityType(other.to_string())),
     }

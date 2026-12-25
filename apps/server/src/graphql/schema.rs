@@ -241,6 +241,18 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
         let attached_values = FlexAttachedValuesGraphqlAdapter::new_governed(
             db.clone(),
             graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+        )
+        .with_donor_values_port(graphql_runtime_inputs.shared_get())
+        .with_category_runtime(graphql_runtime_inputs.shared_get());
+        #[cfg(feature = "mod-accounting")]
+        let attached_values = attached_values.with_accounting_annotations(
+            graphql_runtime_inputs
+                .shared_get::<Option<
+                    rustok_accounting_ports::SharedAccountingDocumentAnnotationsPort<
+                        sea_orm::DatabaseTransaction,
+                    >,
+                >>()
+                .unwrap_or_else(|| graphql_runtime_inputs.shared_get()),
         );
         #[cfg(feature = "mod-product")]
         let attached_values = attached_values.with_product_ports(
@@ -270,6 +282,7 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> crate::error::Re
             build_governed_field_def_registry(
                 &transactional_event_bus,
                 graphql_runtime_inputs.shared_get::<rustok_core::ModuleRegistry>(),
+                graphql_runtime_inputs.shared_get::<flex_ports::FlexGenericDonors>(),
             )?,
             Arc::new(field_definition_cache),
             Arc::new(attached_values),

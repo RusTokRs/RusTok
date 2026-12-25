@@ -1,6 +1,16 @@
 //! Owner-local custom-field annotations on posted Accounting documents.
 
-use std::collections::BTreeMap;
+use async_trait::async_trait;
+use flex_ports::{
+    ACCOUNTING_DOCUMENT_ENTITY_TYPE, FlexAttachedSchema, SharedFlexGenericSchemaTransactionPort,
+};
+use rustok_accounting_ports::{
+    AccountingAnnotationEditorProof, AccountingAnnotationReadProof, AccountingAnnotationScope,
+    AccountingAnnotationWriteProof, AccountingDocumentAnnotationsPort,
+    SharedAccountingDocumentAnnotationsPort, validate_annotation_locale,
+};
+use rustok_api::PortError;
+use std::{collections::BTreeMap, sync::Arc};
 
 use chrono::Utc;
 use rustok_core::field_schema::{
@@ -20,7 +30,7 @@ const MAX_DOCUMENT_ANNOTATION_BYTES: usize = 256 * 1024;
 
 /// The posted journal transaction is the canonical identity of the document.
 #[derive(Clone, Copy)]
-pub struct AccountingDocument {
+pub(crate) struct AccountingDocument {
     pub tenant_id: Uuid,
     pub journal_id: Uuid,
 }
@@ -53,7 +63,7 @@ impl AccountingDocument {
     }
 
     /// Resolve active annotations without exposing journal storage to Flex.
-    pub async fn read_fields(
+    async fn read_fields(
         self,
         db: &impl ConnectionTrait,
         schema: &CustomFieldsSchema,
@@ -65,7 +75,7 @@ impl AccountingDocument {
     }
 
     /// Apply a validated exact-locale patch inside the host-admitted transaction.
-    pub async fn update_fields(
+    async fn update_fields(
         self,
         tx: &DatabaseTransaction,
         actor: Uuid,
@@ -109,11 +119,7 @@ impl AccountingDocument {
     }
 
     /// Clear the annotations and retain the writer attribution on the owner row.
-    pub async fn clear_fields(
-        self,
-        tx: &DatabaseTransaction,
-        actor: Uuid,
-    ) -> Result<(), FlexError> {
+    async fn clear_fields(self, tx: &DatabaseTransaction, actor: Uuid) -> Result<(), FlexError> {
         lock_values(tx, self, actor).await?;
         save_values(tx, self, actor, &DocumentValues::default()).await
     }
@@ -248,3 +254,173 @@ fn invalid(message: &str) -> FlexError {
 #[cfg(test)]
 #[path = "../tests/document_fields.rs"]
 mod tests;
+
+// Selected owner adapter. The Flex schema is a dependency of the owner, not
+// an owner-runtime service built by the transport.
+
+struct NativeAnnotations {
+    schema: SharedFlexGenericSchemaTransactionPort<DatabaseTransaction>,
+}
+
+pub fn in_process_document_annotations_port(
+    schema: SharedFlexGenericSchemaTransactionPort<DatabaseTransaction>,
+) -> SharedAccountingDocumentAnnotationsPort<DatabaseTransaction> {
+    Arc::new(NativeAnnotations { schema })
+}
+
+fn domain_document(scope: AccountingAnnotationScope) -> AccountingDocument {
+    AccountingDocument {
+        tenant_id: scope.tenant_id,
+        journal_id: scope.journal_id,
+    }
+}
+fn decode_schema(
+    scope: AccountingAnnotationScope,
+    schema: &FlexAttachedSchema,
+) -> Result<CustomFieldsSchema, PortError> {
+    schema.verify_scope(scope.tenant_id, ACCOUNTING_DOCUMENT_ENTITY_TYPE)?;
+    if schema
+        .definitions
+        .iter()
+        .any(|field| !rustok_core::field_schema::is_valid_field_key(&field.field_key))
+    {
+        return Err(PortError::invariant_violation(
+            "accounting.annotation_schema_invalid",
+            "Invalid annotation definition",
+        ));
+    }
+    let definitions = schema
+        .definitions
+        .iter()
+        .map(rustok_core::field_schema::field_definition_from_source)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| {
+            PortError::invariant_violation(
+                "accounting.annotation_schema_invalid",
+                "Invalid annotation definition",
+            )
+        })?;
+    Ok(CustomFieldsSchema::new(definitions))
+}
+fn annotation_error(error: FlexError) -> PortError {
+    match error {
+        FlexError::NotFound(_) => PortError::not_found(
+            "accounting.document_not_found",
+            "Accounting document was not found",
+        ),
+        FlexError::InvalidLocale(_) => PortError::validation(
+            "accounting.annotation_locale_invalid",
+            "Invalid annotation locale",
+        ),
+        FlexError::ValidationFailed(errors) => PortError::validation(
+            "accounting.annotation_invalid",
+            errors
+                .into_iter()
+                .map(|e| format!("{}: {}", e.field_key, e.message))
+                .collect::<Vec<_>>()
+                .join("; "),
+        ),
+        _ => PortError::unavailable(
+            "accounting.annotation_unavailable",
+            "Accounting document annotations are unavailable",
+        ),
+    }
+}
+fn validate_actor(actor: Uuid) -> Result<(), PortError> {
+    if actor.is_nil() {
+        return Err(PortError::forbidden(
+            "accounting.annotation_actor_required",
+            "Accounting annotations require an authenticated user",
+        ));
+    }
+    Ok(())
+}
+
+#[async_trait]
+impl AccountingDocumentAnnotationsPort<DatabaseTransaction> for NativeAnnotations {
+    async fn read_on(
+        &self,
+        tx: &DatabaseTransaction,
+        scope: AccountingAnnotationScope,
+        locale: &str,
+        fallback: &str,
+    ) -> Result<AccountingAnnotationReadProof, PortError> {
+        scope.validate()?;
+        validate_annotation_locale(locale)?;
+        validate_annotation_locale(fallback)?;
+        let schema = self
+            .schema
+            .read_on(tx, scope.tenant_id, ACCOUNTING_DOCUMENT_ENTITY_TYPE)
+            .await?;
+        let schema = decode_schema(scope, &schema)?;
+        let values = domain_document(scope)
+            .read_fields(tx, &schema, locale, fallback)
+            .await
+            .map_err(annotation_error)?;
+        Ok(AccountingAnnotationReadProof {
+            scope,
+            locale: locale.into(),
+            fallback_locale: fallback.into(),
+            values,
+        })
+    }
+    async fn update_in_tx(
+        &self,
+        tx: &DatabaseTransaction,
+        scope: AccountingAnnotationScope,
+        actor: Uuid,
+        locale: &str,
+        payload: Option<Value>,
+    ) -> Result<AccountingAnnotationWriteProof, PortError> {
+        scope.validate()?;
+        validate_actor(actor)?;
+        validate_annotation_locale(locale)?;
+        let lease = self
+            .schema
+            .lock_in_tx(tx, scope.tenant_id, ACCOUNTING_DOCUMENT_ENTITY_TYPE)
+            .await?;
+        lease.verify(scope.tenant_id, ACCOUNTING_DOCUMENT_ENTITY_TYPE)?;
+        let schema = decode_schema(scope, &lease.schema)?;
+        let values = domain_document(scope)
+            .update_fields(tx, actor, schema, locale, payload)
+            .await
+            .map_err(annotation_error)?;
+        Ok(AccountingAnnotationWriteProof {
+            scope,
+            actor,
+            locale: Some(locale.into()),
+            values,
+        })
+    }
+    async fn clear_in_tx(
+        &self,
+        tx: &DatabaseTransaction,
+        scope: AccountingAnnotationScope,
+        actor: Uuid,
+    ) -> Result<AccountingAnnotationWriteProof, PortError> {
+        scope.validate()?;
+        validate_actor(actor)?;
+        domain_document(scope)
+            .clear_fields(tx, actor)
+            .await
+            .map_err(annotation_error)?;
+        Ok(AccountingAnnotationWriteProof {
+            scope,
+            actor,
+            locale: None,
+            values: None,
+        })
+    }
+    async fn last_editor_on(
+        &self,
+        tx: &DatabaseTransaction,
+        scope: AccountingAnnotationScope,
+    ) -> Result<AccountingAnnotationEditorProof, PortError> {
+        scope.validate()?;
+        let actor = domain_document(scope)
+            .last_editor(tx)
+            .await
+            .map_err(annotation_error)?;
+        Ok(AccountingAnnotationEditorProof { scope, actor })
+    }
+}

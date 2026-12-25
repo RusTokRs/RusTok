@@ -39,6 +39,9 @@ async fn setup_test_db() -> DatabaseConnection {
             .await
             .expect("outbox migration should apply");
     }
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in rustok_modules::migrations::migrations() {
         migration
             .up(&manager)

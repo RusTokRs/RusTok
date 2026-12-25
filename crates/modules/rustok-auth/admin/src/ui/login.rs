@@ -36,7 +36,8 @@ where
     let auth = use_auth();
     let navigate = use_navigate();
 
-    let (tenant, set_tenant) = signal(String::from("demo"));
+    let binding = Resource::new_blocking(|| (), |_| crate::transport::login_tenant());
+    let (tenant, set_tenant) = signal(String::new());
     let (email, set_email) = signal(String::new());
     let (password, set_password) = signal(String::new());
     let form_state = RwSignal::new(FormState::idle());
@@ -50,7 +51,11 @@ where
         {
             return;
         }
-        let request = match prepare_login_request(tenant.get(), email.get(), password.get()) {
+        let Some(Ok(selection)) = binding.get_untracked() else {
+            return;
+        };
+        let slug = crate::core::login_tenant_slug(&selection, tenant.get());
+        let request = match prepare_login_request(slug, email.get(), password.get()) {
             Ok(request) => request,
             Err(AuthFormInputError::MissingRequiredFields) => {
                 set_form_state.set(FormState::with_form_error(t_local(
@@ -96,7 +101,7 @@ where
                     let (key, fallback) = match credential_form_failure(error) {
                         CredentialFormFailure::Rejected => (
                             "auth.errorSignInFailed",
-                            "Sign-in failed. Check your email, password and workspace, or verify your email.",
+                            "Sign-in failed. Check your credentials or verify your email.",
                         ),
                         CredentialFormFailure::RateLimited => (
                             "auth.credentialRateLimited",
@@ -140,7 +145,7 @@ where
                 <div class="absolute inset-0 opacity-40 [background-image:linear-gradient(to_right,rgba(255,255,255,.12)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,.12)_1px,transparent_1px)] [background-size:34px_34px] [mask-image:radial-gradient(420px_circle_at_center,white,transparent)]" />
                 <div class="relative z-20 mt-auto space-y-2">
                     <p class="text-lg">
-                        "\"RusTok - a multi-tenant language agnostic highload platform built with Rust and WebAssembly.\""
+                        {move || t_local("auth.heroSubtitle", "Manage content, modules and access in one place.")}
                     </p>
                     <p class="text-sm text-white/70">"RusTok Team"</p>
                 </div>
@@ -171,23 +176,39 @@ where
                                 {move || form_state.get().form_error.unwrap_or_default()}
                             </div>
                         </Show>
-                        <fieldset disabled=move || form_state.get().is_submitting class="space-y-4">
-                            <FormField name="tenant" id="signin-tenant">
-                                <FormLabel>{move || t_local("auth.tenantLabel", "Tenant Slug")}</FormLabel>
-                                <FormInput value=tenant on_input=move |value: String| set_tenant.set(value) required=true placeholder="demo" autocomplete="organization" />
-                            </FormField>
-                            <FormField name="email" id="signin-email">
-                                <FormLabel>{move || t_local("auth.emailLabel", "Email")}</FormLabel>
-                                <FormInput value=email on_input=move |value: String| set_email.set(value) required=true input_type="email" placeholder="admin@rustok.io" autocomplete="username" omit_initial_value=true />
-                            </FormField>
-                            <FormField name="password" id="signin-password">
-                                <FormLabel>{move || t_local("auth.passwordLabel", "Password")}</FormLabel>
-                                <FormInput value=password on_input=move |value: String| set_password.set(value) required=true input_type="password" placeholder="********" autocomplete="current-password" />
-                            </FormField>
-                            <SubmitButton full_width=true>
-                                {move || t_local("auth.submit", "Continue")}
-                            </SubmitButton>
-                        </fieldset>
+                        <Suspense fallback=|| ()>
+                            {move || binding.get().map(|result| match result {
+                                Err(()) => view! {
+                                    <p role="alert" class="text-sm text-destructive">
+                                        {move || t_local("auth.loginOptionsUnavailable", "Sign-in settings are unavailable. Reload the page to retry.")}
+                                    </p>
+                                }.into_any(),
+                                Ok(selection) => {
+                                    let manual = matches!(selection, rustok_api::context::LoginTenant::Select);
+                                    view! {
+                                        <fieldset disabled=move || form_state.get().is_submitting class="space-y-4">
+                                            {manual.then(|| view! {
+                                                <FormField name="tenant" id="signin-tenant">
+                                                    <FormLabel>{move || t_local("auth.tenantLabel", "Tenant Slug")}</FormLabel>
+                                                    <FormInput value=tenant on_input=move |value: String| set_tenant.set(value) required=true placeholder="demo" autocomplete="organization" />
+                                                </FormField>
+                                            })}
+                                            <FormField name="email" id="signin-email">
+                                                <FormLabel>{move || t_local("auth.emailLabel", "Email")}</FormLabel>
+                                                <FormInput value=email on_input=move |value: String| set_email.set(value) required=true input_type="email" placeholder="admin@rustok.io" autocomplete="username" omit_initial_value=true />
+                                            </FormField>
+                                            <FormField name="password" id="signin-password">
+                                                <FormLabel>{move || t_local("auth.passwordLabel", "Password")}</FormLabel>
+                                                <FormInput value=password on_input=move |value: String| set_password.set(value) required=true input_type="password" placeholder="********" autocomplete="current-password" />
+                                            </FormField>
+                                            <SubmitButton full_width=true>
+                                                {move || t_local("auth.submit", "Continue")}
+                                            </SubmitButton>
+                                        </fieldset>
+                                    }.into_any()
+                                }
+                            })}
+                        </Suspense>
                     </form>
 
                     <p class="px-8 text-center text-sm text-muted-foreground">

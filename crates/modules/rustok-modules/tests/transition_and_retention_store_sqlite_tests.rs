@@ -40,6 +40,9 @@ async fn setup_db() -> DatabaseConnection {
         .expect("tenant identity fixture");
 
     let manager = SchemaManager::new(&db);
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in rustok_modules::migrations::migrations() {
         migration
             .up(&manager)

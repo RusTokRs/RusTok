@@ -54,6 +54,13 @@ while keeping same-origin enforcement. Session operations retain same-origin
 cookie credentials. JSON REST writes and refresh require HTTP 200 and a valid
 owner response before acknowledging success.
 
+## Admin login discovery
+
+`transport::login_tenant` takes the public host decision from the embedded
+request or reads `/api/auth/login-options` without credentials. Browser
+requests stay on the page origin. This decision supplies a form value only.
+Session validation and the browser transition rules still apply.
+
 ## Host-resolved public tenant binding
 
 `AuthProvider` accepts optional `tenant_slug`. Before browser silent refresh, it calls

@@ -33,6 +33,15 @@ pub(crate) fn seo_settings_providers(runtime: &SeoTargetRuntimeContext) -> Forum
     }
 }
 
+pub(crate) fn seo_flex_runtime(
+    runtime: &SeoTargetRuntimeContext,
+) -> Option<crate::ForumTopicFlexRuntime> {
+    runtime
+        .runtime_extensions
+        .get::<crate::ForumTopicFlexRuntime>()
+        .cloned()
+}
+
 pub(crate) fn seo_taxonomy_port(
     runtime: &SeoTargetRuntimeContext,
 ) -> std::sync::Arc<dyn crate::ForumTaxonomyPort> {
@@ -324,6 +333,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
             // plus every inherited category layer and the topic-local layer.
             SeoTargetLoadScope::PublicRoute => {
                 ForumTopicAudienceReadService::new(runtime.db.clone(), runtime.event_bus.clone())
+                    .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
                     .with_taxonomy_port(seo_taxonomy_port(runtime))
                     .with_settings_providers(seo_settings_providers(runtime))
                     .get_public_storefront_visible_with_locale_fallback(
@@ -338,6 +348,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
             }
             SeoTargetLoadScope::Authoring => {
                 let service = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())
+                    .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
                     .with_taxonomy_port(seo_taxonomy_port(runtime));
                 optional_topic(
                     service
@@ -403,6 +414,7 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         request: SeoTargetBulkPageRequest<'_>,
     ) -> AnyResult<SeoBulkSummaryPage> {
         let service = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())
+            .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
             .with_taxonomy_port(seo_taxonomy_port(runtime));
         // SEO summaries are public: the public read context hides pending topics and restricted
         // categories, as the storefront does. The system context would list held topics.
@@ -452,11 +464,13 @@ impl SeoTargetProvider for ForumTopicSeoTargetProvider {
         request: SeoTargetSitemapRequest<'_>,
     ) -> AnyResult<Vec<SeoSitemapCandidateRecord>> {
         let service = TopicService::new(runtime.db.clone(), runtime.event_bus.clone())
+            .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
             .with_taxonomy_port(seo_taxonomy_port(runtime));
         // Sitemap candidates are public: the owner list applies the storefront audience
         // contract before pagination, so restricted topics never reach the sitemap.
         let audience_list =
             ForumTopicAudienceListService::new(runtime.db.clone(), runtime.event_bus.clone())
+                .with_flex_runtime(crate::seo_targets::seo_flex_runtime(runtime))
                 .with_taxonomy_port(seo_taxonomy_port(runtime))
                 .with_settings_providers(seo_settings_providers(runtime));
         let mut after: Option<String> = None;

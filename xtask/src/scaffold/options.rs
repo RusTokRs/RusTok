@@ -61,6 +61,7 @@ pub struct ScaffoldOptions {
     pub entity: Option<String>,
     pub local_records: bool,
     pub fba_resource: Option<String>,
+    pub flex_resource: Option<String>,
     pub fba_embedded: bool,
     pub admin_resource: Option<String>,
     pub with_public_cache: bool,
@@ -89,6 +90,7 @@ fn validate_scaffold_arguments(args: &[String]) -> Result<()> {
                 | "--entity"
                 | "--admin-resource"
                 | "--fba-resource"
+                | "--with-flex"
         );
         let is_switch = matches!(
             flag,
@@ -304,6 +306,31 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         skip_server_wire,
     )?;
 
+    let flex_resource = cli_option_value(args, "--with-flex");
+    if let Some(resource) = &flex_resource {
+        anyhow::ensure!(
+            local_records
+                && with_db
+                && entity.is_some()
+                && ui == ScaffoldUi::None
+                && fba_resource.is_none()
+                && !skip_server_wire,
+            "--with-flex <Resource> requires a wired native --with-db --entity <name> --local-records headless profile; standalone/FFA profiles are not yet supported"
+        );
+        anyhow::ensure!(
+            resource
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_uppercase)
+                && resource.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+            "--with-flex must name a platform Resource variant"
+        );
+        let entity_type = format!("{}.{}", slug, entity.as_deref().unwrap_or_default());
+        anyhow::ensure!(
+            entity_type.len() <= 64 && slug.as_bytes().first().is_some_and(u8::is_ascii_lowercase),
+            "Flex donor key must be a canonical module.entity identifier of up to 64 bytes"
+        );
+    }
     let options = ScaffoldOptions {
         profile,
         slug,
@@ -314,6 +341,7 @@ pub fn parse_options(args: &[String]) -> Result<Option<ScaffoldOptions>> {
         entity,
         local_records,
         fba_resource,
+        flex_resource,
         fba_embedded,
         admin_resource,
         with_public_cache,
@@ -451,6 +479,9 @@ pub fn print_scaffold_usage() {
     println!("  --no-db                  No storage schema (default)");
     println!("  --with-db --entity <name>  Generate a tenant-owned record with localized titles");
     println!("  --local-records          Generate the embedded localized record owner");
+    println!(
+        "  --with-flex <Variant>    Opt in to the registered native Flex donor record profile (headless)"
+    );
     println!(
         "  --fba-resource <Variant> Publish a record port and generate a feature-gated service"
     );

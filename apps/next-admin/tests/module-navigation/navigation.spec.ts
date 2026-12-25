@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { encodeRustokRefreshCredential } from '../../src/shared/api/auth-session';
 
 const tenantId = 'a1111111-1111-4111-8111-111111111111';
@@ -8,9 +8,20 @@ const actorId = 'a3333333-3333-4333-8333-333333333333';
 const email = 'admin@example.test';
 const brandId = 'a4444444-4444-4444-8444-444444444444';
 
+test('login only asks for a tenant when selection is enabled', async ({
+  page
+}) => {
+  await runWithFixture(page, 'login');
+});
+
 test('admission and owner navigation follow the current module policy and MCP permission', async ({
   page
 }) => {
+  await runWithFixture(page, 'navigation');
+});
+
+async function runWithFixture(page: Page, scenario: 'login' | 'navigation') {
+  let loginMode: 'select' | 'fixed' | 'unavailable' = 'select';
   let brandEnabled = true;
   let mcpAllowed = false;
   let brandReads = 0;
@@ -20,6 +31,14 @@ test('admission and owner navigation follow the current module policy and MCP pe
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(body));
     };
+    if (request.method === 'GET' && request.url === '/api/auth/login-options') {
+      if (loginMode === 'unavailable') return json({}, 503);
+      return json(
+        loginMode === 'fixed'
+          ? { mode: 'fixed', slug: 'navigation-fixture' }
+          : { mode: 'select' }
+      );
+    }
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString() || '{}') as {
@@ -34,7 +53,11 @@ test('admission and owner navigation follow the current module policy and MCP pe
       request.method === 'POST' &&
       request.url === '/api/auth/session/login'
     ) {
-      if (body.email !== email) return json({}, 401);
+      if (
+        body.email !== email ||
+        request.headers['x-tenant-slug'] !== 'navigation-fixture'
+      )
+        return json({}, 401);
       const exp = Math.floor(Date.now() / 1000) + 3600;
       const claims = Buffer.from(
         JSON.stringify({
@@ -178,11 +201,25 @@ test('admission and owner navigation follow the current module policy and MCP pe
     await expect(page).toHaveURL(
       /^http:\/\/127\.0\.0\.1:3265\/auth\/sign-in\?/
     );
-    await page.locator('#tenant').fill('navigation-fixture');
+    await expect(page.locator('#tenant')).toBeVisible();
+    if (scenario === 'login') {
+      loginMode = 'unavailable';
+      await page.reload();
+      await expect(page.getByRole('alert')).toContainText('Sign-in settings');
+      await expect(page.locator('#tenant, #password')).toHaveCount(0);
+      loginMode = 'fixed';
+      await page.reload();
+      await expect(page.locator('#email')).toBeVisible();
+      await expect(page.locator('#tenant')).toHaveCount(0);
+    } else {
+      await page.locator('#tenant').fill('navigation-fixture');
+    }
     await page.locator('#email').fill(email);
     await page.locator('#password').fill('local-fixture-only');
     await page.locator('button[type="submit"]').click();
     await expect(page).toHaveURL(/\/dashboard\/brands(?:[?]|$)/);
+
+    if (scenario === 'login') return;
 
     const brandLink = page.locator('a[href="/dashboard/brands"]');
     const mcpLink = page.locator('a[href="/dashboard/mcp"]');
@@ -241,4 +278,4 @@ test('admission and owner navigation follow the current module policy and MCP pe
     fixture.closeAllConnections();
     await new Promise<void>((resolve) => fixture.close(() => resolve()));
   }
-});
+}

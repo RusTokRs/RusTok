@@ -597,7 +597,10 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
         }
     }
     let host = HostRuntimeContext::new(db.clone())
-        .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Enabled)));
+        .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Enabled)))
+        .with_shared_value(crate::in_process_document_annotations_port(
+            flex::in_process_generic_schema_transaction_port(),
+        ));
     let schema = Schema::build(
         crate::graphql::AccountingQuery,
         EmptyMutation,

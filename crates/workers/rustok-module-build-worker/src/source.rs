@@ -1,10 +1,14 @@
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use rustok_build_source::{ArchiveLimits, CasArchiveError, CasArchiveStore};
+use crate::output::{FileVersion, OutputDirectory, OutputError, verify_exact_tree};
+use rustok_build_source::{ArchiveLimits, CasArchiveError, CasArchiveStore, SourceTreeManifest};
 use rustok_modules::ModuleBuildRequest;
+use tokio::time::Instant;
 
 pub(crate) const MAX_SOURCE_ARCHIVE_ENTRIES: u32 = 16_384;
 
@@ -102,8 +106,10 @@ impl SourceMaterializer {
         &self,
         request: &ModuleBuildRequest,
         workspace: &AttemptWorkspace,
+        deadline: Instant,
     ) -> Result<MaterializedSource, SourceMaterializationError> {
-        self.materialize_in(request, workspace, false).await
+        self.materialize_in(request, workspace, false, deadline)
+            .await
     }
 
     /// Give the network-scoped launcher its own exact source copy and scratch
@@ -112,8 +118,10 @@ impl SourceMaterializer {
         &self,
         request: &ModuleBuildRequest,
         workspace: &AttemptWorkspace,
+        deadline: Instant,
     ) -> Result<MaterializedSource, SourceMaterializationError> {
-        self.materialize_in(request, workspace, true).await
+        self.materialize_in(request, workspace, true, deadline)
+            .await
     }
 
     async fn materialize_in(
@@ -121,6 +129,7 @@ impl SourceMaterializer {
         request: &ModuleBuildRequest,
         workspace: &AttemptWorkspace,
         dependency: bool,
+        deadline: Instant,
     ) -> Result<MaterializedSource, SourceMaterializationError> {
         if !workspace.is_new {
             return Err(SourceMaterializationError::Internal(
@@ -150,6 +159,7 @@ impl SourceMaterializer {
                 &source_reference,
                 &source_digest,
                 disk_limit,
+                deadline,
             )
         })
         .await
@@ -165,6 +175,8 @@ impl SourceMaterializer {
 #[derive(Debug)]
 pub(crate) struct AttemptWorkspace {
     pub(crate) root: PathBuf,
+    pub(crate) directory: OutputDirectory,
+    pub(crate) pending_receipt: Option<fs::File>,
     pub(crate) job_dir: PathBuf,
     pub(crate) is_new: bool,
     pub(crate) external_started: bool,
@@ -175,6 +187,7 @@ impl AttemptWorkspace {
         if !self.is_new || self.external_started {
             return Err("cannot clean an existing or externally started build attempt".into());
         }
+        self.verify_root().map_err(|error| error.to_string())?;
         if !retain_fence {
             return fs::remove_dir_all(&self.root)
                 .map_err(|_| "could not clean unstarted module build attempt".into());
@@ -191,6 +204,11 @@ impl AttemptWorkspace {
         Ok(())
     }
 
+    pub(crate) fn verify_root(&self) -> Result<(), OutputError> {
+        self.directory.verify_private()?;
+        self.directory.ensure_current_path(&self.root)
+    }
+
     fn existing(
         workspace_root: &Path,
         request_id: uuid::Uuid,
@@ -199,10 +217,13 @@ impl AttemptWorkspace {
         let root = attempt_root(workspace_root, request_id, attempt)?;
         match fs::symlink_metadata(&root) {
             Ok(_) => {
-                validate_attempt_directory(&root)?;
+                let directory =
+                    OutputDirectory::open_private(&root).map_err(|error| error.to_string())?;
                 Ok(Some(Self {
                     job_dir: root.join("job"),
                     root,
+                    directory,
+                    pending_receipt: None,
                     is_new: false,
                     external_started: true,
                 }))
@@ -219,24 +240,41 @@ impl AttemptWorkspace {
     ) -> Result<Self, String> {
         let root = attempt_root(workspace_root, request_id, attempt)?;
         let job_dir = root.join("job");
-        let is_new = match create_private_directory(&root) {
+        let (is_new, directory, pending_receipt) = match create_private_directory(&root) {
             Ok(()) => {
+                let directory =
+                    OutputDirectory::open_private(&root).map_err(|error| error.to_string())?;
                 fs::File::open(workspace_root)
                     .and_then(|directory| directory.sync_all())
                     .map_err(|_| "could not persist module build attempt fence".to_string())?;
                 create_private_directory(&job_dir)
                     .map_err(|_| "could not create module build job directory".to_string())?;
-                fs::File::open(&root)
-                    .and_then(|directory| directory.sync_all())
-                    .map_err(|_| "could not persist module build job directory".to_string())?;
-                true
+                directory
+                    .ensure_current_path(&root)
+                    .map_err(|error| error.to_string())?;
+                directory.sync().map_err(|error| error.to_string())?;
+                directory
+                    .ensure_current_path(&root)
+                    .map_err(|error| error.to_string())?;
+                let pending_receipt = directory.prepare_private_receipt().map_err(|error| {
+                    format!("private terminal receipt storage unavailable: {error}")
+                })?;
+                directory
+                    .ensure_current_path(&root)
+                    .map_err(|error| error.to_string())?;
+                (true, directory, Some(pending_receipt))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let directory =
+                    OutputDirectory::open_private(&root).map_err(|error| error.to_string())?;
+                (false, directory, None)
+            }
             Err(_) => return Err("could not reserve module build attempt directory".into()),
         };
-        validate_attempt_directory(&root)?;
         Ok(Self {
             root,
+            directory,
+            pending_receipt,
             job_dir,
             is_new,
             external_started: false,
@@ -258,22 +296,6 @@ fn attempt_root(
     Ok(workspace_root.join(format!("{request_id}-attempt-{attempt}")))
 }
 
-fn validate_attempt_directory(root: &Path) -> Result<(), String> {
-    let metadata = fs::symlink_metadata(root)
-        .map_err(|_| "module build attempt fence cannot be inspected".to_string())?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err("module build attempt fence is not a directory".into());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o777 != 0o700 {
-            return Err("module build attempt fence must be private (0700)".into());
-        }
-    }
-    Ok(())
-}
-
 fn create_private_directory(path: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -291,6 +313,53 @@ pub(crate) struct MaterializedSource {
     job_dir: PathBuf,
     source_dir: PathBuf,
     extracted_bytes: u64,
+    tree: Arc<VerifiedSourceTree>,
+}
+
+#[derive(Debug)]
+struct VerifiedSourceTree {
+    path: PathBuf,
+    directory: OutputDirectory,
+    expected: SourceTreeManifest,
+    versions: BTreeMap<PathBuf, FileVersion>,
+}
+
+impl VerifiedSourceTree {
+    fn capture(
+        path: &Path,
+        expected: SourceTreeManifest,
+        deadline: Instant,
+    ) -> Result<Self, OutputError> {
+        let directory = OutputDirectory::open(path)?;
+        let versions = verify_exact_tree(
+            &directory,
+            &expected,
+            MAX_SOURCE_ARCHIVE_ENTRIES as usize,
+            deadline,
+        )?;
+        directory.ensure_current_path(path)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            directory,
+            expected,
+            versions,
+        })
+    }
+
+    fn verify(&self, deadline: Instant) -> Result<(), OutputError> {
+        self.directory.ensure_current_path(&self.path)?;
+        let observed = verify_exact_tree(
+            &self.directory,
+            &self.expected,
+            MAX_SOURCE_ARCHIVE_ENTRIES as usize,
+            deadline,
+        )?;
+        self.directory.ensure_current_path(&self.path)?;
+        if observed != self.versions {
+            return Err(OutputError::Invalid);
+        }
+        Ok(())
+    }
 }
 
 impl MaterializedSource {
@@ -304,6 +373,14 @@ impl MaterializedSource {
     pub(crate) fn extracted_bytes(&self) -> u64 {
         self.extracted_bytes
     }
+
+    pub(crate) async fn verify_tree(&self, deadline: Instant) -> Result<(), String> {
+        let tree = Arc::clone(&self.tree);
+        tokio::task::spawn_blocking(move || tree.verify(deadline))
+            .await
+            .map_err(|_| "source tree verification unconfirmed".to_string())?
+            .map_err(|error| format!("source tree changed or cannot be verified: {error}"))
+    }
 }
 
 fn materialize_archive(
@@ -312,17 +389,26 @@ fn materialize_archive(
     source_reference: &str,
     source_digest: &str,
     disk_limit: u64,
+    deadline: Instant,
 ) -> Result<MaterializedSource, SourceMaterializationError> {
     let limits = ArchiveLimits::new(disk_limit, disk_limit, MAX_SOURCE_ARCHIVE_ENTRIES)
         .map_err(classify_materialization_error)?;
     let source_dir = job_dir.join("source");
-    let receipt = source_store
-        .materialize(source_reference, source_digest, &source_dir, limits)
+    let materialized = source_store
+        .materialize_with_tree(source_reference, source_digest, &source_dir, limits)
         .map_err(classify_materialization_error)?;
+    let tree = VerifiedSourceTree::capture(&source_dir, materialized.entries, deadline).map_err(
+        |error| {
+            SourceMaterializationError::Internal(format!(
+                "extracted source tree cannot be verified: {error}"
+            ))
+        },
+    )?;
     Ok(MaterializedSource {
         job_dir,
         source_dir,
-        extracted_bytes: receipt.extracted_bytes,
+        extracted_bytes: materialized.receipt.extracted_bytes,
+        tree: Arc::new(tree),
     })
 }
 
@@ -362,4 +448,82 @@ fn canonical_directory(path: PathBuf, label: &str) -> Result<PathBuf, String> {
 
 fn paths_overlap(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use rustok_build_source::SourceTreeEntry;
+    use sha2::{Digest, Sha256};
+    use std::{os::unix::fs::symlink, time::Duration};
+
+    #[test]
+    fn exact_source_tree_rejects_content_identity_and_path_drift() {
+        let root =
+            std::env::temp_dir().join(format!("rustok-source-tree-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        for mutation in [
+            "bytes",
+            "same-bytes",
+            "extra-dir",
+            "missing",
+            "symlink",
+            "hardlink",
+            "root",
+        ] {
+            let path = root.join(mutation);
+            fs::create_dir_all(path.join("nested")).unwrap();
+            fs::write(path.join("nested/code"), b"verified").unwrap();
+            fs::write(path.join("empty"), b"").unwrap();
+            let expected = BTreeMap::from([
+                (PathBuf::from("nested"), SourceTreeEntry::Directory),
+                (
+                    PathBuf::from("nested/code"),
+                    SourceTreeEntry::File {
+                        bytes: 8,
+                        digest: format!("sha256:{}", hex::encode(Sha256::digest(b"verified"))),
+                    },
+                ),
+                (
+                    PathBuf::from("empty"),
+                    SourceTreeEntry::File {
+                        bytes: 0,
+                        digest: format!("sha256:{}", hex::encode(Sha256::digest(b""))),
+                    },
+                ),
+            ]);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let tree = VerifiedSourceTree::capture(&path, expected, deadline).unwrap();
+            tree.verify(deadline).unwrap();
+            match mutation {
+                "bytes" => fs::write(path.join("nested/code"), b"replaced").unwrap(),
+                "same-bytes" => {
+                    fs::rename(path.join("nested/code"), root.join("old-code")).unwrap();
+                    fs::write(path.join("nested/code"), b"verified").unwrap();
+                }
+                "extra-dir" => fs::create_dir(path.join("extra")).unwrap(),
+                "missing" => fs::remove_file(path.join("empty")).unwrap(),
+                "symlink" => {
+                    fs::remove_file(path.join("empty")).unwrap();
+                    symlink("nested/code", path.join("empty")).unwrap();
+                }
+                "hardlink" => fs::hard_link(path.join("nested/code"), root.join("alias")).unwrap(),
+                "root" => {
+                    fs::rename(&path, root.join("old-root")).unwrap();
+                    fs::create_dir_all(path.join("nested")).unwrap();
+                    fs::write(path.join("nested/code"), b"verified").unwrap();
+                    fs::write(path.join("empty"), b"").unwrap();
+                }
+                _ => unreachable!(),
+            }
+            assert!(tree.verify(deadline).is_err(), "{mutation}");
+            if !matches!(mutation, "same-bytes" | "root") {
+                assert!(
+                    VerifiedSourceTree::capture(&path, tree.expected.clone(), deadline).is_err(),
+                    "{mutation}: archive-derived evidence must reject changed tree even before baseline capture"
+                );
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }

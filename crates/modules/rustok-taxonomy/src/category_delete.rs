@@ -1,4 +1,3 @@
-use async_trait::async_trait;
 use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_core::{PermissionScope, SecurityContext, events::TransactionalEventBus};
 use sea_orm::{
@@ -12,21 +11,9 @@ use crate::error::{TaxonomyError, TaxonomyResult};
 use crate::services::TaxonomyService;
 use crate::translation_evidence::{TranslationChangeEvidence, record_translation_change_in_tx};
 
-/// Host-supplied cleanup for capability-owned data attached to a canonical Category.
-///
-/// Taxonomy owns the Category hard-delete transaction, but it does not know or import the
-/// capability that stores optional extension values. The host injects that cleanup here so
-/// attached rows are removed before the owner row is deleted and the whole operation commits
-/// atomically.
-#[async_trait]
-pub trait TaxonomyCategoryDeleteCleanupPort<E = TaxonomyError>: Send + Sync {
-    async fn cleanup_in_tx(
-        &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        category_id: Uuid,
-    ) -> Result<(), E>;
-}
+pub use rustok_taxonomy_ports::TaxonomyCategoryDeleteCleanupPort;
+pub type SharedTaxonomyCategoryDeleteCleanupPort =
+    std::sync::Arc<dyn TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, TaxonomyError>>;
 
 impl TaxonomyService {
     /// Hard-delete one global canonical Category together with host-owned attached capability data.
@@ -39,7 +26,7 @@ impl TaxonomyService {
         tenant_id: Uuid,
         category_id: Uuid,
         security: SecurityContext,
-        cleanup: &dyn TaxonomyCategoryDeleteCleanupPort,
+        cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, TaxonomyError>,
     ) -> TaxonomyResult<()> {
         if matches!(
             security.get_scope(Resource::Taxonomy, Action::Delete),
@@ -69,7 +56,7 @@ impl TaxonomyService {
         tenant_id: Uuid,
         category_id: Uuid,
         module_scope: &str,
-        cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<E>,
+        cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, E>,
     ) -> Result<(), E>
     where
         E: From<TaxonomyError> + Send,
@@ -98,7 +85,7 @@ impl TaxonomyService {
         category_id: Uuid,
         module_scope: Option<&str>,
         actor_id: Option<Uuid>,
-        cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<E>,
+        cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, E>,
     ) -> Result<(), E>
     where
         E: From<TaxonomyError> + Send,
@@ -130,7 +117,7 @@ pub async fn delete_module_leaf_category_in_tx<E>(
     category_id: Uuid,
     module_scope: &str,
     expected_owner_revision: i64,
-    cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<E>,
+    cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, E>,
 ) -> Result<(), E>
 where
     E: From<TaxonomyError> + Send,
@@ -162,7 +149,7 @@ async fn delete_category_in_tx<E>(
     expected_leaf_revision: Option<i64>,
     actor_id: Option<Uuid>,
     events: Option<&TransactionalEventBus>,
-    cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<E>,
+    cleanup: &dyn TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, E>,
 ) -> Result<(), E>
 where
     E: From<TaxonomyError> + Send,

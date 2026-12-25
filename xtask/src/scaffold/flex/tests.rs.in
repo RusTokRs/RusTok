@@ -1,0 +1,155 @@
+mod fixtures;
+
+use std::{sync::{Arc, Mutex}, collections::HashMap, time::Duration};
+use async_trait::async_trait;
+use flex::{CreateFieldDefinitionCommand, FieldDefinitionService, GenericAttachedFieldDefinitionService};
+use flex_ports::{
+    FlexGenericDonor, FlexGenericDonorAdmissionPort, FlexGenericDonorTransaction, FlexGenericDonors, FlexGenericScope,
+};
+use rustok_api::{Action, Permission, PortActor, PortContext, PortError, Resource};
+use rustok_core::{ModuleRegistry, field_schema::FieldType};
+use rustok_outbox_storage::{OutboxTransport, SysEventsMigration};
+use sea_orm::{Database, DatabaseConnection, DatabaseTransaction, ConnectionTrait, TransactionTrait, DbBackend};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use serde_json::json;
+use uuid::Uuid;
+use __OWNER__::{__MODULE__, __ENTITY__Service, FLEX_ENTITY_TYPE, RecordError};
+
+// Independent fixture for selected transaction admission. Real owner and Flex
+// persistence are exercised; this fixture deliberately does not claim that the
+// mounted host's policy gate has been tested.
+struct Admission {
+    db: DatabaseConnection,
+    locales: Mutex<Vec<String>>,
+}
+#[async_trait]
+impl FlexGenericDonorAdmissionPort<DatabaseTransaction> for Admission {
+    async fn begin(&self, context: PortContext, scope: &FlexGenericScope) -> Result<FlexGenericDonorTransaction<DatabaseTransaction>, PortError> {
+        if !self.locales.lock().unwrap().contains(&context.locale) {
+            return Err(PortError::validation("fixture.locale_disabled", "Locale disabled"));
+        }
+        let transaction = self.db.begin().await.map_err(|e| PortError::unavailable("fixture.db", e.to_string()))?;
+        Ok(FlexGenericDonorTransaction {
+            transaction, tenant_id: scope.tenant_id, donor: scope.donor.clone(),
+            locale: context.locale, fallback_locale: "en".into(),
+        })
+    }
+}
+
+fn context(tenant: Uuid, locale: &str, actions: &[Action]) -> PortContext {
+    let mut context = PortContext::new(tenant.to_string(), PortActor::user(Uuid::new_v4().to_string()), locale, "generated-donor")
+        .with_role("admin").with_deadline(Duration::from_secs(10));
+    for action in actions {
+        context = context.with_claim(Permission::new(Resource::__FLEX_RESOURCE__, *action).to_string());
+    }
+    context
+}
+
+async fn setup(db: &DatabaseConnection) -> (Uuid, Uuid) {
+    let (tenant, foreign) = fixtures::seed(db).await;
+    let manager = SchemaManager::new(db);
+    SysEventsMigration.up(&manager).await.unwrap();
+    if db.get_database_backend() == DbBackend::Postgres {
+        db.execute_unprepared(
+            "CREATE TABLE flex_schemas (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, slug VARCHAR(64) NOT NULL DEFAULT 'default', name VARCHAR(255) NOT NULL DEFAULT 'schema', description TEXT, fields_config JSONB NOT NULL DEFAULT '[]', settings JSONB NOT NULL DEFAULT '{}', is_active BOOLEAN NOT NULL DEFAULT true, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+             CREATE TABLE flex_entries (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, schema_id UUID NOT NULL, entity_type VARCHAR(64), entity_id UUID, data JSONB NOT NULL DEFAULT '{}', status VARCHAR(32) NOT NULL DEFAULT 'draft', created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+             CREATE TABLE flex_entry_localized_values (entry_id UUID NOT NULL, locale VARCHAR(32) NOT NULL, tenant_id UUID NOT NULL, data JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(entry_id,locale));
+             CREATE TABLE flex_attached_localized_values (id UUID PRIMARY KEY, tenant_id UUID NOT NULL, entity_type VARCHAR(64) NOT NULL, entity_id UUID NOT NULL, field_key VARCHAR(128) NOT NULL, locale VARCHAR(32) NOT NULL, value JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,entity_type,entity_id,field_key,locale));"
+        ).await.unwrap();
+    }
+    for migration in flex::migrations::migrations() {
+        migration.up(&manager).await.unwrap_or_else(|e| panic!("{}: {e}", migration.name()));
+    }
+    if !manager.has_table("flex_attached_localized_values").await.unwrap() {
+        db.execute_unprepared("CREATE TABLE flex_attached_localized_values (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, field_key TEXT NOT NULL, locale TEXT NOT NULL, value TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(tenant_id,entity_type,entity_id,field_key,locale))").await.unwrap();
+    }
+    (tenant, foreign)
+}
+
+async fn exercise(db: DatabaseConnection) {
+    let (tenant, foreign) = setup(&db).await;
+    let extensions = ModuleRegistry::new().register(__MODULE__).build_runtime_extensions().unwrap();
+    let donors = extensions.get::<FlexGenericDonors>().unwrap().clone();
+    assert_eq!(donors.get(FLEX_ENTITY_TYPE).unwrap().owner, "__SLUG__");
+    let writer = Arc::new(OutboxTransport::new(db.clone()));
+    let definitions = GenericAttachedFieldDefinitionService::new(FLEX_ENTITY_TYPE, writer);
+    for (key, localized, required) in [("code", false, true), ("caption", true, false)] {
+        definitions.create(&db, tenant, None, CreateFieldDefinitionCommand {
+            field_key: key.into(), field_type: FieldType::Text,
+            label: HashMap::from([("en".into(), key.into())]), description: None,
+            is_localized: localized, is_required: required, default_value: None, validation: None, position: None,
+        }).await.unwrap();
+    }
+    let admission = Arc::new(Admission { db: db.clone(), locales: Mutex::new(vec!["en".into()]) });
+    let storage = flex::in_process_registered_generic_attached_values_transaction_port(donors);
+    assert!(__ENTITY__Service::with_selected_ports(None, Some(admission.clone())).is_err());
+    let service = __ENTITY__Service::with_selected_ports(Some(storage.clone()), Some(admission.clone())).unwrap();
+    let actions = [Action::Create, Action::Read, Action::Update, Action::Delete];
+    let en = || context(tenant, "en", &actions);
+    let ga = || context(tenant, "ga-IE", &actions);
+    let id = Uuid::new_v4();
+    assert!(service.create(en(), id, fixtures::title("en", "Title"), None).await.is_err());
+    assert!(matches!(service.get(en(), id).await, Err(RecordError::NotFound)));
+    let created = service.create(en(), id, fixtures::title("en", "Title"), Some(json!({"code":"shared","caption":"English"}))).await.unwrap();
+    assert_eq!(created.record.revision, 1);
+    assert_eq!(created.custom_fields, Some(json!({"code":"shared","caption":"English"})));
+    let tx = db.begin().await.unwrap();
+    let scope = FlexGenericScope { tenant_id: tenant, donor: FlexGenericDonor::Registered(FLEX_ENTITY_TYPE.into()), entity_id: id };
+    // Only admitted exact/fallback identities may be resolved, never an
+    // arbitrary stored English copy when both requested identities differ.
+    let preferred = storage.read_on(&tx, &scope, "fr", "fr").await.unwrap()
+        .verify(&scope, "fr", "fr").unwrap();
+    assert_eq!(preferred, Some(json!({"code":"shared"})));
+    let unknown = FlexGenericScope { donor: FlexGenericDonor::Registered("other.note".into()), ..scope };
+    assert!(storage.read_on(&tx, &unknown, "en", "en").await.is_err());
+    tx.rollback().await.unwrap();
+
+    assert!(service.create(en(), id, fixtures::title("en", "Duplicate"), Some(json!({"code":"duplicate"}))).await.is_err());
+    assert!(service.save_fields(ga(), id, 1, json!({"caption":"Gaeilge"})).await.is_err());
+    admission.locales.lock().unwrap().push("ga-IE".into());
+    let localized = service.save_title(ga(), id, 1, fixtures::title("ga-IE", "Teideal"), Some(json!({"caption":"Gaeilge"}))).await.unwrap();
+    assert_eq!(localized.record.revision, 2);
+    assert_eq!(localized.custom_fields, Some(json!({"code":"shared","caption":"Gaeilge"})));
+    assert_eq!(service.get(en(), id).await.unwrap().custom_fields, created.custom_fields);
+    assert!(service.save_fields(en(), id, 1, json!({"caption":"stale"})).await.is_err());
+    assert!(service.save_title(en(), id, 2, fixtures::title("en", "Wrong"), Some(json!({"unknown":"wrong"}))).await.is_err());
+    assert_eq!(service.get(en(), id).await.unwrap().record.title, "Title");
+    assert!(matches!(service.get(context(foreign, "en", &actions), id).await, Err(RecordError::NotFound)));
+    let denied = context(tenant, "en", &[Action::Read]);
+    assert!(matches!(service.save_fields(denied, id, 2, json!({"caption":"deny"})).await, Err(RecordError::Forbidden)));
+    admission.locales.lock().unwrap().retain(|locale| locale != "ga-IE");
+    assert!(service.get(ga(), id).await.is_err());
+    admission.locales.lock().unwrap().push("ga-IE".into());
+    assert_eq!(service.get(ga(), id).await.unwrap().custom_fields, localized.custom_fields);
+    let cleared = service.clear_fields(en(), id, 2).await.unwrap();
+    assert_eq!(cleared.record.revision, 3);
+    assert!(cleared.custom_fields.is_none());
+    let saved = service.save_fields(en(), id, 3, json!({"code":"restored","caption":"again"})).await.unwrap();
+    service.delete(en(), id, saved.record.revision).await.unwrap();
+    assert!(matches!(service.get(en(), id).await, Err(RecordError::NotFound)));
+    use sea_orm::{Statement, FromQueryResult};
+    #[derive(FromQueryResult)]
+    struct Count { count: i64 }
+    for table in ["flex_attached_values", "flex_attached_localized_values"] {
+        let query = format!("SELECT COUNT(*) AS count FROM {table}");
+        assert_eq!(Count::find_by_statement(Statement::from_string(db.get_database_backend(), query)).one(&db).await.unwrap().unwrap().count, 0);
+    }
+    if db.get_database_backend() == DbBackend::Postgres {
+        let statement = Statement::from_sql_and_values(DbBackend::Postgres,
+            format!("SELECT COUNT(*) AS count FROM {} WHERE tenant_id = $1 AND entity_type = $2 AND entity_id = $3 AND lifecycle = 'deleted' AND resource_revision = $4",
+                flex::FLEX_ATTACHED_TRANSLATION_CHANGE_JOURNAL_TABLE),
+            [tenant.into(), FLEX_ENTITY_TYPE.into(), id.into(), format!("deleted:{FLEX_ENTITY_TYPE}:{id}").into()]);
+        assert_eq!(Count::find_by_statement(statement).one(&db).await.unwrap().unwrap().count, 1);
+    }
+}
+
+#[tokio::test]
+async fn generated_flex_owner_sqlite() {
+    exercise(Database::connect("sqlite::memory:").await.unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an empty disposable RUSTOK_SCAFFOLD_RECORD_POSTGRES_URL"]
+async fn generated_flex_owner_postgres() {
+    exercise(Database::connect(std::env::var("RUSTOK_SCAFFOLD_RECORD_POSTGRES_URL").unwrap()).await.unwrap()).await;
+}

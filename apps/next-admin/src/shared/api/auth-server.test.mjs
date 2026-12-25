@@ -23,10 +23,42 @@ function upstream(fetch, platform = {}) {
   const bindings = { ...session, fetch, ...platform };
   return compileFunction(
     source +
-      '\nreturn { createRustokSession, refreshRustokSession, revokeRustokSession, persistRustokSessionCookies };',
+      '\nreturn { fetchLoginTenant, createRustokSession, refreshRustokSession, revokeRustokSession, persistRustokSessionCookies };',
     Object.keys(bindings)
   )(...Object.values(bindings));
 }
+
+test('login discovery never forwards cookies or a selector and rejects ambiguous responses', async () => {
+  for (const [body, expected] of [
+    [{ mode: 'select' }, { mode: 'select' }],
+    [
+      { mode: 'fixed', slug: 'my-site' },
+      { mode: 'fixed', slug: 'my-site' }
+    ],
+    [{ mode: 'select', slug: 'other' }, null],
+    [{ mode: 'fixed' }, null],
+    [{ mode: 'fixed', slug: ' ' }, null],
+    [{ mode: 'unknown' }, null]
+  ]) {
+    let request;
+    const owner = upstream(async (url, options) => {
+      request = { url, options };
+      return Response.json(body);
+    });
+    const binding = await owner.fetchLoginTenant();
+    assert.equal(new URL(request.url).pathname, '/api/auth/login-options');
+    assert.equal(request.options.cache, 'no-store');
+    assert.equal(request.options.redirect, 'error');
+    assert.equal(request.options.headers, undefined);
+    assert.deepEqual(binding, expected);
+  }
+  for (const response of [
+    new Response(null, { status: 503 }),
+    new Response('{')
+  ]) {
+    assert.equal(await upstream(async () => response).fetchLoginTenant(), null);
+  }
+});
 
 test('login and registration do not consume provisional session receipts', async () => {
   for (const action of ['login', 'register']) {

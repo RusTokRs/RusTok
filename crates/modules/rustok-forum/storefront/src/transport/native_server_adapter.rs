@@ -245,6 +245,7 @@ async fn storefront_forum_native(
             ),
             None => ForumTopicAudienceReadService::new(db.clone(), event_bus.clone()),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(settings_providers.clone());
         let topic_audience_list_service = match audience_facts.clone() {
@@ -255,6 +256,7 @@ async fn storefront_forum_native(
             ),
             None => ForumTopicAudienceListService::new(db.clone(), event_bus.clone()),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(settings_providers.clone());
         let reply_audience_service = match audience_facts.clone() {
@@ -275,6 +277,7 @@ async fn storefront_forum_native(
             ),
             None => ForumStorefrontReadStateService::new(db.clone(), event_bus.clone()),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(settings_providers.clone());
         let channel_slug = request.channel_slug.as_deref();
@@ -760,6 +763,7 @@ async fn storefront_topic_mark_read_native(
             }
             None => ForumStorefrontReadStateService::new(db, event_bus),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx));
         match service
             .mark_topic_read_current_audience_visible(
@@ -1269,6 +1273,7 @@ async fn storefront_category_mark_read_native(
             }
             None => ForumStorefrontReadStateService::new(db, event_bus),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx));
         let result = match service
             .mark_category_read_audience_visible(
@@ -1371,6 +1376,7 @@ async fn storefront_all_topics_mark_read_native(
             }
             None => ForumStorefrontReadStateService::new(db, event_bus),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx));
         let result = service
             .mark_all_read_audience_visible(
@@ -1676,6 +1682,7 @@ async fn storefront_topic_route_native(
             Some(facts) => ForumTopicAudienceReadService::with_audience_facts(db, event_bus, facts),
             None => ForumTopicAudienceReadService::new(db, event_bus),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(settings_providers);
         let visible = if let Some(auth) = auth.as_ref() {
@@ -1894,6 +1901,7 @@ async fn storefront_topic_current_revision_native(
             }
             None => ForumTopicAudienceReadService::new(db.clone(), event_bus),
         }
+        .with_flex_runtime(runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
         .with_settings_providers(super::native_server_adapter::forum_settings_providers(
             &runtime_ctx,

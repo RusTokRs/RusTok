@@ -1,13 +1,20 @@
 use chrono::Utc;
-use flex::{
-    field_definition_from_source, impl_field_definition_source, persist_localized_values,
-    prepare_attached_values_create, prepare_donor_attached_values_create, resolve_attached_payload,
+use flex_ports::{
+    FlexAttachedBatchScope, FlexAttachedValueScope, FlexAttachedValuesTransactionPort,
+    FlexHistoricalDonor, SharedFlexAttachedValuesTransactionPort, delete_verified_all_locales,
+    read_verified_exact_locale, read_verified_localized_batch, replace_verified_exact_locale,
 };
 use rust_decimal::Decimal;
+use rustok_core::field_schema::attached_values::{
+    AttachedPayloadResolver, PreparedAttachedValuesWrite, canonical_locale,
+    merge_donor_flex_metadata, prepare_attached_values_create,
+    prepare_attached_values_update_from_values, prepare_donor_attached_values_create,
+    split_donor_metadata,
+};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    Statement, TransactionTrait,
+    AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend,
+    DatabaseConnection, DatabaseTransaction, EntityTrait, IsolationLevel, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, Statement, TransactionTrait,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -15,9 +22,11 @@ use tracing::instrument;
 use uuid::Uuid;
 use validator::Validate;
 
-use rustok_api::{PLATFORM_FALLBACK_LOCALE, normalize_locale_tag};
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, impl_field_definition_source, normalize_locale_tag};
 use rustok_core::events::TransactionalEventBus;
-use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition};
+use rustok_core::field_schema::{
+    CustomFieldsSchema, FieldDefinition, field_definition_from_source,
+};
 use rustok_core::{generate_id, money};
 use rustok_events::DomainEvent;
 
@@ -241,16 +250,41 @@ impl OrderCancellationAdmission {
     }
 }
 
+/// Explicit native Order composition binding. Its Flex dependency is hidden
+/// behind the Order owner: consumers cannot select or construct Flex locally.
+#[derive(Clone)]
+pub struct OrderServiceRuntime {
+    attached_values: SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>,
+}
+
+impl OrderServiceRuntime {
+    pub fn new(
+        attached_values: SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>,
+    ) -> Self {
+        Self { attached_values }
+    }
+
+    pub fn service(
+        &self,
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+    ) -> OrderService {
+        OrderService::new(db, event_bus).with_native_runtime(Some(self.clone()))
+    }
+}
+
 pub struct OrderService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    attached_values: Option<SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>>,
 }
 
 impl OrderService {
     /// Embedded owner read for attached Flex values on the caller's snapshot.
     /// The host supplies tenant, order and locale, never persistence models.
     pub async fn read_flex_attached_values_on(
-        db: &impl ConnectionTrait,
+        db: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         order_id: Uuid,
         preferred_locale: &str,
@@ -266,19 +300,24 @@ impl OrderService {
         let schema = load_order_custom_fields_schema(db, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        resolve_attached_payload(
-            db,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: flex::ORDER_ENTITY_TYPE,
-                entity_id: order_id,
-            },
-            schema,
-            &order.metadata,
-            preferred_locale,
-            tenant_default_locale,
-        )
-        .await
+        let scope = FlexAttachedBatchScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Order,
+            entity_ids: vec![order_id],
+        };
+        let resolver =
+            AttachedPayloadResolver::new(&schema, preferred_locale, tenant_default_locale);
+        if !schema
+            .active_definitions()
+            .iter()
+            .any(|definition| definition.is_localized)
+        {
+            return Ok(resolver.resolve(&order.metadata, None));
+        }
+        let localized = read_verified_localized_batch(port, db, &scope)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        Ok(resolver.resolve(&order.metadata, localized.get(&order_id)))
     }
 
     /// Embedded transaction participant for Flex administration. The host
@@ -286,6 +325,7 @@ impl OrderService {
     /// and the mutation of its aggregate and locale-specific attached values.
     pub async fn update_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         order_id: Uuid,
         locale: &str,
@@ -302,21 +342,24 @@ impl OrderService {
         let schema = load_order_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let prepared = flex::prepare_attached_values_update(
-            txn,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: flex::ORDER_ENTITY_TYPE,
-                entity_id: order_id,
-            },
+        let scope = FlexAttachedValueScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Order,
+            entity_id: order_id,
+        };
+        let locale = canonical_locale(locale)?;
+        let exact = read_verified_exact_locale(port, txn, &scope, &locale)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        let prepared = prepare_attached_values_update_from_values(
             schema.clone(),
-            locale,
+            &locale,
             &order.metadata,
+            Value::Object(exact),
             payload,
-        )
-        .await?;
+        )?;
         let metadata = match prepared.metadata.as_ref() {
-            Some(values) => flex::merge_donor_flex_metadata(&schema, &order.metadata, values),
+            Some(values) => merge_donor_flex_metadata(&schema, &order.metadata, values),
             None => order.metadata.clone(),
         };
         let mut active: entities::order::ActiveModel = order.into();
@@ -330,15 +373,9 @@ impl OrderService {
             prepared.locale.as_deref(),
             prepared.localized_values.as_ref(),
         ) {
-            flex::persist_localized_values(
-                txn,
-                tenant_id,
-                flex::ORDER_ENTITY_TYPE,
-                order_id,
-                locale,
-                values,
-            )
-            .await?;
+            replace_verified_exact_locale(port, txn, &scope, locale, values)
+                .await
+                .map_err(|error| FlexError::Database(error.to_string()))?;
         }
         Ok(())
     }
@@ -347,6 +384,7 @@ impl OrderService {
     /// Non-Flex operational metadata remains with the aggregate.
     pub async fn delete_flex_attached_values_in_tx(
         txn: &DatabaseTransaction,
+        port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>,
         tenant_id: Uuid,
         order_id: Uuid,
     ) -> Result<(), rustok_core::field_schema::FlexError> {
@@ -361,7 +399,7 @@ impl OrderService {
         let schema = load_order_custom_fields_schema(txn, tenant_id)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        let (reserved, _) = flex::split_donor_metadata(&schema, &order.metadata);
+        let (reserved, _) = split_donor_metadata(&schema, &order.metadata);
         let mut active: entities::order::ActiveModel = order.into();
         active.metadata = Set(Value::Object(reserved));
         active.updated_at = Set(Utc::now().into());
@@ -369,13 +407,63 @@ impl OrderService {
             .update(txn)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        flex::delete_attached_localized_values(txn, tenant_id, flex::ORDER_ENTITY_TYPE, order_id)
-            .await?;
+        let scope = FlexAttachedValueScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Order,
+            entity_id: order_id,
+        };
+        delete_verified_all_locales(port, txn, &scope)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         Ok(())
     }
 
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self { db, event_bus }
+        Self {
+            db,
+            event_bus,
+            attached_values: None,
+        }
+    }
+
+    /// Detached callers without localized fields retain pure metadata behavior.
+    /// Real localized operations require an explicitly selected native binding.
+    pub fn with_native_runtime(mut self, runtime: Option<OrderServiceRuntime>) -> Self {
+        self.attached_values = runtime.map(|value| value.attached_values);
+        self
+    }
+
+    fn attached_values(
+        &self,
+    ) -> OrderResult<&dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>> {
+        self.attached_values.as_deref().ok_or_else(|| {
+            OrderError::Database(sea_orm::DbErr::Custom(
+                "Selected Order attached-value participant is unavailable".into(),
+            ))
+        })
+    }
+
+    fn map_attached_storage_error(error: rustok_api::PortError) -> OrderError {
+        match error.kind {
+            rustok_api::PortErrorKind::InvariantViolation => {
+                OrderError::Core(rustok_core::Error::Internal(error.code))
+            }
+            _ => OrderError::Database(sea_orm::DbErr::Custom(error.code)),
+        }
+    }
+
+    async fn read_snapshot(&self) -> OrderResult<DatabaseTransaction> {
+        if self.db.get_database_backend() == DatabaseBackend::Postgres {
+            Ok(self
+                .db
+                .begin_with_config(
+                    Some(IsolationLevel::RepeatableRead),
+                    Some(AccessMode::ReadOnly),
+                )
+                .await?)
+        } else {
+            Ok(self.db.begin().await?)
+        }
     }
 
     pub(crate) async fn read_order_line_inventory_bindings(
@@ -505,20 +593,6 @@ impl OrderService {
         let channel_slug = channel_slug
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
-        let preferred_locale = Self::preferred_order_locale_from_metadata(&input.metadata)
-            .unwrap_or(load_tenant_default_locale(&self.db, tenant_id).await?);
-        let prepared_custom_fields = self
-            .prepare_order_custom_fields_for_create(
-                tenant_id,
-                preferred_locale.as_str(),
-                input.metadata.clone(),
-            )
-            .await?;
-        let order_metadata = prepared_custom_fields
-            .metadata
-            .clone()
-            .unwrap_or_else(|| serde_json::json!({}));
-
         let mut subtotal_amount = Decimal::ZERO;
         for item in &input.line_items {
             Self::validate_line_item(item)?;
@@ -567,6 +641,20 @@ impl OrderService {
         let order_id = generate_id();
         let now = Utc::now();
         let txn = self.db.begin().await?;
+        let preferred_locale = Self::preferred_order_locale_from_metadata(&input.metadata)
+            .unwrap_or(load_tenant_default_locale(&txn, tenant_id).await?);
+        let prepared_custom_fields = self
+            .prepare_order_custom_fields_for_create(
+                &txn,
+                tenant_id,
+                preferred_locale.as_str(),
+                input.metadata.clone(),
+            )
+            .await?;
+        let order_metadata = prepared_custom_fields
+            .metadata
+            .clone()
+            .unwrap_or_else(|| serde_json::json!({}));
 
         entities::order::ActiveModel {
             id: Set(order_id),
@@ -602,9 +690,14 @@ impl OrderService {
             prepared_custom_fields.locale.as_deref(),
             prepared_custom_fields.localized_values.as_ref(),
         ) {
-            persist_localized_values(&txn, tenant_id, "order", order_id, locale, values)
+            let scope = FlexAttachedValueScope {
+                tenant_id,
+                donor: FlexHistoricalDonor::Order,
+                entity_id: order_id,
+            };
+            replace_verified_exact_locale(self.attached_values()?, &txn, &scope, locale, values)
                 .await
-                .map_err(|error| OrderError::Validation(error.to_string()))?;
+                .map_err(Self::map_attached_storage_error)?;
         }
 
         let mut order_line_item_ids = Vec::with_capacity(input.line_items.len());
@@ -732,16 +825,22 @@ impl OrderService {
             )
             .await?;
 
+        let response = self
+            .get_order_response_in_tx(&txn, tenant_id, order_id, preferred_locale.as_str(), None)
+            .await?;
         txn.commit().await?;
-        self.get_order_with_locale_fallback(tenant_id, order_id, preferred_locale.as_str(), None)
-            .await
+        Ok(response)
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id, order_id = %order_id))]
     pub async fn get_order(&self, tenant_id: Uuid, order_id: Uuid) -> OrderResult<OrderResponse> {
-        let default_locale = load_tenant_default_locale(&self.db, tenant_id).await?;
-        self.get_order_with_locale_fallback(tenant_id, order_id, default_locale.as_str(), None)
-            .await
+        let txn = self.read_snapshot().await?;
+        let default_locale = load_tenant_default_locale(&txn, tenant_id).await?;
+        let result = self
+            .get_order_response_in_tx(&txn, tenant_id, order_id, &default_locale, None)
+            .await?;
+        txn.commit().await?;
+        Ok(result)
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id, order_id = %order_id, locale = %locale, fallback_locale = ?fallback_locale))]
@@ -757,8 +856,12 @@ impl OrderService {
                 "tenant_id and order_id must be valid non-nil UUIDs".to_string(),
             ));
         }
-        let order = self.load_order_model(tenant_id, order_id).await?;
-        self.build_response(order, locale, fallback_locale).await
+        let txn = self.read_snapshot().await?;
+        let response = self
+            .get_order_response_in_tx(&txn, tenant_id, order_id, locale, fallback_locale)
+            .await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     pub async fn list_orders(
@@ -766,13 +869,33 @@ impl OrderService {
         tenant_id: Uuid,
         input: ListOrdersInput,
     ) -> OrderResult<(Vec<OrderResponse>, u64)> {
-        let default_locale = load_tenant_default_locale(&self.db, tenant_id).await?;
-        self.list_orders_with_locale_fallback(tenant_id, input, default_locale.as_str(), None)
-            .await
+        let txn = self.read_snapshot().await?;
+        let default_locale = load_tenant_default_locale(&txn, tenant_id).await?;
+        let result = self
+            .list_orders_in_tx(&txn, tenant_id, input, &default_locale, None)
+            .await?;
+        txn.commit().await?;
+        Ok(result)
     }
 
     pub async fn list_orders_with_locale_fallback(
         &self,
+        tenant_id: Uuid,
+        input: ListOrdersInput,
+        locale: &str,
+        fallback_locale: Option<&str>,
+    ) -> OrderResult<(Vec<OrderResponse>, u64)> {
+        let txn = self.read_snapshot().await?;
+        let result = self
+            .list_orders_in_tx(&txn, tenant_id, input, locale, fallback_locale)
+            .await?;
+        txn.commit().await?;
+        Ok(result)
+    }
+
+    async fn list_orders_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         input: ListOrdersInput,
         locale: &str,
@@ -807,7 +930,7 @@ impl OrderService {
             query = query.filter(entities::order::Column::CustomerId.eq(customer_id));
         }
 
-        let total = query.clone().count(&self.db).await?;
+        let total = query.clone().count(txn).await?;
         let offset = page.saturating_sub(1).saturating_mul(per_page);
         if offset >= total {
             return Ok((Vec::new(), total));
@@ -817,12 +940,15 @@ impl OrderService {
             .order_by_desc(entities::order::Column::Id)
             .offset(offset)
             .limit(per_page)
-            .all(&self.db)
+            .all(txn)
             .await?;
 
         let mut items = Vec::with_capacity(orders.len());
         for order in orders {
-            items.push(self.build_response(order, locale, fallback_locale).await?);
+            items.push(
+                self.build_response(txn, order, locale, fallback_locale)
+                    .await?,
+            );
         }
 
         Ok((items, total))
@@ -999,9 +1125,11 @@ impl OrderService {
             )
             .await?;
 
+        let response = self
+            .get_order_response_in_tx(&txn, tenant_id, order_id, preferred_locale.as_str(), None)
+            .await?;
         txn.commit().await?;
-        self.get_order_with_locale_fallback(tenant_id, order_id, preferred_locale.as_str(), None)
-            .await
+        Ok(response)
     }
 
     pub async fn cancel_order(
@@ -1199,10 +1327,12 @@ impl OrderService {
             .await
             .map_err(OrderError::from)?;
 
-        txn.commit().await.map_err(OrderError::from)?;
-        self.get_order_with_locale_fallback(tenant_id, order_id, preferred_locale.as_str(), None)
+        let response = self
+            .get_order_response_in_tx(&txn, tenant_id, order_id, preferred_locale.as_str(), None)
             .await
-            .map_err(E::from)
+            .map_err(E::from)?;
+        txn.commit().await.map_err(OrderError::from)?;
+        Ok(response)
     }
 
     async fn transition_order<F>(
@@ -1261,9 +1391,11 @@ impl OrderService {
         )
         .await?;
 
+        let response = self
+            .get_order_response_in_tx(&txn, tenant_id, order_id, preferred_locale.as_str(), None)
+            .await?;
         txn.commit().await?;
-        self.get_order_with_locale_fallback(tenant_id, order_id, preferred_locale.as_str(), None)
-            .await
+        Ok(response)
     }
 
     async fn publish_status_changed(
@@ -1291,15 +1423,6 @@ impl OrderService {
         Ok(())
     }
 
-    async fn load_order_model(
-        &self,
-        tenant_id: Uuid,
-        order_id: Uuid,
-    ) -> OrderResult<entities::order::Model> {
-        self.load_order_model_in_tx(&self.db, tenant_id, order_id)
-            .await
-    }
-
     async fn load_order_model_in_tx<C>(
         &self,
         conn: &C,
@@ -1316,8 +1439,28 @@ impl OrderService {
             .ok_or(OrderError::OrderNotFound(order_id))
     }
 
+    async fn get_order_response_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        order_id: Uuid,
+        locale: &str,
+        fallback: Option<&str>,
+    ) -> OrderResult<OrderResponse> {
+        if tenant_id.is_nil() || order_id.is_nil() {
+            return Err(OrderError::Validation(
+                "tenant_id and order_id must be valid non-nil UUIDs".into(),
+            ));
+        }
+        let order = self
+            .load_order_model_in_tx(txn, tenant_id, order_id)
+            .await?;
+        self.build_response(txn, order, locale, fallback).await
+    }
+
     async fn build_response(
         &self,
+        txn: &DatabaseTransaction,
         order: entities::order::Model,
         preferred_locale: &str,
         fallback_locale: Option<&str>,
@@ -1325,22 +1468,23 @@ impl OrderService {
         let line_items = entities::order_line_item::Entity::find()
             .filter(entities::order_line_item::Column::OrderId.eq(order.id))
             .order_by_asc(entities::order_line_item::Column::CreatedAt)
-            .all(&self.db)
+            .all(txn)
             .await?;
         let title_map =
-            load_line_item_titles(&self.db, &line_items, preferred_locale, fallback_locale).await?;
+            load_line_item_titles(txn, &line_items, preferred_locale, fallback_locale).await?;
         let adjustments = entities::order_adjustment::Entity::find()
             .filter(entities::order_adjustment::Column::OrderId.eq(order.id))
             .order_by_asc(entities::order_adjustment::Column::CreatedAt)
-            .all(&self.db)
+            .all(txn)
             .await?;
         let tax_lines = entities::order_tax_line::Entity::find()
             .filter(entities::order_tax_line::Column::OrderId.eq(order.id))
             .order_by_asc(entities::order_tax_line::Column::CreatedAt)
-            .all(&self.db)
+            .all(txn)
             .await?;
         let resolved_metadata = self
             .resolve_order_metadata(
+                txn,
                 order.tenant_id,
                 order.id,
                 preferred_locale,
@@ -1570,11 +1714,12 @@ impl OrderService {
 
     async fn prepare_order_custom_fields_for_create(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         locale: &str,
         metadata: Value,
-    ) -> OrderResult<flex::PreparedAttachedValuesWrite> {
-        let schema = load_order_custom_fields_schema(&self.db, tenant_id).await?;
+    ) -> OrderResult<PreparedAttachedValuesWrite> {
+        let schema = load_order_custom_fields_schema(txn, tenant_id).await?;
         if schema.active_definitions().is_empty() {
             return prepare_attached_values_create(schema, Some(metadata), locale)
                 .map_err(|error| OrderError::Validation(error.to_string()));
@@ -1586,29 +1731,39 @@ impl OrderService {
 
     async fn resolve_order_metadata(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         order_id: Uuid,
         preferred_locale: &str,
         fallback_locale: Option<&str>,
         metadata: &Value,
     ) -> OrderResult<Value> {
-        let schema = load_order_custom_fields_schema(&self.db, tenant_id).await?;
-        let resolved = resolve_attached_payload(
-            &self.db,
-            flex::AttachedEntityRef {
-                tenant_id,
-                entity_type: "order",
-                entity_id: order_id,
-            },
-            schema,
-            metadata,
+        let schema = load_order_custom_fields_schema(txn, tenant_id).await?;
+        let resolver = AttachedPayloadResolver::new(
+            &schema,
             preferred_locale,
             fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE),
-        )
-        .await
-        .map_err(|error| OrderError::Validation(error.to_string()))?;
-
-        Ok(resolved.unwrap_or_else(|| serde_json::json!({})))
+        );
+        if !schema
+            .active_definitions()
+            .iter()
+            .any(|definition| definition.is_localized)
+        {
+            return Ok(resolver
+                .resolve(metadata, None)
+                .unwrap_or_else(|| serde_json::json!({})));
+        }
+        let scope = FlexAttachedBatchScope {
+            tenant_id,
+            donor: FlexHistoricalDonor::Order,
+            entity_ids: vec![order_id],
+        };
+        let values = read_verified_localized_batch(self.attached_values()?, txn, &scope)
+            .await
+            .map_err(Self::map_attached_storage_error)?;
+        Ok(resolver
+            .resolve(metadata, values.get(&order_id))
+            .unwrap_or_else(|| serde_json::json!({})))
     }
 
     fn preferred_order_locale_from_metadata(metadata: &Value) -> Option<String> {

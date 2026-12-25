@@ -36,12 +36,17 @@ pub mod lifecycle;
 pub mod migrations;
 pub mod module;
 pub mod oauth_app_translation;
+mod oauth_reference;
+pub use oauth_reference::{
+    in_process_oauth_application_read_port, in_process_oauth_application_reference_port,
+};
 mod oauth_credentials;
 pub mod recovery_email;
 pub mod recovery_tokens;
 pub mod rest;
 pub mod retention;
 pub mod tenant_admission;
+pub mod user_flex;
 pub mod validation;
 mod verified_mailbox;
 pub mod worker_context;

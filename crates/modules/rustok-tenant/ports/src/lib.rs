@@ -87,6 +87,18 @@ pub trait TenantLocalePolicyPort: Send + Sync {
     ) -> Result<TenantLocalePolicyProjection, PortError>;
 }
 
+/// Native owner projection on a caller-owned transaction. The caller must hold
+/// the Tenant parent fence when locale admission must remain stable to commit.
+#[async_trait]
+pub trait TenantLocalePolicyTransactionPort<T: Sync>: Send + Sync {
+    async fn read_on(
+        &self,
+        tx: &T,
+        tenant_id: Uuid,
+    ) -> Result<TenantLocalePolicyProjection, PortError>;
+}
+pub type SharedTenantLocalePolicyTransactionPort<T> = Arc<dyn TenantLocalePolicyTransactionPort<T>>;
+
 /// Selected storefront tenant admission and revisioned locale authority.
 /// The composition root binds both capabilities; an absent binding does not
 /// authorize a consumer to recreate the Tenant owner.

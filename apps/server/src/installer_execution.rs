@@ -289,9 +289,13 @@ impl InstallDemoPort<DatabaseConnection> for ServerInstallerPorts {
             rustok_content_orchestration::in_process_blog_taxonomy_port(runtime.clone()),
         );
         #[cfg(feature = "mod-forum")]
-        let engine = engine.with_forum_taxonomy_port(
-            rustok_distribution::in_process_forum_taxonomy_port(runtime.clone()),
-        );
+        let engine = engine
+            .with_forum_taxonomy_port(rustok_distribution::in_process_forum_taxonomy_port(
+                runtime.clone(),
+            ))
+            .with_forum_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(
+                flex::in_process_attached_values_transaction_port(),
+            )));
         let mut security = rustok_core::SecurityContext::system();
         security.user_id = Some(verified.admin_user_id);
         let (eligible_modules, report) = engine

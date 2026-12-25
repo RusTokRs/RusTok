@@ -1,14 +1,24 @@
 # Auth owner ports
 
-The embedded-reference feature supplies narrowly scoped, transaction-aware
-Auth application reference fences and a read-only localized application
-directory. It does not link the Auth runtime or expose tokens, secrets,
-credential models or authorization logic. Consumers supply the already
-admitted platform namespace and retain their transaction. PostgreSQL locks
-are ordered and non-waiting; SQLite callers reserve the writer themselves.
-The directory uses one joined statement so app membership and its localized
-name cannot combine different database snapshots.
+Storage-neutral publication of OAuth application identity, directory and
+transaction-aware reference proofs. No SeaORM, persistence models, runtime
+engine, token, secret or credential data belongs here.
 
-The client-ID compatibility lookup returns only the internal ID of one active,
-unrevoked application in the admitted namespace. Ambiguous stored identities
-fail rather than choosing an arbitrary application. It is not authentication.
+- `OAuthApplicationReadPort` reads the localized active application directory
+  or resolves trusted client-ID evidence to an internal application identity.
+  The caller must already admit the namespace and read authority. This is not
+  an authentication endpoint. The consumer verifies scope and identity.
+- `OAuthApplicationReferencePort` is a native transaction participant with
+  generic transaction and storage-error types. The caller supplies the admitted
+  namespace and existing transaction; active references retain a non-waiting
+  share lock, cascade parents retain sorted key-share locks. SQLite callers
+  reserve their writer. Exact proof is checked before consumer mutation.
+- The Auth owner implements both in `src/oauth_reference.rs`. The host selects
+  the same read and transaction providers for REST, native SSR and middleware.
+  No provider fallback exists in Channel. A missing provider fails closed for
+  real Auth operations; unrelated operations need no new admission.
+
+The native directory uses one joined snapshot, excludes revoked/inactive apps,
+preserves localized fallback without legacy unknown provenance, and rejects
+ambiguous client identities. This does not claim a cross-process transaction
+or owner-independent Auth deployment.

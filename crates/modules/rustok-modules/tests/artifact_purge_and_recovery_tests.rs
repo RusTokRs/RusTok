@@ -391,6 +391,9 @@ async fn test_separate_settings_and_data_purge_lifecycle() {
         .up(&SchemaManager::new(&database))
         .await
         .expect("outbox migration");
+    rustok_modules::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&SchemaManager::new(&database))

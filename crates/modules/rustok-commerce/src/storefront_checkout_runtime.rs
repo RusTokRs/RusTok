@@ -29,6 +29,7 @@ pub struct StorefrontCheckoutRuntime {
     payment_cart_read_port: Option<Arc<dyn PaymentCartReadPort>>,
     payment_order_read_port: Option<Arc<dyn PaymentOrderReadPort>>,
     order_read_port: Option<Arc<dyn OrderReadPort>>,
+    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
     pricing_read_port: Option<Arc<dyn PricingReadPort>>,
     tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
     region_read_port: Option<Arc<dyn RegionReadPort>>,
@@ -68,7 +69,8 @@ impl StorefrontCheckoutRuntime {
             host,
         ))
         .with_tenant_read_binding(crate::graphql_runtime::selected_tenant_read_from_host(host))
-        .with_host_stored_channel_admission(Some(host));
+        .with_host_stored_channel_admission(Some(host))
+        .with_order_native_runtime(host.shared_get());
         #[cfg(feature = "marketplace-financial")]
         let runtime = runtime
             .with_marketplace_financial(host.shared_get::<crate::MarketplaceFinancialRuntime>());
@@ -103,6 +105,7 @@ impl StorefrontCheckoutRuntime {
             payment_cart_read_port: None,
             payment_order_read_port: None,
             order_read_port: None,
+            order_native_runtime: None,
             pricing_read_port: None,
             tenant_read: None,
             region_read_port: None,
@@ -134,6 +137,20 @@ impl StorefrontCheckoutRuntime {
         &self,
     ) -> Option<&crate::MarketplaceFinancialRuntime> {
         self.marketplace_financial.as_ref()
+    }
+
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_native_runtime = runtime;
+        self
+    }
+
+    pub(crate) fn selected_order_native_runtime(
+        &self,
+    ) -> Option<rustok_order::OrderServiceRuntime> {
+        self.order_native_runtime.clone()
     }
 
     pub fn with_product_catalog_read_port(

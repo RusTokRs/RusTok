@@ -11,6 +11,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use rustok_api::{RuntimeLocale, TenantLocale, locale::resolve_by_locale_with_fallback};
+use rustok_auth_ports::{SharedOAuthApplicationReferencePort, verify_pinned_oauth_applications};
 use rustok_channel_ports::ChannelIdentity;
 use rustok_core::{
     events::TransactionalEventBus, generate_id, resilience::retry::PostgresTransactionConflict,
@@ -109,10 +110,15 @@ impl ChannelLookup {
     }
 }
 
+/// Host-selected native Auth participant; the transaction type remains local.
+pub type NativeOAuthApplicationReferencePort =
+    SharedOAuthApplicationReferencePort<DatabaseTransaction, DbErr>;
+
 #[derive(Clone)]
 pub struct ChannelService {
     pub(crate) db: DatabaseConnection,
     index_events: Option<TransactionalEventBus>,
+    oauth_reference: Option<NativeOAuthApplicationReferencePort>,
     locale: Option<RuntimeLocale>,
     name_fallback_locale: Option<TenantLocale>,
 }
@@ -130,6 +136,7 @@ impl ChannelService {
         Self {
             db,
             index_events: None,
+            oauth_reference: None,
             locale: None,
             name_fallback_locale: None,
         }
@@ -142,9 +149,19 @@ impl ChannelService {
         Self {
             db,
             index_events: writer.map(|writer| writer.0),
+            oauth_reference: None,
             locale: None,
             name_fallback_locale: None,
         }
+    }
+
+    /// Attach the host-selected Auth owner; no local fallback is constructed.
+    pub fn with_oauth_reference(
+        mut self,
+        provider: Option<NativeOAuthApplicationReferencePort>,
+    ) -> Self {
+        self.oauth_reference = provider;
+        self
     }
 
     pub fn with_effective_locale(mut self, locale: RuntimeLocale) -> Self {
@@ -431,6 +448,7 @@ impl ChannelService {
             normalize_channel_settings(input.settings.unwrap_or_else(|| serde_json::json!({})))?;
         if let Some(settings) = settings.as_object_mut() {
             settings.remove(crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY);
+            settings.remove(rustok_channel_ports::CHANNEL_LOCALE_POLICY_KEY);
         }
         let model = ChannelActiveModel {
             id: Set(generate_id()),
@@ -525,10 +543,14 @@ impl ChannelService {
         let settings = settings
             .map(|mut settings| {
                 if let Some(object) = settings.as_object_mut() {
-                    let key = crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY;
-                    object.remove(key);
-                    if let Some(profile) = channel.settings.get(key) {
-                        object.insert(key.to_owned(), profile.clone());
+                    for key in [
+                        crate::homepage_assignments::HOMEPAGE_ASSIGNMENTS_KEY,
+                        rustok_channel_ports::CHANNEL_LOCALE_POLICY_KEY,
+                    ] {
+                        object.remove(key);
+                        if let Some(profile) = channel.settings.get(key) {
+                            object.insert(key.to_owned(), profile.clone());
+                        }
                     }
                 }
                 settings
@@ -626,7 +648,8 @@ impl ChannelService {
         let txn = self.begin_lifecycle_tx(tenant_id).await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let id = channel.id;
-        Self::pin_oauth_cascade_parents(&txn, tenant_id, id, None).await?;
+        self.pin_oauth_cascade_parents(&txn, tenant_id, id, None)
+            .await?;
         let successor = if channel.is_default {
             Self::lock_oldest_active_successor(&txn, tenant_id, id).await?
         } else {
@@ -1654,7 +1677,8 @@ impl ChannelService {
         let txn = self
             .begin_channel_child_write(tenant_id, channel_id)
             .await?;
-        Self::lock_active_oauth_app(&txn, tenant_id, input.oauth_app_id).await?;
+        self.lock_active_oauth_app(&txn, tenant_id, input.oauth_app_id)
+            .await?;
 
         // Recheck Auth admission even on an exact replay, then compare the
         // stored association before any generation-advancing statement.
@@ -1713,6 +1737,7 @@ impl ChannelService {
     /// Pin the relevant FK parents before locking child rows or changing the
     /// resolution generation, without waiting on a competing Auth deletion.
     async fn pin_oauth_cascade_parents(
+        &self,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         channel_id: Uuid,
@@ -1734,7 +1759,14 @@ impl ChannelService {
             .into_tuple::<Uuid>()
             .all(txn)
             .await?;
-        let pinned = rustok_auth_ports::embedded::pin_oauth_application_references(
+        if app_ids.is_empty() {
+            return Ok(());
+        }
+        let reference = self
+            .oauth_reference
+            .as_ref()
+            .ok_or(ChannelError::OAuthReferenceUnavailable)?;
+        let pinned = reference.pin_oauth_application_references(
             txn, tenant_id, &app_ids,
         ).await.map_err(|error| {
             if PostgresTransactionConflict::classify(backend, &error)
@@ -1747,15 +1779,19 @@ impl ChannelService {
                 ChannelError::Database(error)
             }
         })?;
-        if !pinned {
+        let Some(pinned) = pinned else {
             return Err(ChannelError::Conflict(
                 "An OAuth application identity changed. Retry the Channel operation.".into(),
             ));
+        };
+        if !verify_pinned_oauth_applications(tenant_id, &app_ids, &pinned) {
+            return Err(ChannelError::OAuthReferenceInvalid);
         }
         Ok(())
     }
 
     async fn lock_active_oauth_app(
+        &self,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         oauth_app_id: Uuid,
@@ -1766,25 +1802,29 @@ impl ChannelService {
         // Channel already owns lower-ranked resource/lifecycle locks, so never
         // wait for an Auth writer that may need those rows or their cascades.
         let backend = txn.get_database_backend();
-        let active = rustok_auth_ports::embedded::lock_active_oauth_application(
-            txn,
-            tenant_id,
-            oauth_app_id,
-        )
-        .await
-        .map_err(|error| {
-            if PostgresTransactionConflict::classify(backend, &error)
-                == Some(PostgresTransactionConflict::LockUnavailable)
-            {
-                ChannelError::Conflict(
-                    "OAuth application is being modified. Retry the Channel operation.".into(),
-                )
-            } else {
-                ChannelError::Database(error)
-            }
-        })?;
-        if !active {
+        let reference = self
+            .oauth_reference
+            .as_ref()
+            .ok_or(ChannelError::OAuthReferenceUnavailable)?;
+        let active = reference
+            .lock_active_oauth_application(txn, tenant_id, oauth_app_id)
+            .await
+            .map_err(|error| {
+                if PostgresTransactionConflict::classify(backend, &error)
+                    == Some(PostgresTransactionConflict::LockUnavailable)
+                {
+                    ChannelError::Conflict(
+                        "OAuth application is being modified. Retry the Channel operation.".into(),
+                    )
+                } else {
+                    ChannelError::Database(error)
+                }
+            })?;
+        let Some(active) = active else {
             return Err(ChannelError::NotFound(oauth_app_id));
+        };
+        if !active.matches(tenant_id, oauth_app_id) {
+            return Err(ChannelError::OAuthReferenceInvalid);
         }
         Ok(())
     }
@@ -1833,7 +1873,8 @@ impl ChannelService {
             .await?;
         // Unlike a new binding, removal is valid for inactive/revoked apps.
         // Pin only the selected parent, before the cascaded child row.
-        Self::pin_oauth_cascade_parents(&txn, tenant_id, channel_id, Some(binding_id)).await?;
+        self.pin_oauth_cascade_parents(&txn, tenant_id, channel_id, Some(binding_id))
+            .await?;
         let query = channel_oauth_app::Entity::find_by_id(binding_id)
             .filter(channel_oauth_app::Column::ChannelId.eq(channel_id));
         let binding = Self::lock_channel_child_selection(&txn, query)
@@ -2068,7 +2109,7 @@ impl ChannelService {
         let definition = input.definition.validated()?;
         for predicate in &definition.predicates {
             if let ResolutionPredicate::OAuthAppEquals(app_id) = predicate {
-                Self::lock_active_oauth_app(&txn, tenant_id, *app_id).await?;
+                self.lock_active_oauth_app(&txn, tenant_id, *app_id).await?;
             }
         }
         let action_channel_id = definition.action_channel_id();
@@ -2312,7 +2353,7 @@ impl ChannelService {
         if enabling || has_oauth_app_patch {
             for predicate in &next_definition.predicates {
                 if let ResolutionPredicate::OAuthAppEquals(app_id) = predicate {
-                    Self::lock_active_oauth_app(&txn, tenant_id, *app_id).await?;
+                    self.lock_active_oauth_app(&txn, tenant_id, *app_id).await?;
                 }
             }
         }
@@ -3452,7 +3493,9 @@ pub(crate) fn normalize_channel_slug(raw: &str) -> ChannelResult<String> {
 /// or a bare scalar would only fail later, at read time, in whichever module
 /// happened to fetch the channel first. The size bound keeps a single JSONB
 /// document from becoming an unbounded write.
-fn normalize_channel_settings(settings: serde_json::Value) -> ChannelResult<serde_json::Value> {
+pub(crate) fn normalize_channel_settings(
+    settings: serde_json::Value,
+) -> ChannelResult<serde_json::Value> {
     if !settings.is_object() {
         return Err(ChannelError::Validation(
             "channel settings must be a JSON object".to_string(),
@@ -3746,6 +3789,12 @@ mod tests {
     use sea_orm_migration::SchemaManager;
     use uuid::Uuid;
 
+    fn selected_channel_service(db: DatabaseConnection) -> crate::ChannelService {
+        crate::ChannelService::new(db).with_oauth_reference(Some(
+            rustok_auth::in_process_oauth_application_reference_port(),
+        ))
+    }
+
     async fn setup_channel_db() -> DatabaseConnection {
         let db = setup_test_db().await;
         db.execute_raw(Statement::from_string(
@@ -3829,7 +3878,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
 
         let first_channel_id = create_channel(&service, tenant_id, "web").await;
         let second_channel_id = create_channel(&service, tenant_id, "blog").await;
@@ -3861,7 +3910,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
 
         let first_channel_id = create_channel(&service, tenant_id, "web").await;
         let second_channel_id = create_channel(&service, tenant_id, "blog").await;
@@ -3901,7 +3950,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "default-rollback").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let first = create_channel(&service, tenant_id, "first").await;
         let second = create_channel(&service, tenant_id, "second").await;
         let generation = crate::read_resolution_invalidation_generation(&db)
@@ -3976,7 +4025,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "nul-validation").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "web").await;
         let app_id = seed_oauth_app(&db, tenant_id, "app").await;
         let generation = crate::read_resolution_invalidation_generation(&db)
@@ -4077,7 +4126,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "limits").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
 
         // `channels.slug` is varchar(100): 101 characters must be rejected here
         // rather than reaching the insert and failing as a database error.
@@ -4140,7 +4189,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let channel_id = create_channel(&service, tenant_id, "web").await;
 
         let error = service
@@ -4164,7 +4213,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let web_channel_id = create_channel(&service, tenant_id, "web").await;
         let mobile_channel_id = create_channel(&service, tenant_id, "mobile").await;
 
@@ -4209,7 +4258,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let channel_id = create_channel(&service, tenant_id, "web").await;
 
         let error = service
@@ -4233,7 +4282,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let first_channel_id = create_channel(&service, tenant_id, "web").await;
         let second_channel_id = create_channel(&service, tenant_id, "blog").await;
 
@@ -4273,7 +4322,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant = Uuid::new_v4();
         seed_tenant(&db, tenant, "target-identity").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let first = create_channel(&service, tenant, "first").await;
         let second = create_channel(&service, tenant, "second").await;
         let create = |kind: &str, value: &str, is_primary| CreateChannelTargetInput {
@@ -4354,7 +4403,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant = Uuid::new_v4();
         seed_tenant(&db, tenant, "target-expectations").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant, "web").await;
         let create = |value: &str, is_primary| CreateChannelTargetInput {
             target_type: "web_domain".into(),
@@ -4483,7 +4532,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let channel_id = create_channel(&service, tenant_id, "web").await;
 
         let first = service
@@ -4552,7 +4601,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let channel_id = create_channel(&service, tenant_id, "web").await;
         let settings = json!({"module_owned": {"key": "value"}});
         let target_input = |settings| CreateChannelTargetInput {
@@ -4620,13 +4669,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oauth_binding_requires_selected_exact_reference_before_mutation() {
+        use rustok_auth_ports::{OAuthApplicationReference, OAuthApplicationReferencePort};
+        use sea_orm::{DatabaseTransaction, DbErr};
+        struct ForeignReference;
+        #[async_trait::async_trait]
+        impl OAuthApplicationReferencePort for ForeignReference {
+            type Transaction = DatabaseTransaction;
+            type StorageError = DbErr;
+            async fn lock_active_oauth_application(
+                &self,
+                _txn: &DatabaseTransaction,
+                _tenant: Uuid,
+                app_id: Uuid,
+            ) -> Result<Option<OAuthApplicationReference>, DbErr> {
+                Ok(Some(OAuthApplicationReference {
+                    namespace_id: Uuid::new_v4(),
+                    app_id,
+                }))
+            }
+            async fn pin_oauth_application_references(
+                &self,
+                _txn: &DatabaseTransaction,
+                _tenant: Uuid,
+                _ids: &[Uuid],
+            ) -> Result<Option<Vec<OAuthApplicationReference>>, DbErr> {
+                Ok(None)
+            }
+        }
+
+        let db = setup_channel_db().await;
+        let tenant = Uuid::new_v4();
+        seed_tenant(&db, tenant, "reference-provider").await;
+        let service = ChannelService::new(db.clone());
+        let channel_id = create_channel(&service, tenant, "web").await;
+        let app_id = seed_oauth_app(&db, tenant, "app").await;
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
+        let input = || BindChannelOauthAppInput {
+            oauth_app_id: app_id,
+            role: None,
+        };
+        assert!(matches!(
+            service.bind_oauth_app(channel_id, input()).await,
+            Err(ChannelError::OAuthReferenceUnavailable)
+        ));
+        let forged = service
+            .clone()
+            .with_oauth_reference(Some(std::sync::Arc::new(ForeignReference)));
+        assert!(matches!(
+            forged.bind_oauth_app(channel_id, input()).await,
+            Err(ChannelError::OAuthReferenceInvalid)
+        ));
+        assert!(
+            service
+                .get_channel_detail(channel_id)
+                .await
+                .unwrap()
+                .oauth_apps
+                .is_empty()
+        );
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            generation
+        );
+        let selected = selected_channel_service(db.clone());
+        let accepted = selected.bind_oauth_app(channel_id, input()).await.unwrap();
+        assert_eq!(accepted.oauth_app_id, app_id);
+    }
+
+    #[tokio::test]
     async fn oauth_binding_expectations_reject_stale_creates_edits_and_replacements() {
         use crate::{BindingExpectation, read_resolution_invalidation_generation};
 
         let db = setup_channel_db().await;
         let tenant = Uuid::new_v4();
         seed_tenant(&db, tenant, "binding-expectations").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant, "web").await;
         let app_id = seed_oauth_app(&db, tenant, "app").await;
         let oauth_input = |role: Option<&str>| BindChannelOauthAppInput {
@@ -4725,7 +4847,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let channel_id = create_channel(&service, tenant_id, "web").await;
 
         let target = service
@@ -4774,7 +4896,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "policy-target").await;
 
         let policy_set = service
@@ -4835,7 +4957,7 @@ mod tests {
         let other = Uuid::new_v4();
         seed_tenant(&db, tenant, "tenant").await;
         seed_tenant(&db, other, "other").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant, "web").await;
         let input = |slug: &str, is_active| CreateChannelResolutionPolicySetInput {
             tenant_id: tenant,
@@ -4918,7 +5040,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-policy-order").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "policy-target").await;
         let policy_set = service
             .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
@@ -4979,7 +5101,7 @@ mod tests {
         let other = Uuid::new_v4();
         seed_tenant(&db, tenant, "tenant").await;
         seed_tenant(&db, other, "other").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant, "web").await;
         let app = seed_oauth_app(&db, tenant, "app").await;
         let foreign = seed_oauth_app(&db, other, "foreign").await;
@@ -5114,7 +5236,7 @@ mod tests {
         let foreign = Uuid::new_v4();
         seed_tenant(&db, admitted, "admitted").await;
         seed_tenant(&db, foreign, "foreign").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, foreign, "channel").await;
         let set = service
             .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
@@ -5273,7 +5395,7 @@ mod tests {
         let other_tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
         seed_tenant(&db, other_tenant_id, "other").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let foreign_channel_id = create_channel(&service, other_tenant_id, "foreign").await;
         let policy_set = service
             .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
@@ -5312,7 +5434,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "policy-target").await;
 
         let policy_set = service
@@ -5428,7 +5550,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let first_channel_id = create_channel(&service, tenant_id, "policy-target-a").await;
         let second_channel_id = create_channel(&service, tenant_id, "policy-target-b").await;
         let oauth_app_id = seed_oauth_app(&db, tenant_id, "channel-app").await;
@@ -5532,7 +5654,7 @@ mod tests {
         let other_tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
         seed_tenant(&db, other_tenant_id, "other").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "policy-target").await;
         let foreign_channel_id = create_channel(&service, other_tenant_id, "foreign-target").await;
 
@@ -5591,7 +5713,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "policy-target").await;
 
         let policy_set = service
@@ -5646,7 +5768,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "policy-target").await;
 
         let policy_set = service
@@ -5755,7 +5877,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "policy-target").await;
 
         let policy_set = service
@@ -5824,7 +5946,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-a").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
 
         for (page, per_page) in [(0, 10), (1, 0), (1, 251), (u64::MAX, 1), (u64::MAX, 2)] {
             let error = service
@@ -5840,7 +5962,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-b").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
 
         service
             .create_channel(CreateChannelInput {
@@ -5890,7 +6012,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-page-order").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let default = create_channel(&service, tenant_id, "default").await;
         let mut tied = [
             create_channel(&service, tenant_id, "one").await,
@@ -5925,7 +6047,7 @@ mod tests {
         let other_tenant = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "admin-catalog").await;
         seed_tenant(&db, other_tenant, "another-catalog").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let mut channel_ids = Vec::new();
         let mut policy_ids = Vec::new();
 
@@ -6022,7 +6144,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-validation").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
 
         // Nil tenant_id
         let err_nil_tenant = service
@@ -6068,7 +6190,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-norm").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
 
         let channel = service
             .create_channel(CreateChannelInput {
@@ -6104,7 +6226,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-policy-val").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
 
         let err_nil_tenant = service
             .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
@@ -6149,7 +6271,7 @@ mod tests {
         let other_tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "bindings").await;
         seed_tenant(&db, other_tenant_id, "other-bindings").await;
-        let service = ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let channel_id = create_channel(&service, tenant_id, "channel").await;
         let active = seed_oauth_app(&db, tenant_id, "active").await;
         let inactive = seed_oauth_app(&db, tenant_id, "inactive").await;
@@ -6255,7 +6377,7 @@ mod tests {
         let db = setup_channel_db().await;
         let tenant_id = Uuid::new_v4();
         seed_tenant(&db, tenant_id, "tenant-bindings").await;
-        let service = ChannelService::new(db);
+        let service = selected_channel_service(db);
         let channel_id = create_channel(&service, tenant_id, "binding-test").await;
 
         let err_nil_oauth = service

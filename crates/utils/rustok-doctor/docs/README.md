@@ -38,7 +38,7 @@ another tool.
 
 `doctor security` (standalone or `cargo xtask doctor security`) selects
 the explicit primary security families in the executable rule catalog.
-The current map contains 55 source diagnostics and one optional compiler
+The current map contains 56 source diagnostics and one optional compiler
 diagnostic. `doctor coverage --security [--json]` lists classified IDs,
 source/compiler ownership, primary family, conservative evidence level,
 static observed-pattern description, review guidance, and whether they
@@ -155,13 +155,22 @@ An immutable adjacent code binding and the same error identity are
 required. Dynamic code selection, additional transformations, unrelated
 constructors and generic Storage or other owner Display policies are not
 inferred by this whole-error selector.
+At the exact Profiles GraphQL query/mutation owners, the typed
+`map_profile_error` adapter also materializes the whole Display into
+an adjacent immutable alias and classifies `ProfileError::Database(_)`
+in a direct match arm (including an unguarded grouped OR pattern).
+Forwarding that alias to the canonical `GraphQLError::internal_error`
+still exposes the backing diagnostic. Require canonical owner imports,
+unambiguous types and the explicit database alternative. Fixed messages,
+ordinary validation/absence classification, guarded cases and other
+owners are excluded.
 The exact Pages `map_pages_error` and `starter_error` adapters additionally
 match the typed PagesError's literal wildcard `PAGES_OPERATION_FAILED`
 code and the same raw-message plus code-extension structure. Its Database
 Display retains the backend diagnostic. This exception is restricted to
 those verified owner adapters, not all wildcard operation-failed codes;
 the artifact audit and repair adapters with fixed public messages remain
-outside the selector.
+outside the selector. The Pages scenario-baseline, site-symbol and layout-template GraphQL owners additionally review direct or explicitly bound services constructed from the typed context database. A success-only Result::map does not redact PagesError; arbitrary aliases, unrelated services, JSON serialization and transformed messages are excluded. The Pages domain query also checks the typed PageService database/event-bus constructor, public-list helper parameters, the two canonical slug-read alternatives, the raw page lookup catch-all and the typed published-artifact cache builder. Explicit not-found/public-forbidden concealment remains distinct from raw backing failures.
 At the canonical AI query, mutation and subscription owner roots, the
 same ID also recognizes direct awaited `crate::AiManagementService`
 calls to the reviewed AiResult-returning methods, with their visible
@@ -169,7 +178,8 @@ argument counts, immediately mapped to an error message from the raw
 bound failure. AiError can retain database, runtime, provider and
 transport diagnostics. The structured policy PortError code, explicit
 bounded messages, unrelated validation calls and deferred closures
-remain distinct; no general call-target or local-result flow is inferred.
+remain distinct. The exact AI assignment query also admits the adjacent immutable Result of the two assignment-list branches, immediately forwarded to the same raw error constructor before its success-value collection. No general call-target or local-result flow is inferred.
+At Newsletter's canonical query and mutation roots, the same rule reviews the explicitly typed NewsletterGraphqlRuntimeData Arc, owner-local SubscriberService/CampaignService construction and immediately following reviewed NewsletterResult call. The exact GraphQL prelude and DTO owner glob are admitted; arbitrary imports, shadows, other services and deferred or interposed work are excluded. The confirmation mapper retains only the static InvalidConfirmation message and uses a fixed fallback for backing failures; it remains a clean control.
 At Messenger's canonical GraphQL query and mutation roots, the same
 review separately recognizes the immediate next statement after a
 visible MessengerService constructor or the typed GraphQL runtime-data
@@ -211,6 +221,7 @@ unreturned intermediates, ordinary validation and classified messages
 remain outside the selector. Custom redaction, unmodeled carrier
 projections, ordinary non-500 validation/conflict responses and
 arbitrary strings are not inferred.
+The exact Search admin SSR owner also reviews its whole rustok_core::Error mapper when the default server endpoint immediately propagates a reviewed direct database-backed Search result with ?. Only the canonical local DTO mapping glob and noncompeting explicit context imports are admitted; unknown services, discarded or deferred results and safe mapped messages remain excluded. The same exact admin owner reviews direct `.map_err(ServerFnError::new)?` on qualified `SearchSettingsService::load_effective` (`DbErr`). The exact Search storefront SSR owner reviews its shared `server_error(impl std::fmt::Display)` only when a qualified `execute_audience_eligible_search` CoreResult immediately propagates through it. Neither generic Display mappers nor arbitrary extractor/validation errors are inferred. The exact AI admin SSR owner likewise reviews its shared Display mapper only when a reviewed qualified `AiManagementService` AiResult immediately propagates. Its canonical `rustok_auth_ui::ui::leptos::AuthorizedBrowserClient` is admitted as client-side request metadata, not a change to the default HTTP error encoder. GraphQL and SSR share the reviewed service-method arity table; arbitrary client/codec overrides remain excluded. The exact Region admin owner also reviews direct `ServerFnError::new` on database-backed `RegionService` calls through the verified local immutable service constructor and, for detail, its typed file-local helper directly returned by a default SSR endpoint. The known list success-projection chain preserves immediate error propagation. No arbitrary local type inference or call graph is implied. The exact Brand admin owner reuses the local immutable service proof, requires the canonical `BrandPort` import returning BrandResult (not the sanitized public port), and reviews raw `map_err` closures on direct reads or the three visible returned command-match arms. Only the documented constructor/builder chain and reviewed method arities are admitted. The exact public Pages host-route SSR adapter additionally reviews four database-backed owner-result paths: the Tenant fallback lookup, explicit route/page match fallback returning raw errors, and artifact-existence closure. The local route service and imported constructor/arity proofs are bounded to the visible locale loop and fallback block; deliberate not-found/conflict/forbidden projections are not flagged. The exact public Profiles SSR adapter reuses the explicit raw returned-error match selector when the canonical ProfilePresentationService audience constructor, social/taxonomy builder chain and reviewed handle-lookup arity establish the owner result. Intentional not-found/privacy concealment is not a raw-error finding. The exact public Pages data and Navigation active-menu SSR adapters additionally reuse the canonical tenant fallback proof. Pages reviews its immutable PageService public slug/list reads and the published artifact cache builder in the visible selected-page branch. Navigation reviews the returned active-menu match's raw remaining error, not the deliberate missing-menu/locale projection. All calls require reviewed imports, constructor/arity and visible immediate propagation.
 
 The `P-RUST-CREDENTIAL-FORM-REDIRECT` review recognizes a visibly
 configured reqwest client on a file-local typed owner whose fixed HTTPS
@@ -221,6 +232,17 @@ Only bounded direct construction, field/form bindings and standard
 redirect policy shapes are considered. An explicitly non-redirecting
 client without permissive fallback, unknown/custom policies, arbitrary
 URLs and transformed forms are outside this selector.
+
+The stable rule ID also covers the exact core SIEM JSON webhook owner
+as a second destination-authority witness. Its typed exporter stores a
+visible reqwest client and serializes the typed AuditEvent batch before
+the direct POST/JSON/send; only the recognized optional authorization
+and extra-header builder steps may intervene. Redirect replay can carry
+the JSON body and nonstandard credential headers to another authority
+even though reqwest removes standard Authorization on authority changes.
+An explicit no-redirect policy without a default fallback, unknown
+client or payload flows, and unrelated JSON senders are not candidates.
+The rule does not infer deployed SIEM or arbitrary URL taint.
 
 The `P-RUST-MANAGED-CHILD-AMBIENT-ENVIRONMENT` advisory recognizes
 a directly constructed std/Tokio managed child whose executable and
@@ -250,6 +272,10 @@ direct Debug derives on recognized raw fields and direct raw forwarding in
 the single-expression formatter builder chain. The connector's opaque
 acknowledgement enum also checks its historical consumer ID/current
 delivery nonce, including direct forwarding from a recognized match arm.
+The core SIEM webhook configuration is reviewed at its exact owner for
+raw destination URL, authorization header and static extra headers
+(including `HashMap<String, String>` for that field only). Outer
+SecurityConfig/SiemConfig wrappers are not separate findings.
 Installer's `SecretValue::Plaintext.value` is now reviewed at the
 direct enum owner, including direct custom match-arm forwarding.
 It carries database URL or administrator password material nested in
@@ -263,6 +289,34 @@ independently rather than warning on an outer wrapper. Redacting wrappers,
 unrelated types, conditional declarations, aliases, shadowed/multi-statement
 builders and other formatter flows remain outside this narrow source review.
 See the canonical catalog for precise owner contracts and limitations.
+
+Separately, `P-BOUNDED-OWNER-FACTS` reviews the exact core SIEM
+webhook diagnostic owner: raw configured URL in the startup and
+send-result logs, and the direct request error retained by reqwest
+alongside batch counts. Require the owner configuration/exporter
+types and visible match/source shape, canonical tracing macro, and
+short direct field expressions. URL-redacted and bounded error
+facts are clean. This does not infer generic secret logging or
+whether SIEM is enabled in a deployment.
+
+The existing `P-UNBOUNDED-ALLOC-OOM` resource check additionally
+recognizes the SIEM audit processor's configured batch length:
+`SiemWebhookConfig::batch_size: usize`, selected from the Webhook
+variant with only `.max(1)`, immediately used for a typed
+`Vec<AuditEvent>` capacity. Require that exact owner and local
+allocation shape (including the known exporter initialization).
+A bounded clamp, intervening validation, unrelated vector or
+noncanonical owner is outside this candidate. This does not infer
+generic configuration taint or a deployed denial of service.
+
+The distinct `P-SIEM-AUDIT-RETAINED-SENDER` advisory reviews the
+same audit processor's channel ownership, not allocation. It requires
+the canonical bounded Tokio channel's paired typed logger/receiver
+constructors and the by-value receive loop preceding final batch
+flush. Its owned logger keeps a sender alive, so producer-drop EOF
+cannot arrive without explicit release or closure. Alternate shutdown
+flows, opaque macros or owner uses and unrelated channels are excluded.
+The check does not infer a deployed SIEM configuration.
 
 The cryptography family includes two advisory Auth owner contracts:
 `P-AUTH-PHC-REHASH-DIMENSIONS` detects the recognized password rehash
@@ -643,7 +697,7 @@ Native I/O and timer review also detects repeated qualified literal regex compil
 
 Native abstraction review also recognizes attribute-free private argument-free constant async functions, immediately awaited non-move constant async blocks, directly awaited boxed concrete async blocks, identical literal/unit conditional branches, and private unit-result functions with explicitly ignored inputs and unconditional Ok(()). These candidates do not establish that a future contract, recursive boxing, condition evaluation or intentional no-op is unnecessary.
 
-Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. File-size preflight review also recognizes explicit root imports of standard fs, adjacent returning metadata guards and whole-file reads or fresh-file reads into an empty Vec. Metadata is not a read budget. The same source rule reviews the documented Vault/Kubernetes workload token and CA whole-file reads at their exact owner methods; it does not infer arbitrary file paths or prohibit projected-volume symlink rotation. The same rule also reviews the AI deployment Vault token file and the installer local secret/dotenv reads at their explicit setup owners; validating a credential or selecting a dotenv key after reading is not an input-byte limit. Bounded helper reads, other paths and unproven std bindings remain outside these selectors. Whole-object store reads through file-local typed StorageRuntime fields are also reviewed, including direct locals in an immediate for-loop body. Canonical Modules upload completion is recognized through the documented parent reexports; unrelated wildcard imports, nested/deferred bodies, ranged and streamed reads remain excluded. A backend's own enforced range is distinct from the caller's authorized chunk or object size. Direct synchronous filesystem calls through explicit root std::fs aliases in async functions/methods are reviewed without guessing deferred closures or local shadows. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
+Native I/O review additionally recognizes adjacent literal-URL reqwest GET requests awaited into distinct bindings, fixed-path file reads or opens in loops, qualified file durability sync calls in loops, and direct full-buffer reads on freshly opened files or connected TCP streams. File-size preflight review also recognizes explicit root imports of standard fs, adjacent returning metadata guards and whole-file reads or fresh-file reads into an empty Vec. Metadata is not a read budget. Equivalent visible regular-file predicates using metadata.file_type().is_file() are admitted with the same returning size guard, including the Pages retained provider-health packet before its late byte-length check. The same source rule reviews the documented Vault/Kubernetes workload token and CA whole-file reads at their exact owner methods; it does not infer arbitrary file paths or prohibit projected-volume symlink rotation. The same rule also reviews the AI deployment Vault token file and the installer local secret/dotenv reads at their explicit setup owners; validating a credential or selecting a dotenv key after reading is not an input-byte limit. The host deployment YAML reader is also reviewed at its exact async load_config path/read/parser chain; strict schema parsing and redacted errors do not enforce a byte budget. The existing bounded JWT keyring reader remains a clean control. The server composition and package manifest loaders are reviewed at their exact manager, co-requisite and validation owners, including the optional-package Result match that preserves missing versus other I/O errors. Manifest parsing and availability checks do not cap consumed bytes. Bounded helper reads, other paths and unproven std/Tokio bindings remain outside these selectors. Whole-object store reads through file-local typed StorageRuntime fields are also reviewed, including direct locals in an immediate for-loop body. Canonical Modules upload completion is recognized through the documented parent reexports; unrelated wildcard imports, nested/deferred bodies, ranged and streamed reads remain excluded. A backend's own enforced range is distinct from the caller's authorized chunk or object size. Direct synchronous filesystem calls through explicit root std::fs aliases in async functions/methods are reviewed without guessing deferred closures or local shadows. The client-reuse check also covers repeated reqwest convenience get calls. These candidates do not establish request independence, file immutability, actual byte budgets or the required durability contract.
 
 Native algorithmic review additionally recognizes repeated as_slice().contains searches, direct iterator filters using another slice for membership, clone().into_iter() before search, item.to_string() sort-key closures including flat tuple field conversions, and a narrow contains-before-push deduplication loop. Repeated key lookup review covers the leading mapping-closure search and up to three leading for-loop searches, optionally after a returning rejection guard. Field and zero-argument accessor equality in the loop is structural evidence, not proof the accessor is pure or the collection stable. The same rule reviews a leading per-item any() key membership test in a direct iterator filter; the outer element and captured collection must be distinct, and arbitrary predicates or Option filters remain unassessed. The map double-lookup review requires a matching simple key and an immediate insertion with a stable syntactic receiver. These are cost and correctness review candidates, not type-resolved complexity or equivalence proofs.
 

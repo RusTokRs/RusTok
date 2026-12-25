@@ -86,6 +86,11 @@ pub struct InProcessCheckoutOrderPaymentSettlementPort {
 }
 
 impl InProcessCheckoutOrderPaymentSettlementPort {
+    pub fn with_native_runtime(mut self, runtime: Option<crate::OrderServiceRuntime>) -> Self {
+        self.service = self.service.with_native_runtime(runtime);
+        self
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self::with_identity_port(
             db.clone(),

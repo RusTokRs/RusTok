@@ -1,19 +1,22 @@
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::{Body, to_bytes},
     http::{Request, StatusCode},
     middleware,
     routing::get,
 };
+use rustok_api::context::LoginTenant;
 use rustok_cache::CacheService;
 use rustok_migrations::SqliteTestMigrator as Migrator;
 use rustok_server::{
-    common::settings::{RustokSettings, TenantResolutionMode},
+    common::settings::{RustokSettings, TenantResolutionMode, TenantRuntimeProfile},
     context::{ChannelContext, ChannelContextExtension, ChannelResolutionSource, OptionalChannel},
+    controllers::auth,
     extractors::tenant::CurrentTenant,
     middleware::{channel, tenant},
     services::{
-        app_lifecycle::shutdown_runtime_workers, server_runtime_context::ServerRuntimeContext,
+        app_lifecycle::shutdown_runtime_workers,
+        server_runtime_context::{ServerAuthRuntime, ServerRuntimeContext},
     },
 };
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
@@ -44,13 +47,26 @@ async fn setup_tenant_router(
     settings: RustokSettings,
 ) -> (DatabaseConnection, ServerRuntimeContext, Router) {
     let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
+    setup_tenant_router_on(settings, db).await
+}
+
+async fn setup_tenant_router_on(
+    settings: RustokSettings,
+    db: DatabaseConnection,
+) -> (DatabaseConnection, ServerRuntimeContext, Router) {
     let runtime_ctx = ServerRuntimeContext::new(db.clone(), settings);
     let cache_service = CacheService::from_url(None);
     tenant::init_tenant_cache_infrastructure(&runtime_ctx, &cache_service)
         .await
         .expect("initialize tenant cache");
 
+    let auth = auth::router().with_state(ServerAuthRuntime::without_auth(runtime_ctx.clone()));
     let app = Router::new()
+        .merge(auth)
+        .route(
+            "/admin/login",
+            get(|Extension(binding): Extension<LoginTenant>| async move { Json(binding) }),
+        )
         .route("/tenant-probe", get(tenant_probe))
         .route("/api/graphql", get(tenant_probe))
         .route("/storefront/products", get(tenant_probe))
@@ -156,12 +172,140 @@ async fn insert_tenant(
     .expect("tenant should insert")
 }
 
+async fn login_options(app: &Router) -> serde_json::Value {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/auth/login-options")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn fixed_installation_retries_setup_and_serves_warm_requests_without_a_database() {
+    use rustok_installer_persistence::entities::install_session;
+    let mut settings = RustokSettings::default();
+    settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
+    let (db, ctx, app) = setup_tenant_router(settings).await;
+    let site = insert_tenant(&db, "installed-site", None, true).await;
+    // A tenant row alone is not installation evidence.
+    assert_eq!(
+        request_path(&app, "/api/auth/login-options", None).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    install_session::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        tenant_id: Set(Some(site.id)),
+        status: Set("completed".into()),
+        profile: Set("monolith".into()),
+        environment: Set("local".into()),
+        database_engine: Set("sqlite".into()),
+        seed_profile: Set("minimal".into()),
+        plan_snapshot: Set(serde_json::json!({})),
+        completed_at: Set(Some(chrono::Utc::now())),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .unwrap();
+
+    let expected = serde_json::json!({"mode":"fixed", "slug":"installed-site"});
+    assert_eq!(login_options(&app).await, expected);
+    db.close().await.unwrap();
+    assert_eq!(login_options(&app).await, expected);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/admin/login")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(
+            &to_bytes(response.into_body(), 1024).await.unwrap()
+        )
+        .unwrap(),
+        expected
+    );
+    assert_eq!(
+        request_path(&app, "/tenant-probe", None).await,
+        StatusCode::OK
+    );
+    shutdown_runtime_workers(&ctx).await.unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn single_tenant_login_and_requests_share_one_local_snapshot() {
+    let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
+    let site = insert_tenant(&db, "real-site", None, true).await;
+    let foreign = insert_tenant(&db, "foreign", None, true).await;
+    let mut settings = RustokSettings::default();
+    settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
+    settings.tenant.default_id = Some(site.id);
+    let (db, ctx, app) = setup_tenant_router_on(settings, db).await;
+    assert!(!ctx.shared_contains::<std::sync::Arc<tenant::TenantCacheInfrastructure>>());
+    assert_eq!(
+        login_options(&app).await,
+        serde_json::json!({"mode":"fixed", "slug":"real-site"})
+    );
+    assert_eq!(
+        request_path(&app, "/api/graphql", None).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request_tenant_slug(&app, &foreign.id.to_string()).await,
+        (StatusCode::OK, Some(site.slug.clone()))
+    );
+    let stats = tenant::tenant_cache_stats(&ctx).await;
+    assert_eq!(stats.misses, 1);
+    assert!(stats.hits >= 2);
+    assert_eq!((stats.negative_hits, stats.negative_misses), (0, 0));
+
+    let mut updated: rustok_tenant::entities::tenant::ActiveModel = site.into();
+    updated.slug = Set("renamed-site".to_owned());
+    let site = updated.update(&db).await.unwrap();
+    tenant::invalidate_tenant_cache_by_uuid(&ctx, site.id)
+        .await
+        .unwrap();
+    assert_eq!(login_options(&app).await["slug"], "renamed-site");
+
+    shutdown_runtime_workers(&ctx).await.unwrap();
+    let mut disabled: rustok_tenant::entities::tenant::ActiveModel = site.into();
+    disabled.is_active = Set(false);
+    disabled.update(&db).await.unwrap();
+    for path in ["/tenant-probe", "/api/auth/login-options"] {
+        assert_eq!(request_path(&app, path, None).await, StatusCode::FORBIDDEN);
+    }
+}
+
 #[tokio::test]
 #[serial]
 async fn tenant_bound_http_transports_reject_missing_tenant_assertion() {
     let settings = RustokSettings::default();
     let (_db, _runtime_ctx, app) = setup_tenant_router(settings).await;
 
+    assert_eq!(
+        login_options(&app).await,
+        serde_json::json!({"mode":"select"})
+    );
     for path in ["/tenant-probe", "/api/graphql", "/storefront/products"] {
         assert_eq!(
             request_path(&app, path, None).await,

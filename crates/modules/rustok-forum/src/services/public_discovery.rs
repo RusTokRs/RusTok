@@ -28,6 +28,11 @@ pub struct ForumPublicDiscoveryService {
 }
 
 impl ForumPublicDiscoveryService {
+    pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
+        self.topics = self.topics.with_flex_runtime(runtime);
+        self
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             categories: ForumCategoryAudienceReadService::new(db.clone()),

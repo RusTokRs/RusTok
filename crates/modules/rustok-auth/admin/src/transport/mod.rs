@@ -14,13 +14,21 @@ use crate::model::{
     USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserCreationFailure, UserDetailsSnapshot,
 };
 
+pub(crate) async fn login_tenant() -> Result<rustok_api::context::LoginTenant, ()> {
+    rustok_auth_ui::transport::login_tenant()
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "Could not load the admin login binding");
+        })
+}
+
 #[cfg(feature = "ssr")]
 pub(crate) const SIGN_IN_FORM: &str = "/api/fn/auth/sign-in-form";
 
 #[cfg(feature = "ssr")]
 #[leptos::prelude::server(prefix = "/api/fn", endpoint = "auth/sign-in-form")]
 async fn sign_in_form(
-    tenant: String,
+    tenant: Option<String>,
     email: String,
     password: String,
 ) -> Result<(), leptos::prelude::ServerFnError> {
@@ -31,8 +39,12 @@ async fn sign_in_form(
         return Err(ServerFnError::new("Standalone sign-in form is unavailable"));
     }
     require_same_origin_form().await?;
-    let request = crate::core::prepare_login_request(tenant, email, password)
-        .map_err(|_| ServerFnError::new("Enter your tenant, email and password"))?;
+    let binding = login_tenant()
+        .await
+        .map_err(|_| ServerFnError::new("Sign-in settings unavailable"))?;
+    let slug = crate::core::login_tenant_slug(&binding, tenant.unwrap_or_default());
+    let request = crate::core::prepare_login_request(slug, email, password)
+        .map_err(|_| ServerFnError::new("Enter your sign-in details"))?;
     rustok_auth_ui::transport::sign_in(request.email, request.password, request.tenant)
         .await
         .map_err(|error| ServerFnError::new(error.to_string()))?;

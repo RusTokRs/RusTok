@@ -672,6 +672,7 @@ fn checkout_port_error(stage: &'static str, error: PortError) -> CheckoutError {
 pub(crate) async fn read_completed_checkout(
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
+    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
     atomic_cart: AtomicCartCheckoutHandle,
     cart_port: Arc<dyn rustok_cart::CartCheckoutPort>,
     tenant_id: Uuid,
@@ -709,7 +710,8 @@ pub(crate) async fn read_completed_checkout(
     }
 
     let plans = super::CheckoutOrderPlanJournal::new(db.clone());
-    let order = rustok_order::CheckoutOrderRecoveryAdapter::new(db.clone(), events.clone());
+    let order = rustok_order::CheckoutOrderRecoveryAdapter::new(db.clone(), events.clone())
+        .with_native_runtime(order_native_runtime);
     let ready = super::checkout_order_stages::read_checkout_payment_ready_state(
         &journal,
         &plans,

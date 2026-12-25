@@ -18,4 +18,5 @@ chrono.workspace = true
 thiserror.workspace = true
 utoipa = { workspace = true, features = ["uuid", "chrono"] }
 serde.workspace = true
+serde_json.workspace = true
 uuid.workspace = true

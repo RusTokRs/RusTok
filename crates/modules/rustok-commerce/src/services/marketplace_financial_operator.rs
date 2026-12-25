@@ -94,6 +94,14 @@ impl MarketplaceFinancialOperatorService {
         }
     }
 
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.inbox = self.inbox.with_order_native_runtime(runtime);
+        self
+    }
+
     pub async fn get_financial_operation(
         &self,
         tenant_id: Uuid,

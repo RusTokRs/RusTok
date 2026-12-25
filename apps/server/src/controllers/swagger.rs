@@ -23,6 +23,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
     ),
     paths(
         // Auth
+        crate::controllers::auth::login_options,
         crate::controllers::auth::login,
         crate::controllers::auth::register,
         crate::controllers::auth::refresh,
@@ -107,6 +108,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
         schemas(
             rustok_web::ErrorBody,
             crate::controllers::auth::CookieSessionResponse,
+            rustok_api::context::LoginTenant,
             crate::controllers::auth::LoginParams,
             crate::controllers::auth::RegisterParams,
             crate::controllers::auth::RefreshRequest,
@@ -568,6 +570,7 @@ mod tests {
 
         let expected_paths = [
             "/api/auth/register",
+            "/api/auth/login-options",
             "/api/auth/login",
             "/api/auth/refresh",
             "/api/auth/logout",
@@ -625,10 +628,6 @@ mod tests {
             "/api/admin/events/dlq/{id}/replay",
             "/api/users",
             "/api/users/{id}",
-            "/api/v1/flex/schemas",
-            "/api/v1/flex/schemas/{schema_id}",
-            "/api/v1/flex/schemas/{schema_id}/entries",
-            "/api/v1/flex/schemas/{schema_id}/entries/{entry_id}",
             "/api/openapi.json",
             "/api/openapi.yaml",
         ];
@@ -891,6 +890,23 @@ mod tests {
                 "DELETE",
             ),
             ("/api/users", HttpMethod::Get, "GET"),
+            ("/api/auth/login-options", HttpMethod::Get, "GET"),
+        ] {
+            assert!(
+                openapi.paths.get_path_operation(path, method).is_some(),
+                "OpenAPI spec must include {method_name} operation for {path}"
+            );
+        }
+    }
+
+    // Flex paths are merged into the published document only when compiled.
+    // Checking every method also checks the presence of all four paths.
+    #[cfg(feature = "mod-flex")]
+    #[test]
+    fn enabled_flex_openapi_documents_its_methods() {
+        use utoipa::openapi::HttpMethod;
+        let openapi = build_openapi_document(&RustokSettings::default());
+        for (path, method, method_name) in [
             ("/api/v1/flex/schemas", HttpMethod::Get, "GET"),
             ("/api/v1/flex/schemas", HttpMethod::Post, "POST"),
             ("/api/v1/flex/schemas/{schema_id}", HttpMethod::Get, "GET"),
@@ -946,6 +962,7 @@ mod tests {
             .expect("OpenAPI components must exist");
 
         for name in [
+            "LoginTenant",
             "ResetRequestResponse",
             "SessionsResponse",
             "RuntimeGuardrailSnapshot",
@@ -1043,17 +1060,6 @@ mod tests {
             openapi.paths.paths.contains_key("/v2/catalog/yank"),
             "OpenAPI spec must include /v2/catalog/yank"
         );
-        assert!(
-            openapi.paths.paths.contains_key("/api/v1/flex/schemas"),
-            "OpenAPI spec must include /api/v1/flex/schemas"
-        );
-        assert!(
-            openapi
-                .paths
-                .paths
-                .contains_key("/api/v1/flex/schemas/{schema_id}/entries/{entry_id}"),
-            "OpenAPI spec must include /api/v1/flex/schemas/{{schema_id}}/entries/{{entry_id}}"
-        );
     }
 
     #[test]
@@ -1113,6 +1119,7 @@ mod tests {
         );
         assert!(!openapi.paths.paths.contains_key("/v2/catalog/yank"));
         assert!(!openapi.paths.paths.contains_key("/api/auth/login"));
+        assert!(!openapi.paths.paths.contains_key("/api/auth/login-options"));
         assert!(!openapi.paths.paths.contains_key("/api/admin/events/dlq"));
         assert!(!openapi.paths.paths.contains_key("/api/v1/flex/schemas"));
     }

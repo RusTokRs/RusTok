@@ -386,6 +386,7 @@ fn topic_audience_list_service(
         None => ForumTopicAudienceListService::new(runtime.db_clone(), runtime.event_bus()),
     };
     service
+        .with_flex_runtime(runtime.flex_runtime.clone())
         .with_taxonomy_port(runtime.taxonomy_port.clone())
         .with_settings_providers(runtime.settings_providers.clone())
 }

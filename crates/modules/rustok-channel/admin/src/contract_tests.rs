@@ -68,6 +68,8 @@ fn api_error_display_and_traits() {
 #[test]
 fn model_dto_serde_roundtrips() {
     let bootstrap = ChannelAdminBootstrap {
+        tenant_locales: vec!["en".into()],
+        tenant_default_locale: "en".into(),
         current_channel: Some(ResolvedChannelContext {
             id: "chan-1".to_string(),
             tenant_id: "ten-1".to_string(),

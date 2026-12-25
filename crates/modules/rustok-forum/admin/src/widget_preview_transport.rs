@@ -269,6 +269,7 @@ pub async fn preview_forum_page_builder_widget(
             event_bus,
             audience_facts,
         )
+        .with_flex_runtime(host.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
         .with_settings_providers(settings)
         .preview(
             tenant.id,

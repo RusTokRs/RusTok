@@ -54,6 +54,22 @@ revision; an admin must not attach a newer registry revision to older settings.
 
 The owner-only, read-only `module_preset_catalog` defines functional root sets and independent optional defaults; `ModulePresetCatalog::validate_against` checks complete trusted catalog membership, not active runtime state. Media is selected by all functional sets without becoming Core; Marketplace extends the Online Store roots. This does not assert universal asset integration. The owner now resolves explicit checkbox intent into deduplicated roots with typed reasons, rejects mandatory exclusions and contradictory selections, and checks the resolved graph for exclusions and explicit advanced opt-in. Additive selection preserves installed membership without implicit removal or re-opt-in for retained infrastructure. Exact version pins are checked against resolved versions without changing selected roots or package identity. The native host preview consumes these operations and the existing dependency traversal; this is not installer, HTTP, GraphQL or UI integration or runtime availability evidence. Source regressions and outstanding work are tracked in the [module presets plan](../../../../docs/modules/module-presets-plan.md).
 
+## Owner regression schema
+
+Full-chain isolated SQLite fixtures must provide the host composition table
+before applying Modules migrations. The platform migrator normally installs
+`platform_state` before the native-candidate intake migrations; SQLite checks
+all trigger references when later tables are altered. Use the test-only
+`migrations::install_sqlite_platform_state_fixture` for isolated owner
+fixtures. It installs an empty table, not an active serving base or an
+authorization bypass. Upgrade fixtures instead apply only the migrations
+preceding the upgrade under test before seeding predecessor state.
+
+Historical manual-stage report replay reads the exact stored receipt together
+with its request and stage identity, revision count, and current status under
+the owner transaction. It rejects missing, foreign, ambiguous, or inconsistent
+outcomes. It never issues fresh manual approval for owner-evidence stages.
+
 ## Responsibility Zone
 
 Maintenance object migration requires host-supplied storage and an explicit
@@ -1100,7 +1116,10 @@ incomplete subscription projection is an error before any enqueue or downstream
 publish, rather than silently acknowledging potential lost deliveries. This
 can block unrelated events for the tenant (and an invalid platform winner can
 affect multiple tenants); relay attempts are finite and failed outbox rows need
-operator recovery after repair. A delivery insert conflict is replayable only
+operator recovery after repair. The relay regression publishes its fixture
+through the Outbox transport, preserving database-owned storage time and
+permanent event identity instead of inserting a host-timestamped queue row.
+A delivery insert conflict is replayable only
 when the existing row belongs to the requesting tenant and has the same source
 digest; a global source-ID collision in another tenant fails closed even without
 RLS. The unique identity remains global, so such a collision requires repair
@@ -3631,3 +3650,19 @@ attachment can advance the reviewed revision. Independent owner evidence
 remains independent; it cannot advance a different running job. Authorized
 enqueue recovers expired or unproven running jobs. SQLite migration SQL was
 checked directly; full runtime and PostgreSQL verification remain pending.
+
+
+### Retained module build settlement identity (2026-12-25)
+
+Migration 000353 transfers the current running claim UUID to the terminal
+owner row, without reconstructing historical missing UUIDs. Exact claim
+and predecessor revision are required for a completed replay; terminal
+evidence is reloaded before the completion event commits. Request content,
+terminal evidence and retained rows are protected against ordinary rewrites,
+delete, SQLite replacement and PostgreSQL truncate. Completed evidence
+readers and promotion use one lifecycle check. Global diagnostic inventory
+exposes only the original domain-separated fence digest when available.
+Historical completed rows retain their validated result but have no
+claim-bearing replay authority. Stop old writers before migrating.
+Physical provider settlement and the audited operator resolution command
+remain unimplemented; expiry cannot authorize either.

@@ -431,8 +431,31 @@ fn enrich_runtime_extensions_after_event_start(
 
     #[cfg(feature = "commerce-marketplace-financial")]
     {
+        // Share the same explicitly selected native Flex participant with event
+        // handlers, checkout, and the server's later HTTP/GraphQL composition.
+        let order_runtime = enriched
+            .get::<rustok_order::OrderServiceRuntime>()
+            .cloned()
+            .or_else(|| ctx.shared_get::<rustok_order::OrderServiceRuntime>())
+            .unwrap_or_else(|| {
+                let participant = enriched
+                    .get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                        sea_orm::DatabaseTransaction,
+                    >>()
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        ctx.shared_get_or_insert_with(
+                            flex::in_process_attached_values_transaction_port,
+                        )
+                    });
+                rustok_order::OrderServiceRuntime::new(participant)
+            });
+        ctx.shared_insert(order_runtime.clone());
+        enriched.insert(order_runtime.clone());
         let financial_runtime =
-            crate::services::commerce_provider_runtime::ensure_marketplace_financial_runtime(ctx);
+            crate::services::commerce_provider_runtime::ensure_marketplace_financial_runtime(ctx)
+                .with_order_native_runtime(Some(order_runtime));
+        ctx.shared_insert(financial_runtime.clone());
         enriched.insert(financial_runtime.clone());
 
         #[cfg(feature = "mod-payment")]
@@ -903,6 +926,124 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
     )?;
     let db = runtime_ctx.db_clone();
 
+    #[cfg(all(feature = "mod-flex", feature = "mod-accounting"))]
+    if registry.contains("flex") && registry.contains("accounting") {
+        type Schema =
+            flex_ports::SharedFlexGenericSchemaTransactionPort<sea_orm::DatabaseTransaction>;
+        type Owner = rustok_accounting_ports::SharedAccountingDocumentAnnotationsPort<
+            sea_orm::DatabaseTransaction,
+        >;
+        // An explicit disabled provider is authoritative: do not rebuild a
+        // local service behind it. Bind the selected pair only at composition.
+        let schema = runtime_ctx
+            .shared_get::<Option<Schema>>()
+            .or_else(|| runtime_ctx.shared_get::<Schema>().map(Some))
+            .or_else(|| extensions.get::<Option<Schema>>().cloned())
+            .or_else(|| extensions.get::<Schema>().cloned().map(Some))
+            .unwrap_or_else(|| Some(flex::in_process_generic_schema_transaction_port()));
+        let owner = runtime_ctx
+            .shared_get::<Option<Owner>>()
+            .or_else(|| runtime_ctx.shared_get::<Owner>().map(Some))
+            .or_else(|| extensions.get::<Option<Owner>>().cloned())
+            .or_else(|| extensions.get::<Owner>().cloned().map(Some))
+            .unwrap_or_else(|| {
+                schema
+                    .clone()
+                    .map(rustok_accounting::in_process_document_annotations_port)
+            });
+        runtime_ctx.shared_insert(schema.clone());
+        runtime_ctx.shared_insert(owner.clone());
+        extensions.insert(schema.clone());
+        extensions.insert(owner.clone());
+        if let Some(schema) = schema {
+            runtime_ctx.shared_insert(schema.clone());
+            extensions.insert(schema);
+        }
+        if let Some(owner) = owner {
+            runtime_ctx.shared_insert(owner.clone());
+            extensions.insert(owner);
+        }
+    }
+
+    #[cfg(feature = "mod-flex")]
+    if let Some(donors) = extensions
+        .get::<flex_ports::FlexGenericDonors>()
+        .cloned()
+        .filter(|donors| registry.contains("flex") && donors.iter().next().is_some())
+    {
+        type Storage = flex_ports::SharedFlexGenericAttachedValuesTransactionPort<
+            sea_orm::DatabaseTransaction,
+        >;
+        type Admission =
+            flex_ports::SharedFlexGenericDonorAdmissionPort<sea_orm::DatabaseTransaction>;
+        type Locales =
+            rustok_tenant::SharedTenantLocalePolicyTransactionPort<sea_orm::DatabaseTransaction>;
+        let storage = extensions
+            .get::<Storage>()
+            .cloned()
+            .or_else(|| runtime_ctx.shared_get::<Storage>())
+            .unwrap_or_else(|| {
+                flex::in_process_registered_generic_attached_values_transaction_port(donors.clone())
+            });
+        let locale = runtime_ctx
+            .shared_get::<Locales>()
+            .or_else(|| extensions.get::<Locales>().cloned())
+            .unwrap_or_else(rustok_tenant::in_process_tenant_locale_policy_transaction_port);
+        let admission = runtime_ctx
+            .shared_get::<Admission>()
+            .or_else(|| extensions.get::<Admission>().cloned())
+            .unwrap_or_else(|| {
+                super::flex_registered_donor::shared(
+                    db.clone(),
+                    registry.clone(),
+                    donors,
+                    locale.clone(),
+                )
+            });
+        runtime_ctx.shared_insert(storage.clone());
+        runtime_ctx.shared_insert(locale.clone());
+        runtime_ctx.shared_insert(admission.clone());
+        extensions.insert(storage);
+        extensions.insert(locale);
+        extensions.insert(admission);
+    }
+
+    #[cfg(feature = "mod-taxonomy")]
+    if registry.contains("taxonomy") {
+        use flex_ports::SharedFlexGenericAttachedValuesTransactionPort;
+        use rustok_taxonomy_ports::SharedTaxonomyCategoryRevisionPort;
+        type Storage = SharedFlexGenericAttachedValuesTransactionPort<sea_orm::DatabaseTransaction>;
+        type Owner = SharedTaxonomyCategoryRevisionPort<sea_orm::DatabaseTransaction>;
+        // Category cleanup is a lifecycle obligation even if Flex was turned
+        // off for a tenant. Only the composition root binds the native owner.
+        let storage = extensions
+            .get::<Storage>()
+            .cloned()
+            .or_else(|| runtime_ctx.shared_get::<Storage>())
+            .unwrap_or_else(flex::in_process_generic_attached_values_transaction_port);
+        let owner = extensions
+            .get::<Owner>()
+            .cloned()
+            .or_else(|| runtime_ctx.shared_get::<Owner>())
+            .unwrap_or_else(rustok_taxonomy::in_process_taxonomy_category_revision_port);
+        let cleanup: rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort = Arc::new(
+            crate::services::flex_attached_values::FlexTaxonomyCategoryDeleteCleanup::new(
+                storage.clone(),
+            ),
+        );
+        let category = crate::services::flex_attached_values::CategoryFlexRuntime::new(
+            storage.clone(),
+            owner.clone(),
+        );
+        runtime_ctx.shared_insert(cleanup.clone());
+        runtime_ctx.shared_insert(storage.clone());
+        runtime_ctx.shared_insert(owner.clone());
+        extensions.insert(storage);
+        extensions.insert(owner);
+        extensions.insert(cleanup);
+        extensions.insert(category);
+    }
+
     #[cfg(feature = "mod-tax")]
     if !settings.runtime.is_registry_only() {
         type Tax = Arc<dyn rustok_tax_ports::TaxCalculationPort>;
@@ -1087,9 +1228,33 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
                 #[cfg(not(feature = "mod-inventory"))]
                 let product_inventory = None;
 
-                let product_taxonomy = Some(rustok_distribution::in_process_product_taxonomy_port(
-                    db.clone(),
-                ));
+                let product_taxonomy = extensions
+                    .get::<rustok_product::ports::SharedProductTaxonomyPort>()
+                    .cloned()
+                    .or_else(|| {
+                        extensions
+                            .get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+                            .map(|factory| (factory.0)(db.clone()))
+                    })
+                    .or_else(|| {
+                        runtime_ctx.shared_get::<rustok_product::ports::SharedProductTaxonomyPort>()
+                    })
+                    .or_else(|| {
+                        runtime_ctx
+                            .shared_get::<rustok_product::ports::ProductTaxonomyPortFactory>()
+                            .map(|factory| (factory.0)(db.clone()))
+                    })
+                    .unwrap_or_else(|| {
+                        rustok_distribution::in_process_product_taxonomy_port_with_cleanup(
+                            db.clone(),
+                            extensions
+                                .get::<rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort>()
+                                .cloned(),
+                        )
+                    });
+                runtime_ctx.shared_insert(product_taxonomy.clone());
+                extensions.insert(product_taxonomy.clone());
+                let product_taxonomy = Some(product_taxonomy);
                 let field_definitions =
                     crate::services::field_definition_registry_bootstrap::build_selected_field_def_registry(
                         &event_bus,
@@ -1158,7 +1323,31 @@ pub(super) fn materialize_prepared_runtime_extensions_with_host_providers(
         .or_else(|| runtime_ctx.shared_get::<TenantLocales>())
         .or_else(|| extensions.get::<TenantLocales>().cloned())
         .unwrap_or_else(|| tenant_native.clone());
-    extensions.insert(tenant_locale_policies);
+    runtime_ctx.shared_insert(tenant_locale_policies.clone());
+    extensions.insert(tenant_locale_policies.clone());
+    if registry.contains("channel") {
+        type ChannelLocales = rustok_channel_ports::SharedChannelLocalePolicyPort;
+        let selected = runtime_ctx
+            .shared_get::<Option<ChannelLocales>>()
+            .or_else(|| runtime_ctx.shared_get::<ChannelLocales>().map(Some))
+            .or_else(|| extensions.get::<Option<ChannelLocales>>().cloned())
+            .or_else(|| extensions.get::<ChannelLocales>().cloned().map(Some))
+            .unwrap_or_else(|| {
+                Some(
+                    rustok_channel::locale_policy::in_process_channel_locale_policy_port(
+                        db.clone(),
+                        runtime_ctx.shared_get(),
+                        tenant_locale_policies,
+                    ),
+                )
+            });
+        runtime_ctx.shared_insert(selected.clone());
+        extensions.insert(selected.clone());
+        if let Some(port) = selected {
+            runtime_ctx.shared_insert(port.clone());
+            extensions.insert(port);
+        }
+    }
     extensions.insert(selected_tenant.clone());
     if let Some(binding) = selected_tenant {
         extensions.insert(binding);

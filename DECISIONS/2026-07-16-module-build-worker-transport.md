@@ -258,3 +258,68 @@ mount or process termination. Local receipt scope v6 rejects older results;
 drain previous workers and reconcile old attempts before coordinated cutover.
 Materializer receipt v3 is unchanged. Actual OCI mount isolation, launcher
 provider-side settlement and whole-job quotas remain deployment evidence.
+
+
+## Recheck authenticated source tree at local execution boundaries (2026-12-25)
+
+Archive SHA-256 authenticates the extracted input bytes, not subsequent
+pathname reads. The shared parser must produce the precise logical tree from
+that same verified archive stream, including implicit and explicit directories,
+empty files, and each file's byte length and SHA-256. The worker retains an
+opened source root and the local inode/version facts of the exact tree. It
+checks the tree after source-dependent validation, after scoped dependency
+preparation, before and after host Cargo metadata, immediately before and
+after successful OCI launcher execution. A changed or unverifiable tree is
+transport uncertainty and cannot produce a source denial or a replayable
+terminal result. The dependency source remains separately materialized.
+The local receipt scope v7 separates prior results without changing OCI v8,
+attestation v2, or materializer v3 wire schemas. Drain existing workers and
+reconcile older attempts before replacement. These checks do not prove
+atomic snapshots or remote read-only mounts; deployment still owns protected
+ancestors, read-only source mounts and physical settlement. Time and entry
+limits apply to every check.
+
+
+## Private terminal receipt persistence (2026-12-25)
+
+The attempt root is retained as a worker-owned 0700 directory handle before
+external execution. Reserve an unnamed 0600 inode on that filesystem before
+starting a job, sync the serialized result in that inode, link that exact
+inode under the fixed final name without replacement, and sync the directory.
+Do not publish a mutable staging pathname. Recovery opens only the exact
+single-link regular inode through the retained private root, validates
+ownership, mode, byte bounds, deadline, stable inode/version and current
+root/name, and syncs the existing file and directory before accepting a
+matching result. Recovery does not create an attempt or run tools. A linked
+receipt survived without a confirmed directory sync may be made durable by
+that read-only recovery; a missing or unverifiable receipt remains unresolved.
+
+The local scope v8 rejects earlier pathname-based receipts; OCI v8,
+attestation v2 and materializer v3 are unchanged. Drain older workers and
+reconcile preexisting unresolved receipts; do not rewrite them as v8.
+Linux procfs plus an attempt filesystem supporting O_TMPFILE, linkat and
+durable file/directory sync are deployment prerequisites. Protected ancestors,
+host identity and provider-side settlement are still required; this local
+record cannot establish distributed job absence.
+
+## Retained owner settlement identity (2026-12-25)
+
+Completion previously cleared the only execution claim identity, allowing
+claim-bearing replay to compare just the result digest rather than its
+original fence. Retain the exact original private claim UUID in the same
+completed owner row, transfer it atomically from the running claim, and
+require the exact original revision and claim on result replay. The owner
+rechecks the persisted running claim before execution and the terminal outcome before publishing the completion fact.
+There is no second receipt table or new execution authority.
+
+Migration 000353 permits only exact running-to-completed claim transfer;
+request identity/content and completed evidence cannot be rewritten.
+PostgreSQL TRUNCATE cannot bypass the retained history. Older already
+completed rows whose original UUID was lost keep their validated historical
+result but cannot confirm a claim-bearing replay or claim digest. Do not
+invent an identity during migration. Diagnostic inventory exposes only the
+domain-separated fence digest when the owner has valid evidence, never the
+claim UUID or payload. An unresolved running claim still permits read-only
+recovery only. This is not proof that the physical provider job stopped;
+missing remote outcomes still require independently verified reconciliation.
+Drain old dispatcher writers before migrating.

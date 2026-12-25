@@ -26,6 +26,7 @@ pub type JournaledCheckoutResult<T> = Result<T, JournaledCheckoutError>;
 /// Explicit embedded composition of the staged checkout and compensation pipeline.
 /// Callers supply the distinct Inventory identity and Order/Payment compensation capabilities.
 pub struct JournaledCheckoutService {
+    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
     db: sea_orm::DatabaseConnection,
     events: TransactionalEventBus,
     tenant_read: Option<rustok_tenant_ports::TenantStorefrontReadBinding>,
@@ -54,6 +55,7 @@ impl JournaledCheckoutService {
         payment_compensation_port: Option<Arc<dyn rustok_payment::CheckoutPaymentCompensationPort>>,
     ) -> Self {
         Self {
+            order_native_runtime: None,
             db,
             events,
             tenant_read: legacy_checkout.selected_tenant_read_binding(),
@@ -68,6 +70,14 @@ impl JournaledCheckoutService {
             payment_provider_registry: PaymentProviderRegistry::with_manual_provider(),
             lease_seconds: DEFAULT_CHECKOUT_LEASE_SECONDS,
         }
+    }
+
+    pub fn with_order_native_runtime(
+        mut self,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_native_runtime = runtime;
+        self
     }
 
     pub fn with_lease_seconds(mut self, lease_seconds: i64) -> Self {
@@ -131,6 +141,11 @@ impl JournaledCheckoutService {
             event_bus.clone(),
             reservation_port.clone(),
             cart_port.clone(),
+        )
+        .with_order_native_runtime(
+            self.db.clone(),
+            event_bus.clone(),
+            self.order_native_runtime.clone(),
         )
         .with_stored_channel_admission(self.stored_channel_admission.clone())
         .with_payment_provider_registry(self.payment_provider_registry.clone());

@@ -13,10 +13,12 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+rustok-auth-ports.workspace = true
 rustok-api.workspace = true
 rustok-core = { workspace = true }
 rustok-events.workspace = true
 flex = { workspace = true, features = ["migrations"] }
+flex-ports.workspace = true
 async-trait.workspace = true
 aws-lc-rs.workspace = true
 tracing.workspace = true
@@ -50,6 +52,7 @@ default = []
 graphql = ["dep:async-graphql", "dep:http", "dep:rustok-telemetry", "rustok-api/server"]
 
 [dev-dependencies]
+flex = { workspace = true, features = ["attached"] }
 rustok-test-utils = { workspace = true, features = ["jwt"] }
 tokio = { workspace = true, features = ["full", "test-util"] }
 

@@ -5,7 +5,10 @@ use std::path::Path;
 use syn::spanned::Spanned;
 use syn::{Expr, Item, Member, Pat, Stmt, UseTree};
 
-use super::{AstFinding, Severity, local, method, named_local, path_expr, path_is};
+use super::{
+    AstFinding, Severity, local, method, named_local, path_expr, path_is, plain_binding,
+    qualified_call, root_shadowed,
+};
 use crate::catalog::rule::RUST_FULL_STREAM_BUFFER;
 use crate::syntax::conditional_attributes;
 
@@ -27,14 +30,6 @@ fn mapped_operation<'a>(expr: &'a Expr, mapper: &str, asynchronous: bool) -> Opt
     } else {
         Some(&map.receiver)
     }
-}
-
-fn qualified_call<'a>(expr: &'a Expr, path: &[&str], arity: usize) -> Option<&'a syn::ExprCall> {
-    let Expr::Call(call) = expr else { return None };
-    (call.args.len() == arity
-        && !conditional_attributes(&call.attrs)
-        && path_expr(&call.func, path))
-    .then_some(call)
 }
 
 fn self_field_reference(expr: &Expr, name: &str) -> bool {
@@ -271,12 +266,6 @@ fn direct_setup_read(expr: &Expr, expected_path: &str) -> Option<usize> {
     path_expr(&read.args[0], &[expected_path]).then_some(read.span().start().line)
 }
 
-fn plain_binding(pat: &Pat, name: &str) -> bool {
-    matches!(pat, Pat::Ident(binding) if binding.ident == name
-        && binding.by_ref.is_none() && binding.mutability.is_none()
-        && binding.subpat.is_none() && !conditional_attributes(&binding.attrs))
-}
-
 fn none_pattern(pat: &Pat) -> bool {
     plain_binding(pat, "None")
         || matches!(pat, Pat::Path(path) if path.qself.is_none()
@@ -381,27 +370,92 @@ fn installer_setup_read(function: &syn::ItemFn, dotenv: bool) -> Option<usize> {
         .and_then(|expr| direct_setup_read(expr, "path"))
 }
 
-fn std_shadowed(file: &syn::File) -> bool {
-    let mut budget = 1024;
-    file.items.iter().any(|item| match item {
-        Item::Mod(module) => module.ident == "std",
-        Item::Type(ty) => ty.ident == "std",
-        Item::Struct(item) => item.ident == "std",
-        Item::Enum(item) => item.ident == "std",
-        Item::Union(item) => item.ident == "std",
-        Item::Trait(item) => item.ident == "std",
-        Item::ExternCrate(item) => item.rename.as_ref().is_some_and(|(_, name)| name == "std"),
-        Item::Use(item) => {
-            super::super::rust_patterns::imports_possible_std_shadow(&item.tree, &mut budget)
-        }
-        _ => false,
-    })
+// The host's deployment YAML is distinct from the bounded JWT keyring file.
+// Inspect the direct adjacent path/read/parser chain, not arbitrary Tokio calls
+// or path selection logic. No tenant-controlled path is inferred.
+fn host_yaml_line(function: &syn::ItemFn) -> Option<usize> {
+    if function.sig.ident != "load_config"
+        || function.sig.asyncness.is_none()
+        || !function.sig.inputs.is_empty()
+        || !function.sig.generics.params.is_empty()
+        || conditional_attributes(&function.attrs)
+        || function
+            .block
+            .stmts
+            .iter()
+            .any(|stmt| matches!(stmt, Stmt::Item(_)))
+    {
+        return None;
+    }
+    let [.., path, read, Stmt::Expr(parsed, None)] = function.block.stmts.as_slice() else {
+        return None;
+    };
+    let join = method(named_local(path, "path", true)?, "join", 1)?;
+    let Expr::Macro(format) = &join.args[0] else {
+        return None;
+    };
+    if !path_expr(&join.receiver, &["config_dir"])
+        || conditional_attributes(&format.attrs)
+        || !format.mac.path.is_ident("format")
+        || !format
+            .mac
+            .parse_body::<syn::LitStr>()
+            .is_ok_and(|lit| lit.value() == "{environment}.yaml")
+    {
+        return None;
+    }
+    let Expr::Try(propagate) = named_local(read, "raw", true)? else {
+        return None;
+    };
+    let map = method(&propagate.expr, "map_err", 1)?;
+    if conditional_attributes(&propagate.attrs)
+        || !matches!(&map.args[0], Expr::Closure(closure) if !conditional_attributes(&closure.attrs))
+    {
+        return None;
+    }
+    let Expr::Await(wait) = map.receiver.as_ref() else {
+        return None;
+    };
+    if conditional_attributes(&wait.attrs) {
+        return None;
+    }
+    let read = qualified_call(&wait.base, &["tokio", "fs", "read_to_string"], 1)?;
+    let parse = qualified_call(parsed, &["parse_host_config"], 2)?;
+    let borrowed = |expr: &Expr, name: &str| {
+        matches!(expr, Expr::Reference(reference) if reference.mutability.is_none()
+            && !conditional_attributes(&reference.attrs)
+            && path_expr(&reference.expr, &[name]))
+    };
+    (borrowed(&read.args[0], "path")
+        && borrowed(&parse.args[0], "raw")
+        && borrowed(&parse.args[1], "path"))
+    .then_some(read.span().start().line)
+}
+
+fn scan_host_yaml(file: &syn::File) -> Vec<AstFinding> {
+    if root_shadowed(file, "tokio", |_| false) {
+        return Vec::new();
+    }
+    file.items.iter().filter_map(|item| {
+        let Item::Fn(function) = item else { return None; };
+        Some(AstFinding {
+            line: host_yaml_line(function)?,
+            pattern_id: RUST_FULL_STREAM_BUFFER,
+            rule_name: "Host Deployment YAML Materialized Without Visible Byte Limit",
+            severity: Severity::Medium,
+            message: "The recognized host deployment configuration reader consumes the selected YAML file to completion before parsing, without a visible enforced byte budget. Strict schema validation and redacted parser diagnostics do not bound that read.".to_owned(),
+            suggested_fix: "Enforce an owner-approved byte limit on the admitted file descriptor, reading at most the limit plus one byte and rejecting oversized or invalid UTF-8 inputs before YAML parsing. Preserve startup failure and secret-redacted parser diagnostics.".to_owned(),
+        })
+    }).collect()
 }
 
 pub(in crate::hygiene) fn scan_startup(path: &Path, file: &syn::File) -> Vec<AstFinding> {
+    if path.ends_with("apps/server/src/host.rs") {
+        return scan_host_yaml(file);
+    }
     let ai = path.ends_with("crates/modules/rustok-ai/src/runtime_extensions.rs");
     let installer = path.ends_with("crates/utils/rustok-installer/src/secrets.rs");
-    if (!ai && !installer) || std_shadowed(file) {
+    if (!ai && !installer) || root_shadowed(file, "std", |_| false) {
         return Vec::new();
     }
     file.items.iter().filter_map(|item| {

@@ -154,7 +154,13 @@ fn field_definition_generation_triggers_follow_table_creation_order() {
     );
 
     assert!(flex.contains("create_field_definition_cache_generation_table"));
-    assert!(!auth.contains("create_field_definition_cache_generation_table"));
+    assert!(
+        !auth
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .contains("create_field_definition_cache_generation_table")
+    );
     assert!(auth.contains("user_field_definitions"));
     assert!(product.contains("product_field_definitions"));
     assert!(order.contains("order_field_definitions"));
@@ -197,8 +203,7 @@ fn permanent_gate_retains_postgres_and_sqlite_flex_generation_evidence() {
     }
 
     for required in [
-        "crates/modules/flex/tests/**",
-        "apps/server/src/services/field_definition_cache_reconciliation*.rs",
+        "schedule:",
         "cargo test -p flex cache_generation --lib",
         "RUSTOK_FLEX_TEST_POSTGRES_URL",
         "cargo test -p flex --test postgres_cache_generation -- --ignored --nocapture --test-threads=1",

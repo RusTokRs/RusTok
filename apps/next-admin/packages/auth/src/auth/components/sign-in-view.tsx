@@ -1,3 +1,4 @@
+import { fetchLoginTenant } from '@/shared/api/auth-server';
 import { cn } from '@/shared/lib/utils';
 import Link from 'next/link';
 import { InteractiveGridPattern } from './interactive-grid';
@@ -6,7 +7,10 @@ import { getTranslations } from '@rustok/next-fluent/server';
 import { LanguageSelect } from '@/widgets/app-shell/language-select';
 
 export default async function SignInViewPage() {
-  const t = await getTranslations('auth');
+  const [t, tenant] = await Promise.all([
+    getTranslations('auth'),
+    fetchLoginTenant()
+  ]);
 
   return (
     <div className='relative h-screen flex-col items-center justify-center md:grid lg:max-w-none lg:grid-cols-2 lg:px-0'>
@@ -35,10 +39,7 @@ export default async function SignInViewPage() {
         />
         <div className='relative z-20 mt-auto'>
           <blockquote className='space-y-2'>
-            <p className='text-lg'>
-              "RusTok - a multi-tenant language agnostic highload platform built
-              with Rust and WebAssembly."
-            </p>
+            <p className='text-lg'>{t('heroSubtitle')}</p>
             <footer className='text-sm'>RusTok Team</footer>
           </blockquote>
         </div>
@@ -52,7 +53,13 @@ export default async function SignInViewPage() {
             <p className='text-muted-foreground text-sm'>{t('subtitle')}</p>
           </div>
           <LanguageSelect />
-          <UserAuthForm />
+          {tenant ? (
+            <UserAuthForm tenant={tenant} />
+          ) : (
+            <p className='text-destructive text-sm' role='alert'>
+              {t('loginOptionsUnavailable')}
+            </p>
+          )}
           <p className='text-muted-foreground px-8 text-center text-sm'>
             <Link
               href='/reset-password'

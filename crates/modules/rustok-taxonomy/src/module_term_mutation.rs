@@ -275,22 +275,13 @@ pub async fn delete_module_term_in_tx(
 ) -> TaxonomyResult<()> {
     let module_scope = normalize_module_scope(module_slug)?;
     let term = find_module_term_in_tx(txn, tenant_id, term_id, kind, &module_scope).await?;
-    // This generic transaction-bound API has no admitted Events writer.
-    // Do not let a module bypass protected Category deletion via term CRUD.
-    let media_deletion = if kind == TaxonomyTermKind::Category {
-        Some(
-            crate::category_presentation::CategoryMediaDeletion::capture_in_tx(
-                txn,
-                tenant_id,
-                term_id,
-                _security.user_id,
-                None,
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
+    // Category deletion owns more than a term row. The generic vocabulary
+    // command has no selected attached-capability cleanup or Category events.
+    if kind == TaxonomyTermKind::Category {
+        return Err(TaxonomyError::conflict(
+            "Module Category deletion requires the selected attached-capability cleanup command",
+        ));
+    }
     let translations = taxonomy_term_translation::Entity::find()
         .filter(taxonomy_term_translation::Column::TermId.eq(term_id))
         .filter(taxonomy_term_translation::Column::TenantId.eq(tenant_id))
@@ -335,9 +326,6 @@ pub async fn delete_module_term_in_tx(
         return Err(TaxonomyError::conflict(
             "taxonomy term changed before the module deletion could commit",
         ));
-    }
-    if let Some(media_deletion) = media_deletion {
-        media_deletion.finish_in_tx(txn).await?;
     }
 
     Ok(())

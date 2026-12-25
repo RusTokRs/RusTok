@@ -408,12 +408,23 @@ pub struct TenantSettings {
     pub resolution: TenantResolutionMode,
     #[serde(default = "default_header_name")]
     pub header_name: String,
-    #[serde(default = "default_tenant_id")]
-    pub default_id: Uuid,
+    /// Omission in single-tenant mode binds the completed installation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_default_id"
+    )]
+    pub default_id: Option<Uuid>,
     #[serde(default)]
     pub fallback_mode: TenantFallbackMode,
     #[serde(default)]
     pub base_domains: Vec<String>,
+}
+
+fn deserialize_default_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Uuid>, D::Error> {
+    Uuid::deserialize(deserializer).map(Some)
 }
 
 fn deserialize_tenant_enabled_assertion<'de, D>(value: D) -> Result<Option<bool>, D::Error>
@@ -429,8 +440,6 @@ pub struct FeatureSettings {
     pub registration_enabled: bool,
     #[serde(default)]
     pub email_verification: bool,
-    #[serde(default = "default_true")]
-    pub multi_tenant: bool,
     #[serde(default = "default_true")]
     pub search_indexing: bool,
     #[serde(default)]
@@ -609,6 +618,10 @@ impl std::fmt::Display for TenantSettingsError {
 impl std::error::Error for TenantSettingsError {}
 
 impl TenantSettings {
+    pub(crate) fn development_default_id(&self) -> Uuid {
+        self.default_id.unwrap_or(DEFAULT_TENANT_ID)
+    }
+
     pub fn validate(&self) -> Result<(), TenantSettingsError> {
         if let Some(enabled) = self.enabled
             && enabled != self.profile.derives_tenant_from_request()
@@ -627,7 +640,7 @@ impl TenantSettings {
 
         if (self.profile == TenantRuntimeProfile::SingleTenant
             || self.fallback_mode == TenantFallbackMode::DefaultTenant)
-            && self.default_id.is_nil()
+            && self.default_id.is_some_and(|id| id.is_nil())
         {
             return Err(TenantSettingsError::InvalidDefaultTenantId);
         }
@@ -727,7 +740,7 @@ impl Default for TenantSettings {
             enabled: None,
             resolution: TenantResolutionMode::Header,
             header_name: default_header_name(),
-            default_id: default_tenant_id(),
+            default_id: None,
             fallback_mode: TenantFallbackMode::Disabled,
             base_domains: Vec::new(),
         }
@@ -739,7 +752,6 @@ impl Default for FeatureSettings {
         Self {
             registration_enabled: true,
             email_verification: false,
-            multi_tenant: true,
             search_indexing: true,
             oauth_enabled: false,
             invites_enabled: true,
@@ -1258,10 +1270,6 @@ fn parse_runtime_host_mode(value: &str) -> Result<RuntimeHostMode, serde_json::E
             ),
         ))),
     }
-}
-
-fn default_tenant_id() -> Uuid {
-    DEFAULT_TENANT_ID
 }
 
 fn default_header_name() -> String {
@@ -3192,6 +3200,13 @@ mod tests {
         let omitted: TenantSettings =
             serde_json::from_value(serde_json::json!({"profile": "single_tenant"})).unwrap();
         assert!(omitted.validate().is_ok());
+        assert_eq!(omitted.default_id, None);
+        assert!(
+            serde_json::from_value::<TenantSettings>(serde_json::json!({
+                "profile":"single_tenant", "default_id": null
+            }))
+            .is_err()
+        );
         assert!(
             serde_json::to_value(omitted)
                 .unwrap()
@@ -3241,7 +3256,7 @@ mod tests {
     #[test]
     fn tenant_policy_rejects_nil_default_when_it_is_routing_authority() {
         let mut settings = TenantSettings {
-            default_id: Uuid::nil(),
+            default_id: Some(Uuid::nil()),
             ..Default::default()
         };
         // Strict request-derived routing never selects this unused value.

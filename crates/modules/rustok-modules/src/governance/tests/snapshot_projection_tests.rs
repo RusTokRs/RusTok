@@ -619,9 +619,28 @@ async fn request_follow_up_projection_is_request_scoped_and_actor_filtered() {
             .iter()
             .map(|action| action.key.as_str())
             .collect::<Vec<_>>(),
-        vec!["approve", "request_changes", "hold", "reject"]
+        vec!["request_changes", "hold", "reject"]
     );
 
+    let reviewer = ModuleGovernanceActorContext {
+        principal: serde_json::json!({
+            "kind": "user",
+            "user_id": Uuid::new_v4(),
+            "subject": "user:independent-reviewer",
+        }),
+        can_manage_modules: true,
+    };
+    let reviewer_status = service
+        .publish_request_status_snapshot("request-1", Some(&reviewer))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        reviewer_status
+            .governance_actions
+            .iter()
+            .any(|action| action.key == "approve")
+    );
     database
         .execute_unprepared(
             "UPDATE registry_validation_stages SET status='passed' WHERE id='stage-1'",

@@ -1,0 +1,122 @@
+use rustok_api::{Action, PortContext};
+use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::{RecordError, Save__ENTITY__Title, domain, entities::record};
+use super::{FlexRecordSnapshot, __ENTITY__Service, repository};
+use flex_ports::FlexGenericWriteKind;
+
+impl __ENTITY__Service {
+    pub async fn create(&self, context: PortContext, id: Uuid, input: Save__ENTITY__Title, fields: Option<Value>)
+        -> Result<FlexRecordSnapshot, RecordError> {
+        let scope = Self::scope(&context, id, Action::Create)?;
+        Self::within(&context, async {
+            if input.locale != context.locale { return Err(RecordError::InvalidLocale); }
+            let title = domain::title(&input.title)?;
+            let session = self.begin(context.clone(), &scope).await?;
+            let tx = &session.transaction;
+            let fence = self.storage.lock_schema_in_tx(tx, &scope).await?;
+            fence.verify(&scope)?;
+            let now = chrono::Utc::now().fixed_offset();
+            record::ActiveModel {
+                tenant_id: Set(scope.tenant_id), id: Set(scope.entity_id),
+                revision: Set(1), created_at: Set(now), updated_at: Set(now),
+            }.insert(tx).await?;
+            repository::save_copy(tx, scope.tenant_id, scope.entity_id, &session.locale, title).await?;
+            // Required/default fields are validated even when the caller has no payload.
+            self.storage.update_in_tx(tx, &scope, &fence, &session.locale, fields).await?
+                .verify(&scope, FlexGenericWriteKind::Update, Some(&session.locale))?;
+            let result = self.snapshot(&session, &scope).await?;
+            session.transaction.commit().await?;
+            Ok(result)
+        }).await
+    }
+
+    /// A title-only edit does not rewrite Flex locale rows. An explicit patch
+    /// commits the title and Flex fields together.
+    pub async fn save_title(&self, context: PortContext, id: Uuid, revision: i64, input: Save__ENTITY__Title, fields: Option<Value>)
+        -> Result<FlexRecordSnapshot, RecordError> {
+        let scope = Self::scope(&context, id, Action::Update)?;
+        Self::within(&context, async {
+            if input.locale != context.locale { return Err(RecordError::InvalidLocale); }
+            let title = domain::title(&input.title)?;
+            let session = self.begin(context.clone(), &scope).await?;
+            let tx = &session.transaction;
+            let fence = if fields.is_some() {
+                let fence = self.storage.lock_schema_in_tx(tx, &scope).await?;
+                fence.verify(&scope)?;
+                Some(fence)
+            } else { None };
+            Self::lock_owner(tx, &scope, Some(revision)).await?;
+            let next = domain::next_revision(revision)?;
+            let updated = repository::revision_update(scope.tenant_id, id, revision, next, chrono::Utc::now().fixed_offset()).exec(tx).await?;
+            if updated.rows_affected != 1 { return Err(RecordError::Conflict); }
+            repository::save_copy(tx, scope.tenant_id, id, &session.locale, title).await?;
+            if let Some(fence) = fence {
+                self.storage.update_in_tx(tx, &scope, &fence, &session.locale, fields).await?
+                    .verify(&scope, FlexGenericWriteKind::Update, Some(&session.locale))?;
+            }
+            let result = self.snapshot(&session, &scope).await?;
+            if result.record.available_locales.len() > domain::MAX_LOCALIZED_COPIES { return Err(RecordError::TooManyLocales); }
+            session.transaction.commit().await?;
+            Ok(result)
+        }).await
+    }
+
+    pub async fn save_fields(&self, context: PortContext, id: Uuid, revision: i64, fields: Value)
+        -> Result<FlexRecordSnapshot, RecordError> {
+        self.edit_fields(context, id, revision, Some(fields)).await
+    }
+
+    /// Explicit clear is distinct from a missing patch; it removes all attached
+    /// locales, including retained disabled ones, without deleting the owner.
+    pub async fn clear_fields(&self, context: PortContext, id: Uuid, revision: i64)
+        -> Result<FlexRecordSnapshot, RecordError> {
+        self.edit_fields(context, id, revision, None).await
+    }
+
+    async fn edit_fields(&self, context: PortContext, id: Uuid, revision: i64, fields: Option<Value>)
+        -> Result<FlexRecordSnapshot, RecordError> {
+        let scope = Self::scope(&context, id, Action::Update)?;
+        Self::within(&context, async {
+            let session = self.begin(context.clone(), &scope).await?;
+            let tx = &session.transaction;
+            let fence = if fields.is_some() {
+                let fence = self.storage.lock_schema_in_tx(tx, &scope).await?;
+                fence.verify(&scope)?;
+                Some(fence)
+            } else { None };
+            Self::lock_owner(tx, &scope, Some(revision)).await?;
+            let changed = if let Some(fence) = fence {
+                self.storage.update_in_tx(tx, &scope, &fence, &session.locale, fields).await?
+                    .verify(&scope, FlexGenericWriteKind::Update, Some(&session.locale))?
+            } else {
+                self.storage.clear_in_tx(tx, &scope).await?.verify(&scope, FlexGenericWriteKind::Clear, None)?
+            };
+            if changed {
+                let next = domain::next_revision(revision)?;
+                let updated = repository::revision_update(scope.tenant_id, id, revision, next, chrono::Utc::now().fixed_offset()).exec(tx).await?;
+                if updated.rows_affected != 1 { return Err(RecordError::Conflict); }
+            }
+            let result = self.snapshot(&session, &scope).await?;
+            session.transaction.commit().await?;
+            Ok(result)
+        }).await
+    }
+
+    pub async fn delete(&self, context: PortContext, id: Uuid, revision: i64) -> Result<(), RecordError> {
+        let scope = Self::scope(&context, id, Action::Delete)?;
+        Self::within(&context, async {
+            let session = self.begin(context.clone(), &scope).await?;
+            let tx = &session.transaction;
+            Self::lock_owner(tx, &scope, Some(revision)).await?;
+            self.storage.delete_donor_in_tx(tx, &scope).await?
+                .verify(&scope, FlexGenericWriteKind::DeleteDonor, None)?;
+            let deleted = record::Entity::delete_by_id((scope.tenant_id, id)).exec(tx).await?;
+            if deleted.rows_affected != 1 { return Err(RecordError::Conflict); }
+            session.transaction.commit().await?;
+            Ok(())
+        }).await
+    }
+}

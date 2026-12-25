@@ -59,6 +59,21 @@ cross-module calls and keep outgoing requirements and native transaction seams
 in the owner implementation. Keep owner runtimes, ORM types and storage drivers
 out of the ports package and verify the resolved client-only dependency graph.
 
+The historical Flex generation-table prerequisite is a narrowly documented
+schema dependency, not a serving FBA operation. The
+[MP-05 Flex consolidation correction](../modules/module-presets-plan.md#mp-05-flex-owner-consolidation-correction-2026-12-08)
+keeps the shared DDL and numbered migrations in the single Flex owner. Auth,
+Product and Commerce may retain the canonical `flex` dependency with default
+features disabled and only `migrations` enabled, exclusively for their named
+historical cache-generation migrations. Layout lint checks the manifest feature
+closure and Rust source references; a serving use, feature escalation, another
+owner or a source outside the audited DDL boundary remains a foreign-runtime
+blocker. Forum still enables actual attached operations in its server profile.
+Keep these schema-only declarations visible in the Cargo inventory; they are
+not public contracts and do not certify independent schema installation. Do not
+create a separate Flex migration owner, widen this historical allowance, or add
+storage to portable ports to make lint green.
+
 Expose `grpc-client` and `grpc-server` as additive opt-in features when publishing
 request/response operations over gRPC. Gate protocol code generation and its build
 dependencies. An event-only owner uses its event contracts and delivery adapter.
@@ -111,6 +126,18 @@ The embedded profile emits no gRPC, protobuf build or service target.
 `--fba-resource` without `--fba-embedded` retains the feature-gated
 service and optional gRPC adapters using the same port.
 Use the [owner layout](#remote-fba-module-layout) for package boundaries.
+
+For an actual native custom-field entity, opt in explicitly with
+--with-db --entity <name> --local-records --with-flex <Resource>.
+The generated module registers a namespaced donor in its selected native
+registration hook; it does not import Flex runtime or implement another field
+definition engine. The host binds the selected transaction admission and
+Flex values participant; the owner supplies typed operations and cleanup.
+This is a headless native profile; other profile combinations fail validation
+until their adapters meet the same acceptance standard. Modules without
+custom fields use the unchanged baseline. See
+[uniform attached donor standard](../../crates/modules/flex/docs/README.md#uniform-attached-donor-standard).
+
 
 For a newly generated native module, only `src/lib.rs` (facade) and
 `src/module.rs` (metadata, migrations and runtime composition) are required
@@ -429,6 +456,7 @@ the binding. Owner services retain authorization and transaction decisions.
 | Attach or display a media asset | Use the `rustok-media` public read/write ports through `src/integrations/media.rs` when an adapter is needed. Store the asset reference in owner state. Where references must retain the asset, define admission, retain/release ordering and retry behavior with the Media owner. | Cross-tenant and wrong-scope assets are refused. A retained asset cannot be deleted. Replace/delete failure and retries preserve or recover the reference correctly. [Media contract](../../crates/modules/rustok-media/CRATE_API.md) · [Product example](../../crates/modules/rustok-product/docs/media-reference-retention.md) |
 | Publish a durable effect | Define the event in its canonical owner and use `rustok-events` with `rustok_core::events::TransactionalEventBus`. The host supplies the publisher for its selected delivery profile. Publish within the owner mutation's transaction. Register actual listeners in `src/module.rs` when applicable. | Rollback exposes neither state nor its event. Delivery, retry, and restart preserve the owner invariant. [Event flow contract](../architecture/event-flow-contract.md) |
 | Add a localized UI or localized content | Bind UI to the host effective locale through `rustok-ui-i18n`, `src/i18n.rs` and `locales/*.ftl` in the Leptos package. Keep localized content and its read/write provenance in owner contracts and storage. | Interface catalog keys and variables match. Read fallback preserves provenance and cannot silently become a write locale. [i18n contract](../architecture/i18n.md) · [FFA files](../UI/module-package-implementation.md#required-file-structure) |
+| Extend an explicit domain entity with custom fields | Register the namespaced entity with its owner; use selected `flex-ports` and the common schema, policy and native value semantics in `src/integrations/flex.rs` when an adapter is required. New donors reuse the generic definition store, keep aggregate admission/write/lifecycle with the owner and never call backend GraphQL or copy definition CRUD. Flex is opt-in. | Exact tenant, entity and locale proofs; invalid/absent selected provider, atomic rollback, definition races and capacity, bounded reads, deletion and translation cleanup. [Uniform Flex donor standard](../../crates/modules/flex/docs/README.md#uniform-attached-donor-standard) |
 | Contribute to Page Builder / Fly | Use the [builder consumer file placement](#storage-and-page-builder-reference-variants) and the manifest's `[fba.builder_consumer]` contract. Bind actual owner operations and record the disabled-provider behavior. | Preview and each declared edit or publish operation exercise the real binding. Verify the documented behavior when the provider is disabled. [Builder contract](../../crates/modules/rustok-page-builder/docs/README.md) |
 
 Put reusable integration instructions in this guide. In module source, add short

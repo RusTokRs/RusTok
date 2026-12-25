@@ -120,4 +120,29 @@ const nativeAdapter = read('crates/modules/rustok-channel/admin/src/transport/na
 const restAdapter = read('crates/modules/rustok-channel/admin/src/transport/rest_adapter.rs');
 if (!transportFacade.includes('native_server_adapter') || !transportFacade.includes('rest_adapter')) fail('runtime smoke transport facade drift');
 if (!nativeAdapter.includes('#[server') || !restAdapter.includes('reqwest')) fail('runtime smoke native/rest adapter markers drift');
+// Selected publication language policy is additional to the historical read projection.
+const localeContract = read('crates/modules/rustok-channel/ports/src/locale_policy.rs');
+const localeOwner = read('crates/modules/rustok-channel/src/locale_policy.rs');
+const localeMiddleware = read('apps/server/src/middleware/locale.rs');
+const channelMiddleware = read('apps/server/src/middleware/channel.rs');
+const schemaTypes = read('apps/server/src/graphql/types.rs');
+const localeComposition = read('apps/server/src/services/module_event_dispatcher.rs');
+for (const marker of ['ChannelLocalePolicyPort', 'verify_replacement', 'expected_revision', 'CHANNEL_LOCALE_POLICY_KEY', 'channel.no_enabled_locales']) {
+  if (!localeContract.includes(marker)) fail('language policy contract drift: ' + marker);
+}
+for (const marker of ['self.tenant', 'validate_subset', 'begin_write_tx', 'load_channel_for_write', 'publish_index_refresh']) {
+  if (!localeOwner.includes(marker)) fail('language policy owner drift: ' + marker);
+}
+for (const marker of ['SharedChannelLocalePolicyPort', 'in_process_channel_locale_policy_port', 'runtime_ctx.shared_insert(tenant_locale_policies.clone())']) {
+  if (!localeComposition.includes(marker)) fail('language policy selection drift: ' + marker);
+}
+if (!localeMiddleware.includes('provider.read_locale_policy(context)') ||
+    !localeMiddleware.includes('narrow_locale_snapshot') ||
+    !channelMiddleware.includes('.narrow(&ctx, &context)')) fail('host locale admission must use selected authorities');
+if (!schemaTypes.includes('tenant_language_selection') || !schemaTypes.includes('read_channel_locale_configuration')) fail('tenant authoring and publication selectors must remain separate');
+if (!nativeAdapter.includes('channel_replace_locale_policy_native') || !transportFacade.includes('channel.admin.replace_locale_policy')) fail('language editor native/REST parity missing');
+const adminTable = read('crates/modules/rustok-channel/admin/src/ui/leptos/mod.rs');
+if (!adminTable.includes('rustok_grid_leptos::{DataGrid, GridColumnDef}') ||
+    !adminTable.includes('ChannelLanguageEditor') || !adminTable.includes('default_language') ||
+    !adminTable.includes('<ChannelCard')) fail('Channel table must retain language edit and selected detail card');
 console.log('[verify-channel-fba] Channel FBA provider metadata, port semantics, static evidence and source-locked runtime fallback smoke are consistent');

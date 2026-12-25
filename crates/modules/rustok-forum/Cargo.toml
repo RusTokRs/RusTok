@@ -16,6 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [dependencies]
+flex-ports = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 async-graphql = { workspace = true, optional = true }
 async-graphql-value = { workspace = true, optional = true }
@@ -56,6 +57,7 @@ sea-orm-migration = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 
 [dev-dependencies]
+flex = { workspace = true, features = ["attached"] }
 rustok-channel.workspace = true
 rustok-media.workspace = true
 tracing.workspace = true
@@ -73,10 +75,10 @@ tower.workspace = true
 default = ["server"]
 migrations = ["dep:async-trait", "dep:flex", "dep:rustok-api", "dep:serde", "dep:uuid", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
 server = [
+    "dep:flex-ports",
     "dep:tokio",
     "dep:rustok-search-ports",
     "migrations",
-    "flex/attached",
     "dep:anyhow",
     "dep:async-graphql",
     "dep:async-graphql-value",

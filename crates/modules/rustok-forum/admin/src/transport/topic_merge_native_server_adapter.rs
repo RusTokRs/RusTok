@@ -54,7 +54,8 @@ pub(super) async fn fetch_topic_merge_candidates_native(
             "forum_topics:list required",
         )?;
 
-        let service = rustok_forum::TopicService::new(host.db_clone(), event_bus);
+        let service = rustok_forum::TopicService::new(host.db_clone(), event_bus)
+            .with_flex_runtime(host.shared_get::<rustok_forum::ForumTopicFlexRuntime>());
         let mut collector = ForumCursorPageCollector::new("topic");
         let mut after: Option<String> = None;
 

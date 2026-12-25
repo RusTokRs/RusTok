@@ -83,12 +83,12 @@ RusToK enforces tenant isolation at runtime through explicit profiles defined in
 
 | Key | Environment Variable | Supported Values | Description |
 | :--- | :--- | :--- | :--- |
-| `settings.rustok.tenant.profile` | `RUSTOK_TENANT_PROFILE` | `multi_tenant`, `single_tenant`, `development` | Core isolation behavior. `development` permits fallback; forbidden in production. |
+| `settings.rustok.tenant.profile` | — | `multi_tenant`, `single_tenant`, `development` | The production example uses `single_tenant`. Omission retains `multi_tenant`. Only non-production hosts can use `development`. |
 | `settings.rustok.tenant.enabled` | — | Omitted, `true`, `false` | Optional legacy assertion; if set it must agree with the profile. |
-| `settings.rustok.tenant.resolution` | `RUSTOK_TENANT_RESOLUTION` | `header`, `host`, `subdomain` (`domain` is a legacy alias for `host`) | How the request tenant is extracted from incoming HTTP requests. |
-| `settings.rustok.tenant.header_name` | `RUSTOK_TENANT_HEADER` | `X-Tenant-ID` | HTTP header name used when resolution mode is `header`. |
-| `settings.rustok.tenant.default_id` | `RUSTOK_DEFAULT_TENANT_ID` | `00000000-0000-...-000000000001` | Default tenant UUID used in `single_tenant` or dev fallback. |
-| `settings.rustok.tenant.base_domains` | `RUSTOK_BASE_DOMAINS` | `[]` | Allowed root domains when extracting tenants via `subdomain`. |
+| `settings.rustok.tenant.resolution` | — | `header`, `host`, `subdomain` (`domain` is a legacy alias for `host`) | How the request tenant is extracted from incoming HTTP requests. |
+| `settings.rustok.tenant.header_name` | — | `X-Tenant-ID` | HTTP header name used when resolution mode is `header`. |
+| `settings.rustok.tenant.default_id` | — | Optional non-nil UUID | Pins the workspace for [single-site routing](tenant-runtime-profiles.md#production-single-tenant). Omission uses completed Installer evidence in this profile and the seed UUID for explicit development fallback. |
+| `settings.rustok.tenant.base_domains` | — | `[]` | Allowed root domains when extracting tenants via `subdomain`. |
 
 ### 5.1 FBA provider selectors
 

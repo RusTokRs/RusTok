@@ -24,10 +24,16 @@ mod order_field_definitions {
     rustok_core::define_field_definitions_entity!("order_field_definitions");
 }
 
+fn selected_order_service(db: sea_orm::DatabaseConnection) -> OrderService {
+    OrderService::new(db, mock_transactional_event_bus()).with_native_runtime(Some(
+        rustok_order::OrderServiceRuntime::new(flex::in_process_attached_values_transaction_port()),
+    ))
+}
+
 async fn setup() -> OrderService {
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
-    OrderService::new(db, mock_transactional_event_bus())
+    selected_order_service(db)
 }
 
 fn create_order_input() -> CreateOrderInput {
@@ -121,7 +127,7 @@ async fn create_order_persists_snapshot_and_total() {
 async fn order_tax_lines_insert_without_provider_id_use_region_default() {
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
 
@@ -1231,7 +1237,7 @@ async fn list_order_returns_applies_status_trim_and_tenant_isolation() {
 async fn localized_order_custom_fields_resolve_from_attached_values() {
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
     let now = Utc::now();
@@ -1303,9 +1309,20 @@ async fn localized_order_custom_fields_resolve_from_attached_values() {
 
 #[tokio::test]
 async fn embedded_flex_order_commands_share_the_caller_transaction() {
-    let db = setup_test_db().await;
+    exercise_embedded_flex_order_commands(setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database (RUSTOK_ORDER_DONOR_TEST_POSTGRES_URL)"]
+async fn embedded_flex_order_commands_share_the_caller_transaction_postgres() {
+    let url = std::env::var("RUSTOK_ORDER_DONOR_TEST_POSTGRES_URL").unwrap();
+    let db = sea_orm::Database::connect(url).await.unwrap();
+    exercise_embedded_flex_order_commands(db).await;
+}
+
+async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) {
     support::ensure_order_schema(&db).await;
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     insert_order_field_definition(&db, tenant_id, "delivery_note", false, false, None, 0).await;
     insert_order_field_definition(&db, tenant_id, "gift_message", true, false, None, 1).await;
@@ -1317,6 +1334,7 @@ async fn embedded_flex_order_commands_share_the_caller_transaction() {
     let txn = db.begin().await.unwrap();
     OrderService::update_flex_attached_values_in_tx(
         &txn,
+        flex::in_process_attached_values_transaction_port().as_ref(),
         tenant_id,
         created.id,
         "en",
@@ -1348,9 +1366,164 @@ async fn embedded_flex_order_commands_share_the_caller_transaction() {
             .is_none()
     );
 
+    // Simulate a selected provider that performs the native persistence but
+    // returns evidence for a different donor. The caller must roll back both
+    // the owner aggregate and the localized storage participant.
+    use flex_ports::{
+        FlexAttachedBatchScope, FlexAttachedBatchSnapshot, FlexAttachedLocaleSnapshot,
+        FlexAttachedValueScope, FlexAttachedValuesReadPort, FlexAttachedValuesTransactionPort,
+        FlexAttachedWriteProof, SharedFlexAttachedValuesTransactionPort,
+    };
+    use sea_orm::DatabaseTransaction;
+    struct ForgedProof(SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>);
+    #[async_trait::async_trait]
+    impl FlexAttachedValuesReadPort<DatabaseTransaction> for ForgedProof {
+        async fn read_exact_locale_on(
+            &self,
+            txn: &DatabaseTransaction,
+            scope: &FlexAttachedValueScope,
+            locale: &str,
+        ) -> Result<FlexAttachedLocaleSnapshot, rustok_api::PortError> {
+            self.0.read_exact_locale_on(txn, scope, locale).await
+        }
+        async fn read_localized_batch_on(
+            &self,
+            txn: &DatabaseTransaction,
+            scope: &FlexAttachedBatchScope,
+        ) -> Result<FlexAttachedBatchSnapshot, rustok_api::PortError> {
+            self.0.read_localized_batch_on(txn, scope).await
+        }
+    }
+    #[async_trait::async_trait]
+    impl FlexAttachedValuesTransactionPort<DatabaseTransaction> for ForgedProof {
+        async fn replace_exact_locale_in_tx(
+            &self,
+            txn: &DatabaseTransaction,
+            scope: &FlexAttachedValueScope,
+            locale: &str,
+            values: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<FlexAttachedWriteProof, rustok_api::PortError> {
+            let mut result = self
+                .0
+                .replace_exact_locale_in_tx(txn, scope, locale, values)
+                .await?;
+            result.scope.entity_id = Uuid::new_v4();
+            Ok(result)
+        }
+        async fn delete_all_locales_in_tx(
+            &self,
+            txn: &DatabaseTransaction,
+            scope: &FlexAttachedValueScope,
+        ) -> Result<FlexAttachedWriteProof, rustok_api::PortError> {
+            self.0.delete_all_locales_in_tx(txn, scope).await
+        }
+    }
+    // The ordinary create/read path must use the same selected authority, not
+    // bypass it via a private Flex storage helper.
+    let detached = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let mut localized_input = create_order_input();
+    localized_input.metadata = serde_json::json!({"gift_message": "selected"});
+    let actor_id = Uuid::new_v4();
+    assert!(
+        detached
+            .create_order(tenant_id, actor_id, localized_input.clone())
+            .await
+            .is_err()
+    );
+    assert!(detached.get_order(tenant_id, created.id).await.is_err());
+    let forged_service = OrderService::new(db.clone(), mock_transactional_event_bus())
+        .with_native_runtime(Some(rustok_order::OrderServiceRuntime::new(
+            std::sync::Arc::new(ForgedProof(
+                flex::in_process_attached_values_transaction_port(),
+            )),
+        )));
+    assert!(
+        forged_service
+            .create_order(tenant_id, actor_id, localized_input.clone())
+            .await
+            .is_err()
+    );
+    let orders = order::Entity::find()
+        .filter(order::Column::TenantId.eq(tenant_id))
+        .all(&db)
+        .await
+        .unwrap();
+    assert_eq!(
+        orders.len(),
+        1,
+        "failed provider proof must roll back ordinary create"
+    );
+    let rows = attached::Entity::find()
+        .filter(attached::Column::TenantId.eq(tenant_id))
+        .all(&db)
+        .await
+        .unwrap();
+    assert!(
+        rows.is_empty(),
+        "failed provider proof must roll back attached values"
+    );
+    let next = service
+        .create_order(tenant_id, actor_id, localized_input)
+        .await
+        .unwrap();
+    assert_eq!(next.metadata["gift_message"], "selected");
+    let read = service.get_order(tenant_id, next.id).await.unwrap();
+    assert_eq!(read.metadata["gift_message"], "selected");
+    let filter = ListOrdersInput {
+        page: 1,
+        per_page: 10,
+        status: None,
+        customer_id: None,
+    };
+    assert!(
+        detached
+            .list_orders(tenant_id, filter.clone())
+            .await
+            .is_err()
+    );
+    let (items, total) = service.list_orders(tenant_id, filter).await.unwrap();
+    assert_eq!(total, 2);
+    assert_eq!(
+        items
+            .iter()
+            .find(|item| item.id == next.id)
+            .unwrap()
+            .metadata["gift_message"],
+        "selected"
+    );
+
+    let forged = ForgedProof(flex::in_process_attached_values_transaction_port());
+    let txn = db.begin().await.unwrap();
+    assert!(
+        OrderService::update_flex_attached_values_in_tx(
+            &txn,
+            &forged,
+            tenant_id,
+            created.id,
+            "en",
+            Some(serde_json::json!({"delivery_note":"forged", "gift_message":"never commit"})),
+        )
+        .await
+        .is_err()
+    );
+    txn.rollback().await.unwrap();
+    let stored = order::Entity::find_by_id(created.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.metadata.get("delivery_note").is_none());
+    assert!(
+        flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
     let txn = db.begin().await.unwrap();
     OrderService::update_flex_attached_values_in_tx(
         &txn,
+        flex::in_process_attached_values_transaction_port().as_ref(),
         tenant_id,
         created.id,
         "en",
@@ -1364,18 +1537,39 @@ async fn embedded_flex_order_commands_share_the_caller_transaction() {
         .unwrap()
         .unwrap();
     assert_eq!(localized["gift_message"], "hello");
+    let txn = db.begin().await.unwrap();
+    let result = OrderService::read_flex_attached_values_on(
+        &txn,
+        flex::in_process_attached_values_transaction_port().as_ref(),
+        tenant_id,
+        created.id,
+        "en",
+        "en",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(result["delivery_note"], "careful");
+    assert_eq!(result["gift_message"], "hello");
+    assert_eq!(result["source"], "order-test");
+    txn.rollback().await.unwrap();
 
     let txn = db.begin().await.unwrap();
     assert!(matches!(
-        OrderService::delete_flex_attached_values_in_tx(&txn, Uuid::new_v4(), created.id).await,
+        OrderService::delete_flex_attached_values_in_tx(&txn, flex::in_process_attached_values_transaction_port().as_ref(), Uuid::new_v4(), created.id).await,
         Err(rustok_core::field_schema::FlexError::NotFound(id)) if id == created.id
     ));
     txn.rollback().await.unwrap();
 
     let txn = db.begin().await.unwrap();
-    OrderService::delete_flex_attached_values_in_tx(&txn, tenant_id, created.id)
-        .await
-        .unwrap();
+    OrderService::delete_flex_attached_values_in_tx(
+        &txn,
+        flex::in_process_attached_values_transaction_port().as_ref(),
+        tenant_id,
+        created.id,
+    )
+    .await
+    .unwrap();
     txn.commit().await.unwrap();
     let stored = order::Entity::find_by_id(created.id)
         .one(&db)
@@ -1396,7 +1590,7 @@ async fn embedded_flex_order_commands_share_the_caller_transaction() {
 async fn create_order_applies_defaults_and_splits_localized_values() {
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
 
@@ -1472,7 +1666,7 @@ async fn create_order_applies_defaults_and_splits_localized_values() {
 async fn create_order_rejects_missing_required_custom_field() {
     let db = setup_test_db().await;
     support::ensure_order_schema(&db).await;
-    let service = OrderService::new(db.clone(), mock_transactional_event_bus());
+    let service = selected_order_service(db.clone());
     let tenant_id = Uuid::new_v4();
     let actor_id = Uuid::new_v4();
 

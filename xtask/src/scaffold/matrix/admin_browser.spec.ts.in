@@ -27,6 +27,8 @@ test("generated record route uses session, locale, policy and the typed BFF", as
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
     };
+    if (request.method === "GET" && request.url === "/api/auth/login-options")
+      return json({ mode: "select" });
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString() || "{}") as {

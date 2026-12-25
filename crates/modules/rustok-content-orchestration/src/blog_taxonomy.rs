@@ -125,7 +125,7 @@ fn blog_translation_error(error: BlogError) -> PortError {
 
 /// Give Blog's Category delete transaction access to the host's capability cleanup.
 pub fn blog_category_delete_cleanup(
-    cleanup: Arc<dyn TaxonomyCategoryDeleteCleanupPort>,
+    cleanup: Arc<dyn TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, TaxonomyError>>,
 ) -> Arc<dyn BlogCategoryDeleteCleanupPort> {
     Arc::new(BlogCapabilityCleanup(cleanup))
 }
@@ -630,7 +630,7 @@ impl From<TaxonomyError> for BlogDeleteError {
 struct TaxonomyCleanup(Arc<dyn BlogCategoryDeleteCleanupPort>);
 
 #[async_trait]
-impl TaxonomyCategoryDeleteCleanupPort<BlogDeleteError> for TaxonomyCleanup {
+impl TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, BlogDeleteError> for TaxonomyCleanup {
     async fn cleanup_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -644,7 +644,9 @@ impl TaxonomyCategoryDeleteCleanupPort<BlogDeleteError> for TaxonomyCleanup {
     }
 }
 
-struct BlogCapabilityCleanup(Arc<dyn TaxonomyCategoryDeleteCleanupPort>);
+struct BlogCapabilityCleanup(
+    Arc<dyn TaxonomyCategoryDeleteCleanupPort<DatabaseTransaction, TaxonomyError>>,
+);
 
 #[async_trait]
 impl BlogCategoryDeleteCleanupPort for BlogCapabilityCleanup {

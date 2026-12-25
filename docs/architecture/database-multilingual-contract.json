@@ -585,7 +585,7 @@
         {
           "path": "crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs",
           "required_markers": [
-            "rustok_auth_ports::embedded::read_active_oauth_application_options(",
+            ".read_active_oauth_application_options(",
             "Some(request_context.locale.as_str())",
             "policy.default_locale()"
           ],
@@ -598,7 +598,7 @@
           ]
         },
         {
-          "path": "crates/modules/rustok-auth/ports/src/embedded.rs",
+          "path": "crates/modules/rustok-auth/src/oauth_reference.rs",
           "required_markers": [
             "LEFT JOIN oauth_app_translations tr ON tr.app_id = oa.id AND tr.tenant_id = oa.tenant_id",
             "WHERE oa.tenant_id = {bind} AND oa.is_active = TRUE AND oa.revoked_at IS NULL",

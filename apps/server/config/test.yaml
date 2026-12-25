@@ -37,7 +37,6 @@ settings:
     features:
       registration_enabled: true
       email_verification: false
-      multi_tenant: true
       search_indexing: true
       oauth_enabled: false
     rate_limit:

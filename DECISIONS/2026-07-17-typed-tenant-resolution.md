@@ -71,3 +71,30 @@ cache-unavailable response; matching inactive payloads are forbidden. This
 does not authenticate cache contents or establish durable freshness of a
 matching active snapshot. Retain the generation stability fence, key layout,
 schema and TTL. Regression source is unrun.
+
+## Fixed installations and login discovery (2026-12-25)
+
+Use the explicit `single_tenant` profile in the production installation
+example. Keep the strict request-derived default for unspecified deployments.
+With an explicit non-nil UUID only that identity is eligible. When the single
+profile omits the UUID, Installer must attest one distinct valid tenant ID
+across completed sessions. Pin that installation identity for the lifetime
+of the host. An incomplete installation can be retried. Missing, ambiguous
+or corrupt evidence cannot select an arbitrary workspace. Changing the
+installation requires restarting the host. Development fallback stays separate.
+
+HTTP and WebSocket use the same active Tenant read for a fixed identity.
+A process-local typed snapshot removes two sequential shared-cache reads on
+every hit and contention on one routing key. It expires within five minutes,
+uses the existing trusted generation before and after a hit or fill, and
+bypasses storage during listener degradation. No new generation or worker.
+Only the identity is fixed. Permissions, authentication and write fences
+remain live. WebSocket slug assertions must still agree.
+
+The exact public GET `/api/auth/login-options` uses global route scope.
+It returns only the fixed active slug or a manual selection instruction.
+This presentation hint cannot authorize an operation or select a different
+tenant. Embedded rendering uses the same decision from the admitted request.
+The two admin login forms must not solicit a fixed slug or substitute demo
+credentials when discovery fails. Verify cold and warm reads, withdrawal,
+listener failure, exact route boundaries and the two login states.

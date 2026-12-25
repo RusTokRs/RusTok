@@ -63,6 +63,28 @@ published home, and fixture-backed owner listings, with explicit typecheck and
 production build diagnostics. It does not test the real backend, deployment, or
 deployed CSP.
 
+For the **already installed** default Content demo, launch the two independent
+production Next storefronts against their respective demo-on and demo-off
+backends. The browser-only check needs no Rust or Next build:
+
+```bash
+RUSTOK_CONTENT_DEMO_ON_URL=http://127.0.0.1:3300 \
+RUSTOK_CONTENT_DEMO_OFF_URL=http://127.0.0.1:3301 \
+npm run test:e2e:content-demo-live
+```
+
+Use the actual distinct origins with default RU/EN routes, a fresh unmodified
+demo seed on one tenant and no content on the other. The harness starts neither
+server, installs nothing, does not intercept the API, and uses anonymous
+browser sessions. It follows real links and allocated Forum reply IDs, checks
+the active production landing stylesheet/nonce and localized article bodies,
+and requires explicit empty Blog/Forum views on the clean tenant.
+Retain the backend installation receipts separately: browser observations do
+not prove release signing or that the two origins refer to different installed
+instances. [Content Next Live Harness Check](../../.github/workflows/content-next-live-harness.yml)
+typechecks and lists the four scenarios without pretending to execute them
+against a live installation.
+
 The workspace JSX type bridge in `src/types/react-jsx-runtime.d.ts` exposes the installed React
 types to packages outside this app's `node_modules`. Keep `react/jsx-runtime` itself unaliased in
 `tsconfig.json`: pointing that runtime specifier at a declaration file can build successfully but

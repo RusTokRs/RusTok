@@ -56,7 +56,9 @@ pub fn spawn_marketplace_financial_worker(
             crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx)
         });
     let db = runtime_ctx.db_clone();
-    let paid_events = financial_runtime.paid_event_inbox(db.clone(), event_bus);
+    let paid_events = financial_runtime
+        .paid_event_inbox(db.clone(), event_bus)
+        .with_order_native_runtime(runtime_ctx.shared_get());
     let reversal_backfill = financial_runtime.provider_reversal_backfill(db.clone());
     let reversal_events = financial_runtime.reversal_event_inbox(db);
 

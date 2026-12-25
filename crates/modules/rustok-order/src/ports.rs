@@ -578,6 +578,11 @@ struct ExistingCompletionContext<'a> {
 }
 
 impl InProcessCheckoutCompletionPort {
+    pub fn with_native_runtime(mut self, runtime: Option<crate::OrderServiceRuntime>) -> Self {
+        self.order_service = self.order_service.with_native_runtime(runtime);
+        self
+    }
+
     pub fn new(
         db: DatabaseConnection,
         event_bus: TransactionalEventBus,

@@ -762,6 +762,16 @@ async fn staged_media_assignment_columns_reject_unpaired_and_duplicate_slot_ids(
         .await
         .expect_err("generic delete must refuse protected slots");
     assert!(matches!(deleted, TaxonomyError::Conflict(_)));
+    let dedicated = service
+        .delete_category_with_cleanup(
+            tenant_id,
+            category_id,
+            admin(),
+            &DeleteCleanup { refuse: false },
+        )
+        .await
+        .expect_err("the admitted cleanup route must also refuse protected slots");
+    assert!(matches!(dedicated, TaxonomyError::Conflict(_)));
     let current = service
         .get_category_presentation(tenant_id, admin(), category_id)
         .await
@@ -1122,7 +1132,12 @@ struct DeleteCleanup {
 }
 
 #[async_trait]
-impl rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort for DeleteCleanup {
+impl
+    rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort<
+        sea_orm::DatabaseTransaction,
+        rustok_taxonomy::TaxonomyError,
+    > for DeleteCleanup
+{
     async fn cleanup_in_tx(
         &self,
         _txn: &sea_orm::DatabaseTransaction,
@@ -1237,23 +1252,15 @@ async fn staged_category_deletion_records_both_generations_and_rolls_back_failur
                 .unwrap(),
             row
         );
-        let security = admin();
-        if with_cleanup {
-            deleting
-                .delete_category_with_cleanup(
-                    tenant_id,
-                    category_id,
-                    security.clone(),
-                    &DeleteCleanup { refuse: false },
-                )
-                .await
-                .unwrap();
-        } else {
-            deleting
-                .delete_term(tenant_id, category_id, security.clone())
-                .await
-                .unwrap();
-        }
+        deleting
+            .delete_category_with_cleanup(
+                tenant_id,
+                category_id,
+                admin(),
+                &DeleteCleanup { refuse: false },
+            )
+            .await
+            .unwrap();
         assert!(
             taxonomy_category_presentation::Entity::find_by_id((tenant_id, category_id))
                 .one(&db)
@@ -1370,7 +1377,12 @@ async fn staged_category_delete_rolls_back_first_detachment_if_second_publicatio
 
     assert!(
         deleting
-            .delete_term(tenant_id, category_id, admin())
+            .delete_category_with_cleanup(
+                tenant_id,
+                category_id,
+                admin(),
+                &DeleteCleanup { refuse: false }
+            )
             .await
             .is_err()
     );
@@ -2385,7 +2397,7 @@ async fn deleted_category_pending_group_can_be_retired_and_cleaned_without_a_liv
     let calls = retention.0.lock().unwrap().clone();
     assert_eq!(calls.len(), 2);
     service
-        .delete_term(tenant, category, admin())
+        .delete_category_with_cleanup(tenant, category, admin(), &DeleteCleanup { refuse: false })
         .await
         .unwrap();
     let page = service

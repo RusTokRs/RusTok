@@ -54,33 +54,44 @@ impl Tenant {
     /// command can change the policy; consumers do not receive disabled rows.
     async fn site_language_selection(&self, ctx: &Context<'_>) -> Result<SiteLanguageSelection> {
         use rustok_api::{PortActor, PortContext};
-        use rustok_tenant::{TenantLocalePolicyPort, TenantService};
+        use rustok_tenant::TenantService;
         let db = ctx.data::<DatabaseConnection>()?;
-        let context = PortContext::new(
-            self.id.to_string(),
-            PortActor::service("rustok-server.site-language-selection"),
-            rustok_api::PLATFORM_FALLBACK_LOCALE,
-            format!("site-language-selection:{}", self.id),
-        )
-        .with_deadline(std::time::Duration::from_secs(2));
-        let policy = TenantService::new(db.clone())
-            .read_locale_policy(context.clone())
-            .await
-            .map_err(|error| {
-                tracing::warn!(code = %error.code, "Site language selection read failed");
-                <async_graphql::Error as GraphQLError>::internal_error(
-                    "Site language selection is temporarily unavailable",
-                )
-            })?;
-        let global_hide_locale_prefix = match TenantService::new(db.clone())
-            .find_tenant_module(self.id, "channel")
-            .await
+        let runtime =
+            ctx.data::<crate::services::server_runtime_context::ServerRuntimeContext>()?;
+        let delivery = ctx
+            .data_opt::<std::sync::Arc<crate::middleware::locale::SiteLanguageMetadata>>()
+            .zip(ctx.data_opt::<rustok_api::SiteLocaleAdmission>());
+        if delivery.is_some_and(|(metadata, _)| metadata.tenant_id != self.id)
+            || ctx
+                .data_opt::<rustok_api::ChannelContext>()
+                .is_some_and(|channel| channel.tenant_id != self.id || !channel.is_active)
         {
-            Ok(module) => module
-                .filter(|record| record.enabled != Some(false))
-                .is_some_and(|record| {
-                    rustok_api::request::hide_storefront_locale_prefix(&record.settings)
-                }),
+            return Err(<async_graphql::Error as GraphQLError>::internal_error(
+                "Site language scope mismatch",
+            ));
+        }
+        let read_prefix = || async {
+            TenantService::new(db.clone())
+                .find_tenant_module(self.id, "channel")
+                .await
+                .map(|module| {
+                    module
+                        .filter(|record| record.enabled != Some(false))
+                        .is_some_and(|record| {
+                            rustok_api::request::hide_storefront_locale_prefix(&record.settings)
+                        })
+                })
+        };
+        let prefix = match delivery {
+            Some((metadata, _)) => metadata
+                .hide_locale_prefix
+                .get_or_try_init(read_prefix)
+                .await
+                .copied(),
+            None => read_prefix().await,
+        };
+        let global_hide_locale_prefix = match prefix {
+            Ok(hide) => hide,
             Err(_) => {
                 // Keep the known language projection usable and fall back to
                 // the existing prefixed URLs if the optional setting cannot be read.
@@ -101,7 +112,14 @@ impl Tenant {
                 .and_then(|host| {
                     host.shared_get::<std::sync::Arc<dyn ChannelLocalePrefixReadPort>>()
                 });
-            let context = context.with_claim(CHANNEL_LOCALE_PREFIX_READ_CLAIM);
+            let context = PortContext::new(
+                self.id.to_string(),
+                PortActor::service("rustok-server.site-language-selection"),
+                rustok_api::PLATFORM_FALLBACK_LOCALE,
+                format!("site-language-selection:{}", self.id),
+            )
+            .with_deadline(std::time::Duration::from_secs(2))
+            .with_claim(CHANNEL_LOCALE_PREFIX_READ_CLAIM);
             match provider {
                 Some(port) => match port.hide_locale_prefix(context, channel).await {
                     Ok(override_mode) => override_mode.unwrap_or(global_hide_locale_prefix),
@@ -118,21 +136,118 @@ impl Tenant {
         } else {
             global_hide_locale_prefix
         };
-        Ok(SiteLanguageSelection {
-            default_locale: policy.default_locale.into_inner(),
-            hide_locale_prefix,
-            enabled_languages: policy
-                .locales
-                .into_iter()
-                .filter(|locale| locale.is_enabled)
-                .map(|locale| EnabledSiteLanguage {
-                    locale: locale.locale.into_inner(),
-                    name: locale.name,
-                    native_name: locale.native_name,
-                })
-                .collect(),
-        })
+        if let Some((metadata, admission)) = delivery {
+            return Ok(delivery_language_selection(
+                metadata,
+                admission,
+                hide_locale_prefix,
+            ));
+        }
+        let policy = crate::middleware::locale::read_tenant_locale_policy(runtime, self.id)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "Site language selection read failed");
+                <async_graphql::Error as GraphQLError>::internal_error(
+                    "Site language selection is temporarily unavailable",
+                )
+            })?;
+        let configuration = if let Some(channel) = ctx.data_opt::<rustok_api::ChannelContext>() {
+            crate::middleware::locale::read_channel_locale_configuration(runtime, channel)
+                .await
+                .map_err(|_| {
+                    <async_graphql::Error as GraphQLError>::internal_error(
+                        "Channel language selection is unavailable",
+                    )
+                })?
+        } else {
+            rustok_channel_ports::ChannelLocaleConfiguration::default()
+        };
+        language_selection(policy, configuration, hide_locale_prefix)
     }
+
+    /// Tenant-wide language options for authoring; never narrowed by a publication channel.
+    async fn tenant_language_selection(&self, ctx: &Context<'_>) -> Result<SiteLanguageSelection> {
+        let runtime =
+            ctx.data::<crate::services::server_runtime_context::ServerRuntimeContext>()?;
+        let policy = crate::middleware::locale::read_tenant_locale_policy(runtime, self.id)
+            .await
+            .map_err(|_| {
+                <async_graphql::Error as GraphQLError>::internal_error(
+                    "Tenant language selection is unavailable",
+                )
+            })?;
+        language_selection(
+            policy,
+            rustok_channel_ports::ChannelLocaleConfiguration::default(),
+            false,
+        )
+    }
+}
+
+fn delivery_language_selection(
+    metadata: &crate::middleware::locale::SiteLanguageMetadata,
+    admission: &rustok_api::SiteLocaleAdmission,
+    hide_locale_prefix: bool,
+) -> SiteLanguageSelection {
+    SiteLanguageSelection {
+        default_locale: admission.default_locale().to_owned(),
+        hide_locale_prefix,
+        enabled_languages: admission
+            .enabled_locales()
+            .map(|tag| {
+                let labels = metadata.labels.get(tag);
+                EnabledSiteLanguage {
+                    locale: tag.to_owned(),
+                    name: labels.map_or_else(|| tag.to_owned(), |(name, _)| name.clone()),
+                    native_name: labels
+                        .map_or_else(|| tag.to_owned(), |(_, native)| native.clone()),
+                }
+            })
+            .collect(),
+    }
+}
+
+fn language_selection(
+    policy: rustok_tenant_ports::TenantLocalePolicyProjection,
+    configuration: rustok_channel_ports::ChannelLocaleConfiguration,
+    hide_locale_prefix: bool,
+) -> Result<SiteLanguageSelection> {
+    let mut enabled = policy
+        .locales
+        .iter()
+        .filter(|row| row.is_enabled)
+        .map(|row| row.locale.clone())
+        .collect::<Vec<_>>();
+    if policy.locales.is_empty() {
+        enabled.push(policy.default_locale.clone());
+    }
+    let effective = configuration
+        .effective(&enabled, &policy.default_locale)
+        .map_err(|_| {
+            <async_graphql::Error as GraphQLError>::internal_error(
+                "Publication language selection is unavailable",
+            )
+        })?;
+    Ok(SiteLanguageSelection {
+        default_locale: effective.default_locale.into_inner(),
+        hide_locale_prefix,
+        enabled_languages: effective
+            .locales
+            .into_iter()
+            .map(|locale| {
+                let row = policy.locales.iter().find(|entry| entry.locale == locale);
+                EnabledSiteLanguage {
+                    name: row
+                        .map_or_else(|| locale.as_str().to_owned(), |entry| entry.name.clone()),
+                    native_name: row.map_or_else(
+                        || locale.as_str().to_owned(),
+                        |entry| entry.native_name.clone(),
+                    ),
+                    locale: locale.into_inner(),
+                }
+            })
+            .collect(),
+    })
 }
 
 #[derive(SimpleObject, Debug, Clone)]
@@ -512,12 +627,20 @@ impl User {
             .map(|request| request.locale.as_str())
             .unwrap_or(tenant.default_locale.as_str());
 
-        let fields = FlexAttachedValuesService::resolve_merged_payload(
+        let selected = ctx
+            .data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>()
+            .and_then(|runtime| {
+                runtime.shared_get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                    sea_orm::DatabaseTransaction,
+                >>()
+            });
+        let fields = FlexAttachedValuesService::resolve_registered_generic_values_with_port(
             db,
+            selected.as_deref(),
+            None,
             self.tenant_id,
             "user",
             self.id,
-            &self.metadata,
             preferred_locale,
             tenant.default_locale.as_str(),
         )
@@ -1904,6 +2027,62 @@ mod tests {
         ArtifactUiContribution, ArtifactUiSurface, graphql_internal_error,
         sanitized_recovery_error_message,
     };
+
+    #[tokio::test]
+    async fn fixed_site_language_options_use_only_the_admitted_languages_without_database_io() {
+        use crate::graphql::queries::RootQuery;
+        use crate::middleware::locale::SiteLanguageMetadata;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+        use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema};
+        use rustok_api::{SiteLocaleAdmission, TenantContext};
+        use std::sync::Arc;
+        use uuid::Uuid;
+
+        let db = sea_orm::DatabaseConnection::default();
+        let tenant_id = Uuid::new_v4();
+        let schema = Schema::build(RootQuery, EmptyMutation, EmptySubscription)
+            .data(ServerRuntimeContext::new(db.clone(), Default::default()))
+            .data(db)
+            .data(TenantContext {
+                id: tenant_id,
+                name: "Site".into(),
+                slug: "site".into(),
+                domain: None,
+                settings: serde_json::json!({}),
+                default_locale: "en".into(),
+                is_active: true,
+            })
+            .data(SiteLocaleAdmission::new(["fr"], "fr".into()))
+            .finish();
+        let request = |id| {
+            Request::new("{ currentTenant { siteLanguageSelection { defaultLocale hideLocalePrefix enabledLanguages { locale name nativeName } } } }")
+            .data(Arc::new(SiteLanguageMetadata {
+                tenant_id: id,
+                labels: [
+                    ("en".to_owned(), ("English".to_owned(), "English".to_owned())),
+                    ("fr".to_owned(), ("French".to_owned(), "Français".to_owned())),
+                ].into(),
+                hide_locale_prefix: tokio::sync::OnceCell::from(true),
+            }))
+        };
+        let result = schema.execute(request(tenant_id)).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let selection = &result.data.into_json().unwrap()["currentTenant"]["siteLanguageSelection"];
+        assert_eq!(
+            *selection,
+            serde_json::json!({
+                "defaultLocale":"fr", "hideLocalePrefix":true,
+                "enabledLanguages":[{"locale":"fr","name":"French","nativeName":"Français"}]
+            })
+        );
+        assert!(
+            !schema
+                .execute(request(Uuid::new_v4()))
+                .await
+                .errors
+                .is_empty()
+        );
+    }
 
     #[test]
     fn graphql_user_internal_error_redacts_backend_diagnostics() {

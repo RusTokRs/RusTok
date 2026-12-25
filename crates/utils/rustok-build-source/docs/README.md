@@ -23,6 +23,9 @@ same boundary before creating an archive.
 `SourceArchiveInspector` hashes and validates a standalone archive without
 extracting it. `CasArchiveStore` additionally binds the same bounded parsed/extracted byte stream to an
 exact deployment-owned `cas://sha256:<hex>` identity before returning materialization evidence.
+The optional detailed tree receipt is derived during parsing and includes implicit
+and explicit directories, zero-byte files and file payload lengths and digests.
+It never takes an independent post-extraction snapshot as archive authority.
 
 In the current implementation, `CasArchivePublisher` is the matching
 archive-specific control-plane writer. It strictly

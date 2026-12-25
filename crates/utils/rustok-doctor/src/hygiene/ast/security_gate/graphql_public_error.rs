@@ -1,8 +1,12 @@
 //! Source evidence for the RusToK GraphQL error-message boundary. The
 //! internal-error code does not sanitize its public message.
+mod ai_assignments;
 mod alloy;
 mod messenger;
-use super::public_error_common::error_arm;
+mod newsletter;
+mod pages_authoring;
+mod profiles;
+use super::public_error_common::{ai_management_arity, error_arm};
 use super::{AstFinding, Severity, binding, ident, imports, path_matches};
 use crate::catalog::rule::RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE;
 use crate::syntax::{conditional_attributes, expression_attributes, is_test_item};
@@ -346,39 +350,7 @@ fn ai_management_result(expr: &Expr) -> bool {
     {
         return false;
     }
-    let arity = match path.path.segments[2].ident.to_string().as_str() {
-        "list_agent_principals"
-        | "list_tenant_agent_model_assignments"
-        | "list_provider_profiles"
-        | "list_tool_profiles"
-        | "list_task_profiles"
-        | "list_chat_sessions" => 2,
-        "list_agent_model_assignments"
-        | "list_recent_runs"
-        | "get_provider_profile"
-        | "chat_session_detail"
-        | "create_agent_model_assignment"
-        | "create_agent_workflow_run"
-        | "deactivate_provider_profile"
-        | "create_tool_profile"
-        | "create_task_profile"
-        | "start_chat_session"
-        | "run_task_job"
-        | "cancel_run" => 3,
-        "create_agent_principal"
-        | "update_agent_model_assignment"
-        | "list_tool_traces"
-        | "update_tool_profile"
-        | "update_task_profile"
-        | "send_chat_message"
-        | "resume_approval"
-        | "resolve_agent_workflow_stage_approval" => 4,
-        "update_agent_principal" => 5,
-        "create_provider_profile" | "test_provider_profile" => 6,
-        "update_provider_profile" => 7,
-        _ => return false,
-    };
-    call.args.len() == arity
+    ai_management_arity(&path.path.segments[2].ident) == Some(call.args.len())
 }
 
 fn admitted_graphql_context(sig: &syn::Signature, imported: bool) -> bool {
@@ -628,9 +600,22 @@ enum ScanContext {
     AlloyMethod,
 }
 
+fn raw_finding(line: usize) -> AstFinding {
+    AstFinding {
+        line,
+        pattern_id: RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE,
+        rule_name: "Internal Diagnostic Forwarded to GraphQL Message",
+        severity: Severity::High,
+        message: "A recognized GraphQL error constructor forwards the unclassified internal failure or its string representation directly to the response message. An INTERNAL_ERROR code does not redact its message.".to_owned(),
+        suggested_fix: "Choose an owner-approved bounded public error message and preserve safe internal diagnostic context separately. Keep typed validation and deliberate public errors distinct.".to_owned(),
+    }
+}
+
 pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> {
     let symbols = Symbols::from_file(file);
     let owner = graphql_owner(path, file);
+    let ai_query_context = owner.is_some_and(|(name, _)| name == "AiQuery")
+        && file.items.iter().any(|item| matches!(item, Item::Use(item) if !conditional_attributes(&item.attrs) && imports(&item.tree, &["async_graphql", "Context"])));
     let alloy_imports = owner
         .filter(|(name, _)| name.starts_with("Alloy"))
         .map(|_| alloy::Imports::from_file(file));
@@ -666,6 +651,13 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             scope.visit_block(block);
         }
         if !scope.ambiguous {
+            if context == ScanContext::AiMethod
+                && owner.is_some_and(|(name, _)| name == "AiQuery")
+                && let Some(line) = ai_assignments::scan(sig, block, ai_query_context, &symbols)
+                && !scope.lines.contains(&line)
+            {
+                scope.lines.push(line);
+            }
             if context == ScanContext::MessengerMethod
                 && let Some(origins) = &messenger_origins
             {
@@ -697,14 +689,7 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
                     suggested_fix: "Preserve the typed code and map the database variant to an owner-approved bounded public message; keep appropriate internal diagnostics separate.".to_owned(),
                 });
             }
-            findings.extend(scope.lines.into_iter().map(|line| AstFinding {
-                line,
-                pattern_id: RUST_GRAPHQL_INTERNAL_ERROR_DISCLOSURE,
-                rule_name: "Internal Diagnostic Forwarded to GraphQL Message",
-                severity: Severity::High,
-                message: "A recognized GraphQL error constructor forwards the unclassified internal failure or its string representation directly to the response message. An INTERNAL_ERROR code does not redact its message.".to_owned(),
-                suggested_fix: "Choose an owner-approved bounded public error message and preserve safe internal diagnostic context separately. Keep typed validation and deliberate public errors distinct.".to_owned(),
-            }));
+            findings.extend(scope.lines.into_iter().map(raw_finding));
         }
     };
     for item in &file.items {
@@ -758,6 +743,25 @@ pub(super) fn scan(path: &std::path::Path, file: &syn::File) -> Vec<AstFinding> 
             }
             _ => {}
         }
+    }
+    if let Some(line) = profiles::scan(path, file, &symbols)
+        && !findings.iter().any(|finding| finding.line == line)
+    {
+        let mut finding = raw_finding(line);
+        finding.message = "The recognized Profiles GraphQL adapter classifies the Database variant as an internal error but forwards the previously formatted whole ProfileError message. The transparent database variant retains its backing diagnostic; the internal code does not redact it.".to_owned();
+        findings.push(finding);
+    }
+    let mut owner_lines = newsletter::scan(path, file, &symbols);
+    owner_lines.extend(pages_authoring::scan(path, file, &symbols));
+    if !owner_lines.is_empty() {
+        let mut seen: std::collections::BTreeSet<_> =
+            findings.iter().map(|finding| finding.line).collect();
+        findings.extend(
+            owner_lines
+                .into_iter()
+                .filter(|line| seen.insert(*line))
+                .map(raw_finding),
+        );
     }
     findings
 }

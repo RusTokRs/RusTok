@@ -1,5 +1,6 @@
 #[path = "support/posting_cooldown.rs"]
 mod posting_cooldown;
+mod support;
 
 use std::sync::Arc;
 
@@ -68,6 +69,10 @@ async fn setup() -> (
             .await
             .expect("taxonomy migration should apply");
     }
+    // Historical Forum trigger migrations depend on the shared Flex generation singleton.
+    flex::cache_generation::create_field_definition_cache_generation_table(&schema)
+        .await
+        .expect("Flex migration prerequisite");
     let module = ForumModule;
     for migration in module.migrations() {
         migration
@@ -85,31 +90,29 @@ async fn setup() -> (
 }
 
 async fn ensure_topic_flex_schema(db: &DatabaseConnection) {
-    if db.get_database_backend() != DbBackend::Sqlite {
-        return;
-    }
-
-    let schema_manager = SchemaManager::new(db);
-    flex::cache_generation::create_field_definition_cache_generation_table(&schema_manager)
-        .await
-        .expect("cache generation table should be created");
-
     let builder = db.get_database_backend();
-    let schema = Schema::new(builder);
-    create_entity_table(
-        db,
-        &builder,
-        schema.create_table_from_entity(topic_field_definitions_storage::Entity),
-    )
-    .await;
+    if builder == DbBackend::Sqlite {
+        let schema_manager = SchemaManager::new(db);
+        flex::cache_generation::create_field_definition_cache_generation_table(&schema_manager)
+            .await
+            .expect("cache generation table should be created");
 
-    flex::cache_generation::create_field_definition_cache_generation_trigger(
-        &schema_manager,
-        "topic_field_definitions",
-        "flex_topic_fd_cache_generation",
-    )
-    .await
-    .expect("cache generation trigger should be created");
+        let schema = Schema::new(builder);
+        create_entity_table(
+            db,
+            &builder,
+            schema.create_table_from_entity(topic_field_definitions_storage::Entity),
+        )
+        .await;
+
+        flex::cache_generation::create_field_definition_cache_generation_trigger(
+            &schema_manager,
+            "topic_field_definitions",
+            "flex_topic_fd_cache_generation",
+        )
+        .await
+        .expect("cache generation trigger should be created");
+    }
     let attached_table = sea_orm::sea_query::Table::create()
         .table(sea_orm::sea_query::Alias::new(
             "flex_attached_localized_values",
@@ -167,6 +170,8 @@ async fn ensure_topic_flex_schema(db: &DatabaseConnection) {
     db.execute_raw(builder.build(&attached_table))
         .await
         .expect("flex attached localized values table should be created");
+    db.execute_unprepared("CREATE UNIQUE INDEX IF NOT EXISTS uq_test_topic_flex_scope ON flex_attached_localized_values(tenant_id, entity_type, entity_id, field_key, locale)")
+        .await.expect("exact Flex value identity");
 }
 
 async fn create_entity_table(
@@ -340,13 +345,116 @@ async fn topic_list_exposes_requested_effective_and_available_locales() {
     assert_eq!(items[0].slug, "general-thread");
 }
 
+// The selected provider performs real persistence, but lies about its scope.
+// The owner must reject the proof and roll back the whole topic transaction.
+struct CorruptAttachedProof {
+    inner: flex_ports::SharedFlexAttachedValuesTransactionPort<sea_orm::DatabaseTransaction>,
+    corrupt_write: bool,
+}
+
+#[async_trait::async_trait]
+impl flex_ports::FlexAttachedValuesReadPort<sea_orm::DatabaseTransaction> for CorruptAttachedProof {
+    async fn read_exact_locale_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        scope: &flex_ports::FlexAttachedValueScope,
+        locale: &str,
+    ) -> Result<flex_ports::FlexAttachedLocaleSnapshot, rustok_api::PortError> {
+        self.inner.read_exact_locale_on(txn, scope, locale).await
+    }
+    async fn read_localized_batch_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        scope: &flex_ports::FlexAttachedBatchScope,
+    ) -> Result<flex_ports::FlexAttachedBatchSnapshot, rustok_api::PortError> {
+        let mut result = self.inner.read_localized_batch_on(txn, scope).await?;
+        if !self.corrupt_write {
+            result.scope.tenant_id = Uuid::new_v4();
+        }
+        Ok(result)
+    }
+}
+
+#[async_trait::async_trait]
+impl flex_ports::FlexAttachedValuesTransactionPort<sea_orm::DatabaseTransaction>
+    for CorruptAttachedProof
+{
+    async fn replace_exact_locale_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        scope: &flex_ports::FlexAttachedValueScope,
+        locale: &str,
+        values: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<flex_ports::FlexAttachedWriteProof, rustok_api::PortError> {
+        let mut result = self
+            .inner
+            .replace_exact_locale_in_tx(txn, scope, locale, values)
+            .await?;
+        if self.corrupt_write {
+            result.scope.entity_id = Uuid::new_v4();
+        }
+        Ok(result)
+    }
+    async fn delete_all_locales_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        scope: &flex_ports::FlexAttachedValueScope,
+    ) -> Result<flex_ports::FlexAttachedWriteProof, rustok_api::PortError> {
+        self.inner.delete_all_locales_in_tx(txn, scope).await
+    }
+}
+
 #[tokio::test]
 async fn topic_resolves_localized_flex_metadata_from_attached_values() {
     let (db, event_bus, _events, tenant_id) = setup().await;
-    let category_service = CategoryService::new(db.clone());
-    let topic_service = TopicService::new(db.clone(), event_bus)
+    exercise_selected_topic_flex(db, event_bus, tenant_id).await;
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL via RUSTOK_FORUM_TEST_DATABASE_URL"]
+async fn postgres_selected_topic_flex_rolls_back_forged_proofs() {
+    let context = support::postgres::PostgresForumTestDb::setup("selected_flex")
+        .await
+        .unwrap()
+        .expect("isolated PostgreSQL configured");
+    let db = context.db.clone();
+    ensure_topic_flex_schema(&db).await;
+    let tenant_id = Uuid::new_v4();
+    db.execute_raw(sea_orm::Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO tenants(id) VALUES ($1)",
+        [tenant_id.into()],
+    ))
+    .await
+    .unwrap();
+    let event_bus =
+        TransactionalEventBus::new(Arc::new(rustok_outbox::OutboxTransport::new(db.clone())));
+    exercise_selected_topic_flex(db, event_bus, tenant_id).await;
+    context.cleanup().await.unwrap();
+}
+
+async fn exercise_selected_topic_flex(
+    db: DatabaseConnection,
+    event_bus: TransactionalEventBus,
+    tenant_id: Uuid,
+) {
+    let category_service = CategoryService::new(db.clone()).with_event_bus(event_bus.clone());
+    let topic_service = TopicService::new(db.clone(), event_bus.clone())
+        .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(
+            flex::in_process_attached_values_transaction_port(),
+        )))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
-    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let actor_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
+    if db.get_database_backend() == DbBackend::Postgres {
+        db.execute_raw(sea_orm::Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO users(id, tenant_id) VALUES ($1,$2)",
+            [actor_id.into(), tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+    }
 
     let string_field_type = serde_json::to_value(FieldType::Text)
         .expect("field type should serialize")
@@ -413,26 +521,107 @@ async fn topic_resolves_localized_flex_metadata_from_attached_values() {
         .await
         .expect("category should be created");
 
-    let topic = topic_service
-        .create(
-            tenant_id,
-            admin.clone(),
-            CreateTopicInput {
-                locale: "en".to_string(),
-                category_id: category.id,
-                title: "Localized flex".to_string(),
-                slug: Some("localized-flex".to_string()),
-                body: rustok_api::RichTextDocument::single_paragraph("English body"),
-                metadata: serde_json::json!({
-                    "summary": "English summary",
-                    "audience": "everyone"
-                }),
-                tags: vec![],
-                channel_slugs: None,
-            },
-        )
+    let input = CreateTopicInput {
+        locale: "en".to_string(),
+        category_id: category.id,
+        title: "Localized flex".to_string(),
+        slug: Some("localized-flex".to_string()),
+        body: rustok_api::RichTextDocument::single_paragraph("English body"),
+        metadata: serde_json::json!({
+            "summary": "English summary",
+            "audience": "everyone"
+        }),
+        tags: vec![],
+        channel_slugs: None,
+    };
+    let detached = TopicService::new(db.clone(), event_bus.clone())
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let error = detached
+        .create(tenant_id, admin.clone(), input.clone())
         .await
-        .expect("topic should be created");
+        .unwrap_err();
+    assert!(matches!(error, ForumError::CapabilityUnavailable { .. }));
+
+    for corrupt_write in [true, false] {
+        let broken = TopicService::new(db.clone(), event_bus.clone())
+            .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(Arc::new(
+                CorruptAttachedProof {
+                    inner: flex::in_process_attached_values_transaction_port(),
+                    corrupt_write,
+                },
+            ))))
+            .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+        assert!(
+            broken
+                .create(tenant_id, admin.clone(), input.clone())
+                .await
+                .is_err()
+        );
+        assert!(
+            forum_topic::Entity::find()
+                .filter(forum_topic::Column::TenantId.eq(tenant_id))
+                .all(&db)
+                .await
+                .unwrap()
+                .is_empty(),
+            "forged proof must roll back owner row"
+        );
+        assert!(
+            attached::Entity::find()
+                .filter(attached::Column::TenantId.eq(tenant_id))
+                .all(&db)
+                .await
+                .unwrap()
+                .is_empty(),
+            "forged proof must roll back localized rows"
+        );
+    }
+    let topic = topic_service
+        .create(tenant_id, admin.clone(), input)
+        .await
+        .expect("selected topic provider");
+    assert!(
+        detached
+            .get(tenant_id, admin.clone(), topic.id, "en")
+            .await
+            .is_err()
+    );
+    for corrupt_write in [true, false] {
+        let broken = TopicService::new(db.clone(), event_bus.clone())
+            .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(Arc::new(
+                CorruptAttachedProof {
+                    inner: flex::in_process_attached_values_transaction_port(),
+                    corrupt_write,
+                },
+            ))))
+            .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+        assert!(
+            broken
+                .update(
+                    tenant_id,
+                    topic.id,
+                    admin.clone(),
+                    UpdateTopicInput {
+                        locale: "en".into(),
+                        title: None,
+                        body: None,
+                        metadata: Some(
+                            serde_json::json!({"summary": "forged edit", "audience": "forged edit"})
+                        ),
+                        tags: None,
+                        channel_slugs: None,
+                    }
+                )
+                .await
+                .is_err()
+        );
+        let intact = topic_service
+            .get(tenant_id, admin.clone(), topic.id, "en")
+            .await
+            .unwrap();
+        assert_eq!(intact.metadata["summary"], "English summary");
+        assert_eq!(intact.metadata["audience"], "everyone");
+    }
 
     topic_service
         .update(
@@ -493,11 +682,34 @@ async fn topic_resolves_localized_flex_metadata_from_attached_values() {
     }));
 
     let fallback_topic = topic_service
-        .get_with_locale_fallback(tenant_id, admin, topic.id, "fr-FR", Some("ru"))
+        .get_with_locale_fallback(tenant_id, admin.clone(), topic.id, "fr-FR", Some("ru"))
         .await
         .expect("fallback topic should load");
     assert_eq!(fallback_topic.metadata["summary"], "Русская сводка");
     assert_eq!(fallback_topic.metadata["audience"], "everyone");
+    let filter = ListTopicsFilter {
+        search: None,
+        order: Default::default(),
+        solved_only: false,
+        tag_id: None,
+        category_id: Some(category.id),
+        status: None,
+        locale: Some("fr-FR".to_string()),
+        after: None,
+        per_page: 20,
+    };
+    assert!(
+        detached
+            .list_with_locale_fallback(tenant_id, admin.clone(), filter.clone(), Some("ru"))
+            .await
+            .is_err()
+    );
+    let page = topic_service
+        .list_with_locale_fallback(tenant_id, admin, filter, Some("ru"))
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].metadata["summary"], "Русская сводка");
 }
 
 #[tokio::test]
@@ -505,6 +717,9 @@ async fn topic_create_applies_shared_defaults_and_persists_localized_attached_va
     let (db, event_bus, _events, tenant_id) = setup().await;
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus)
+        .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(
+            flex::in_process_attached_values_transaction_port(),
+        )))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 
@@ -632,6 +847,9 @@ async fn topic_create_rejects_missing_required_localized_custom_field() {
     let (db, event_bus, _events, tenant_id) = setup().await;
     let category_service = CategoryService::new(db.clone());
     let topic_service = TopicService::new(db.clone(), event_bus)
+        .with_flex_runtime(Some(rustok_forum::ForumTopicFlexRuntime::new(
+            flex::in_process_attached_values_transaction_port(),
+        )))
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
 

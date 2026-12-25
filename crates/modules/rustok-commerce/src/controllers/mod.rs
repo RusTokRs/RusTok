@@ -24,6 +24,7 @@ use crate::services::checkout_execution_admission_port;
 #[derive(Clone)]
 pub struct CommerceHttpRuntime {
     db: DatabaseConnection,
+    order_native_runtime: Option<rustok_order::OrderServiceRuntime>,
     cart_storefront_port: std::sync::Arc<dyn CartStorefrontPort>,
     cart_shipping_runtime: rustok_cart::CartShippingRuntime,
     customer_read_port: Option<std::sync::Arc<dyn rustok_customer_ports::CustomerReadPort>>,
@@ -191,6 +192,7 @@ impl CommerceHttpRuntime {
             event_bus.clone(),
         );
         Self {
+            order_native_runtime: None,
             cart_storefront_port: cart_shipping_runtime.storefront_port(db.clone()),
             cart_shipping_runtime,
             customer_read_port: Some(rustok_customer::in_process_customer_read_port(db.clone())),
@@ -623,7 +625,8 @@ impl CommerceHttpRuntime {
                 payment_admin_collection_command_runtime.command_port(),
                 payment_admin_refund_command_runtime.command_port(),
                 inventory_reference.clone(),
-            ),
+            )
+            .with_order_native_runtime(runtime.shared_get()),
             shipment_projector.clone(),
         );
         let selected_product_catalog_command_port = runtime.shared_get::<Option<std::sync::Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>>()
@@ -638,6 +641,7 @@ impl CommerceHttpRuntime {
                 "MarketplaceFinancialRuntime",
             ))?;
         Ok(Self {
+            order_native_runtime: runtime.shared_get(),
             db: runtime.db_clone(),
             cart_storefront_port,
             cart_shipping_runtime: crate::graphql_runtime::cart_shipping_runtime_from_host(runtime),

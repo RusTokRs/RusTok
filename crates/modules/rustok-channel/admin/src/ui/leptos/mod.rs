@@ -557,9 +557,19 @@ pub fn ChannelAdmin() -> impl IntoView {
                                         </div>
                                     }.into_any()
                                 } else {
+                                    let selected_id = selected_channel_query.get();
+                                    let catalog_rows = bootstrap.channels.clone();
                                     view! {
                                         <div class="space-y-4">
-                                            {bootstrap.channels.into_iter().map(|channel| {
+                                            {if is_landing_workspace {
+                                                view! { <ChannelCatalogTable rows=catalog_rows tenant_locales=bootstrap.tenant_locales.clone()
+                                                    tenant_default_locale=bootstrap.tenant_default_locale.clone()
+                                                    token=token.get() tenant=tenant.get() mutation_gate=mutation_gate
+                                                    set_feedback=set_feedback set_error=set_error /> }.into_any()
+                                            } else { ().into_any() }}
+                                            {bootstrap.channels.into_iter().filter(|channel| {
+                                                !is_landing_workspace || selected_id.as_deref()==Some(channel.channel.id.as_str())
+                                            }).map(|channel| {
                                                 let legacy_name = bootstrap.legacy_names.channels.get(&channel.channel.id).cloned();
                                                 let exact_name = bootstrap.exact_names.channels.get(&channel.channel.id).cloned();
                                                 let name_revision = bootstrap.exact_names.channel_revisions.get(&channel.channel.id).cloned();
@@ -947,5 +957,107 @@ fn resolution_outcome_badge_class(outcome: &ChannelResolutionOutcome) -> &'stati
         ChannelResolutionOutcome::Rejected => {
             "inline-flex items-center rounded-full border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950 px-2 py-1 font-medium text-rose-700 dark:text-rose-300"
         }
+    }
+}
+
+/// One row per Channel; complex lifecycle/target/application settings are
+/// opened using the existing URL-selected Channel card below the grid.
+#[component]
+fn ChannelCatalogTable(
+    rows: Vec<crate::model::ChannelDetail>,
+    tenant_locales: Vec<String>,
+    tenant_default_locale: String,
+    token: Option<String>,
+    tenant: Option<String>,
+    mutation_gate: MutationGate,
+    set_feedback: WriteSignal<Option<String>>,
+    set_error: WriteSignal<Option<String>>,
+) -> impl IntoView {
+    use crate::model::ChannelDetail;
+    use rustok_grid_leptos::{DataGrid, GridColumnDef};
+    let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
+    let label = |key, fallback| t(locale.as_deref(), key, fallback);
+    let columns = vec![
+        GridColumnDef::new("name", label("channel.card.nameLabel", "Channel name"))
+            .not_sortable()
+            .not_filterable(),
+        GridColumnDef::new("slug", label("channel.create.slugLabel", "Slug"))
+            .not_sortable()
+            .not_filterable(),
+        GridColumnDef::new("targets", label("channel.targets.title", "Targets"))
+            .not_sortable()
+            .not_filterable(),
+        GridColumnDef::new(
+            "languages",
+            label("channel.languages.title", "Publication languages"),
+        )
+        .not_sortable()
+        .not_filterable(),
+        GridColumnDef::new(
+            "default_language",
+            label("channel.languages.default", "Default language"),
+        )
+        .not_sortable()
+        .not_filterable(),
+        GridColumnDef::new("status", label("channel.table.status", "Status"))
+            .not_sortable()
+            .not_filterable(),
+        GridColumnDef::actions("actions", label("channel.table.actions", "Actions")),
+    ];
+    let aria = label("channel.title", "Channels");
+    let locale = StoredValue::new(locale);
+    let languages = StoredValue::new(tenant_locales);
+    let default_locale = StoredValue::new(tenant_default_locale);
+    let token = StoredValue::new(token);
+    let tenant = StoredValue::new(tenant);
+    let writer = StoredValue::new(use_route_query_writer());
+    let renderer = Callback::new(move |(detail, column): (ChannelDetail, String)| {
+        let locale = locale.get_value();
+        let record = detail.channel;
+        let configuration =
+            rustok_channel_ports::ChannelLocaleConfiguration::from_settings(&record.settings);
+        match column.as_str() {
+            "name" => record.name.into_any(),
+            "slug" => record.slug.into_any(),
+            "targets" => detail.targets.into_iter().map(|target| target.value).collect::<Vec<_>>().join(", ").into_any(),
+            "languages" => match configuration {
+                Ok(configuration) => view! {
+                    <channel_card::ChannelLanguageEditor channel_id=record.id configuration=configuration
+                        tenant_locales=languages.get_value() tenant_default_locale=default_locale.get_value()
+                        token=token.get_value() tenant=tenant.get_value() set_feedback=set_feedback set_error=set_error mutation_gate=mutation_gate />
+                }.into_any(),
+                Err(_) => t(locale.as_deref(), "channel.languages.invalid", "Invalid language policy").into_any()
+            },
+            "default_language" => match configuration {
+                Ok(configuration) => {
+                    let configured = configuration.policy.as_ref().map(|policy| policy.default_locale.as_str().to_owned());
+                    let effective = rustok_api::TenantLocale::new(default_locale.get_value()).ok().and_then(|default| {
+                        let allowed = languages.get_value().into_iter().filter_map(|locale| rustok_api::TenantLocale::new(locale).ok()).collect::<Vec<_>>();
+                        configuration.effective(&allowed, &default).ok()
+                    });
+                    match effective {
+                        Some(policy) => policy.default_locale.into_inner().into_any(),
+                        None => format!("{} ({})", configured.unwrap_or_default(), t(locale.as_deref(), "channel.languages.unavailable","Unavailable")).into_any()
+                    }
+                },
+                Err(_) => "-".into_any(),
+            },
+            "status" => {
+                let state = if record.is_active { t(locale.as_deref(), "channel.card.statusActive", "Active") } else { t(locale.as_deref(), "channel.card.statusInactive", "Inactive") };
+                if record.is_default { format!("{} · {}",state,t(locale.as_deref(),"channel.card.default","Default")).into_any() } else { state.into_any() }
+            },
+            "actions" => {
+                let id = record.id;
+                view! { <Button disabled=move || mutation_gate.blocked() on_click=Box::new(move || {
+                    writer.get_value().replace_value(AdminQueryKey::ChannelId.as_str(), id.clone());
+                })>{t(locale.as_deref(), "common.edit", "Edit")}</Button> }.into_any()
+            },
+            _ => ().into_any(),
+        }
+    });
+    view! {
+        <DataGrid columns=columns data=RwSignal::new(rows).into()
+            key_fn=|row:&crate::model::ChannelDetail| row.channel.id.clone()
+            cell_renderer=renderer show_pagination=false allow_infinite_scroll=false aria_label=aria />
     }
 }

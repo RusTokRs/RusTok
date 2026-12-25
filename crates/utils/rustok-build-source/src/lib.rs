@@ -5,7 +5,7 @@
 mod writer;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -84,6 +84,21 @@ pub struct CasArchiveReceipt {
     pub entries: u32,
 }
 
+/// Exact logical tree projected from the same authenticated archive stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceTreeEntry {
+    Directory,
+    File { bytes: u64, digest: String },
+}
+
+pub type SourceTreeManifest = BTreeMap<PathBuf, SourceTreeEntry>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaterializedArchiveTree {
+    pub receipt: CasArchiveReceipt,
+    pub entries: SourceTreeManifest,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CasArchivePublishReceipt {
     pub source_digest: String,
@@ -149,6 +164,19 @@ impl CasArchiveStore {
         destination: &Path,
         limits: ArchiveLimits,
     ) -> Result<CasArchiveReceipt, CasArchiveError> {
+        self.materialize_with_tree(source_reference, source_digest, destination, limits)
+            .map(|tree| tree.receipt)
+    }
+
+    /// Materialize and retain exact logical tree evidence for a consumer that
+    /// must recheck the extracted input before and after external execution.
+    pub fn materialize_with_tree(
+        &self,
+        source_reference: &str,
+        source_digest: &str,
+        destination: &Path,
+        limits: ArchiveLimits,
+    ) -> Result<MaterializedArchiveTree, CasArchiveError> {
         limits.validate()?;
         let digest_hex = validate_identity(source_reference, source_digest)?;
         validate_destination(destination)?;
@@ -172,17 +200,20 @@ impl CasArchiveStore {
                 io_error(error)
             }
         })?;
-        let result = scan_safe_archive(
+        let result = scan_safe_archive_with_tree(
             ArchiveReader::new(archive, limits.max_archive_bytes, None),
             Some(destination),
             limits,
             Some(source_digest),
         )
-        .map(|inspection| CasArchiveReceipt {
-            source_digest: inspection.source_digest,
-            archive_bytes: inspection.archive_bytes,
-            extracted_bytes: inspection.extracted_bytes,
-            entries: inspection.entries,
+        .map(|(inspection, entries)| MaterializedArchiveTree {
+            receipt: CasArchiveReceipt {
+                source_digest: inspection.source_digest,
+                archive_bytes: inspection.archive_bytes,
+                extracted_bytes: inspection.extracted_bytes,
+                entries: inspection.entries,
+            },
+            entries,
         });
         if result.is_err() {
             remove_created_destination(destination)?;
@@ -586,11 +617,21 @@ fn record_archive_path(
 }
 
 fn scan_safe_archive<R: Read>(
-    mut archive: ArchiveReader<'_, R>,
+    archive: ArchiveReader<'_, R>,
     destination_root: Option<&Path>,
     limits: ArchiveLimits,
     expected_digest: Option<&str>,
 ) -> Result<SourceArchiveInspection, CasArchiveError> {
+    scan_safe_archive_with_tree(archive, destination_root, limits, expected_digest)
+        .map(|(inspection, _)| inspection)
+}
+
+fn scan_safe_archive_with_tree<R: Read>(
+    mut archive: ArchiveReader<'_, R>,
+    destination_root: Option<&Path>,
+    limits: ArchiveLimits,
+    expected_digest: Option<&str>,
+) -> Result<(SourceArchiveInspection, SourceTreeManifest), CasArchiveError> {
     let parsed = parse_archive(&mut archive, destination_root, limits);
     // A syntax/policy denial is evidence about the requested archive only
     // after its complete bounded byte stream has matched the expected digest.
@@ -614,18 +655,19 @@ fn scan_safe_archive<R: Read>(
             return Err(CasArchiveError::DigestMismatch);
         }
     }
-    let (extracted_bytes, entries) = parsed?;
-    Ok(archive.finish(extracted_bytes, entries))
+    let (extracted_bytes, entries, tree) = parsed?;
+    Ok((archive.finish(extracted_bytes, entries), tree))
 }
 
 fn parse_archive<R: Read>(
     archive: &mut ArchiveReader<'_, R>,
     destination_root: Option<&Path>,
     limits: ArchiveLimits,
-) -> Result<(u64, u32), CasArchiveError> {
+) -> Result<(u64, u32, SourceTreeManifest), CasArchiveError> {
     let mut extracted_bytes = 0_u64;
     let mut entries = 0_u32;
     let mut nodes = HashMap::new();
+    let mut tree = BTreeMap::new();
     let mut has_file = false;
     loop {
         let header = read_block(archive)?;
@@ -634,7 +676,12 @@ fn parse_archive<R: Read>(
             if !has_file || !archive.bytes.is_multiple_of(USTAR_BLOCK_BYTES as u64) {
                 return Err(CasArchiveError::UnsafeArchive);
             }
-            return Ok((extracted_bytes, entries));
+            for (path, node) in nodes {
+                if node != ArchiveNode::File {
+                    tree.insert(path, SourceTreeEntry::Directory);
+                }
+            }
+            return Ok((extracted_bytes, entries, tree));
         }
         if &header[257..263] != b"ustar\0" {
             return Err(CasArchiveError::UnsafeArchive);
@@ -672,7 +719,7 @@ fn parse_archive<R: Read>(
         if extracted_bytes > limits.max_extracted_bytes {
             return Err(CasArchiveError::ResourceLimit);
         }
-        if let Some(destination_root) = destination_root {
+        let digest = if let Some(destination_root) = destination_root {
             let destination = archive_destination(destination_root, &relative_path)?;
             let parent = destination.parent().ok_or(CasArchiveError::UnsafeArchive)?;
             create_archive_directory(parent)?;
@@ -681,11 +728,19 @@ fn parse_archive<R: Read>(
                 .create_new(true)
                 .open(&destination)
                 .map_err(|_| CasArchiveError::UnsafeArchive)?;
-            copy_exact_archive_bytes(archive, &mut destination_file, entry_size)?;
+            let digest = copy_exact_archive_bytes(archive, &mut destination_file, entry_size)?;
             destination_file.sync_all().map_err(io_error)?;
+            digest
         } else {
-            copy_exact_archive_bytes(archive, &mut std::io::sink(), entry_size)?;
-        }
+            copy_exact_archive_bytes(archive, &mut std::io::sink(), entry_size)?
+        };
+        tree.insert(
+            relative_path,
+            SourceTreeEntry::File {
+                bytes: entry_size,
+                digest,
+            },
+        );
         discard_archive_padding(archive, entry_size)?;
     }
 }
@@ -805,17 +860,19 @@ fn copy_exact_archive_bytes<R: Read>(
     archive: &mut ArchiveReader<'_, R>,
     destination: &mut impl Write,
     bytes: u64,
-) -> Result<(), CasArchiveError> {
+) -> Result<String, CasArchiveError> {
     let mut remaining = bytes;
+    let mut digest = Sha256::new();
     let mut buffer = [0_u8; COPY_BUFFER_BYTES];
     while remaining > 0 {
         let chunk = usize::try_from(remaining.min(buffer.len() as u64))
             .map_err(|_| CasArchiveError::ResourceLimit)?;
         archive.read_exact(&mut buffer[..chunk])?;
         destination.write_all(&buffer[..chunk]).map_err(io_error)?;
+        digest.update(&buffer[..chunk]);
         remaining -= u64::try_from(chunk).map_err(|_| CasArchiveError::ResourceLimit)?;
     }
-    Ok(())
+    Ok(format!("sha256:{}", hex::encode(digest.finalize())))
 }
 
 fn discard_archive_padding<R: Read>(
@@ -951,6 +1008,59 @@ mod publisher_tests {
             limits,
             None,
         )
+    }
+
+    #[test]
+    fn materialized_tree_is_derived_from_authenticated_payloads() {
+        let root =
+            std::env::temp_dir().join(format!("rustok-source-tree-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let mut bytes = archive_fixture(&[
+            ("nested/source.rs", b"verified"),
+            ("empty", b""),
+            ("vacant", b""),
+        ]);
+        let directory = &mut bytes[3 * USTAR_BLOCK_BYTES..4 * USTAR_BLOCK_BYTES];
+        directory[156] = b'5';
+        directory[148..156].fill(b' ');
+        let checksum = directory.iter().map(|byte| u64::from(*byte)).sum::<u64>();
+        directory[148..154].copy_from_slice(format!("{checksum:06o}").as_bytes());
+        directory[154] = 0;
+        let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
+        fs::write(root.join(digest.strip_prefix("sha256:").unwrap()), &bytes).unwrap();
+        let tree = CasArchiveStore::new(root.clone())
+            .unwrap()
+            .materialize_with_tree(
+                &format!("cas://{digest}"),
+                &digest,
+                &root.join("extracted"),
+                limits(),
+            )
+            .unwrap();
+        assert_eq!(tree.receipt.source_digest, digest);
+        assert_eq!(tree.receipt.extracted_bytes, 8);
+        assert_eq!(tree.entries.len(), 4);
+        assert_eq!(
+            tree.entries.get(Path::new("vacant")),
+            Some(&SourceTreeEntry::Directory)
+        );
+        assert_eq!(
+            tree.entries.get(Path::new("nested")),
+            Some(&SourceTreeEntry::Directory)
+        );
+        for (name, content) in [
+            ("nested/source.rs", b"verified".as_slice()),
+            ("empty", b"".as_slice()),
+        ] {
+            assert_eq!(
+                tree.entries.get(Path::new(name)),
+                Some(&SourceTreeEntry::File {
+                    bytes: content.len() as u64,
+                    digest: format!("sha256:{}", hex::encode(Sha256::digest(content))),
+                })
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -42,6 +42,7 @@ const MODERATOR_PREVIEW_REPLY_STATUSES: [ReplyStatus; 5] = [
 /// that the storefront would hide. The service never accepts tenant or actor identity inside
 /// widget props.
 pub struct ForumWidgetPreviewService {
+    flex_runtime: Option<crate::ForumTopicFlexRuntime>,
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     audience_facts: Option<SharedForumAudienceFactsPort>,
@@ -50,6 +51,11 @@ pub struct ForumWidgetPreviewService {
 }
 
 impl ForumWidgetPreviewService {
+    pub fn with_flex_runtime(mut self, runtime: Option<crate::ForumTopicFlexRuntime>) -> Self {
+        self.flex_runtime = runtime;
+        self
+    }
+
     /// `audience_facts` must be the host-published facts port when one is installed. Without
     /// it, any layer that needs trust, Channel, or group facts is denied (fail closed).
     pub fn new(
@@ -58,6 +64,7 @@ impl ForumWidgetPreviewService {
         audience_facts: Option<SharedForumAudienceFactsPort>,
     ) -> Self {
         Self {
+            flex_runtime: None,
             db,
             event_bus,
             audience_facts,
@@ -176,6 +183,7 @@ impl ForumWidgetPreviewService {
             ),
             None => ForumTopicAudienceReadService::new(self.db.clone(), self.event_bus.clone()),
         }
+        .with_flex_runtime(self.flex_runtime.clone())
         .with_taxonomy_port(self.taxonomy_port.clone())
         .with_settings_providers(self.settings.clone())
     }
@@ -208,6 +216,7 @@ impl ForumWidgetPreviewService {
         let sort = required_string(props, "sort")?;
         let visibility = self.visibility_service();
         let (items, total) = TopicService::new(self.db.clone(), self.event_bus.clone())
+            .with_flex_runtime(self.flex_runtime.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .with_settings_providers(self.settings.clone())
             .list_widget_preview_owner_visible(

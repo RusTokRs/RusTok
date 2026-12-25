@@ -496,6 +496,12 @@ mod tests {
     use sea_orm_migration::SchemaManager;
     use uuid::Uuid;
 
+    fn selected_channel_service(db: DatabaseConnection) -> crate::ChannelService {
+        crate::ChannelService::new(db).with_oauth_reference(Some(
+            rustok_auth::in_process_oauth_application_reference_port(),
+        ))
+    }
+
     async fn setup_channel_db() -> DatabaseConnection {
         let db = setup_test_db().await;
         db.execute_raw(Statement::from_string(
@@ -562,7 +568,7 @@ mod tests {
     }
 
     async fn create_channel(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) -> Uuid {
-        crate::ChannelService::new(db.clone())
+        selected_channel_service(db.clone())
             .create_channel(CreateChannelInput {
                 tenant_id,
                 slug: slug.to_string(),
@@ -575,7 +581,7 @@ mod tests {
     }
 
     async fn add_web_target(db: &DatabaseConnection, channel_id: Uuid, host: &str) {
-        crate::ChannelService::new(db.clone())
+        selected_channel_service(db.clone())
             .add_target(
                 channel_id,
                 CreateChannelTargetInput {
@@ -595,7 +601,7 @@ mod tests {
         channel_id: Uuid,
         predicates: Vec<ResolutionPredicate>,
     ) {
-        let service = crate::ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let policy_set = service
             .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
                 tenant_id,
@@ -668,7 +674,7 @@ mod tests {
         let _default = create_channel(&db, tenant_id, "default").await;
         let inactive_id = create_channel(&db, tenant_id, "inactive").await;
         let active_id = create_channel(&db, tenant_id, "policy-active").await;
-        let service = crate::ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let set = service
             .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
                 tenant_id,
@@ -873,7 +879,7 @@ mod tests {
             vec![ResolutionPredicate::LocaleEquals("en".into())],
         )
         .await;
-        let service = crate::ChannelService::new(db.clone());
+        let service = selected_channel_service(db.clone());
         let rule = service
             .list_active_resolution_rules(tenant_id)
             .await
@@ -983,7 +989,7 @@ mod tests {
                 && step.detail.contains("inconsistent action channel")
         }));
 
-        let service = crate::ChannelService::new(db);
+        let service = selected_channel_service(db);
         let rule = service
             .list_active_resolution_rules(tenant_id)
             .await
@@ -1085,7 +1091,7 @@ mod tests {
                 && step.detail.contains("invalid runtime locale")
         }));
 
-        let service = crate::ChannelService::new(db);
+        let service = selected_channel_service(db);
         let rule = service
             .list_active_resolution_rules(tenant_id)
             .await

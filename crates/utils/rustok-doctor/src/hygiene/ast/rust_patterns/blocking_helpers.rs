@@ -410,24 +410,35 @@ fn direct_alias_root(
 }
 
 pub(in crate::hygiene) fn imports_possible_std_shadow(tree: &UseTree, budget: &mut usize) -> bool {
-    fn binds(tree: &UseTree, parent: Option<&syn::Ident>, budget: &mut usize) -> bool {
+    imports_possible_root_shadow(tree, "std", budget)
+}
+
+pub(in crate::hygiene) fn imports_possible_root_shadow(
+    tree: &UseTree,
+    root: &str,
+    budget: &mut usize,
+) -> bool {
+    fn binds(tree: &UseTree, parent: Option<&syn::Ident>, root: &str, budget: &mut usize) -> bool {
         let Some(next) = budget.checked_sub(1) else {
             return true;
         };
         *budget = next;
         match tree {
-            UseTree::Path(path) => binds(&path.tree, Some(&path.ident), budget),
+            UseTree::Path(path) => binds(&path.tree, Some(&path.ident), root, budget),
             UseTree::Name(name) => {
-                name.ident == "std"
-                    || (name.ident == "self" && parent.is_some_and(|name| name == "std"))
+                name.ident == root
+                    || (name.ident == "self" && parent.is_some_and(|name| name == root))
             }
-            UseTree::Rename(rename) => rename.rename == "std",
-            UseTree::Group(group) => group.items.iter().any(|item| binds(item, parent, budget)),
-            // A glob could introduce a local module named std.
+            UseTree::Rename(rename) => rename.rename == root,
+            UseTree::Group(group) => group
+                .items
+                .iter()
+                .any(|item| binds(item, parent, root, budget)),
+            // A glob could introduce a local module with the same name.
             UseTree::Glob(_) => true,
         }
     }
-    binds(tree, None, budget)
+    binds(tree, None, root, budget)
 }
 
 pub(super) fn direct_imported_calls(

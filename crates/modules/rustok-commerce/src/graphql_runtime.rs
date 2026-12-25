@@ -184,6 +184,16 @@ pub struct CommerceOrderReadRuntime {
 }
 
 impl CommerceOrderReadRuntime {
+    pub fn in_process_with_runtime(
+        db: DatabaseConnection,
+        events: rustok_core::events::TransactionalEventBus,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        Self::new(rustok_order::in_process_order_read_port_with_runtime(
+            db, events, runtime,
+        ))
+    }
+
     pub fn new(order_reads: Arc<dyn OrderReadPort>) -> Self {
         Self { order_reads }
     }
@@ -1203,6 +1213,15 @@ fn shipment_projection_fulfillment_read_port(
         .unwrap_or_else(|| rustok_fulfillment::in_process_fulfillment_read_port(db.clone()))
 }
 
+pub(crate) fn selected_order_native_runtime_from_context(
+    ctx: &Context<'_>,
+) -> Option<rustok_order::OrderServiceRuntime> {
+    match ctx.data_opt::<rustok_api::graphql::GraphqlRuntimeInputs>() {
+        Some(inputs) => inputs.shared_get(),
+        None => ctx.data_opt::<rustok_order::OrderServiceRuntime>().cloned(),
+    }
+}
+
 fn raw_order_admin_runtime_from_context(
     ctx: &Context<'_>,
     db: &DatabaseConnection,
@@ -1211,7 +1230,13 @@ fn raw_order_admin_runtime_from_context(
     ctx.data_opt::<CommerceGraphqlRuntimeData>()
         .map(CommerceGraphqlRuntimeData::order_admin_command_runtime)
         .or_else(|| ctx.data_opt::<OrderAdminCommandRuntime>().cloned())
-        .unwrap_or_else(|| OrderAdminCommandRuntime::in_process(db.clone(), event_bus.clone()))
+        .unwrap_or_else(|| {
+            OrderAdminCommandRuntime::in_process_with_runtime(
+                db.clone(),
+                event_bus.clone(),
+                selected_order_native_runtime_from_context(ctx),
+            )
+        })
 }
 
 fn order_shipment_projector_from_context(
@@ -1223,7 +1248,13 @@ fn order_shipment_projector_from_context(
         .data_opt::<CommerceGraphqlRuntimeData>()
         .map(CommerceGraphqlRuntimeData::order_read_runtime)
         .or_else(|| ctx.data_opt::<CommerceOrderReadRuntime>().cloned())
-        .unwrap_or_else(|| CommerceOrderReadRuntime::in_process(db.clone(), event_bus.clone()));
+        .unwrap_or_else(|| {
+            CommerceOrderReadRuntime::in_process_with_runtime(
+                db.clone(),
+                event_bus.clone(),
+                selected_order_native_runtime_from_context(ctx),
+            )
+        });
     crate::OrderShipmentProjector::new(
         order_reads.order_read_port(),
         raw_order_admin_runtime_from_context(ctx, db, event_bus).command_port(),
@@ -1253,7 +1284,8 @@ pub(crate) fn order_admin_command_runtime_from_context(
         payment_commands.collection_command_port(),
         payment_commands.refund_command_port(),
         selected_inventory_reference_from_context(ctx),
-    );
+    )
+    .with_order_native_runtime(selected_order_native_runtime_from_context(ctx));
     crate::orchestrated_order_admin_command_runtime(
         raw_order_admin_runtime_from_context(ctx, &db, &event_bus),
         cancellation_orchestrator,
@@ -1268,7 +1300,13 @@ pub(crate) fn order_post_order_command_runtime_from_context(
 ) -> OrderPostOrderCommandRuntime {
     ctx.data_opt::<CommerceGraphqlRuntimeData>()
         .map(CommerceGraphqlRuntimeData::order_post_order_command_runtime)
-        .unwrap_or_else(|| OrderPostOrderCommandRuntime::in_process(db, event_bus))
+        .unwrap_or_else(|| {
+            OrderPostOrderCommandRuntime::in_process_with_runtime(
+                db,
+                event_bus,
+                selected_order_native_runtime_from_context(ctx),
+            )
+        })
 }
 
 pub(crate) fn manual_fulfillment_owner_orchestration_from_context(
@@ -1318,8 +1356,11 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
         )
         .with_order_read_port(runtime.order_read_runtime().order_read_port()),
         None => {
-            let order_runtime =
-                OrderPostOrderCommandRuntime::in_process(db.clone(), event_bus.clone());
+            let order_runtime = OrderPostOrderCommandRuntime::in_process_with_runtime(
+                db.clone(),
+                event_bus.clone(),
+                selected_order_native_runtime_from_context(ctx),
+            );
             let payment_runtime = CommercePaymentReadRuntime::in_process(db.clone());
             crate::ReturnDecisionOwnerOrchestrationService::new(
                 order_runtime.command_port(),
@@ -1327,7 +1368,13 @@ pub(crate) fn return_decision_owner_orchestration_from_context(
                 payment_command_runtime_from_context(ctx, db.clone()).refund_command_port(),
                 rustok_fulfillment::in_process_fulfillment_read_port(db.clone()),
             )
-            .with_order_read_port(in_process_order_read_port(db, event_bus))
+            .with_order_read_port(
+                rustok_order::in_process_order_read_port_with_runtime(
+                    db,
+                    event_bus,
+                    selected_order_native_runtime_from_context(ctx),
+                ),
+            )
         }
     }
 }
@@ -1349,8 +1396,17 @@ pub(crate) fn order_change_orchestration_from_context(
         None => crate::OrderChangeOrchestrationService::from_order_ports(
             db.clone(),
             event_bus.clone(),
-            in_process_order_read_port(db.clone(), event_bus.clone()),
-            rustok_order::in_process_order_post_order_command_port(db.clone(), event_bus),
+            rustok_order::in_process_order_read_port_with_runtime(
+                db.clone(),
+                event_bus.clone(),
+                selected_order_native_runtime_from_context(ctx),
+            ),
+            OrderPostOrderCommandRuntime::in_process_with_runtime(
+                db.clone(),
+                event_bus,
+                selected_order_native_runtime_from_context(ctx),
+            )
+            .command_port(),
             CommercePaymentReadRuntime::in_process(db.clone()).admin_read_port(),
             payment_command_runtime_from_context(ctx, db).refund_command_port(),
         ),
@@ -1373,10 +1429,16 @@ pub(crate) fn return_completion_orchestration_from_context(
             selected_inventory_reference_from_context(ctx),
         ),
         None => {
-            let order_read_runtime =
-                CommerceOrderReadRuntime::in_process(db.clone(), event_bus.clone());
-            let order_command_runtime =
-                OrderPostOrderCommandRuntime::in_process(db.clone(), event_bus.clone());
+            let order_read_runtime = CommerceOrderReadRuntime::in_process_with_runtime(
+                db.clone(),
+                event_bus.clone(),
+                selected_order_native_runtime_from_context(ctx),
+            );
+            let order_command_runtime = OrderPostOrderCommandRuntime::in_process_with_runtime(
+                db.clone(),
+                event_bus.clone(),
+                selected_order_native_runtime_from_context(ctx),
+            );
             let payment_read_runtime = CommercePaymentReadRuntime::in_process(db.clone());
             let payment_command_runtime = payment_command_runtime_from_context(ctx, db.clone());
             crate::ReturnCompletionOrchestrationService::new(

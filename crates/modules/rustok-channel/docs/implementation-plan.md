@@ -1,5 +1,50 @@
 # Implementation plan for `rustok-channel`
 
+## Channel language policy gap
+
+Discovered during Flex/FBA dynamic language acceptance (2026-12-25).
+The former mounted language selector returned all Tenant languages even with
+a selected Channel context; middleware also read a concrete TenantService.
+
+The [accepted owner decision](../../../../DECISIONS/2026-12-25-channel-language-policy.md)
+is now implemented at the native contract boundary: Channel's revisioned
+reserved policy settings member is either inherited or a selected subset with
+its own default. The typed owner command uses a selected Tenant locale port,
+exact scope and expected revision; generic settings edits cannot overwrite
+the member. The host resolves Tenant locale for Channel predicates, then
+narrows the delivery request without repeating Channel selection. HTTP and
+WebSocket locale contexts and the publication GraphQL query consume selected
+providers; the separate authoring query returns all Tenant languages.
+Channel admin has a native/REST revisioned editor in the shared DataGrid Languages cell; the selected detail card retains existing advanced settings. Next admin has no dedicated Channel management workspace yet; when adding it, use the same table and owner command rather than another policy implementation. Existing URLs and
+language-neutral identities are retained.
+Scope evidence: 108 Channel and 4 portable Rust tests passed including actual
+SQLite owner persistence with multiple Channel subsets and dynamic selected
+Tenant policy. The isolated PostgreSQL test using real Tenant owner commands
+and Channel migrations passed: five initial languages, one/two/three-language
+channels, live `ga-IE` installation, Tenant default change, disable/re-enable,
+explicit subset stability, CAS rejection and actual resolution-generation
+invalidation. The portable Flex RuntimeLocale regression passed for
+`sr-Latn-RS`, `ga-IE`, rejection of `und` and noncanonical authoring input.
+The locked server library (Flex/Accounting/Digital Keys) and native tabular
+Channel admin SSR compiled together (2m09s). Source FBA, admin boundary,
+Channel lifecycle, multilingual, table and documentation guards passed.
+The existing Channel → Events runtime edge remains the strict layout blocker.
+Mounted browser/WS behavior, channel-specific content fallback throughout
+all localized owners and a dedicated Next Channel management workspace have
+not yet been certified.
+
+Acceptance: five Tenant locales; one-language website, two-language store,
+three-language mobile Channel (including a script/region variant), all
+authorized via selected Channel + Tenant FBA authorities and real mounted
+GraphQL/client requests. Installing a previously unconfigured Tenant locale
+does not widen explicit Channel sets. Test canonical script/region identities,
+per-Channel default and fallback, denied unsupported locale, disable/re-enable
+without data loss, tenant isolation, channel switch, cache invalidation, and
+URL/locale-selector/hreflang behavior on supported clients. Keep old inherited
+policies compatible and fail closed on a mismatched selected Channel.
+See [dynamic language acceptance](../../flex/docs/implementation-plan.md#mandatory-dynamic-language-and-locale-lifecycle-acceptance).
+
+
 ## Channel lifecycle and invariant hardening (2026-11-26)
 
 Landed in code, **not compiled or executed** in the authoring sandbox (no Rust

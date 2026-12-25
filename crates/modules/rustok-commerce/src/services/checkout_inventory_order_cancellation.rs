@@ -275,18 +275,30 @@ pub fn in_process_order_compensation_with_inventory(
     events: TransactionalEventBus,
     inventory_reference: InventoryProductAvailabilityRuntime,
 ) -> Arc<dyn CheckoutOrderCompensationPort> {
+    in_process_order_compensation_with_inventory_and_runtime(db, events, inventory_reference, None)
+}
+
+pub fn in_process_order_compensation_with_inventory_and_runtime(
+    db: DatabaseConnection,
+    events: TransactionalEventBus,
+    inventory_reference: InventoryProductAvailabilityRuntime,
+    runtime: Option<rustok_order::OrderServiceRuntime>,
+) -> Arc<dyn CheckoutOrderCompensationPort> {
     match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::Sqlite => {
-            Arc::new(InProcessCheckoutOrderCompensationPort::with_local_effect(
+        DbBackend::Postgres | DbBackend::Sqlite => Arc::new(
+            InProcessCheckoutOrderCompensationPort::with_local_effect_and_runtime(
                 db,
                 events.clone(),
                 Arc::new(CompensatingCheckoutInventoryEffect {
                     events,
                     inventory_reference,
                 }),
-            ))
-        }
-        _ => rustok_order::in_process_checkout_order_compensation_port(db, events),
+                runtime,
+            ),
+        ),
+        _ => Arc::new(InProcessCheckoutOrderCompensationPort::new_with_runtime(
+            db, events, runtime,
+        )),
     }
 }
 

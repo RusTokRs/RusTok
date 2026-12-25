@@ -182,6 +182,29 @@ pub mod module_event_dispatcher {
             auth_config,
         )?;
 
+        #[cfg(feature = "mod-forum")]
+        if registry.contains("forum") {
+            let selected = extensions
+                .get::<rustok_forum::ForumTopicFlexRuntime>()
+                .cloned()
+                .or_else(|| runtime_ctx.shared_get::<rustok_forum::ForumTopicFlexRuntime>())
+                .unwrap_or_else(|| {
+                    let participant = extensions
+                        .get::<flex_ports::SharedFlexAttachedValuesTransactionPort<
+                            sea_orm::DatabaseTransaction,
+                        >>()
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            runtime_ctx.shared_get_or_insert_with(
+                                flex::in_process_attached_values_transaction_port,
+                            )
+                        });
+                    rustok_forum::ForumTopicFlexRuntime::new(participant)
+                });
+            runtime_ctx.shared_insert(selected.clone());
+            extensions.insert(selected);
+        }
+
         if registry.contains("channel") {
             extensions.get_or_insert_with(|| {
                 rustok_channel::ports::in_process_locale_prefix_read_port(db.clone())
@@ -276,20 +299,20 @@ pub mod module_event_dispatcher {
             .map(rustok_blog::BlogChannelAvailability::from_port)
             .unwrap_or_default();
 
-        #[cfg(feature = "mod-taxonomy")]
-        {
-            let cleanup: Arc<dyn rustok_taxonomy::TaxonomyCategoryDeleteCleanupPort> =
-                Arc::new(super::flex_attached_values::FlexTaxonomyCategoryDeleteCleanup);
-            #[cfg(feature = "mod-blog")]
-            {
-                extensions.insert(rustok_content_orchestration::in_process_blog_taxonomy_port(
-                    db.clone(),
-                ));
-                extensions.insert(rustok_content_orchestration::blog_category_delete_cleanup(
-                    cleanup.clone(),
-                ));
-            }
-            extensions.insert(cleanup);
+        #[cfg(all(feature = "mod-taxonomy", feature = "mod-blog"))]
+        if registry.contains("taxonomy") && registry.contains("blog") {
+            let cleanup = extensions
+                .get::<rustok_taxonomy::SharedTaxonomyCategoryDeleteCleanupPort>()
+                .cloned()
+                .ok_or_else(|| {
+                    Error::Message("Selected Category cleanup participant is unavailable".into())
+                })?;
+            extensions.insert(rustok_content_orchestration::in_process_blog_taxonomy_port(
+                db.clone(),
+            ));
+            extensions.insert(rustok_content_orchestration::blog_category_delete_cleanup(
+                cleanup,
+            ));
         }
 
         #[cfg(feature = "mod-comments")]
@@ -503,15 +526,24 @@ pub mod module_event_dispatcher {
             if registry.contains("taxonomy") {
                 let event_bus =
                     crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx);
+                let category_owner = extensions
+                    .get::<rustok_taxonomy_ports::SharedTaxonomyCategoryRevisionPort<
+                        sea_orm::DatabaseTransaction,
+                    >>()
+                    .cloned()
+                    .ok_or_else(|| {
+                        Error::Message(
+                            "Selected Taxonomy Category revision participant unavailable".into(),
+                        )
+                    })?;
                 let owner = Arc::new(
-                    super::flex_attached_translation_owner::ServerFlexTaxonomyCategoryTranslationOwner::new(
-                        db.clone(),
-                        event_bus,
+                    super::flex_attached_translation_owner::ServerFlexTaxonomyCategoryTranslationOwner::with_owner(
+                        db.clone(), event_bus, category_owner.clone(),
                     ),
                 );
                 let progress = Arc::new(
-                    super::flex_attached_translation_progress_owner::ServerFlexTaxonomyCategoryTranslationProgressOwner::new(
-                        db.clone(),
+                    super::flex_attached_translation_progress_owner::ServerFlexTaxonomyCategoryTranslationProgressOwner::with_owner(
+                        db.clone(), category_owner,
                     ),
                 );
                 let changes = Arc::new(
@@ -1402,6 +1434,8 @@ pub mod flex_attached_translation_owner;
 pub mod flex_attached_translation_progress_owner;
 pub mod flex_attached_values;
 #[cfg(feature = "mod-flex")]
+mod flex_registered_donor;
+#[cfg(feature = "mod-flex")]
 pub mod flex_schema_translation_owner;
 #[cfg(feature = "mod-flex")]
 pub mod flex_schema_translation_progress_owner;
@@ -1409,3 +1443,4 @@ pub mod flex_schema_translation_progress_owner;
 pub mod flex_standalone_service;
 #[cfg(feature = "mod-flex")]
 pub mod flex_standalone_translation_owner;
+mod historical_field_service;

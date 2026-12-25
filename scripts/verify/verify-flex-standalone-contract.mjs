@@ -393,15 +393,30 @@ for (const snippet of [
     "owner-owned attached field-definition lifecycle helper",
   );
 }
-for (const service of [
-  "apps/server/src/services/user_field_service.rs",
-  "apps/server/src/services/order_field_service.rs",
-  "apps/server/src/services/product_field_service.rs",
-  "apps/server/src/services/topic_field_service.rs",
-]) {
+for (const donor of ["user", "order", "product", "topic"]) {
+  const wrapper = `apps/server/src/services/${donor}_field_service.rs`;
+  const production = read(wrapper).split("#[cfg(test)]")[0];
+  for (const snippet of ["define_historical_field_service!(", `${donor}_field_definitions`, `"${donor}"`]) {
+    if (!production.includes(snippet)) failures.push(`${wrapper}: missing shared historical adapter binding ${snippet}`);
+  }
+  if (production.includes("impl ") || production.includes("async fn ")) {
+    failures.push(`${wrapper}: historical donor must not duplicate lifecycle implementation`);
+  }
+}
+expectContains(
+  "crates/modules/flex/src/attached_field_read.rs", ".list_active(",
+  "selected Flex schema read must request bounded active definitions",
+);
+expectContains(
+  "crates/modules/flex/src/attached_definitions.rs", ".limit((MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT + 1) as u64)",
+  "generic active schema query retains only a bounded overflow sentinel",
+);
+for (const service of ["apps/server/src/services/historical_field_service.rs"]) {
   const production = read(service).split("#[cfg(test)]")[0];
   for (const snippet of [
     "flex::validate_field_definition_create",
+    "flex::registry::validate_field_definition_capacity",
+    "flex::lock_field_definition_generation_in_tx",
     "flex::validate_field_definition_key",
     "flex::validate_field_definition_reorder_request",
     "flex::validate_field_definition_reorder_coverage",

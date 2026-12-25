@@ -62,7 +62,10 @@ pub mod translation_target;
 pub use seo_targets::TaxonomyCategorySeoTargetProvider;
 
 #[cfg(feature = "server")]
-pub use category_delete::{TaxonomyCategoryDeleteCleanupPort, delete_module_leaf_category_in_tx};
+pub use category_delete::{
+    SharedTaxonomyCategoryDeleteCleanupPort, TaxonomyCategoryDeleteCleanupPort,
+    delete_module_leaf_category_in_tx,
+};
 #[cfg(feature = "server")]
 pub use category_hierarchy::{MAX_TAXONOMY_CATEGORY_DEPTH, lock_category_hierarchy_writer_in_tx};
 #[cfg(feature = "server")]
@@ -123,8 +126,8 @@ pub use owner_category_read::{TaxonomyOwnerCategory, TaxonomyOwnerCategoryReader
 pub use owner_category_revision::{
     MAX_TAXONOMY_CATEGORY_OWNER_PAGE, TaxonomyCategoryOwnerRevision,
     TaxonomyCategoryOwnerRevisionPage, advance_category_owner_revision_in_tx,
-    list_category_owner_revisions_in, load_category_owner_revisions_in,
-    lock_category_owner_revision_in_tx,
+    in_process_taxonomy_category_revision_port, list_category_owner_revisions_in,
+    load_category_owner_revisions_in, lock_category_owner_revision_in_tx,
 };
 #[cfg(feature = "server")]
 pub use owner_category_route_sync::{

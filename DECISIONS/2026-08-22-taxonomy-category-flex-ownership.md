@@ -58,7 +58,32 @@ not allowed merely because a donor needs a new field type or storage shape; reus
 in Flex.
 
 Flex remains opt-in. A `metadata`/JSON column does not automatically make an entity a donor.
+For new native shared-storage donors, the optional --with-flex <Resource>
+scaffold profile contributes a bounded namespaced descriptor from its selected
+module registration, never from a client request or existing database row.
+The host selects the generic storage and admission provider. Admission holds
+the Tenant parent and Modules policy fence and reads the selected native
+Tenant locale projection within that transaction. Owner writes lock the schema
+before the aggregate and verify the returned scope evidence. The headless
+native profile is the first executable onboarding route; separate deployment,
+mounted values/FFA and Translation target parity remain explicit follow-ups.
+
 Built-in business invariants remain normalized owner fields.
+
+**Uniform donor integration (maintainer clarification, 2026-12-24).** All attached
+donors follow the same backend contract, irrespective of domain, physical data
+placement or UI client. The normative implementation checklist is the
+[Flex donor standard](../crates/modules/flex/docs/README.md#uniform-attached-donor-standard).
+New entities opt in through a registered namespaced identity, a selected Flex
+schema/policy provider and a bounded owner values adapter; no new per-entity
+definition-service stack. The native aggregate owner retains its identity,
+authorization, transaction and lifecycle; GraphQL is an FFA adapter and must
+never be required for backend-to-backend operations. The historical donor
+definition tables and their migration identities may remain under MP-05, but
+share the same semantics and must not justify duplicated runtime logic. The
+schema generation fence precedes definition row locks; the active-field
+capacity applies equally to creation and reactivation.
+
 
 ### 3. Taxonomy Category opts in to Flex
 

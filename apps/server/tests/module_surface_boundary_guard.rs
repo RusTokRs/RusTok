@@ -306,11 +306,11 @@ fn flex_attached_payload_logic_is_owned_by_flex_crate() {
     }
 
     for delegated_call in [
-        "prepare_attached_values_create(schema, payload, locale)",
-        "prepare_attached_values_update(",
-        "resolve_attached_payload(",
-        "persist_localized_values(db, tenant_id, entity_type, entity_id, locale, values).await",
-        "delete_attached_localized_values(db, tenant_id, entity_type, entity_id).await",
+        "rustok_auth::user_flex::prepare_create(",
+        "rustok_auth::user_flex::prepare_update_in_tx(",
+        "rustok_auth::user_flex::read_on(",
+        "rustok_auth::user_flex::persist_in_tx(",
+        "rustok_auth::user_flex::clear_in_tx(",
         "rustok_order::services::OrderService::read_flex_attached_values_on(",
         "rustok_forum::services::TopicService::read_flex_attached_values_on(",
     ] {
@@ -765,10 +765,24 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
     let repo = repo_root();
     let owner_registry = std::fs::read_to_string(repo.join("crates/modules/flex/src/registry.rs"))
         .expect("owner Flex registry source should read");
+    let portable_definitions =
+        std::fs::read_to_string(repo.join("crates/modules/flex/ports/src/definitions.rs"))
+            .expect("portable Flex definition contract should read");
     for owner_owned_symbol in [
         "pub trait FieldDefinitionViewSource",
         "impl FieldDefinitionView",
         "pub fn from_source",
+    ] {
+        assert!(
+            portable_definitions.contains(owner_owned_symbol),
+            "missing portable Flex definition mapping: {owner_owned_symbol}"
+        );
+    }
+    for owner_owned_symbol in [
+        "pub struct CreateFieldDefinitionCommand",
+        "pub struct UpdateFieldDefinitionCommand",
+        "pub fn validate_field_definition_capacity",
+        "pub async fn persist_field_definition_event",
         "macro_rules! impl_field_definition_command_conversions",
         "impl From<$crate::CreateFieldDefinitionCommand>",
         "impl From<$crate::UpdateFieldDefinitionCommand>",
@@ -795,7 +809,7 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
     .expect("server field-definition registry bootstrap source should read");
     assert!(server_bootstrap.contains("impl_field_definition_view_source!"));
     assert!(server_bootstrap.contains("impl_field_definition_service_adapter!"));
-    assert!(server_bootstrap.contains("flex::impl_field_definition_command_conversions!"));
+    assert!(!server_bootstrap.contains("flex::impl_field_definition_command_conversions!"));
     assert!(server_bootstrap.contains("FieldDefinitionView::from_source"));
     assert!(!server_bootstrap.contains("UserFieldService::list_all"));
     assert!(!server_bootstrap.contains("OrderFieldService::list_all"));
@@ -819,18 +833,52 @@ fn flex_field_definition_view_mapping_is_owned_by_flex_crate() {
         );
     }
 
-    for service_path in [
-        "apps/server/src/services/user_field_service.rs",
-        "apps/server/src/services/order_field_service.rs",
-        "apps/server/src/services/product_field_service.rs",
-        "apps/server/src/services/topic_field_service.rs",
+    for (donor, service_name) in [
+        ("user", "UserFieldService"),
+        ("order", "OrderFieldService"),
+        ("product", "ProductFieldService"),
+        ("topic", "TopicFieldService"),
     ] {
+        let wrapper = std::fs::read_to_string(
+            repo.join(format!("apps/server/src/services/{donor}_field_service.rs")),
+        )
+        .expect("historical adapter wrapper should read");
+        let production = wrapper.split("#[cfg(test)]").next().unwrap();
+        assert!(production.contains("define_historical_field_service!("));
+        assert!(production.contains(service_name));
+        assert!(production.contains(&format!("{donor}_field_definitions")));
+        assert!(production.contains(&format!("\"{donor}\"")));
+        assert!(!production.contains("impl ") && !production.contains("async fn "));
+        let model = std::fs::read_to_string(repo.join(format!(
+            "apps/server/src/models/{donor}_field_definitions.rs"
+        )))
+        .expect("historical definition model should read");
+        assert!(model.contains("CreateFieldDefinitionCommand as CreateFieldDefinitionInput"));
+        assert!(model.contains("UpdateFieldDefinitionCommand as UpdateFieldDefinitionInput"));
+        assert!(model.contains("flex_ports::MAX_FLEX_ATTACHED_FIELDS"));
+        assert!(model.contains(".limit((MAX_FIELDS_PER_TENANT + 1) as u64)"));
+    }
+    let schema_read =
+        std::fs::read_to_string(repo.join("crates/modules/flex/src/attached_field_read.rs"))
+            .expect("Flex schema reader should read");
+    assert!(schema_read.contains(".list_active("));
+    assert!(!schema_read.contains("list_field_definitions("));
+    let generic_definitions =
+        std::fs::read_to_string(repo.join("crates/modules/flex/src/attached_definitions.rs"))
+            .expect("generic attached definition adapter should read");
+    assert!(
+        generic_definitions.contains(".limit((MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT + 1) as u64)")
+    );
+
+    for service_path in ["apps/server/src/services/historical_field_service.rs"] {
         let service = std::fs::read_to_string(repo.join(service_path))
             .expect("server field-definition service source should read");
         let production = service.split("#[cfg(test)]").next().unwrap_or(&service);
 
         for required in [
             "flex::validate_field_definition_create",
+            "flex::registry::validate_field_definition_capacity",
+            "flex::lock_field_definition_generation_in_tx",
             "flex::validate_field_definition_key",
             "flex::validate_field_definition_reorder_request",
             "flex::validate_field_definition_reorder_coverage",
@@ -1486,4 +1534,261 @@ fn graphql_schema_consumes_boot_published_host_runtime() {
     assert!(router_runtime.contains("host_runtime_context_from_context(&middleware_runtime_ctx)"));
     assert!(!router_runtime.contains("attach_commerce_provider_registries"));
     assert!(!router_runtime.contains("ModuleRuntimeExtensions>>()"));
+}
+
+#[test]
+fn historical_flex_donor_administration_uses_selected_transaction_storage_proofs() {
+    let repo = repo_root();
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).expect("boundary source");
+    let contract = read("crates/modules/flex/ports/src/attached_values.rs");
+    let manifest = read("crates/modules/flex/ports/Cargo.toml");
+    for forbidden in ["sea-orm", "rustok-core", "rustok-events", "rustok-runtime"] {
+        assert!(
+            !manifest.contains(forbidden),
+            "storage-neutral Flex package must not link {forbidden}"
+        );
+    }
+    for expected in [
+        "pub trait FlexAttachedValuesReadPort<C: Sync>",
+        "pub trait FlexAttachedValuesTransactionPort<T: Sync>",
+        "snapshot.verify_scope(scope, locale)?",
+        "snapshot.verify_scope(scope)?",
+        "verify_scope(scope, Some(locale))",
+        "verify_scope(scope, None)",
+        "MAX_ATTACHED_VALUES_BATCH: usize = 200",
+    ] {
+        assert!(
+            contract.contains(expected),
+            "missing scoped Flex proof: {expected}"
+        );
+    }
+    let native_source = read("crates/modules/flex/src/attached_values_port.rs");
+    let native = native_source.split("#[cfg(test)]").next().unwrap();
+    for expected in [
+        "load_exact_locale_values(",
+        "load_attached_translation_localized_values(",
+        "persist_localized_values(",
+        "delete_attached_localized_values(",
+    ] {
+        assert!(
+            native.contains(expected),
+            "native storage adapter must delegate to owner: {expected}"
+        );
+    }
+    assert!(!native.contains(".begin("));
+    assert!(!native.contains(".commit("));
+    assert!(!native.contains(".rollback("));
+    for (path, donor) in [
+        (
+            "crates/modules/rustok-order/src/services/order.rs",
+            "FlexHistoricalDonor::Order",
+        ),
+        (
+            "crates/modules/rustok-forum/src/services/topic.rs",
+            "FlexHistoricalDonor::Topic",
+        ),
+    ] {
+        let source = read(path);
+        let start = source
+            .find("async fn read_flex_attached_values_on(")
+            .unwrap();
+        let end = source[start..]
+            .find("delete_verified_all_locales(port, txn, &scope)")
+            .unwrap()
+            + start;
+        let selected =
+            &source[start..=end + "delete_verified_all_locales(port, txn, &scope)".len() - 1];
+        assert!(
+            !selected.contains("flex::"),
+            "{path}: native runtime calls bypass selected Flex proof"
+        );
+        assert!(
+            selected.contains("port: &dyn FlexAttachedValuesTransactionPort<DatabaseTransaction>")
+        );
+        assert!(selected.contains(donor));
+        assert!(selected.contains("read_verified_localized_batch(port, db, &scope)"));
+        assert!(selected.contains("read_verified_exact_locale(port, txn, &scope, &locale)"));
+        assert!(selected.contains("prepare_attached_values_update_from_values("));
+        assert!(
+            selected.contains("replace_verified_exact_locale(port, txn, &scope, locale, values)")
+        );
+        assert!(!selected.contains(".commit("));
+        let update = selected
+            .split("async fn update_flex_attached_values_in_tx(")
+            .nth(1)
+            .unwrap();
+        let lock = update
+            .find("find_")
+            .expect("donor lock before storage read");
+        let read = update.find("read_verified_exact_locale").unwrap();
+        let write = update.find(".update(txn)").unwrap();
+        let persist = update.find("replace_verified_exact_locale").unwrap();
+        assert!(lock < read && read < write && write < persist);
+    }
+    let host = read("apps/server/src/services/host_runtime.rs");
+    let schema = read("apps/server/src/graphql/schema.rs");
+    let adapter = read("apps/server/src/services/flex_attached_values.rs");
+    assert!(host.contains("flex::in_process_attached_values_transaction_port"));
+    assert!(host.contains("host.with_shared_value(read).with_shared_value(transaction)"));
+    assert!(schema.contains(".with_donor_values_port(graphql_runtime_inputs.shared_get())"));
+    assert!(adapter.contains("selected_donor_port(donor_values)?"));
+    assert!(adapter.contains("donor_values: None"));
+    assert!(adapter.contains("self.donor_values.as_deref()"));
+}
+
+#[test]
+fn ordinary_order_flex_storage_uses_only_selected_native_participant() {
+    let repo = repo_root();
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).expect("boundary source");
+    let manifest = read("crates/modules/rustok-order/Cargo.toml");
+    let normal = manifest.split("[dev-dependencies]").next().unwrap();
+    assert!(!normal.contains(r#""dep:flex""#) && !normal.contains("\nflex ="));
+    let order = read("crates/modules/rustok-order/src/services/order.rs");
+    assert!(!order.contains("flex::"));
+    assert!(order.contains("attached_values: None"));
+    assert!(order.contains("SharedFlexAttachedValuesTransactionPort<DatabaseTransaction>"));
+    assert!(order.contains("replace_verified_exact_locale(self.attached_values()?"));
+    assert!(order.contains("read_verified_localized_batch(self.attached_values()?"));
+    assert!(order.contains("IsolationLevel::RepeatableRead"));
+    let http = read("crates/modules/rustok-commerce/src/controllers/mod.rs");
+    let cancellation = http
+        .find("crate::OrderCancellationOrchestrator::new(\n                runtime.db_clone()")
+        .unwrap();
+    let next = http[cancellation..]
+        .find("shipment_projector.clone()")
+        .unwrap()
+        + cancellation;
+    assert!(http[cancellation..next].contains(".with_order_native_runtime(runtime.shared_get())"));
+    for path in [
+        "apps/server/src/services/host_runtime.rs",
+        "apps/server/src/services/commerce_provider_runtime.rs",
+        "crates/modules/rustok-commerce/src/storefront_staged_checkout_runtime.rs",
+        "crates/modules/rustok-commerce/src/controllers/store/checkout.rs",
+        "crates/modules/rustok-commerce/src/graphql/mutations/checkout.rs",
+    ] {
+        let source = read(path);
+        assert!(
+            source.contains("OrderServiceRuntime")
+                || source.contains("with_order_native_runtime")
+                || source.contains("with_runtime"),
+            "{path}: missing selected Order composition",
+        );
+    }
+}
+
+#[test]
+fn ordinary_forum_topic_uses_selected_flex_storage_without_runtime_features() {
+    let repo = repo_root();
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).expect("boundary source");
+    let manifest = read("crates/modules/rustok-forum/Cargo.toml");
+    assert!(!manifest.contains(r#""flex/attached""#));
+    let topic = read("crates/modules/rustok-forum/src/services/topic.rs");
+    assert!(!topic.contains("flex::") && !topic.contains("use flex "));
+    for expected in [
+        "read_verified_exact_locale(self.flex_participant()?",
+        "read_verified_localized_batch(",
+        "replace_verified_exact_locale(",
+        "topic_ids.chunks(MAX_ATTACHED_VALUES_BATCH)",
+        "prepare_donor_attached_values_update_from_values(",
+        "resolve_topic_metadata_in(&txn",
+    ] {
+        // rustfmt may split the first argument of the exact-locale call.
+        if expected == "read_verified_exact_locale(self.flex_participant()?" {
+            assert!(
+                topic.contains("read_verified_exact_locale(")
+                    && topic.contains("self.flex_participant()?")
+            );
+        } else if expected == "resolve_topic_metadata_in(&txn" {
+            assert!(
+                topic.contains("resolve_topic_metadata_in(")
+                    && topic.contains("let persisted = Self::find_topic_in_tx(&txn")
+            );
+        } else {
+            assert!(
+                topic.contains(expected),
+                "missing selected Forum boundary: {expected}"
+            );
+        }
+    }
+    for path in [
+        "apps/server/src/services/mod.rs",
+        "apps/server/src/services/host_runtime.rs",
+    ] {
+        assert!(
+            read(path).contains("ForumTopicFlexRuntime"),
+            "missing selected host binding: {path}"
+        );
+    }
+    for path in [
+        "crates/modules/rustok-forum/src/controllers/mod.rs",
+        "crates/modules/rustok-forum/src/graphql/runtime_data.rs",
+        "crates/modules/rustok-forum/src/services/import_write.rs",
+        "crates/modules/rustok-forum/src/search_projection.rs",
+        "crates/modules/rustok-forum/src/seo_targets.rs",
+        "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_pages.rs",
+    ] {
+        assert!(
+            read(path).contains("with_flex_runtime("),
+            "missing selected Topic participant: {path}"
+        );
+    }
+}
+
+#[test]
+fn user_flex_uses_selected_owner_value_proofs_on_all_mounted_paths() {
+    let repo = repo_root();
+    let read = |path: &str| std::fs::read_to_string(repo.join(path)).unwrap();
+    let owner = read("crates/modules/rustok-auth/src/user_flex.rs");
+    for marker in [
+        "FlexHistoricalDonor::User",
+        "read_verified_exact_locale(",
+        "read_verified_localized_batch(",
+        "replace_verified_exact_locale(",
+        "delete_verified_all_locales(",
+        "write readback differs",
+    ] {
+        assert!(
+            owner.contains(marker),
+            "missing selected Auth proof: {marker}"
+        );
+    }
+    for marker in [
+        "flex::",
+        "flex_attached_localized_values",
+        ".begin(",
+        ".commit(",
+    ] {
+        assert!(
+            !owner.contains(marker),
+            "Auth owner bypass or independent transaction: {marker}"
+        );
+    }
+    let host = read("apps/server/src/services/auth_admin_mutation_provider/user_admin.rs");
+    let adapter = read("apps/server/src/services/flex_attached_values.rs");
+    let graphql = read("apps/server/src/graphql/types.rs");
+    for marker in [
+        "selected_user_flex_port(",
+        "admitted_user_flex_schema(",
+        "rustok_auth::user_flex::prepare_create(",
+        "rustok_auth::user_flex::prepare_update_in_tx(",
+        "rustok_auth::user_flex::persist_in_tx(",
+    ] {
+        assert!(host.contains(marker), "missing Auth owner path {marker}");
+    }
+    for marker in [
+        "FlexAttachedValuesService::prepare_user_update",
+        "FlexAttachedValuesService::persist_localized_values",
+        "resolve_merged_payload(",
+        "prepare_attached_values_update(",
+        "delete_attached_localized_values(",
+    ] {
+        assert!(
+            !host.contains(marker) && !adapter.contains(marker) && !graphql.contains(marker),
+            "legacy User runtime bypass {marker}"
+        );
+    }
+    assert!(graphql.contains("resolve_registered_generic_values_with_port("));
+    assert!(graphql.contains("GraphqlRuntimeInputs"));
+    assert!(adapter.contains("begin_read_snapshot(db)"));
+    assert!(host.contains("if custom_fields_updated"));
 }

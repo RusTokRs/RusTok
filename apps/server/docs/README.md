@@ -1,5 +1,14 @@
 # Documentation: `apps/server`
 
+The [tenant runtime profiles](../../../docs/operations/tenant-runtime-profiles.md)
+describe installation binding and cache recovery. Only the exact public
+`/api/auth/login-options` discovery path bypasses selection in the Auth
+router. Credential routes continue to require an admitted tenant.
+For anonymous fixed-site GraphQL requests, the language list comes from
+the final HTTP admission. The site-wide prefix setting is loaded once per
+locale snapshot. Failure keeps prefixed URLs for that request and allows
+retry. Target-specific Channel URL rules still apply.
+
 HTTP and GraphQL WebSocket preserve the complete tenant-admitted locale in
 request and Channel context. The legacy system-message language enum is only
 a rendering projection and cannot reject a valid runtime locale. Tenant

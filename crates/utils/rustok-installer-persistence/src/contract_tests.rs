@@ -266,6 +266,31 @@ async fn session_persistence_lifecycle_and_state_transitions() {
 }
 
 #[tokio::test]
+async fn installed_tenant_requires_unique_completed_evidence() {
+    let db = setup_contract_test_db().await;
+    let service = InstallerPersistenceService::new(db.clone());
+    let id = Uuid::new_v4();
+    let plan = sample_plan();
+    let session = service.create_session(&plan, None, None).await.unwrap();
+    assert_eq!(service.installed_tenant_id().await.unwrap(), None);
+    let mut row: install_session::ActiveModel = session.into();
+    row.status = Set("completed".to_string());
+    let mut row: install_session::ActiveModel = row.update(&db).await.unwrap().into();
+    assert!(service.installed_tenant_id().await.is_err());
+    row.tenant_id = Set(Some(Uuid::nil()));
+    let mut row: install_session::ActiveModel = row.update(&db).await.unwrap().into();
+    assert!(service.installed_tenant_id().await.is_err());
+    row.tenant_id = Set(Some(id));
+    let mut copy: install_session::ActiveModel = row.update(&db).await.unwrap().into();
+    copy.id = Set(Uuid::new_v4());
+    let mut copy: install_session::ActiveModel = copy.insert(&db).await.unwrap().into();
+    assert_eq!(service.installed_tenant_id().await.unwrap(), Some(id));
+    copy.tenant_id = Set(Some(Uuid::new_v4()));
+    copy.update(&db).await.unwrap();
+    assert!(service.installed_tenant_id().await.is_err());
+}
+
+#[tokio::test]
 async fn completed_session_releases_admission_gate() {
     let db = setup_contract_test_db().await;
     let service = InstallerPersistenceService::new(db);

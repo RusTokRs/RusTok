@@ -106,6 +106,12 @@ fn map_storage_error(error: sea_orm::DbErr) -> ServerFnError {
 }
 
 #[cfg(feature = "ssr")]
+fn map_oauth_read_error(error: rustok_api::PortError) -> ServerFnError {
+    tracing::error!(code = %error.code, "Channel native Auth reference read failed");
+    ServerFnError::new("OAuth application reference is unavailable")
+}
+
+#[cfg(feature = "ssr")]
 fn map_owner_error(error: rustok_channel::ChannelError) -> ServerFnError {
     use rustok_channel::ChannelError;
 
@@ -421,6 +427,7 @@ pub(super) async fn channel_bootstrap_native(
         let locale =
             rustok_api::RuntimeLocale::new(&request_context.locale).map_err(ServerFnError::new)?;
         let service = ChannelService::new(db.clone())
+            .with_oauth_reference(runtime_ctx.shared_get())
             .with_effective_locale(locale)
             .with_name_fallback_locale(
                 site_locales
@@ -440,31 +447,54 @@ pub(super) async fn channel_bootstrap_native(
             .await
             .map_err(map_owner_error)?;
 
-        let oauth_apps = rustok_auth_ports::embedded::read_active_oauth_application_options(
-            &db,
-            tenant.id,
-            Some(request_context.locale.as_str()),
-            Some(
-                site_locales
-                    .as_ref()
-                    .map_or(tenant.default_locale.as_str(), |policy| {
-                        policy.default_locale()
-                    }),
-            ),
-        )
-        .await
-        .map_err(map_storage_error)?
-        .into_iter()
-        .map(|app| AvailableOauthAppItem {
-            id: app.id.to_string(),
-            name: app.name,
-            slug: app.slug,
-            app_type: app.app_type,
-            is_active: app.is_active,
-        })
-        .collect();
+        let oauth_reader = runtime_ctx
+            .shared_get::<rustok_auth_ports::SharedOAuthApplicationReadPort>()
+            .ok_or_else(|| {
+                map_owner_error(rustok_channel::ChannelError::OAuthReferenceUnavailable)
+            })?;
+        let directory = oauth_reader
+            .read_active_oauth_application_options(
+                tenant.id,
+                Some(request_context.locale.as_str()),
+                Some(
+                    site_locales
+                        .as_ref()
+                        .map_or(tenant.default_locale.as_str(), |policy| {
+                            policy.default_locale()
+                        }),
+                ),
+            )
+            .await
+            .map_err(map_oauth_read_error)?;
+        directory
+            .verify_scope(tenant.id)
+            .map_err(map_oauth_read_error)?;
+        let oauth_apps = directory
+            .options
+            .into_iter()
+            .map(|app| AvailableOauthAppItem {
+                id: app.id.to_string(),
+                name: app.name,
+                slug: app.slug,
+                app_type: app.app_type,
+                is_active: app.is_active,
+            })
+            .collect();
 
         Ok(ChannelAdminBootstrap {
+            tenant_locales: site_locales
+                .as_ref()
+                .map(|policy| {
+                    policy
+                        .enabled_locales()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_else(|| vec![tenant.default_locale.clone()]),
+            tenant_default_locale: site_locales
+                .as_ref()
+                .map(|policy| policy.default_locale().to_owned())
+                .unwrap_or_else(|| tenant.default_locale.clone()),
             current_channel: current_channel.map(map_current_channel),
             channels: catalog
                 .channels
@@ -531,9 +561,11 @@ pub(super) async fn channel_create_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service =
-            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
-                .await?;
+        let service = with_channel_request_locale(
+            ChannelService::for_mutation(db, runtime_ctx.shared_get())
+                .with_oauth_reference(runtime_ctx.shared_get()),
+        )
+        .await?;
         let channel = service
             .create_channel_with_name_locale(
                 CreateChannelInput {
@@ -580,9 +612,11 @@ pub(super) async fn channel_set_default_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service =
-            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
-                .await?;
+        let service = with_channel_request_locale(
+            ChannelService::for_mutation(db, runtime_ctx.shared_get())
+                .with_oauth_reference(runtime_ctx.shared_get()),
+        )
+        .await?;
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let updated = service
@@ -625,9 +659,11 @@ pub(super) async fn channel_update_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service =
-            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
-                .await?;
+        let service = with_channel_request_locale(
+            ChannelService::for_mutation(db, runtime_ctx.shared_get())
+                .with_oauth_reference(runtime_ctx.shared_get()),
+        )
+        .await?;
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let edit = payload.name_edit.map(owner_name_edit);
         let updated = service
@@ -651,6 +687,65 @@ pub(super) async fn channel_update_native(
         Err(ServerFnError::new(
             "channel/update-channel requires the `ssr` feature",
         ))
+    }
+}
+
+/// Uses the selected owner operation, never a generic replacement of Channel settings.
+#[server(prefix = "/api/fn", endpoint = "channel/replace-locale-policy")]
+pub(super) async fn channel_replace_locale_policy_native(
+    channel_id: String,
+    request: rustok_channel_ports::ReplaceChannelLocalePolicy,
+) -> Result<rustok_channel_ports::ChannelLocaleProjection, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use leptos::prelude::expect_context;
+        use rustok_api::context::AuthPrincipalContext;
+        use rustok_api::{AuthContext, HostRuntimeContext, PortActor, PortContext, TenantContext};
+        use rustok_channel_ports::{
+            CHANNEL_LOCALE_POLICY_WRITE_CLAIM, SharedChannelLocalePolicyPort,
+        };
+        let runtime = expect_context::<HostRuntimeContext>();
+        let auth = leptos_axum::extract::<AuthContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        let tenant = leptos_axum::extract::<TenantContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        let principal = leptos_axum::extract::<AuthPrincipalContext>()
+            .await
+            .map_err(ServerFnError::new)?;
+        ensure_manage_permission(&auth, tenant.id)?;
+        if !principal.kind.is_direct_user() {
+            return Err(ServerFnError::new(
+                "A direct operator must configure Channel languages",
+            ));
+        }
+        let channel_id = parse_uuid(&channel_id, "channel_id")?;
+        let provider = runtime
+            .shared_get::<Option<SharedChannelLocalePolicyPort>>()
+            .unwrap_or_else(|| runtime.shared_get::<SharedChannelLocalePolicyPort>())
+            .ok_or_else(|| ServerFnError::new("Selected Channel language provider unavailable"))?;
+        let context = PortContext::new(
+            tenant.id.to_string(),
+            PortActor::user(auth.user_id.to_string()),
+            &tenant.default_locale,
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+        .with_deadline(std::time::Duration::from_secs(5));
+        let proof = provider
+            .replace_publication_locale_policy(context, channel_id, request.clone())
+            .await
+            .map_err(ServerFnError::new)?;
+        proof
+            .verify_replacement(tenant.id, channel_id, &request)
+            .map_err(ServerFnError::new)?;
+        Ok(proof)
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (channel_id, request);
+        Err(ServerFnError::new("channel locale policy requires ssr"))
     }
 }
 
@@ -678,9 +773,11 @@ pub(super) async fn channel_set_active_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service =
-            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
-                .await?;
+        let service = with_channel_request_locale(
+            ChannelService::for_mutation(db, runtime_ctx.shared_get())
+                .with_oauth_reference(runtime_ctx.shared_get()),
+        )
+        .await?;
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let updated = service
             .set_channel_active(tenant.id, channel_uuid, is_active)
@@ -721,9 +818,11 @@ pub(super) async fn channel_delete_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service =
-            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
-                .await?;
+        let service = with_channel_request_locale(
+            ChannelService::for_mutation(db, runtime_ctx.shared_get())
+                .with_oauth_reference(runtime_ctx.shared_get()),
+        )
+        .await?;
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let deleted = service
             .delete_channel(tenant.id, channel_uuid)
@@ -764,7 +863,8 @@ pub(super) async fn channel_create_target_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let target = service
@@ -817,7 +917,8 @@ pub(super) async fn channel_update_target_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
+            .with_oauth_reference(runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let target_uuid = parse_uuid(&target_id, "target_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
@@ -873,7 +974,8 @@ pub(super) async fn channel_bind_oauth_app_native(
 
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let oauth_app_uuid = parse_uuid(&payload.oauth_app_id, "oauth_app_id")?;
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get());
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
 
         let binding = service
@@ -924,7 +1026,8 @@ pub(super) async fn channel_delete_target_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get());
+        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
+            .with_oauth_reference(runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let target_uuid = parse_uuid(&target_id, "target_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
@@ -973,7 +1076,8 @@ pub(super) async fn channel_delete_oauth_app_binding_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get());
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let binding_uuid = parse_uuid(&binding_id, "binding_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
@@ -1020,7 +1124,10 @@ pub(super) async fn channel_create_resolution_policy_set_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = with_channel_request_locale(ChannelService::new(db.clone())).await?;
+        let service = with_channel_request_locale(
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get()),
+        )
+        .await?;
         let policy_set = service
             .create_resolution_policy_set_with_name_locale(
                 CreateChannelResolutionPolicySetInput {
@@ -1064,17 +1171,14 @@ pub(super) async fn channel_rename_resolution_policy_set_native(
         ensure_manage_permission(&auth, tenant.id)?;
         let id = parse_uuid(&policy_set_id, "policy_set_id")?;
         let edit = payload.name_edit.map(owner_name_edit);
-        let policy_set =
-            with_channel_request_locale(rustok_channel::ChannelService::new(runtime.db_clone()))
-                .await?
-                .rename_resolution_policy_set_with_name_edit(
-                    tenant.id,
-                    id,
-                    &payload.name,
-                    edit.as_ref(),
-                )
-                .await
-                .map_err(map_owner_error)?;
+        let policy_set = with_channel_request_locale(
+            rustok_channel::ChannelService::new(runtime.db_clone())
+                .with_oauth_reference(runtime.shared_get()),
+        )
+        .await?
+        .rename_resolution_policy_set_with_name_edit(tenant.id, id, &payload.name, edit.as_ref())
+        .await
+        .map_err(map_owner_error)?;
         Ok(map_policy_set_record(policy_set))
     }
     #[cfg(not(feature = "ssr"))]
@@ -1111,7 +1215,10 @@ pub(super) async fn channel_activate_resolution_policy_set_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = with_channel_request_locale(ChannelService::new(db.clone())).await?;
+        let service = with_channel_request_locale(
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get()),
+        )
+        .await?;
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
         let policy_set = service
@@ -1149,7 +1256,10 @@ pub(super) async fn channel_delete_resolution_policy_set_native(
             .map_err(ServerFnError::new)?;
         ensure_manage_permission(&auth, tenant.id)?;
         let id = parse_uuid(&policy_set_id, "policy_set_id")?;
-        let service = with_channel_request_locale(ChannelService::new(runtime.db_clone())).await?;
+        let service = with_channel_request_locale(
+            ChannelService::new(runtime.db_clone()).with_oauth_reference(runtime.shared_get()),
+        )
+        .await?;
         let policy = service
             .delete_resolution_policy_set(tenant.id, id)
             .await
@@ -1190,7 +1300,8 @@ pub(super) async fn channel_create_resolution_rule_native(
 
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         let action_channel_id = parse_uuid(&payload.action_channel_id, "action_channel_id")?;
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get());
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, action_channel_id).await?;
 
@@ -1248,7 +1359,8 @@ pub(super) async fn channel_update_resolution_rule_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get());
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         let rule_uuid = parse_uuid(&rule_id, "rule_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
@@ -1323,7 +1435,8 @@ pub(super) async fn channel_reorder_resolution_rules_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get());
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
         let expected_rule_ids = payload
@@ -1383,7 +1496,8 @@ pub(super) async fn channel_delete_resolution_rule_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::new(db.clone());
+        let service =
+            ChannelService::new(db.clone()).with_oauth_reference(runtime_ctx.shared_get());
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         let rule_uuid = parse_uuid(&rule_id, "rule_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;

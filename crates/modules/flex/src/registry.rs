@@ -44,6 +44,22 @@ pub struct UpdateFieldDefinitionCommand {
     pub is_active: Option<bool>,
 }
 
+/// Persist the exact owner event inside the admitted schema mutation transaction.
+pub async fn persist_field_definition_event(
+    events: &dyn rustok_core::events::TransactionalEventWriter,
+    transaction: &DatabaseTransaction,
+    event: EventEnvelope,
+) -> Result<(), FlexError> {
+    let event_type = event.event_type.clone();
+    events
+        .write_event(transaction, event)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, event_type, "Failed to persist field-definition event");
+            FlexError::Database(format!("failed to persist field-definition event: {error}"))
+        })
+}
+
 /// Validate a field key before an adapter opens a transaction or queries state.
 ///
 /// The key format rule belongs to Flex. Adapters delegate here so an invalid key
@@ -115,6 +131,16 @@ pub fn validate_field_definition_create(
         return Err(FlexError::DuplicateFieldKey(field_key.to_string()));
     }
 
+    validate_field_definition_capacity(entity_type, active_count, max_fields)
+}
+
+/// A create and a transition from inactive to active consume the same capacity.
+/// The caller holds the definition generation fence while counting and writing.
+pub fn validate_field_definition_capacity(
+    entity_type: &str,
+    active_count: u64,
+    max_fields: usize,
+) -> Result<(), FlexError> {
     if active_count >= max_fields as u64 {
         return Err(FlexError::TooManyFields {
             entity_type: entity_type.to_string(),
@@ -299,6 +325,14 @@ pub trait FieldDefinitionService: Send + Sync {
         tenant_id: Uuid,
     ) -> Result<Vec<FieldDefinitionView>, FlexError>;
 
+    /// Read at most MAX_FLEX_ATTACHED_FIELDS + 1 active rows for a schema.
+    /// The extra row is overflow evidence, never a silently truncated schema.
+    async fn list_active(
+        &self,
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+    ) -> Result<Vec<FieldDefinitionView>, FlexError>;
+
     async fn find_by_id(
         &self,
         db: &DatabaseConnection,
@@ -348,6 +382,7 @@ pub trait FieldDefinitionService: Send + Sync {
 #[derive(Clone)]
 pub struct FieldDefRegistry {
     services: HashMap<&'static str, Arc<dyn FieldDefinitionService>>,
+    generic_donors: HashMap<&'static str, flex_ports::FlexGenericDonorDescriptor>,
 }
 
 impl Default for FieldDefRegistry {
@@ -360,6 +395,7 @@ impl FieldDefRegistry {
     pub fn new() -> Self {
         Self {
             services: HashMap::new(),
+            generic_donors: HashMap::new(),
         }
     }
 
@@ -384,6 +420,37 @@ impl FieldDefRegistry {
                 format!("Flex field-definition donor `{entity_type}` is already registered"),
             )),
         }
+    }
+
+    pub fn register_generic(
+        &mut self,
+        descriptor: flex_ports::FlexGenericDonorDescriptor,
+        service: Arc<dyn FieldDefinitionService>,
+    ) -> rustok_core::Result<()> {
+        let mut verified = flex_ports::FlexGenericDonors::default();
+        verified
+            .register(
+                descriptor.owner,
+                descriptor.entity_type,
+                descriptor.resource,
+            )
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if service.entity_type() != descriptor.entity_type {
+            return Err(rustok_core::Error::Validation(
+                "Flex definition owner mismatch".into(),
+            ));
+        }
+        self.register(service)?;
+        self.generic_donors
+            .insert(descriptor.entity_type, descriptor);
+        Ok(())
+    }
+
+    pub fn generic_donor(
+        &self,
+        entity_type: &str,
+    ) -> Option<flex_ports::FlexGenericDonorDescriptor> {
+        self.generic_donors.get(entity_type).copied()
     }
 
     pub fn get(&self, entity_type: &str) -> Result<Arc<dyn FieldDefinitionService>, FlexError> {

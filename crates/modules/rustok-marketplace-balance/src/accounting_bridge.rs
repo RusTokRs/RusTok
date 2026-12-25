@@ -11,11 +11,12 @@
 //! FBA Bridge connecting Marketplace Seller Escrow Ledger transactions to General Ledger journal entries.
 
 use rustok_accounting_ports::{
-    AccountingJournalPort, JournalPostingItem, JournalTransactionResponse,
-    PostJournalTransactionInput, PostingDirection, validate_transaction_balance,
+    AccountingJournalRuntime, JournalPostingItem, JournalTransactionResponse,
+    PostJournalTransactionInput, PostingDirection, normalize_journal_currency,
+    verify_full_storno_request, verify_full_storno_response, verify_raw_journal_response,
 };
 use rustok_api::{PortContext, PortError};
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::dto::{
@@ -33,12 +34,12 @@ pub const ACCOUNT_SELLER_PAYABLE: &str = "76.05";
 
 /// Bridge service translating Marketplace wallet transactions to General Ledger.
 pub struct MarketplaceAccountingBridge {
-    journal_port: Arc<dyn AccountingJournalPort>,
+    journal: AccountingJournalRuntime,
 }
 
 impl MarketplaceAccountingBridge {
-    pub fn new(journal_port: Arc<dyn AccountingJournalPort>) -> Self {
-        Self { journal_port }
+    pub fn new(journal: AccountingJournalRuntime) -> Self {
+        Self { journal }
     }
 
     /// Maps a completed marketplace transaction into balanced general ledger postings.
@@ -48,7 +49,7 @@ impl MarketplaceAccountingBridge {
     ) -> PostJournalTransactionInput {
         let mut lines = Vec::new();
 
-        for entry in &tx.entries {
+        for entry in tx.entries.iter().filter(|entry| entry.amount != 0) {
             let account_code = match entry.account_code {
                 MarketplaceLedgerAccountCode::MarketplaceClearing => ACCOUNT_MARKETPLACE_CLEARING,
                 MarketplaceLedgerAccountCode::PlatformCommissionRevenue => {
@@ -62,10 +63,11 @@ impl MarketplaceAccountingBridge {
                 MarketplaceLedgerEntryDirection::Credit => PostingDirection::Credit,
             };
 
-            let cur = if !entry.currency_code.is_empty() {
-                entry.currency_code.clone()
+            let cur = entry.currency_code.trim().to_ascii_uppercase();
+            let cur = if cur.is_empty() {
+                currency_code.trim().to_ascii_uppercase()
             } else {
-                currency_code.to_string()
+                cur
             };
 
             lines.push(JournalPostingItem {
@@ -101,24 +103,17 @@ impl MarketplaceAccountingBridge {
         tx: &MarketplaceLedgerTransactionResponse,
         currency_code: &str,
     ) -> Result<JournalTransactionResponse, PortError> {
+        let tenant = write_tenant(&context)?;
+        validate_source(tenant, tx, currency_code)?;
         let input = Self::map_to_journal_input(tx, currency_code);
-
-        // Preflight domain check for zero-sum invariant:
-        let balance_check = input.lines.iter().map(|line| {
-            (
-                line.currency_code.as_str(),
-                line.direction,
-                line.amount_minor,
-            )
-        });
-        validate_transaction_balance(balance_check).map_err(|err| {
-            PortError::invariant_violation(
-                "marketplace_accounting_bridge.unbalanced_postings",
-                format!("Marketplace transaction cannot be posted to G/L: {err}"),
-            )
-        })?;
-
-        self.journal_port.post_transaction(context, input).await
+        input.validate().map_err(|_| invalid_bridge())?;
+        let response = self
+            .journal
+            .command_port()
+            .post_transaction(context, input.clone())
+            .await?;
+        verify_raw_journal_response(tenant, &input, &response)?;
+        Ok(response)
     }
 
     /// Generates storno reversal in the general ledger for a reversed marketplace transaction.
@@ -134,11 +129,137 @@ impl MarketplaceAccountingBridge {
                 "original_gl_transaction_id must not be nil UUID",
             ));
         }
+        let tenant = write_tenant(&context)?;
+        let tx = &reversal.transaction;
+        validate_source(tenant, tx, &reversal.currency_code)?;
+        let tx_entries: HashMap<_, _> = tx.entries.iter().map(|entry| (entry.id, entry)).collect();
+        let mut linked = HashSet::new();
+        let mut originals = HashSet::new();
+        if reversal.id.is_nil()
+            || reversal.tenant_id != tenant
+            || reversal.transaction_id != tx.id
+            || reversal.order_id != tx.order_id
+            || reversal.source_id != tx.source_id
+            || tx.source_kind != reversal.kind.source_kind()
+            || reversal.reversed_transaction_id.is_nil()
+            || reversal.reversed_transaction_id == tx.id
+            || reversal.total_amount != tx.debit_total_amount
+            || reversal.entries.len() != tx.entries.len()
+            || reversal.entries.iter().any(|link| {
+                link.reversed_entry_id.is_nil()
+                    || tx_entries.contains_key(&link.reversed_entry_id)
+                    || !originals.insert(link.reversed_entry_id)
+                    || !linked.insert(link.entry.id)
+                    || tx_entries.get(&link.entry.id).copied() != Some(&link.entry)
+            })
+        {
+            return Err(invalid_bridge());
+        }
+        let original = self
+            .journal
+            .read_port()
+            .read_transaction(context.clone(), original_gl_transaction_id)
+            .await?;
+        if original.id != original_gl_transaction_id
+            || original.transaction_number != format!("MP-{}", reversal.reversed_transaction_id)
+            || original.document_type != "commission_assessment_batch"
+            || original.document_id != Some(reversal.order_id)
+        {
+            return Err(invalid_bridge());
+        }
+        let mapped = Self::map_to_journal_input(tx, &reversal.currency_code);
+        // A storno reverses all original GL lines, not the requested partial refund.
+        // Never turn a partial correction into a full reversal by calling that port.
+        verify_full_storno_request(tenant, &original, &mapped.lines)?;
         let reason = format!("Marketplace reversal {}: {:?}", reversal.id, reversal.kind);
-        self.journal_port
+        let response = self
+            .journal
+            .command_port()
             .post_storno_reversal(context, original_gl_transaction_id, Some(reason))
-            .await
+            .await?;
+        verify_full_storno_response(tenant, &original, &response)?;
+        Ok(response)
     }
+}
+
+fn invalid_bridge() -> PortError {
+    PortError::invariant_violation(
+        "marketplace_accounting_bridge.unverified_ledger",
+        "Marketplace ledger facts could not be verified for Accounting",
+    )
+}
+
+fn write_tenant(context: &PortContext) -> Result<Uuid, PortError> {
+    context.require_policy(rustok_api::PortCallPolicy::write())?;
+    Uuid::parse_str(&context.tenant_id)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| {
+            PortError::validation(
+                "marketplace_accounting_bridge.tenant_invalid",
+                "tenant_id must be a non-nil UUID",
+            )
+        })
+}
+
+fn validate_source(
+    tenant: Uuid,
+    tx: &MarketplaceLedgerTransactionResponse,
+    input_currency: &str,
+) -> Result<(), PortError> {
+    use crate::dto::MarketplaceLedgerTransactionStatus;
+    let currency = normalize_journal_currency(input_currency).map_err(|_| invalid_bridge())?;
+    if tenant.is_nil()
+        || tx.tenant_id != tenant
+        || tx.id.is_nil()
+        || tx.order_id.is_nil()
+        || tx.source_id.is_nil()
+        || tx.currency_code != currency
+        || tx.status != MarketplaceLedgerTransactionStatus::Posted
+        || tx.entries.is_empty()
+    {
+        return Err(invalid_bridge());
+    }
+    let mut ids = HashSet::new();
+    let mut debit = 0_i64;
+    let mut credit = 0_i64;
+    for entry in &tx.entries {
+        if entry.tenant_id != tenant
+            || entry.transaction_id != tx.id
+            || entry.order_id != tx.order_id
+            || entry.id.is_nil()
+            || !ids.insert(entry.id)
+            || entry.assessment_id.is_nil()
+            || entry.allocation_id.is_nil()
+            || entry.order_line_item_id.is_nil()
+            || entry.currency_code != currency
+            || entry.amount < 0
+        {
+            return Err(invalid_bridge());
+        }
+        match (entry.account_code, entry.seller_id) {
+            (MarketplaceLedgerAccountCode::SellerPayable, Some(seller)) if !seller.is_nil() => {}
+            (
+                MarketplaceLedgerAccountCode::MarketplaceClearing
+                | MarketplaceLedgerAccountCode::PlatformCommissionRevenue,
+                None,
+            ) => {}
+            _ => return Err(invalid_bridge()),
+        }
+        let sum = match entry.direction {
+            MarketplaceLedgerEntryDirection::Debit => &mut debit,
+            MarketplaceLedgerEntryDirection::Credit => &mut credit,
+        };
+        *sum = sum.checked_add(entry.amount).ok_or_else(invalid_bridge)?;
+    }
+    if debit == 0
+        || debit != credit
+        || debit != tx.debit_total_amount
+        || credit != tx.credit_total_amount
+    {
+        return Err(invalid_bridge());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -149,6 +270,7 @@ mod tests {
         MarketplaceLedgerEntryResponse, MarketplaceLedgerTransactionStatus,
     };
     use chrono::{FixedOffset, TimeZone, Utc};
+    use rustok_accounting_ports::validate_transaction_balance;
 
     #[test]
     fn test_map_order_commission_to_balanced_gl() {

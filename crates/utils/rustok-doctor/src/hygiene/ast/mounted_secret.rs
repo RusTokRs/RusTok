@@ -8,8 +8,46 @@ use super::{AstFinding, Severity};
 use crate::catalog::rule::MOUNTED_SECRET_READ_BOUNDARY;
 use crate::syntax::{conditional_attributes, expression_attributes};
 
+mod manifest_file;
 mod remote_credential;
+pub(in crate::hygiene) use manifest_file::scan as scan_manifest_files;
 pub(in crate::hygiene) use remote_credential::{scan as scan_remote, scan_startup};
+
+fn qualified_call<'a>(expr: &'a Expr, path: &[&str], arity: usize) -> Option<&'a syn::ExprCall> {
+    let Expr::Call(call) = expr else { return None };
+    (call.args.len() == arity
+        && !conditional_attributes(&call.attrs)
+        && path_expr(&call.func, path))
+    .then_some(call)
+}
+
+fn plain_binding(pat: &Pat, name: &str) -> bool {
+    matches!(pat, Pat::Ident(binding) if binding.ident == name
+        && binding.by_ref.is_none() && binding.mutability.is_none()
+        && binding.subpat.is_none() && !conditional_attributes(&binding.attrs))
+}
+
+fn root_shadowed(
+    file: &syn::File,
+    root: &str,
+    admitted_import: impl Fn(&syn::ItemUse) -> bool,
+) -> bool {
+    let mut budget = 1024;
+    file.items.iter().any(|item| match item {
+        Item::Mod(module) => module.ident == root,
+        Item::Type(ty) => ty.ident == root,
+        Item::Struct(item) => item.ident == root,
+        Item::Enum(item) => item.ident == root,
+        Item::Union(item) => item.ident == root,
+        Item::Trait(item) => item.ident == root,
+        Item::ExternCrate(item) => item.rename.as_ref().is_some_and(|(_, name)| name == root),
+        Item::Use(item) => {
+            !admitted_import(item)
+                && super::rust_patterns::imports_possible_root_shadow(&item.tree, root, &mut budget)
+        }
+        _ => false,
+    })
+}
 
 fn path_is(path: &syn::Path, names: &[&str]) -> bool {
     path.segments.len() == names.len()

@@ -106,6 +106,9 @@ impl crate::ControlPlaneIdGenerator for CollisionId {
 #[tokio::test]
 async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() {
     let database = Database::connect("sqlite::memory:").await.unwrap();
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -287,6 +290,9 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
 #[tokio::test]
 async fn object_read_rejects_provider_size_and_digest_drift() {
     let database = Database::connect("sqlite::memory:").await.unwrap();
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -362,6 +368,9 @@ async fn object_delete_is_revisioned_idempotent_and_queues_private_bytes() {
     let database = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite database");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -639,6 +648,9 @@ async fn queue_old_gc_fixture(
 #[tokio::test]
 async fn object_gc_never_deletes_a_legacy_named_key_without_exact_publication_evidence() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
+    crate::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&db))
@@ -704,6 +716,9 @@ async fn object_gc_never_deletes_a_legacy_named_key_without_exact_publication_ev
 #[tokio::test]
 async fn object_gc_drains_past_held_prefix_and_revisits_it_after_a_finite_round() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
+    crate::migrations::install_sqlite_platform_state_fixture(&db)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&db))
@@ -850,6 +865,9 @@ async fn object_and_staging_quotas_are_namespace_wide_and_reclaimable() {
     let database = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite database");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -1159,6 +1177,9 @@ async fn object_capability_prepares_and_uses_the_effect_authority() {
     let database = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite database");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -1259,6 +1280,9 @@ async fn object_and_upload_effect_fences_reject_stale_commits() {
     let database = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite database");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -1472,6 +1496,9 @@ async fn upload_completion_and_begin_replay_use_the_idempotency_key() {
     let database = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite database");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))
@@ -1559,6 +1586,9 @@ async fn upload_chunk_replay_does_not_acknowledge_a_purged_namespace() {
     let database = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite database");
+    crate::migrations::install_sqlite_platform_state_fixture(&database)
+        .await
+        .expect("platform composition fixture");
     for migration in ModulesModule.migrations() {
         migration
             .up(&sea_orm_migration::SchemaManager::new(&database))

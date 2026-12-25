@@ -173,6 +173,26 @@ pub async fn update_channel(
     .await
 }
 
+pub async fn replace_publication_locale_policy(
+    token: Option<String>,
+    tenant: Option<String>,
+    channel_id: &str,
+    request: &rustok_channel_ports::ReplaceChannelLocalePolicy,
+) -> Result<rustok_channel_ports::ChannelLocaleProjection, ApiError> {
+    let path = format!("/api/channels/{channel_id}/locale-policy");
+    dispatch(
+        "channel.admin.replace_locale_policy",
+        || {
+            native_server_adapter::channel_replace_locale_policy_native(
+                channel_id.to_owned(),
+                request.clone(),
+            )
+        },
+        || rest_adapter::patch_json(&path, request, token, tenant),
+    )
+    .await
+}
+
 /// Activates or deactivates a channel.
 pub async fn set_channel_active(
     token: Option<String>,

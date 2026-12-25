@@ -1,7 +1,10 @@
 //! Portable read contracts for Flex attached field definitions and governance.
 
+mod attached_values;
 mod definitions;
+mod generic_attached;
 mod policy;
+mod schema_transaction;
 
 #[cfg(any(feature = "grpc-client", feature = "grpc-server"))]
 pub mod grpc;
@@ -13,11 +16,14 @@ use rustok_api::{PortContext, PortError};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use attached_values::*;
 pub use definitions::{FieldDefinitionView, FieldDefinitionViewSource};
+pub use generic_attached::*;
 pub use policy::{
     FlexAttachedFieldPolicy, FlexAttachedFieldPolicyError, FlexAttachedFieldPolicyResolution,
     FlexAttachedFieldPolicyResult, FlexDataClassification,
 };
+pub use schema_transaction::*;
 
 pub const MAX_FLEX_ATTACHED_FIELDS: usize = 50;
 pub const PRODUCT_ENTITY_TYPE: &str = "product";

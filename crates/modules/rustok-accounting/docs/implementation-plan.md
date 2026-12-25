@@ -16,6 +16,13 @@ bounded trial-balance reads with period, opening and closing balances, and
 dimension filters. Operator routes can provision a chart and rules, record,
 find and inspect a journal, reverse a posting and request trial balance.
 
+## Raw journal contract publication (2026-12-24)
+
+- Existing `rustok-accounting-ports` now publishes the actual raw journal/read/storno DTOs, direction and checked validation, alongside the unchanged document-posting contract. The native service remains the owner of accounts, permission admission, receipt, journal linkage and immutable storage.
+- Marketplace Balance consumes the selected `AccountingJournalRuntime` instead of Accounting runtime. It checks the persisted source and exact response postings, omits zero-value lines without inventing a zero-amount journal, and refuses to translate partial refunds into whole-journal storno. Full storno requires an immutable original read and exact inverse posting facts; persisted `reverses_transaction_id` verifies the returned relationship.
+- The bridge remains an explicit capability, not an auto-mounted financial side effect. An explicit raw correction posting is not a linked document refund; no automatic reconciliation or payout processing is introduced.
+- Verification: 156 distinct scoped Rust tests passed, including seven isolated PostgreSQL 16.13 tests. The real Balance + Accounting bridge refused partial storno with no new journal, explicitly posted the exact partial correction, accepted a full zero-fee reversal as a two-line storno and replayed it without duplication. Existing native journal, stock-link and Flex annotation PostgreSQL coverage passed. The portable journal currency grammar matches Core, the pure graph excludes storage/owner runtimes, both strict layouts and 94 source regressions passed. Locked full Marketplace + Commerce financial server/SSR check passed on the merged local main (15m09s including the broad rebuild); the staged architecture gate passed.
+
 ## Release and Data Rollback Readiness
 
 - Rollback unit: Component.
@@ -52,7 +59,25 @@ find and inspect a journal, reverse a posting and request trial balance.
 The optional Flex integration exposes `accounting.document` through the
 existing field-definition and attached-value operations. Accounting owns
 the value and locale storage by posted journal UUID. Read/write permissions
-apply in both modules. See [Document custom fields](../CRATE_API.md#document-custom-fields).
+apply in both modules. The selected native value/attribution port consumes a
+portable generic Flex schema port, with exact scope, locale and authenticated
+actor evidence, read snapshot, same transaction schema fence and rollback.
+No concrete Flex runtime dependency is added outside isolated tests; posted
+ledger facts remain immutable. CodeGraph identified the host read/update/clear
+and Accounting attribution resolver; source verification now rejects direct
+host owner construction. Explicit missing providers fail closed rather than
+selecting another local participant. Verification: 37 SQLite/unit/GraphQL
+tests and 3 isolated PostgreSQL cases passed, including exact locale and
+tenant, a previously unused `sr-Latn-RS` value with the English row unchanged,
+rejection of `und` and noncanonical tags, schema-generation contention,
+foreign schema and receipt rejection,
+transaction rollback, all-definition deactivation and journal invariance.
+The native arbitrary-locale test does not claim live Tenant registration or
+Channel-specific policy; those remain the common language acceptance gate.
+The locked server library profile `mod-flex,mod-accounting,mod-digital_key`
+compiled; the FBA table/layout, multilingual and standalone source guards,
+documentation and staged architecture gate passed.
+See [Document custom fields](../CRATE_API.md#document-custom-fields).
 
 ## Verification
 

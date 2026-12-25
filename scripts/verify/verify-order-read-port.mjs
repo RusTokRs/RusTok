@@ -210,8 +210,8 @@ for (const [source, value, label] of [
   [httpRuntime, "fn order_read_port(&self)", "HTTP port getter"],
   [
     serverRuntime,
-    "CommerceOrderReadRuntime::in_process(",
-    "server composition",
+    "CommerceOrderReadRuntime::in_process_with_runtime(",
+    "server composition using selected native Order participant",
   ],
   [adminOrders, ".list_order_projections(", "admin order list port call"],
   [adminOrders, ".read_order_projection(", "admin order detail port call"],

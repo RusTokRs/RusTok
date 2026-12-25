@@ -97,7 +97,7 @@ async fn seed_tenant(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) {
 }
 
 async fn create_channel(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) -> ChannelResponse {
-    ChannelService::new(db.clone())
+    selected_channel_service(db.clone())
         .create_channel(CreateChannelInput {
             tenant_id,
             slug: slug.to_string(),
@@ -113,7 +113,7 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
     let db = setup_channel_db().await;
     let tenant = Uuid::new_v4();
     seed_tenant(&db, tenant, "localized").await;
-    let base = ChannelService::new(db.clone());
+    let base = selected_channel_service(db.clone());
     let channel = create_channel(&db, tenant, "web").await;
     let policy = base
         .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
@@ -326,7 +326,7 @@ async fn legacy_channel_and_policy_names_are_preserved_but_not_runtime_fallbacks
         let name: String = row.try_get("", "name").expect("original name");
         assert_eq!(name, expected);
     }
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     assert_eq!(
         service.get_channel(channel).await.expect("channel").name,
         "web"
@@ -418,7 +418,7 @@ async fn pin_created_at(db: &DatabaseConnection, channel_id: Uuid, timestamp: &s
 }
 
 async fn add_web_target(db: &DatabaseConnection, channel_id: Uuid, host: &str, is_primary: bool) {
-    ChannelService::new(db.clone())
+    selected_channel_service(db.clone())
         .add_target(
             channel_id,
             CreateChannelTargetInput {
@@ -540,7 +540,7 @@ async fn direct_writes_enforce_default_activity_and_target_tenant_scope() {
     .await;
     assert!(error.contains("fk_channel_targets_tenant_channel"));
 
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     service.delete_channel(tenant, first.id).await.unwrap();
     let remaining = db
         .query_one_raw(Statement::from_sql_and_values(
@@ -563,7 +563,7 @@ async fn target_identity_migration_rejects_duplicates_without_deleting_data() {
     seed_tenant(&db, tenant, "target-identity-migration").await;
     let first = create_channel(&db, tenant, "first").await;
     let second = create_channel(&db, tenant, "second").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let input = || CreateChannelTargetInput {
         target_type: "mobile_app".into(),
         value: "App.Example".into(),
@@ -619,7 +619,7 @@ async fn rule_tenant_scope_migration_round_trip() {
     let other = Uuid::new_v4();
     seed_tenant(&db, tenant, "rule-scope").await;
     seed_tenant(&db, other, "rule-scope-other").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let mut channels = Vec::new();
     for (tenant_id, slug) in [
         (tenant, "default"),
@@ -775,7 +775,7 @@ async fn oauth_binding_tenant_scope_is_enforced_and_migration_is_reversible() {
         .await
         .unwrap();
     }
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let binding = service
         .bind_oauth_app(
             channel.id,
@@ -873,7 +873,7 @@ async fn only_one_active_policy_set_per_tenant() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
 
     service
         .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
@@ -911,7 +911,7 @@ async fn rejected_active_policy_creation_preserves_the_active_set_and_retry_is_a
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "policy-rollback").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let input = |slug: &str, name: &str, is_active| CreateChannelResolutionPolicySetInput {
         tenant_id,
         slug: slug.into(),
@@ -979,7 +979,7 @@ async fn deactivating_the_default_promotes_the_oldest_active_channel() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
 
     let default_channel = create_channel(&db, tenant_id, "default").await;
     let promoted = create_channel(&db, tenant_id, "promoted").await;
@@ -1016,7 +1016,7 @@ async fn deactivating_the_last_active_channel_clears_the_default() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
 
     let only_channel = create_channel(&db, tenant_id, "only").await;
     assert!(only_channel.is_default);
@@ -1041,7 +1041,7 @@ async fn reactivation_restores_only_a_missing_default() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let first = create_channel(&db, tenant_id, "first").await;
     let second = create_channel(&db, tenant_id, "second").await;
 
@@ -1088,7 +1088,7 @@ async fn deleting_the_default_promotes_the_oldest_active_channel() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
 
     let default_channel = create_channel(&db, tenant_id, "default").await;
     let promoted = create_channel(&db, tenant_id, "promoted").await;
@@ -1118,7 +1118,7 @@ async fn a_web_host_can_only_be_claimed_once_per_tenant() {
     let second = create_channel(&db, tenant_id, "second").await;
     add_web_target(&db, first.id, "shop.example.test", true).await;
 
-    let error = ChannelService::new(db.clone())
+    let error = selected_channel_service(db.clone())
         .add_target(
             second.id,
             CreateChannelTargetInput {
@@ -1159,7 +1159,7 @@ async fn adding_a_second_primary_target_demotes_the_previous_one() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
 
     let channel = create_channel(&db, tenant_id, "channel").await;
     add_web_target(&db, channel.id, "first.example.test", true).await;
@@ -1187,7 +1187,7 @@ async fn rejected_primary_target_update_keeps_the_old_primary_and_host() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "target-update").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
     let channel = create_channel(&db, tenant_id, "channel").await;
     let other = create_channel(&db, tenant_id, "other").await;
     add_web_target(&db, channel.id, "old.example.test", true).await;
@@ -1235,7 +1235,7 @@ async fn channel_settings_must_be_a_json_object() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
 
     let created = service
         .create_channel(CreateChannelInput {
@@ -1285,7 +1285,7 @@ async fn removing_a_resolution_rule_twice_answers_not_found() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
     seed_tenant(&db, tenant_id, "tenant").await;
-    let service = ChannelService::new(db.clone());
+    let service = selected_channel_service(db.clone());
 
     let channel = create_channel(&db, tenant_id, "channel").await;
     let policy_set = service
@@ -1354,4 +1354,10 @@ async fn channel_translation_provider_round_trip_on_sqlite()
     seed_tenant(&db, tenant, "translation-owner").await;
     seed_tenant(&db, other, "translation-other").await;
     translation::round_trip(&db, tenant, other).await
+}
+
+fn selected_channel_service(db: sea_orm::DatabaseConnection) -> ChannelService {
+    ChannelService::new(db).with_oauth_reference(Some(
+        rustok_auth::in_process_oauth_application_reference_port(),
+    ))
 }

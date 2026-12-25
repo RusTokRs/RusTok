@@ -387,6 +387,7 @@ pub async fn complete_cart_checkout(
             runtime.event_bus(),
             runtime.cart_shipping_runtime(),
         )
+        .with_order_native_runtime(runtime.order_native_runtime.clone())
         .with_customer_read_port(runtime.customer_read_port.clone())
         .with_product_catalog_read_port(runtime.selected_product_catalog_read_port.clone())
         .with_pricing_read_port(runtime.pricing_read_port.clone())

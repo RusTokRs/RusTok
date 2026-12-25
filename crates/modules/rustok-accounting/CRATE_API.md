@@ -2,15 +2,16 @@
 
 ## Public Modules
 
-`controllers`, `document_fields`, `domain`, `dto`, `error`, `events`, `migrations`, `module`,
+`controllers`, `domain`, `dto`, `error`, `events`, `migrations`, `module`,
 and `ports`.
 
 ## Platform Capability Bindings
 
 - `AccountingModule` declares optional native registration and permissions.
 - `AccountingMigrationSource` contributes the tenant-local journal schema.
-- `AccountingJournalService` implements `AccountingJournalPort` and
-  `AccountingBalanceReadPort`. It owns storage, replay and rule resolution.
+- `AccountingJournalService` implements the portable `AccountingJournalPort`,
+  `AccountingJournalReadPort` and native `AccountingBalanceReadPort`. It owns storage, replay and rule resolution.
+- `in_process_accounting_journal_runtime` supplies the selected native raw journal read/command pair; the DTOs and validation live in `rustok-accounting-ports`.
 - `in_process_document_posting_port` supplies the embedded implementation of
   the [document posting contract](./ports/README.md).
 - The host registers `controllers::axum_router` from the package manifest.
@@ -25,7 +26,7 @@ provided and applies the chart's dimension requirements.
 
 ## Primary Public Types and Signatures
 
-- `AccountingJournalPort::{post_transaction,post_storno_reversal}`
+- `AccountingJournalPort::{post_transaction,post_storno_reversal}` and `AccountingJournalReadPort::read_transaction` in `rustok-accounting-ports`
 - `rustok_accounting_ports::AccountingDocumentPostingPort::post_document`
   applies the tenant rule and returns the committed journal UUID.
 - `AccountingDocumentPostingPort::post_linked_refund` posts a refund against a
@@ -77,7 +78,7 @@ provided and applies the chart's dimension requirements.
   identifies journal replay. Entries produced by an already committed receipt
   survive lost responses without a second financial effect.
 - A generated journal number belongs to the committing transaction. A rollback
-  leaves the number available. One storno is permitted per original entry.
+  leaves the number available. One full storno is permitted per original journal; `reverses_transaction_id` reports the persisted link. Partial corrections never use full storno.
 
 ### Events / Outbox Side Effects
 
@@ -198,11 +199,18 @@ means no classified posting; a failed read is not an empty result.
 Use the Flex attached entity type `accounting.document` with the posted
 Accounting journal transaction UUID as `entityId`. This applies to every
 journal document type. Flex owns definitions and validation. Accounting stores
-annotations separately and records the last authenticated editor. GraphQL
+annotations separately and records the last authenticated editor. The portable
+`AccountingDocumentAnnotationsPort<T>` is selected once by the host and uses
+the selected `FlexGenericSchemaTransactionPort<T>` on the same owner-admitted
+transaction. The native participant validates the returned tenant/donor schema
+and locks the Flex generation before touching annotations. The read, update,
+clear and editor proofs bind the exact document, locale and actor as applicable;
+foreign evidence or an unavailable participant fails closed. GraphQL
 `accountingDocumentAnnotationEditor(journalId:)` returns that user's ID to
 direct operators with `accounting:read` and `flex_entries:read` when both modules
 are enabled for the tenant. The query returns null for an unedited document.
-Annotation changes preserve the document date, source ID, journal number and
+Clear does not require an active definition or remove the journal; it retains
+the authenticated editor. Annotation changes preserve the document date, source ID, journal number and
 debit/credit lines.
 
 Use `createFieldDefinition` and other field-definition operations to configure

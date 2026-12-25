@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     FieldDefRegistry, FlexAttachedFieldPolicyError, FlexAttachedFieldPolicyResolution,
-    MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT, field_definition_from_source, list_field_definitions,
+    MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT, field_definition_from_source,
     resolve_attached_field_policy_resolutions,
 };
 
@@ -52,7 +52,9 @@ impl FlexAttachedSchemaReadPort for FlexAttachedFieldReadService {
         entity_type: &str,
     ) -> Result<FlexAttachedSchema, PortError> {
         let tenant_id = attached_read_tenant(&context)?;
-        let definitions = list_field_definitions(&self.registry, &self.db, tenant_id, entity_type)
+        let service = self.registry.get(entity_type).map_err(schema_error)?;
+        let definitions = service
+            .list_active(&self.db, tenant_id)
             .await
             .map_err(schema_error)?;
         verified_schema(tenant_id, entity_type, definitions)
@@ -64,8 +66,13 @@ pub(crate) fn verified_schema(
     entity_type: &str,
     mut definitions: Vec<FieldDefinitionView>,
 ) -> Result<FlexAttachedSchema, PortError> {
-    definitions.retain(|definition| definition.is_active);
-    definitions.sort_by_key(|definition| (definition.position, definition.id));
+    definitions.sort_by(|left, right| {
+        (left.position, left.field_key.as_str(), left.id).cmp(&(
+            right.position,
+            right.field_key.as_str(),
+            right.id,
+        ))
+    });
     let schema = FlexAttachedSchema {
         tenant_id,
         entity_type: entity_type.to_owned(),

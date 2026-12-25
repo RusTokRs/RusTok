@@ -53,6 +53,27 @@ pub struct InProcessCheckoutOrderCompensationPort {
 }
 
 impl InProcessCheckoutOrderCompensationPort {
+    pub fn new_with_runtime(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        runtime: Option<crate::OrderServiceRuntime>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(checkout_owner_context_impl::InProcessCheckoutOrderCompensationPort::new_with_runtime(db, event_bus, runtime)),
+        }
+    }
+
+    pub fn with_local_effect_and_runtime(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+        runtime: Option<crate::OrderServiceRuntime>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(checkout_owner_context_impl::InProcessCheckoutOrderCompensationPort::with_local_effect_and_runtime(db, event_bus, effect, runtime)),
+        }
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             inner: checkout_owner_context_impl::in_process_checkout_order_compensation_port(

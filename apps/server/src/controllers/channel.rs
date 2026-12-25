@@ -42,6 +42,7 @@ async fn bootstrap(
     ensure_channel_manage_access(tenant.id, &current)?;
 
     let service = ChannelService::new(ctx.db_clone())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales));
     let service = match &resolved_locale {
         Some(Extension(resolved)) => service.with_effective_locale(channel_write_locale(resolved)?),
@@ -52,36 +53,59 @@ async fn bootstrap(
         .await
         .map_err(map_channel_error)?;
 
-    let mut oauth_apps = rustok_auth_ports::embedded::read_active_oauth_application_options(
-        ctx.db(),
-        tenant.id,
-        resolved_locale
-            .as_ref()
-            .map(|Extension(resolved)| resolved.effective_locale.as_str()),
-        Some(
-            site_locales
+    let oauth_reader = ctx
+        .shared_get::<rustok_auth_ports::SharedOAuthApplicationReadPort>()
+        .ok_or_else(|| {
+            map_channel_error(rustok_channel::ChannelError::OAuthReferenceUnavailable)
+        })?;
+    let directory = oauth_reader
+        .read_active_oauth_application_options(
+            tenant.id,
+            resolved_locale
                 .as_ref()
-                .map_or(tenant.default_locale.as_str(), |policy| {
-                    policy.default_locale()
-                }),
-        ),
-    )
-    .await
-    .map_err(Error::from)?
-    .into_iter()
-    .map(|app| AvailableChannelOauthAppItem {
-        id: app.id,
-        name: app.name.clone(),
-        slug: app.slug.clone(),
-        app_type: app.app_type.clone(),
-        is_active: app.is_active,
-    })
-    .collect::<Vec<_>>();
+                .map(|Extension(resolved)| resolved.effective_locale.as_str()),
+            Some(
+                site_locales
+                    .as_ref()
+                    .map_or(tenant.default_locale.as_str(), |policy| {
+                        policy.default_locale()
+                    }),
+            ),
+        )
+        .await
+        .map_err(map_oauth_read_error)?;
+    directory
+        .verify_scope(tenant.id)
+        .map_err(map_oauth_read_error)?;
+    let mut oauth_apps = directory
+        .options
+        .into_iter()
+        .map(|app| AvailableChannelOauthAppItem {
+            id: app.id,
+            name: app.name.clone(),
+            slug: app.slug.clone(),
+            app_type: app.app_type.clone(),
+            is_active: app.is_active,
+        })
+        .collect::<Vec<_>>();
     oauth_apps.sort_by(|left, right| left.slug.cmp(&right.slug));
 
     Ok(json_response(ChannelBootstrapResponse::<
         crate::context::ChannelContext,
     > {
+        tenant_locales: site_locales
+            .as_ref()
+            .map(|policy| {
+                policy
+                    .enabled_locales()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|| vec![tenant.default_locale.clone()]),
+        tenant_default_locale: site_locales
+            .as_ref()
+            .map(|policy| policy.default_locale().to_owned())
+            .unwrap_or_else(|| tenant.default_locale.clone()),
         current_channel,
         channels: catalog.channels,
         channel_page: catalog.channel_page,
@@ -135,6 +159,7 @@ async fn create_channel(
     }
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let expected_locale = input.expected_name_locale.take();
@@ -174,6 +199,7 @@ async fn update_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let edit = input.name_edit.clone();
@@ -184,6 +210,51 @@ async fn update_channel(
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
 
     Ok(json_response(channel))
+}
+
+/// Revisioned Channel publication language policy; this is not a generic settings write.
+async fn replace_channel_locale_policy(
+    State(ctx): State<ServerRuntimeContext>,
+    CurrentTenant(tenant): CurrentTenant,
+    current: CurrentUser,
+    Path(channel_id): Path<Uuid>,
+    Json(request): Json<rustok_channel_ports::ReplaceChannelLocalePolicy>,
+) -> Result<Response> {
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_channel_ports::{CHANNEL_LOCALE_POLICY_WRITE_CLAIM, SharedChannelLocalePolicyPort};
+    ensure_channel_manage_access(tenant.id, &current)?;
+    if !current.principal_kind.is_direct_user() {
+        return Err(forbidden_error(
+            "A direct operator must configure Channel languages",
+        ));
+    }
+    let provider = ctx
+        .shared_get::<Option<SharedChannelLocalePolicyPort>>()
+        .unwrap_or_else(|| ctx.shared_get::<SharedChannelLocalePolicyPort>())
+        .ok_or_else(|| Error::Message("Selected Channel language provider unavailable".into()))?;
+    let context = PortContext::new(
+        tenant.id.to_string(),
+        PortActor::user(current.user.id.to_string()),
+        &tenant.default_locale,
+        Uuid::new_v4().to_string(),
+    )
+    .with_claim(CHANNEL_LOCALE_POLICY_WRITE_CLAIM)
+    .with_deadline(std::time::Duration::from_secs(5));
+    let proof = provider
+        .replace_publication_locale_policy(context, channel_id, request.clone())
+        .await
+        .map_err(|error| match error.kind {
+            PortErrorKind::Validation => Error::BadRequest(error.message),
+            PortErrorKind::Conflict => Error::Conflict(error.message),
+            PortErrorKind::NotFound => Error::NotFound,
+            PortErrorKind::Forbidden => forbidden_error(&error.message),
+            _ => Error::Message("Channel language settings unavailable".into()),
+        })?;
+    proof
+        .verify_replacement(tenant.id, channel_id, &request)
+        .map_err(|_| Error::Message("Channel language write proof mismatch".into()))?;
+    invalidate_channel_resolution_cache(&ctx, tenant.id).await;
+    Ok(json_response(proof))
 }
 
 /// Activates or deactivates a channel.
@@ -211,6 +282,7 @@ async fn set_channel_active(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
@@ -246,6 +318,7 @@ async fn delete_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
@@ -284,7 +357,7 @@ async fn create_target(
         ));
     }
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     let target: ChannelTargetResponse = service
         .add_target_for_tenant_checked(tenant.id, channel_id, input, request.expected)
         .await
@@ -313,6 +386,7 @@ async fn set_default_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
@@ -351,7 +425,8 @@ async fn update_target(
         ));
     }
 
-    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_oauth_reference(ctx.shared_get());
     let target: ChannelTargetResponse = service
         .update_target_for_tenant_checked(tenant.id, channel_id, target_id, input, request.expected)
         .await
@@ -398,7 +473,8 @@ async fn delete_target_with_expectation(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get());
+    let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_oauth_reference(ctx.shared_get());
     let target: ChannelTargetResponse = service
         .delete_target_for_tenant_checked(tenant.id, channel_id, target_id, expected)
         .await
@@ -441,7 +517,7 @@ async fn bind_oauth_app(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     let binding = service
         .bind_oauth_app_for_tenant_checked(tenant.id, channel_id, input, request.expected)
         .await
@@ -488,7 +564,7 @@ async fn delete_oauth_app_binding_with_expectation(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     let binding = service
         .revoke_oauth_app_binding_for_tenant_checked(tenant.id, channel_id, binding_id, expected)
         .await
@@ -524,6 +600,7 @@ async fn create_resolution_policy_set(
     }
 
     let service = ChannelService::new(ctx.db_clone())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let expected_locale = input.expected_name_locale.take();
@@ -550,6 +627,7 @@ async fn rename_resolution_policy_set(
 ) -> Result<Response> {
     ensure_channel_manage_access(tenant.id, &current)?;
     let policy_set = ChannelService::new(ctx.db_clone())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?)
         .rename_resolution_policy_set_with_name_edit(
@@ -583,7 +661,7 @@ async fn create_resolution_rule(
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, input.action_channel_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     let rule = service
         .create_resolution_rule_for_tenant(
             tenant.id,
@@ -619,7 +697,7 @@ async fn update_resolution_rule(
         ensure_channel_belongs_to_tenant(&ctx, tenant.id, edit.value).await?;
     }
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     let rule = service
         .update_resolution_rule_for_tenant(
             tenant.id,
@@ -652,7 +730,7 @@ async fn reorder_resolution_rules(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     let rules = service
         .reorder_resolution_rules_for_tenant(
             tenant.id,
@@ -688,6 +766,7 @@ async fn activate_resolution_policy_set(
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
 
     let service = ChannelService::new(ctx.db_clone())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let policy_set = service
@@ -709,6 +788,7 @@ async fn delete_resolution_policy_set(
 ) -> Result<Response> {
     ensure_channel_manage_access(tenant.id, &current)?;
     let service = ChannelService::new(ctx.db_clone())
+        .with_oauth_reference(ctx.shared_get())
         .with_name_fallback_locale(channel_site_default(&site_locales))
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let policy = service
@@ -736,7 +816,7 @@ async fn delete_resolution_rule(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     let rule = service
         .remove_resolution_rule_for_tenant(tenant.id, policy_set_id, rule_id)
         .await
@@ -771,7 +851,7 @@ async fn ensure_channel_belongs_to_tenant(
     tenant_id: Uuid,
     channel_id: Uuid,
 ) -> Result<ChannelResponse> {
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     let channel = service
         .get_channel_for_tenant(tenant_id, channel_id)
         .await
@@ -784,12 +864,21 @@ async fn ensure_policy_set_belongs_to_tenant(
     tenant_id: Uuid,
     policy_set_id: Uuid,
 ) -> Result<()> {
-    let service = ChannelService::new(ctx.db_clone());
+    let service = ChannelService::new(ctx.db_clone()).with_oauth_reference(ctx.shared_get());
     service
         .get_resolution_policy_set_for_tenant(tenant_id, policy_set_id)
         .await
         .map_err(map_channel_error)?;
     Ok(())
+}
+
+fn map_oauth_read_error(error: rustok_api::PortError) -> Error {
+    tracing::error!(code = %error.code, "Channel Auth reference read failed");
+    if error.kind == rustok_api::PortErrorKind::Unavailable {
+        map_channel_error(rustok_channel::ChannelError::OAuthReferenceUnavailable)
+    } else {
+        map_channel_error(rustok_channel::ChannelError::OAuthReferenceInvalid)
+    }
 }
 
 fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
@@ -840,6 +929,12 @@ fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
             "channel_conflict",
             "The requested channel resource conflicts with an existing resource",
         )),
+        ChannelError::OAuthReferenceUnavailable => http_error(rustok_web::HttpError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "channel_oauth_reference_unavailable",
+            "OAuth application reference is unavailable",
+        )),
+        ChannelError::OAuthReferenceInvalid => Error::InternalServerError,
         ChannelError::Database(_error) => {
             tracing::error!(
                 error_code = "channel_database_operation_failed",
@@ -884,6 +979,10 @@ pub fn router() -> crate::routes::ServerRouter {
         .route(
             "/api/channels/{channel_id}/default",
             post(set_default_channel),
+        )
+        .route(
+            "/api/channels/{channel_id}/locale-policy",
+            patch(replace_channel_locale_policy),
         )
         .route("/api/channels/{channel_id}/targets", post(create_target))
         .route(

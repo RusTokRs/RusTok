@@ -587,7 +587,7 @@ mod tests {
                 .expect("taxonomy migration should apply");
         }
         // Apply the real Flex-owned prerequisite of Forum's cache generation trigger.
-        flex::cache_generation::create_field_definition_cache_generation_table(&manager)
+        crate::field_cache_test_support::create_field_definition_cache_generation_table(&manager)
             .await
             .expect("Flex cache generation prerequisite should apply");
         for migration in migrations::migrations() {

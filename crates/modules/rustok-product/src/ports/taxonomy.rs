@@ -73,7 +73,8 @@ impl AsTaxonomyConnection for crate::services::write_transaction::ProductWriteTr
 /// Shared Product Taxonomy provider selected by the host composition.
 pub type SharedProductTaxonomyPort = Arc<NativeProductTaxonomyPort>;
 
-/// Distribution binds the native provider to the host's database.
+/// Explicit host override. The default native adapter is materialized after
+/// selected Category lifecycle cleanup has been composed, not by this factory.
 #[derive(Clone, Copy)]
 pub struct ProductTaxonomyPortFactory(pub fn(DatabaseConnection) -> SharedProductTaxonomyPort);
 

@@ -856,10 +856,10 @@ fn order_service_from_context(
             );
             ServerFnError::new("Commerce order-change runtime is temporarily unavailable")
         })?;
-    Ok(rustok_order::OrderService::new(
-        runtime_ctx.db_clone(),
-        event_bus,
-    ))
+    Ok(
+        rustok_order::OrderService::new(runtime_ctx.db_clone(), event_bus)
+            .with_native_runtime(runtime_ctx.shared_get()),
+    )
 }
 
 struct OrderChangeOwnerErrorContext<'a> {

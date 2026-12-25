@@ -659,14 +659,39 @@ async fn postgres_obsolete_remote_heartbeat_is_rejected_without_renewal() {
 async fn manual_stage_report_checks_current_owner_before_receipt_and_rejects_new_owner_evidence_report()
  {
     let database = Database::connect("sqlite::memory:").await.unwrap();
-    database.execute_unprepared(
-        "CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, artifact_origin TEXT NOT NULL);
-         CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal TEXT NOT NULL);
-         CREATE TABLE registry_validation_stage_report_operations (request_id TEXT NOT NULL, expected_revision INTEGER NOT NULL, idempotency_key TEXT NOT NULL, actor_id TEXT NOT NULL, trace_id TEXT NOT NULL, correlation_id TEXT NOT NULL, actor_principal TEXT NOT NULL, stage_key TEXT NOT NULL, status TEXT NOT NULL, reason_code TEXT NULL, requeue BOOLEAN NOT NULL, stage_id TEXT NOT NULL, resulting_request_revision INTEGER NOT NULL);
+    verify_manual_stage_report_receipts(database).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable RUSTOK_MODULES_TEST_DATABASE_URL with CREATE DATABASE privileges"]
+async fn postgres_manual_stage_report_receipt_replays_only_exact_owner_outcome() {
+    use rustok_test_utils::{
+        postgres_fixture::with_postgres_database, unique_postgres_database_name,
+    };
+    let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap();
+    let name = unique_postgres_database_name("stage_report_receipt");
+    with_postgres_database(&url, &name, |fixture| async move {
+        verify_manual_stage_report_receipts(fixture.connection()).await;
+        Ok::<(), sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn verify_manual_stage_report_receipts(database: sea_orm::DatabaseConnection) {
+    let backend = SupportedBackend::new(database.get_database_backend()).unwrap();
+    let (uuid, json, timestamp) = match backend {
+        SupportedBackend::Sqlite => ("TEXT", "TEXT", "TEXT"),
+        SupportedBackend::Postgres => ("UUID", "JSONB", "TIMESTAMPTZ"),
+    };
+    database.execute_unprepared(&format!(
+        "CREATE TABLE registry_publish_requests (id TEXT PRIMARY KEY, slug TEXT NOT NULL, version TEXT NOT NULL, revision BIGINT NOT NULL, status TEXT NOT NULL, artifact_origin TEXT NOT NULL);
+         CREATE TABLE registry_module_owners (slug TEXT PRIMARY KEY, owner_principal {json} NOT NULL);
+         CREATE TABLE registry_validation_stage_report_operations (operation_id {uuid} PRIMARY KEY, request_id TEXT NOT NULL, expected_revision BIGINT NOT NULL, idempotency_key {uuid} NOT NULL, actor_id {uuid} NOT NULL, trace_id TEXT NOT NULL, correlation_id {uuid} NOT NULL, actor_principal {json} NOT NULL, stage_key TEXT NOT NULL, status TEXT NOT NULL, reason_code TEXT NULL, requeue BOOLEAN NOT NULL, stage_id TEXT NOT NULL, resulting_request_revision BIGINT NOT NULL, committed_at {timestamp} NOT NULL);
          CREATE TABLE registry_validation_stages (id TEXT PRIMARY KEY, request_id TEXT NOT NULL, stage_key TEXT NOT NULL, status TEXT NOT NULL);
          INSERT INTO registry_validation_stages VALUES ('stage-1','request-1','compile_smoke','running');
          INSERT INTO registry_publish_requests VALUES ('request-1', 'sample-module', '1.0.0', 5, 'approved', 'platform_built');"
-    ).await.unwrap();
+    )).await.unwrap();
     let actor_id = Uuid::new_v4();
     let key = Uuid::new_v4();
     let actor =
@@ -689,19 +714,44 @@ async fn manual_stage_report_checks_current_owner_before_receipt_and_rejects_new
         requeue: false,
     };
     let service = SeaOrmModuleGovernanceService::new(database.clone());
-    database.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
-        "INSERT INTO registry_validation_stage_report_operations VALUES ('request-1', 4, ?, ?, 'test:manual-stage', ?, ?, 'compile_smoke', 'running', NULL, false, 'stage-1', 5)",
-        [key.to_string().into(), actor_id.to_string().into(), key.to_string().into(), actor.to_string().into()]
-    )).await.unwrap();
+    // Construct a historical report through the actual receipt writer. All
+    // currently owner-evidence stages disallow a fresh manual report.
+    let tx = database.begin().await.unwrap();
+    let written = record_validation_stage_report_receipt(
+        &ControlPlaneInfrastructure::default(),
+        &tx,
+        backend,
+        backend.now_sql(),
+        &ValidationStageReportReceipt {
+            request_id: &command.request_id,
+            expected_revision: command.expected_revision,
+            context: &command.context,
+            actor_principal: &command.actor_principal,
+            stage_key: &command.stage_key,
+            status: &command.status,
+            reason_code: None,
+            requeue: false,
+        },
+        "stage-1",
+        5,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(written.stage_id, "stage-1");
+    assert_eq!(written.resulting_request_revision, 5);
     assert_eq!(
         service.report_validation_stage(command.clone()).await,
         Err(ModuleGovernanceError::PublishRequestReviewUnauthorized)
     );
     database
         .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO registry_module_owners VALUES ('sample-module', ?)",
-            [actor.to_string().into()],
+            backend.db_backend(),
+            format!(
+                "INSERT INTO registry_module_owners VALUES ('sample-module', {})",
+                backend.placeholder(1)
+            ),
+            [Value::Json(Some(Box::new(actor.clone())))],
         ))
         .await
         .unwrap();
@@ -713,6 +763,61 @@ async fn manual_stage_report_checks_current_owner_before_receipt_and_rejects_new
     assert_eq!(original.stage_id, "stage-1");
     assert_eq!(original.status, "running");
     assert_eq!(original.resulting_request_revision, 5);
+    for (corrupt, restore) in [
+        (
+            "UPDATE registry_validation_stages SET request_id='other'",
+            "UPDATE registry_validation_stages SET request_id='request-1'",
+        ),
+        (
+            "UPDATE registry_validation_stages SET stage_key='other'",
+            "UPDATE registry_validation_stages SET stage_key='compile_smoke'",
+        ),
+        (
+            "UPDATE registry_validation_stages SET status='passed'",
+            "UPDATE registry_validation_stages SET status='running'",
+        ),
+        (
+            "UPDATE registry_validation_stage_report_operations SET resulting_request_revision=6",
+            "UPDATE registry_validation_stage_report_operations SET resulting_request_revision=5",
+        ),
+    ] {
+        database.execute_unprepared(corrupt).await.unwrap();
+        assert!(
+            matches!(
+                service.report_validation_stage(command.clone()).await,
+                Err(ModuleGovernanceError::Store(_))
+            ),
+            "{corrupt}"
+        );
+        database.execute_unprepared(restore).await.unwrap();
+    }
+    database
+        .execute_unprepared(
+            "INSERT INTO registry_validation_stage_report_operations
+         SELECT '00000000-0000-0000-0000-000000000001', request_id, expected_revision-1, '00000000-0000-0000-0000-000000000002', actor_id,
+         trace_id, correlation_id, actor_principal, stage_key, status, reason_code,
+         requeue, stage_id, resulting_request_revision, committed_at
+         FROM registry_validation_stage_report_operations",
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.report_validation_stage(command.clone()).await,
+        Err(ModuleGovernanceError::Store(_))
+    ));
+    database.execute_unprepared("DELETE FROM registry_validation_stage_report_operations WHERE operation_id='00000000-0000-0000-0000-000000000001'").await.unwrap();
+
+    // A later valid request revision may change the historical stage's status;
+    // replay still returns the original exact result, not the current projection.
+    database.execute_unprepared("UPDATE registry_publish_requests SET revision=6; UPDATE registry_validation_stages SET status='passed'").await.unwrap();
+    assert_eq!(
+        service
+            .report_validation_stage(command.clone())
+            .await
+            .unwrap(),
+        original
+    );
+    database.execute_unprepared("UPDATE registry_publish_requests SET revision=5; UPDATE registry_validation_stages SET status='running'").await.unwrap();
     let mut fresh = command.clone();
     fresh.context.idempotency_key = Uuid::new_v4();
     assert_eq!(
@@ -733,11 +838,14 @@ async fn manual_stage_report_checks_current_owner_before_receipt_and_rejects_new
     );
     database
         .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "UPDATE registry_module_owners SET owner_principal = ?",
-            [serde_json::json!({"kind":"user","user_id":Uuid::new_v4()})
-                .to_string()
-                .into()],
+            backend.db_backend(),
+            format!(
+                "UPDATE registry_module_owners SET owner_principal = {}",
+                backend.placeholder(1)
+            ),
+            [Value::Json(Some(Box::new(
+                serde_json::json!({"kind":"user","user_id":Uuid::new_v4()}),
+            )))],
         ))
         .await
         .unwrap();

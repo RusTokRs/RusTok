@@ -37,7 +37,6 @@ use crate::services::auth_lifecycle::{
 use crate::services::email::{
     email_service_from_ctx, spawn_email_change_notification_send, spawn_email_verification,
 };
-use crate::services::flex_attached_values::FlexAttachedValuesService;
 use crate::services::rbac_cache_invalidation::publish_user_rbac_invalidation;
 use crate::services::rbac_committed_mutations::fence_unconfirmed_user_rbac_commit;
 use crate::services::rbac_invalidation_generation::{
@@ -47,6 +46,7 @@ use crate::services::rbac_request_scope::{
     OAuthCredentialEvidence, credential_for_admin, ensure_admin_email_verification, role_for,
 };
 use crate::services::rbac_service::RbacService;
+use crate::services::user_field_service::UserFieldService;
 
 use super::{
     ServerAuthAdminMutationProvider, super_admin_guard::ensure_active_super_admin_continuity,
@@ -849,6 +849,51 @@ impl ServerAuthAdminMutationProvider {
         Ok(())
     }
 
+    /// Consume the host's finalized participant. Detached tests may explicitly
+    /// supply one in their context; this path never constructs a Flex provider.
+    fn selected_user_flex_port(
+        &self,
+    ) -> Result<
+        Option<flex_ports::SharedFlexAttachedValuesTransactionPort<sea_orm::DatabaseTransaction>>,
+        AuthAdminMutationError,
+    > {
+        let runtime = self.runtime()?;
+        if let Ok(host) = crate::services::host_runtime::host_runtime_context_from_context(&runtime)
+        {
+            return Ok(host.shared_get());
+        }
+        Ok(runtime.shared_get())
+    }
+
+    fn allow_user_flex_write(
+        availability: Option<&rustok_rbac::PermissionAvailability>,
+        explicit_payload: bool,
+    ) -> Result<bool, AuthAdminMutationError> {
+        // The locked policy snapshot already holds Auth's established
+        // tenant -> users -> module policy -> RBAC lock ordering.
+        if availability.is_some_and(|policy| !policy.is_module_enabled("flex")) {
+            if explicit_payload {
+                return Err(AuthAdminMutationError::Forbidden(
+                    "Flex is disabled for this tenant".into(),
+                ));
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    async fn admitted_user_flex_schema(
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<rustok_core::field_schema::CustomFieldsSchema, AuthAdminMutationError> {
+        flex::lock_field_definition_generation_in_tx(tx)
+            .await
+            .map_err(map_custom_field_error)?;
+        UserFieldService::get_schema(tx, tenant_id)
+            .await
+            .map_err(map_custom_field_error)
+    }
+
     /// Lock the active tenant and any delegated app first, then all existing users
     /// before module and role state. Request evidence
     /// remains a ceiling; the independently resolved live actor must also
@@ -1477,15 +1522,6 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .locale
             .as_deref()
             .unwrap_or(rustok_api::PLATFORM_FALLBACK_LOCALE);
-        let mut prepared = FlexAttachedValuesService::prepare_create(
-            &self.db,
-            context.tenant_id,
-            "user",
-            locale,
-            command.custom_fields.clone(),
-        )
-        .await
-        .map_err(map_custom_field_error)?;
         // Request admission precedes Argon2; persisted grant checks run
         // inside the creation transaction, after hashing.
         let prepared_user = AuthLifecycleService::prepare_new_user(
@@ -1518,22 +1554,9 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .await?;
             let actor_permissions = self.request_permissions(context)?;
             let request_role = self.actor_role(context).await?;
-            // The validation result from an abandoned attempt is not authoritative.
-            // Re-read Flex definitions before opening a new transaction.
-            if attempt > 1 {
-                prepared = FlexAttachedValuesService::prepare_create(
-                    &self.db,
-                    context.tenant_id,
-                    "user",
-                    locale,
-                    command.custom_fields.clone(),
-                )
-                .await
-                .map_err(map_custom_field_error)?;
-            }
             let tx = self.prepare_admin_transaction(true).await?;
             let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
-            let (_, current_role, current_permissions, credential_deadline, _availability) = self
+            let (_, current_role, current_permissions, credential_deadline, availability) = self
                 .lock_user_admin_authority(
                     &tx,
                     context,
@@ -1546,6 +1569,28 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     required,
                 )
                 .await?;
+            let flex_enabled = Self::allow_user_flex_write(
+                availability.as_ref(),
+                command.custom_fields.is_some(),
+            )?;
+            let donor_values = if flex_enabled {
+                self.selected_user_flex_port()?
+            } else {
+                None
+            };
+            // Re-read the admitted schema after acquiring the live authority
+            // on every attempt. Validation and values share the user transaction.
+            let prepared = if flex_enabled {
+                let schema = Self::admitted_user_flex_schema(&tx, context.tenant_id).await?;
+                rustok_auth::user_flex::prepare_create(
+                    schema,
+                    command.custom_fields.clone(),
+                    locale,
+                )
+                .map_err(map_custom_field_error)?
+            } else {
+                rustok_auth::user_flex::unchanged()
+            };
             let user_result = if let Some(slug) = custom_slug.as_deref() {
                 validate_custom_role_grant_on(
                     &tx,
@@ -1624,10 +1669,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 prepared.locale.as_deref(),
                 prepared.localized_values.as_ref(),
             ) {
-                FlexAttachedValuesService::persist_localized_values(
+                rustok_auth::user_flex::persist_in_tx(
                     &tx,
+                    donor_values.as_deref(),
                     context.tenant_id,
-                    "user",
                     user.id,
                     locale,
                     values,
@@ -1838,16 +1883,31 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     true,
                 )?;
             }
-            let prepared = FlexAttachedValuesService::prepare_user_update(
-                &tx,
-                context.tenant_id,
-                locked_user.id,
-                locale,
-                &locked_user.metadata,
-                command.custom_fields.clone(),
-            )
-            .await
-            .map_err(map_custom_field_error)?;
+            let donor_values = if custom_fields_updated {
+                self.selected_user_flex_port()?
+            } else {
+                None
+            };
+            // An unrelated identity/RBAC update never writes or seeds fields.
+            // An explicit custom field patch must use the admitted schema.
+            let prepared = if custom_fields_updated {
+                Self::allow_user_flex_write(availability.as_ref(), true)?;
+                let schema = Self::admitted_user_flex_schema(&tx, context.tenant_id).await?;
+                rustok_auth::user_flex::prepare_update_in_tx(
+                    &tx,
+                    donor_values.as_deref(),
+                    context.tenant_id,
+                    locked_user.id,
+                    schema,
+                    locale,
+                    &locked_user.metadata,
+                    command.custom_fields.clone(),
+                )
+                .await
+                .map_err(map_custom_field_error)?
+            } else {
+                rustok_auth::user_flex::unchanged()
+            };
             let user_id = locked_user.id;
             let target_status = locked_user.status.clone();
             let status_changed = status_change_requested(&target_status, requested_status.as_ref());
@@ -2107,10 +2167,10 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 prepared.locale.as_deref(),
                 prepared.localized_values.as_ref(),
             ) {
-                FlexAttachedValuesService::persist_localized_values(
+                rustok_auth::user_flex::persist_in_tx(
                     &tx,
+                    donor_values.as_deref(),
                     context.tenant_id,
-                    "user",
                     user_id,
                     locale,
                     values,
@@ -4643,11 +4703,12 @@ mod tests {
         use rustok_events::EventEnvelope;
         use rustok_migrations::SqliteTestMigrator;
         use rustok_test_utils::db::setup_test_db_with_migrations;
-        use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, TransactionTrait};
+        use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set, TransactionTrait};
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
         };
+        use uuid::Uuid;
 
         #[derive(Default)]
         struct CountingTransport(AtomicUsize);
@@ -4695,6 +4756,28 @@ mod tests {
                 .unwrap();
         }
         tx.commit().await.unwrap();
+        // A missing localized required field and absent participant must not
+        // turn an unrelated scalar edit into a Flex write.
+        let now = chrono::Utc::now().fixed_offset();
+        crate::models::user_field_definitions::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant.id),
+            field_key: Set("tagline".into()),
+            field_type: Set("text".into()),
+            label: Set(serde_json::json!({"en":"Tagline"})),
+            description: Set(None),
+            is_localized: Set(true),
+            is_required: Set(true),
+            default_value: Set(None),
+            validation: Set(None),
+            position: Set(0),
+            is_active: Set(true),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
         let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
         let transport = Arc::new(CountingTransport::default());
         runtime.shared_insert(transport.clone() as Arc<dyn EventTransport>);
@@ -4789,6 +4872,47 @@ mod tests {
                 .is_none()
         );
         assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+
+        // Explicit edit requires the selected participant. Failed admission
+        // cannot change metadata or emit another event, while the identical
+        // request succeeds after the host/fixture supplies its selected port.
+        let before = users::Entity::find_by_id(target.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut patch = command(" ");
+        patch.custom_fields = Some(serde_json::json!({"tagline":"Exact user field"}));
+        let error =
+            with_rbac_request_scope(Some(scope()), provider.update_user(&context, patch.clone()))
+                .await
+                .unwrap_err();
+        assert!(matches!(error, AuthAdminMutationError::Internal(_)));
+        let after = users::Entity::find_by_id(target.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.metadata, before.metadata);
+        assert_eq!(after.updated_at, before.updated_at);
+        assert_eq!(transport.0.load(Ordering::SeqCst), 2);
+        let selected = flex::in_process_attached_values_transaction_port();
+        runtime.shared_insert(selected.clone());
+        with_rbac_request_scope(Some(scope()), provider.update_user(&context, patch))
+            .await
+            .unwrap();
+        let tx = db.begin().await.unwrap();
+        let scope = flex_ports::FlexAttachedValueScope {
+            tenant_id: tenant.id,
+            donor: flex_ports::FlexHistoricalDonor::User,
+            entity_id: target.id,
+        };
+        let values = flex_ports::read_verified_exact_locale(selected.as_ref(), &tx, &scope, "en")
+            .await
+            .unwrap();
+        assert_eq!(values["tagline"], "Exact user field");
+        tx.rollback().await.unwrap();
+        assert_eq!(transport.0.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

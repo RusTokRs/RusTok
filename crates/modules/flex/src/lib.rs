@@ -9,6 +9,19 @@
 #[cfg(feature = "attached")]
 pub mod attached;
 #[cfg(feature = "attached")]
+mod attached_values_port;
+#[cfg(feature = "attached")]
+mod generic_attached_port;
+#[cfg(feature = "attached")]
+pub use attached_values_port::{
+    in_process_attached_values_read_port, in_process_attached_values_transaction_port,
+};
+#[cfg(feature = "attached")]
+pub use generic_attached_port::{
+    in_process_generic_attached_values_transaction_port,
+    in_process_registered_generic_attached_values_transaction_port,
+};
+#[cfg(feature = "attached")]
 pub mod attached_definitions;
 #[cfg(feature = "attached")]
 pub mod attached_field_policy;
@@ -54,6 +67,8 @@ mod product_schema_read;
 pub mod registry;
 #[cfg(feature = "server")]
 pub mod rest;
+#[cfg(feature = "attached")]
+mod schema_transaction;
 #[cfg(feature = "server")]
 pub mod schema_translation;
 #[cfg(feature = "server")]
@@ -92,6 +107,8 @@ pub use module::FlexModule;
 pub use product_schema_read::FlexProductSchemaReadService;
 #[cfg(feature = "attached")]
 pub use rustok_api::impl_field_definition_source;
+#[cfg(feature = "attached")]
+pub use schema_transaction::in_process_generic_schema_transaction_port;
 
 #[cfg(feature = "attached")]
 pub use attached::{
@@ -148,7 +165,7 @@ pub use attached_translation_changes::{
 #[cfg(feature = "attached")]
 pub use attached_translation_guard::{
     FlexAttachedTranslationSchemaLease, load_attached_translation_schema_in,
-    lock_attached_translation_schema_in_tx,
+    lock_attached_translation_schema_in_tx, lock_field_definition_generation_in_tx,
 };
 #[cfg(feature = "attached")]
 pub use attached_translation_policy_target::FlexAttachedTranslationPolicyTargetProvider;

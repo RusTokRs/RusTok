@@ -352,10 +352,10 @@ fn order_service_from_context(
                 "Commerce admin requires TransactionalEventBus in host runtime context",
             )
         })?;
-    Ok(rustok_order::OrderService::new(
-        runtime_ctx.db_clone(),
-        event_bus,
-    ))
+    Ok(
+        rustok_order::OrderService::new(runtime_ctx.db_clone(), event_bus)
+            .with_native_runtime(runtime_ctx.shared_get()),
+    )
 }
 
 #[cfg(feature = "ssr")]

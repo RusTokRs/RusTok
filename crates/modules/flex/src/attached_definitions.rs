@@ -177,22 +177,6 @@ impl GenericAttachedFieldDefinitionService {
         load_generic_attached_schema(db, tenant_id, self.entity_type).await
     }
 
-    async fn persist_event(
-        &self,
-        transaction: &sea_orm::DatabaseTransaction,
-        event: EventEnvelope,
-    ) -> Result<(), FlexError> {
-        self.events
-            .write_event(transaction, event)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "Failed to persist attached field-definition event");
-                FlexError::Database(format!(
-                    "failed to persist attached field-definition event: {error}"
-                ))
-            })
-    }
-
     async fn find_scoped<C: ConnectionTrait>(
         &self,
         db: &C,
@@ -248,6 +232,16 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .map(|rows| rows.iter().map(FieldDefinitionView::from_source).collect())
     }
 
+    async fn list_active(
+        &self,
+        db: &DatabaseConnection,
+        tenant_id: Uuid,
+    ) -> Result<Vec<FieldDefinitionView>, FlexError> {
+        read_active_definition_rows(db, tenant_id, self.entity_type)
+            .await
+            .map(|rows| rows.iter().map(FieldDefinitionView::from_source).collect())
+    }
+
     async fn find_by_id(
         &self,
         db: &DatabaseConnection,
@@ -271,6 +265,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .write_admission
             .begin(db, tenant_id, self.entity_type)
             .await?;
+        crate::lock_field_definition_generation_in_tx(&txn).await?;
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
@@ -315,19 +310,12 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         actor_id: Option<Uuid>,
         input: CreateFieldDefinitionCommand,
     ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
+        crate::registry::validate_field_definition_key(&input.field_key)?;
         let txn = self
             .write_admission
             .begin(db, tenant_id, self.entity_type)
             .await?;
-        // Lock the durable generation row before counting so concurrent field
-        // creates for this tenant/entity cannot both pass the maximum guard.
-        let _schema_lease =
-            crate::attached_translation_guard::lock_attached_translation_schema_in_tx(
-                &txn,
-                tenant_id,
-                self.entity_type,
-            )
-            .await?;
+        crate::lock_field_definition_generation_in_tx(&txn).await?;
         let existing = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
@@ -397,7 +385,8 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             field_key,
             field_type,
         );
-        self.persist_event(&txn, event.clone()).await?;
+        crate::registry::persist_field_definition_event(self.events.as_ref(), &txn, event.clone())
+            .await?;
         txn.commit().await.map_err(database_error)?;
         Ok((FieldDefinitionView::from_source(&row), event))
     }
@@ -414,10 +403,25 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .write_admission
             .begin(db, tenant_id, self.entity_type)
             .await?;
+        crate::lock_field_definition_generation_in_tx(&txn).await?;
         let row = self
             .find_scoped_for_update(&txn, tenant_id, id)
             .await?
             .ok_or(FlexError::NotFound(id))?;
+        if input.is_active == Some(true) && !row.is_active {
+            let count = Entity::find()
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::EntityType.eq(self.entity_type))
+                .filter(Column::IsActive.eq(true))
+                .count(&txn)
+                .await
+                .map_err(database_error)?;
+            crate::registry::validate_field_definition_capacity(
+                self.entity_type,
+                count,
+                MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT,
+            )?;
+        }
         let field_key = row.field_key.clone();
         let mut active: ActiveModel = row.into();
         if let Some(label) = input.label {
@@ -448,7 +452,8 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         let row = active.update(&txn).await.map_err(database_error)?;
         let event =
             field_definition_updated_event(tenant_id, actor_id, self.entity_type, field_key);
-        self.persist_event(&txn, event.clone()).await?;
+        crate::registry::persist_field_definition_event(self.events.as_ref(), &txn, event.clone())
+            .await?;
         txn.commit().await.map_err(database_error)?;
         Ok((FieldDefinitionView::from_source(&row), event))
     }
@@ -464,6 +469,7 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
             .write_admission
             .begin(db, tenant_id, self.entity_type)
             .await?;
+        crate::lock_field_definition_generation_in_tx(&txn).await?;
         let row = self
             .find_scoped_for_update(&txn, tenant_id, id)
             .await?
@@ -475,7 +481,8 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         active.update(&txn).await.map_err(database_error)?;
         let event =
             field_definition_deleted_event(tenant_id, actor_id, self.entity_type, field_key);
-        self.persist_event(&txn, event.clone()).await?;
+        crate::registry::persist_field_definition_event(self.events.as_ref(), &txn, event.clone())
+            .await?;
         txn.commit().await.map_err(database_error)?;
         Ok(event)
     }
@@ -490,17 +497,13 @@ pub async fn load_generic_attached_schema<C>(
 where
     C: ConnectionTrait,
 {
-    if !is_valid_flex_entity_type(entity_type) {
-        return Err(FlexError::UnknownEntityType(entity_type.to_owned()));
+    let rows = read_active_definition_rows(db, tenant_id, entity_type).await?;
+    if rows.len() > MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT {
+        return Err(FlexError::TooManyFields {
+            entity_type: entity_type.to_owned(),
+            max: MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT,
+        });
     }
-    let rows = Entity::find()
-        .filter(Column::TenantId.eq(tenant_id))
-        .filter(Column::EntityType.eq(entity_type))
-        .filter(Column::IsActive.eq(true))
-        .order_by_asc(Column::Position)
-        .all(db)
-        .await
-        .map_err(database_error)?;
     let definitions = rows
         .iter()
         .map(field_definition_from_source)
@@ -511,6 +514,26 @@ where
             ))
         })?;
     Ok(CustomFieldsSchema::new(definitions))
+}
+
+pub(crate) async fn read_active_definition_rows<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+    entity_type: &str,
+) -> Result<Vec<Model>, FlexError> {
+    if !is_valid_flex_entity_type(entity_type) {
+        return Err(FlexError::UnknownEntityType(entity_type.to_owned()));
+    }
+    Entity::find()
+        .filter(Column::TenantId.eq(tenant_id))
+        .filter(Column::EntityType.eq(entity_type))
+        .filter(Column::IsActive.eq(true))
+        .order_by_asc(Column::Position)
+        .order_by_asc(Column::FieldKey)
+        .limit((MAX_GENERIC_ATTACHED_FIELDS_PER_TENANT + 1) as u64)
+        .all(connection)
+        .await
+        .map_err(database_error)
 }
 
 fn database_error(error: sea_orm::DbErr) -> FlexError {

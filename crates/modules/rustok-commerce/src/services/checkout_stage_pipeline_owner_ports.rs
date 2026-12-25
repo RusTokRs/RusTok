@@ -134,6 +134,21 @@ impl CheckoutStagePipeline {
         }
     }
 
+    pub fn with_order_native_runtime(
+        mut self,
+        db: sea_orm::DatabaseConnection,
+        events: TransactionalEventBus,
+        runtime: Option<rustok_order::OrderServiceRuntime>,
+    ) -> Self {
+        self.order_stage = self.order_stage.with_order_native_runtime(runtime.clone());
+        self.fulfillment_stage = self.fulfillment_stage.with_order_payment_port(Arc::new(
+            rustok_order::InProcessCheckoutOrderPaymentSettlementPort::new_with_runtime(
+                db, events, runtime,
+            ),
+        ));
+        self
+    }
+
     #[cfg(feature = "marketplace-financial")]
     pub fn with_marketplace_allocation_port(
         mut self,

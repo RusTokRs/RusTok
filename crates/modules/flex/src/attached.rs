@@ -355,7 +355,11 @@ where
 
     let mut values = Map::new();
     for row in rows {
-        values.insert(row.field_key, row.value);
+        if values.insert(row.field_key, row.value).is_some() {
+            return Err(FlexError::Database(
+                "duplicate exact attached locale value".to_owned(),
+            ));
+        }
     }
     Ok(Some(Value::Object(values)))
 }

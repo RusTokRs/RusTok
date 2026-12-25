@@ -183,8 +183,6 @@ impl SettingsValidator for FeaturesSettingsValidator {
             "registrationEnabled",
             "email_verification",
             "emailVerification",
-            "multi_tenant",
-            "multiTenant",
             "search_indexing",
             "searchIndexing",
             "oauth_enabled",
@@ -988,6 +986,10 @@ fn project_settings_document(ctx: &ServerRuntimeContext, cat: &str, settings: Va
             Value::Object(object) => object,
             _ => serde_json::Map::new(),
         };
+        // Older feature documents could contain an unused tenancy switch.
+        // A read/edit/save cycle must not expose or resubmit that key.
+        object.remove("multi_tenant");
+        object.remove("multiTenant");
         object.remove(INVITES_ENABLED_CAMEL_CASE);
         object.insert(
             INVITES_ENABLED_KEY.into(),
@@ -1690,11 +1692,15 @@ mod tests {
         assert_eq!(initial.schema_version, 0);
         assert_eq!(initial.settings[INVITES_ENABLED_KEY], false);
 
-        // A row saved by an older server must never appear to enable invites.
+        // An older row cannot override deployment settings or revive the
+        // retired multi-tenant feature switch.
         ActiveModel::new(
             tenant_id,
             category::FEATURES,
-            json!({ "invites_enabled": true, "invitesEnabled": true, "searchIndexing": false }),
+            json!({
+                "invites_enabled": true, "invitesEnabled": true, "searchIndexing": false,
+                "multiTenant": true, "multi_tenant": false
+            }),
             Some(actor_id),
         )
         .insert(&db)
@@ -2205,6 +2211,8 @@ mod tests {
                 .is_err()
         );
         assert!(v.validate(&json!({ "unsupported_flag": true })).is_err());
+        assert!(v.validate(&json!({ "multi_tenant": true })).is_err());
+        assert!(v.validate(&json!({ "multiTenant": false })).is_err());
     }
 
     #[test]

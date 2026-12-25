@@ -174,3 +174,18 @@ channel-nameFallback-translation = Названия для языка { $locale 
 channel-nameFallback-slug = Названия для языка { $locale } ещё нет. Вместо названия показан идентификатор.
 channel-nameFallback-missing = Названия для языка { $locale } ещё нет. Показанное название не является переводом на этот язык.
 channel-name-openTranslation = Открыть в модуле переводов
+
+channel-languages-title = Языки публикации
+channel-languages-inherit = Наследовать языки сайта
+channel-languages-default = Язык по умолчанию и резервный
+channel-languages-save = Сохранить языки
+channel-languages-invalid = Выберите разрешённые языки и основной язык из списка
+channel-languages-saved = Языки канала сохранены
+channel-languages-disabled = отключён на сайте
+
+channel-languages-inherited = Наследуются
+channel-languages-explicit = Выбраны
+
+channel-table-status = Статус
+channel-table-actions = Действия
+channel-languages-unavailable = Недоступен

@@ -49,6 +49,19 @@ pub struct InProcessCheckoutOrderCompensationPort {
 }
 
 impl InProcessCheckoutOrderCompensationPort {
+    pub fn new_with_runtime(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        runtime: Option<crate::OrderServiceRuntime>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(
+                checkout_compensation::InProcessCheckoutOrderCompensationPort::new(db, event_bus)
+                    .with_native_runtime(runtime),
+            ),
+        }
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             inner: checkout_compensation::in_process_checkout_order_compensation_port(
@@ -69,6 +82,22 @@ impl InProcessCheckoutOrderCompensationPort {
                     event_bus,
                     identity_port,
                 ),
+            ),
+        }
+    }
+
+    pub(crate) fn with_local_effect_and_runtime(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        effect: Arc<dyn LocalCheckoutOrderCompensationEffect>,
+        runtime: Option<crate::OrderServiceRuntime>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(
+                checkout_compensation::InProcessCheckoutOrderCompensationPort::with_local_effect(
+                    db, event_bus, effect,
+                )
+                .with_native_runtime(runtime),
             ),
         }
     }
@@ -147,6 +176,21 @@ pub struct InProcessCheckoutOrderPaymentSettlementPort {
 }
 
 impl InProcessCheckoutOrderPaymentSettlementPort {
+    pub fn new_with_runtime(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        runtime: Option<crate::OrderServiceRuntime>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(
+                checkout_payment_settlement::InProcessCheckoutOrderPaymentSettlementPort::new(
+                    db, event_bus,
+                )
+                .with_native_runtime(runtime),
+            ),
+        }
+    }
+
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             inner: checkout_payment_settlement::in_process_checkout_order_payment_settlement_port(

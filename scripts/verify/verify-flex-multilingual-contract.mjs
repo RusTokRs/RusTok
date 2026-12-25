@@ -38,17 +38,29 @@ expectNotContains(
   "legacy inline localized fallback branch in standalone owner runtime",
 );
 for (const snippet of [
-  "prepare_attached_values_create(schema, payload, locale)",
-  "prepare_attached_values_update(",
-  "resolve_attached_payload(",
-  "persist_localized_values(db, tenant_id, entity_type, entity_id, locale, values).await",
-  "delete_attached_localized_values(db, tenant_id, entity_type, entity_id).await",
+  "rustok_auth::user_flex::prepare_create(",
+  "rustok_auth::user_flex::prepare_update_in_tx(",
+  "rustok_auth::user_flex::read_on(",
+  "rustok_auth::user_flex::persist_in_tx(",
+  "rustok_auth::user_flex::clear_in_tx(",
 ]) {
   expectContains(
     "apps/server/src/services/flex_attached_values.rs",
     snippet,
     "server attached Flex adapter delegates to owner crate",
   );
+}
+for (const snippet of [
+  "FlexHistoricalDonor::User", "read_verified_exact_locale(",
+  "read_verified_localized_batch(", "replace_verified_exact_locale(",
+  "delete_verified_all_locales(",
+]) {
+  expectContains("crates/modules/rustok-auth/src/user_flex.rs", snippet,
+    "Auth uses scoped native Flex proofs");
+}
+for (const snippet of ["flex::", "flex_attached_localized_values", ".begin(", ".commit("]) {
+  expectNotContains("crates/modules/rustok-auth/src/user_flex.rs", snippet,
+    "Auth must not select its own Flex implementation or transaction");
 }
 for (const snippet of [
   "fn prepare_write(",
@@ -115,6 +127,23 @@ expectContains(
   "flex docs to ban inline localized runtime fallback",
 );
 
+
+// Accounting document annotations remain owner-local; only the schema authority is Flex.
+const accountingAdapter = "apps/server/src/services/flex_attached_values.rs";
+for (const snippet of ["rustok_accounting::document_fields::AccountingDocument", "lock_attached_translation_schema_in_tx("]) {
+  expectNotContains(accountingAdapter, snippet, "transport bypasses selected Accounting/Flex participants");
+}
+for (const snippet of ["selected_accounting(self.accounting.as_ref())", ".verify(scope, actor, Some(locale))", ".verify(scope, actor, None)"]) {
+  expectContains(accountingAdapter, snippet, "selected native Accounting proof before commit");
+}
+for (const snippet of [".read_on(tx,", ".lock_in_tx(tx,", "lease.verify(scope.tenant_id", ".clear_fields(tx, actor)", "AccountingAnnotationEditorProof"]) {
+  expectContains("crates/modules/rustok-accounting/src/services/document_fields.rs", snippet, "owner-local annotation participant and selected schema admission");
+}
+for (const snippet of ["map(rustok_accounting::in_process_document_annotations_port)", "runtime_ctx.shared_insert(owner.clone())", "in_process_generic_schema_transaction_port"]) {
+  expectContains("apps/server/src/services/module_event_dispatcher.rs", snippet, "one host-composed annotation owner and schema");
+}
+expectContains("crates/modules/rustok-accounting/src/graphql.rs", ".shared_get::<SharedAccountingDocumentAnnotationsPort<DatabaseTransaction>>()", "editor attribution uses the same selected owner");
+expectContains("crates/modules/flex/src/schema_transaction.rs", "lock_field_definition_generation_in_tx(tx)", "schema port acquires the shared generation fence");
 if (failures.length > 0) {
   console.error("flex multilingual contract drift detected:");
   for (const failure of failures) {

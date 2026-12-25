@@ -96,9 +96,11 @@ pub async fn import_forum_topics(
     category_map: &HashMap<String, Uuid>,
     locale: &str,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
+    flex_runtime: Option<rustok_forum::ForumTopicFlexRuntime>,
 ) -> StarterResult<(usize, usize, usize)> {
-    let topic_service =
-        TopicService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port.clone());
+    let topic_service = TopicService::new(db.clone(), event_bus.clone())
+        .with_flex_runtime(flex_runtime)
+        .with_taxonomy_port(taxonomy_port.clone());
     let reply_service =
         ReplyService::new(db.clone(), event_bus.clone()).with_taxonomy_port(taxonomy_port.clone());
     let moderation_service = ModerationService::new(db.clone(), event_bus.clone())

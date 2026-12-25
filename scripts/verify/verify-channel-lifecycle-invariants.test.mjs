@@ -30,7 +30,9 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-channel/src/migrations/m20261213_000018_unique_channel_target_identity.rs",
   "crates/modules/rustok-channel/src/homepage_assignments.rs",
   "crates/modules/rustok-channel/src/homepage_web_routing.rs",
-  "crates/modules/rustok-auth/ports/src/embedded.rs",
+  "crates/modules/rustok-auth/src/oauth_reference.rs",
+  "crates/modules/rustok-auth/ports/Cargo.toml",
+  "apps/server/src/services/host_runtime.rs",
   "crates/modules/rustok-channel/Cargo.toml",
   "crates/modules/rustok-events-module/Cargo.toml",
   "crates/modules/rustok-channel/admin/src/ui/leptos/channel_card.rs",
@@ -424,6 +426,26 @@ test("fails when Channel admin reintroduces per-channel module management", () =
   expectFailure(({ write, original }) => {
     write(card, original(card) + "\ntransport::bind_module(token, tenant, id, &payload);");
   }, "Channel admin must not manage module availability");
+});
+
+test("rejects absent selected Auth participant and substituted admission proof", () => {
+  expectFailure(({ original, write }) => {
+    write(SERVICE, original(SERVICE).replace("active.matches(tenant_id, oauth_app_id)", "active.app_id == oauth_app_id"));
+  }, "OAuth admission verifies the selected provider's exact identity");
+  expectFailure(({ original, write }) => {
+    write(SERVICE, original(SERVICE).replace("verify_pinned_oauth_applications(tenant_id, &app_ids, &pinned)", "pinned.len() == app_ids.len()"));
+  }, "OAuth parent pin verifies the exact ordered proof");
+});
+
+test("fails when a host accepts OAuth directory without the exact tenant proof", () => {
+  for (const [file, label] of [
+    [CONTROLLER, "REST admin verifies the selected OAuth directory scope"],
+    ["crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs", "Native admin verifies the selected OAuth directory scope"],
+  ]) {
+    expectFailure(({ original, write }) => {
+      write(file, original(file).replace(".verify_scope(tenant.id)", ".verify_scope(Uuid::nil())"));
+    }, label);
+  }
 });
 
 const POSTGRES_FIXTURE = "crates/modules/rustok-channel/tests/lifecycle_invariants_postgres.rs";

@@ -27,6 +27,11 @@ pub struct InProcessOrderReadPort {
 }
 
 impl InProcessOrderReadPort {
+    pub fn with_native_runtime(mut self, runtime: Option<crate::OrderServiceRuntime>) -> Self {
+        self.inner = self.inner.with_native_runtime(runtime);
+        self
+    }
+
     pub fn new(db: sea_orm::DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
         Self {
             inner: OrderService::new(db, event_bus),
@@ -43,6 +48,14 @@ pub fn in_process_order_read_port(
     event_bus: TransactionalEventBus,
 ) -> Arc<dyn OrderReadPort> {
     Arc::new(InProcessOrderReadPort::new(db, event_bus))
+}
+
+pub fn in_process_order_read_port_with_runtime(
+    db: sea_orm::DatabaseConnection,
+    events: TransactionalEventBus,
+    runtime: Option<crate::OrderServiceRuntime>,
+) -> Arc<dyn OrderReadPort> {
+    Arc::new(InProcessOrderReadPort::new(db, events).with_native_runtime(runtime))
 }
 
 #[async_trait]

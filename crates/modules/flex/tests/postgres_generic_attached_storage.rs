@@ -189,4 +189,52 @@ async fn postgres_generic_category_donor_roundtrips_and_advances_definition_gene
         foreign.is_none(),
         "generic values must remain tenant-isolated"
     );
+
+    let capacity_tenant = Uuid::new_v4();
+    let (inactive, _) = service
+        .create(&db, capacity_tenant, None, create_command())
+        .await
+        .unwrap();
+    service
+        .deactivate(&db, capacity_tenant, None, inactive.id)
+        .await
+        .unwrap();
+    for idx in 0..(flex_ports::MAX_FLEX_ATTACHED_FIELDS - 1) {
+        let mut input = create_command();
+        input.field_key = format!("field_{idx}");
+        service
+            .create(&db, capacity_tenant, None, input)
+            .await
+            .unwrap();
+    }
+    let mut new_definition = create_command();
+    new_definition.field_key = "competing_create".to_owned();
+    let (created, reactivated) = tokio::join!(
+        service.create(&db, capacity_tenant, None, new_definition),
+        service.update(
+            &db,
+            capacity_tenant,
+            None,
+            inactive.id,
+            flex::UpdateFieldDefinitionCommand {
+                is_active: Some(true),
+                ..Default::default()
+            },
+        ),
+    );
+    assert_ne!(created.is_ok(), reactivated.is_ok());
+    let failure = created.err().or_else(|| reactivated.err()).unwrap();
+    assert!(matches!(
+        failure,
+        rustok_core::field_schema::FlexError::TooManyFields { .. }
+    ));
+    assert_eq!(
+        service
+            .get_schema(&db, capacity_tenant)
+            .await
+            .unwrap()
+            .active_definitions()
+            .len(),
+        flex_ports::MAX_FLEX_ATTACHED_FIELDS,
+    );
 }

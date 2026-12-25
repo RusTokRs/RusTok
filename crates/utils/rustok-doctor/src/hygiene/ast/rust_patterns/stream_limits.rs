@@ -532,9 +532,17 @@ fn preflight_condition(expression: &Expr, metadata: &Ident, budget: &mut usize) 
         }
         Expr::Unary(test) if matches!(test.op, UnOp::Not(_)) => {
             let call = method(&test.expr)?;
+            let same_file_type = method(&call.receiver).is_some_and(|kind| {
+                kind.method == "file_type"
+                    && kind.args.is_empty()
+                    && kind.turbofish.is_none()
+                    && kind.attrs.is_empty()
+                    && ident(&kind.receiver) == Some(metadata)
+            });
             (call.method == "is_file"
                 && call.args.is_empty()
-                && ident(&call.receiver) == Some(metadata))
+                && (ident(&call.receiver) == Some(metadata)
+                    || (same_file_type && call.turbofish.is_none() && call.attrs.is_empty())))
             .then_some(false)
         }
         Expr::MethodCall(call) if call.method == "is_symlink" && call.args.is_empty() => {

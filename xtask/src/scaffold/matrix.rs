@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only]";
 
 const MODES: [(&str, &str, &[&str]); 4] = [
     ("headless", "Headless", &["--no-ui"]),
@@ -30,6 +30,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
         match arg.as_str() {
             "--offline" if !offline => offline = true,
             "--record-ports-only"
+            | "--flex-donor-only"
             | "--public-index-only"
             | "--public-search-only"
             | "--public-cache-only"
@@ -121,6 +122,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
                 "Scaffold record ports matrix passed (3/3 local profiles). Separate-process PostgreSQL RPC was skipped."
             );
         }
+    } else if profile == Some("--flex-donor-only") {
+        matrix.flex_donor()?;
+        println!(
+            "Generated opt-in Flex donor native reference passed; PostgreSQL runs when its disposable URL is supplied."
+        );
     } else if profile == Some("--public-index-only") {
         matrix.public_index()?;
         println!("Generated storefront Index browse contract passed (1/1 PostgreSQL profile).");
@@ -360,7 +366,67 @@ impl Matrix {
                 ],
             )?;
         }
+        self.flex_donor()?;
         self.check_distribution(false)?;
+        Ok(())
+    }
+
+    fn flex_donor(&self) -> Result<()> {
+        const PACKAGE: &str = "rustok-scaffold-matrix-flex-donor";
+        let flags = [
+            "scaffold_matrix_flex_donor",
+            "--with-db",
+            "--entity",
+            "note",
+            "--local-records",
+            "--with-flex",
+            "Posts",
+        ];
+        self.generate_with_matching_previews(&flags)?;
+        self.cargo("test", &["-p", PACKAGE, "--lib", "--test", "record"])?;
+        let manifest = self
+            .source
+            .join("crates/modules")
+            .join(PACKAGE)
+            .join("Cargo.toml");
+        let cargo: toml::Value = toml::from_str(&fs::read_to_string(manifest)?)?;
+        ensure!(
+            cargo["dependencies"].get("flex-ports").is_some()
+                && cargo["dependencies"].get("flex").is_none(),
+            "Generated donor must consume Flex ports without its runtime"
+        );
+        self.cargo(
+            "check",
+            &[
+                "--locked",
+                "-p",
+                "rustok-server",
+                "--no-default-features",
+                "--features",
+                "mod-scaffold_matrix_flex_donor",
+                "--lib",
+            ],
+        )?;
+        if let Ok(url) = std::env::var("RUSTOK_SCAFFOLD_RECORD_POSTGRES_URL") {
+            ensure!(
+                url.starts_with("postgres://") || url.starts_with("postgresql://"),
+                "Flex donor PostgreSQL verification requires an empty disposable database"
+            );
+            self.cargo(
+                "test",
+                &[
+                    "--locked",
+                    "-p",
+                    PACKAGE,
+                    "--test",
+                    "record",
+                    "generated_flex_owner_postgres",
+                    "--",
+                    "--ignored",
+                    "--exact",
+                ],
+            )?;
+        }
         Ok(())
     }
 

@@ -38,15 +38,12 @@ settings:
     audience: rustok-production-admin
   rustok:
     tenant:
-      profile: multi_tenant
-      enabled: true
-      resolution: header
-      header_name: X-Tenant-ID
-      default_id: 00000000-0000-0000-0000-000000000001
+      # Bind the completed installation. For external provisioning supply
+      # default_id with the actual tenant UUID. Shared hosts use multi_tenant.
+      profile: single_tenant
     features:
       registration_enabled: true
       email_verification: true
-      multi_tenant: true
       search_indexing: true
       oauth_enabled: true
     rate_limit:

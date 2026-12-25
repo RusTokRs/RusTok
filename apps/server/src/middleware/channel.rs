@@ -228,7 +228,7 @@ pub async fn resolve(
         peer_ip_from_extensions(req.extensions()),
         ctx.settings(),
     )?;
-    let Some(tenant) = req.extensions().tenant_context().cloned() else {
+    let Some(tenant_id) = req.extensions().tenant_context().map(|tenant| tenant.id) else {
         if required_web_host.is_some() {
             return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
         }
@@ -240,7 +240,7 @@ pub async fn resolve(
     };
 
     let (mut parts, body) = req.into_parts();
-    let facts = resolve_request_facts(&ctx, tenant.id, &parts).await?;
+    let facts = resolve_request_facts(&ctx, tenant_id, &parts).await?;
     let context = resolve_channel_context_for_facts(&ctx, facts.clone()).await?;
     if let Some(host) = required_web_host.as_deref()
         && !matches_required_web_target(host, context.as_ref())
@@ -248,7 +248,51 @@ pub async fn resolve(
         return Err(axum::http::StatusCode::MISDIRECTED_REQUEST);
     }
     let selected_channel_id = context.as_ref().map(|context| context.id);
+    let mut delivery_locale = None;
     if let Some(context) = context {
+        // Channel resolution is deliberately final. Narrow only the delivery
+        // locale, without running Channel predicates a second time.
+        if let Some(input) = parts
+            .extensions
+            .remove::<crate::middleware::locale::DeliveryLocaleInput>()
+            && !authoring_locale_scope(&parts, &context, required_web_host.is_some())
+        {
+            if let Some((locale, admission)) = input
+                .narrow(&ctx, &context)
+                .await
+                .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)?
+            {
+                let resolved = parts
+                    .extensions
+                    .get_mut::<ResolvedRequestLocale>()
+                    .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+                resolved.effective_locale = locale.clone();
+                parts.extensions.insert(admission);
+                parts
+                    .extensions
+                    .insert(rustok_core::i18n::Locale::parse(&locale).unwrap_or_default());
+                delivery_locale = axum::http::HeaderValue::from_str(&locale).ok();
+            }
+            // Presentation fallback comes from the same locale snapshot as
+            // the response, including when the Channel inherits site policy.
+            let default_locale = parts
+                .extensions
+                .get::<rustok_api::SiteLocaleAdmission>()
+                .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
+                .default_locale();
+            let current = parts
+                .extensions
+                .tenant_context()
+                .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+            if current.default_locale != default_locale {
+                let fallback = default_locale.to_owned();
+                let presentation = parts
+                    .extensions
+                    .get_mut::<crate::context::TenantContextExtension>()
+                    .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+                presentation.0.default_locale = fallback;
+            }
+        }
         parts.extensions.insert(ChannelContextExtension(context));
     }
     let req = Request::from_parts(parts, body);
@@ -257,7 +301,7 @@ pub async fn resolve(
         path_group = crate::middleware::http_stack::trace_path_family(req.uri().path()),
         "channel::resolve calling next"
     );
-    Ok(ARTIFACT_CHANNEL_REQUEST
+    let mut response = ARTIFACT_CHANNEL_REQUEST
         .scope(
             ArtifactChannelRequest {
                 facts,
@@ -265,7 +309,49 @@ pub async fn resolve(
             },
             next.run(req),
         )
-        .await)
+        .await;
+    if let Some(locale) = delivery_locale {
+        response
+            .extensions_mut()
+            .insert(crate::middleware::locale::DeliveryContentLanguage(locale));
+    }
+    Ok(response)
+}
+
+fn authoring_locale_scope(
+    parts: &Parts,
+    channel: &ChannelContext,
+    required_web_host: bool,
+) -> bool {
+    // A selected delivery host is never an authoring transport just because
+    // the browser has an operator session.
+    if required_web_host {
+        return false;
+    }
+    let path = parts.uri.path();
+    let admin_path = path == "/admin"
+        || path.starts_with("/admin/")
+        || path == "/api/channels"
+        || path.starts_with("/api/channels/")
+        || path.starts_with("/api/fn/channel/");
+    if admin_path {
+        return true;
+    }
+    if channel.resolution_source == ChannelResolutionSource::Host {
+        return false;
+    }
+    let direct = parts
+        .extensions
+        .get::<rustok_api::context::AuthPrincipalContextExtension>()
+        .is_some_and(|principal| principal.0.kind.is_direct_user());
+    let admin_gateway = parts
+        .headers
+        .get("x-rustok-admin-origin-verified")
+        .is_some_and(|value| value == "1");
+    direct
+        && (admin_gateway
+            || (channel.resolution_source == ChannelResolutionSource::Default
+                && path.starts_with("/api/")))
 }
 
 /// A proxy may require an exact Web host match, never grant authority.
@@ -338,12 +424,11 @@ async fn resolve_request_facts(
             .get::<AuthContextExtension>()
             .and_then(|auth| auth.0.client_id)
     {
-        facts.oauth_app_id =
-            rustok_auth_ports::embedded::read_active_oauth_application_id_by_client(
-                ctx.db(),
-                tenant_id,
-                client_id,
-            )
+        let reader = ctx
+            .shared_get::<rustok_auth_ports::SharedOAuthApplicationReadPort>()
+            .ok_or(axum::http::StatusCode::SERVICE_UNAVAILABLE)?;
+        let identity = reader
+            .read_active_oauth_application_id_by_client(tenant_id, client_id)
             .await
             .map_err(|_| {
                 tracing::error!(
@@ -352,6 +437,12 @@ async fn resolve_request_facts(
                 );
                 axum::http::StatusCode::INTERNAL_SERVER_ERROR
             })?;
+        if let Some(identity) = identity {
+            identity
+                .verify_scope(tenant_id, client_id)
+                .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+            facts.oauth_app_id = Some(identity.app_id);
+        }
     }
 
     Ok(facts)
