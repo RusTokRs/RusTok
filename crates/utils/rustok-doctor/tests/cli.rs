@@ -1142,6 +1142,45 @@ fn cargo_diagnostics_reject_expanded_finding_evidence_before_reports() {
 }
 
 #[test]
+fn cargo_diagnostics_require_contiguous_highlight_for_discarded_option() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let source = Path::new("selected.rs");
+    let line = "fn run() { operation().ok(); }";
+    fs::write(root.join(source), format!("{line}\n")).unwrap();
+    let start = line.find("operation()").unwrap() + 1;
+    let end = start + "operation().ok();".len();
+    let mut message = compiler_message("unused_results", source, 1, start, line);
+    message["message"]["message"] = json!("unused result of type `Option<()>`");
+    message["message"]["spans"][0]["text"][0]["highlight_start"] = json!(start);
+    message["message"]["spans"][0]["text"][0]["highlight_end"] = json!(end);
+
+    let capture = root.join("cargo.jsonl");
+    let args = [
+        "--path",
+        "selected.rs",
+        "--cargo-diagnostics",
+        "cargo.jsonl",
+        "--json",
+    ];
+    let count_imports = |message: &Value| {
+        write_cargo_capture(&capture, std::slice::from_ref(message), Some(true));
+        let output = doctor(root, &args);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["evidence"]["code"] == "unused_results")
+            .count()
+    };
+    assert_eq!(count_imports(&message), 1);
+    message["message"]["spans"][0]["column_start"] = json!(1);
+    assert_eq!(count_imports(&message), 0);
+}
+
+#[test]
 fn cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();

@@ -191,11 +191,20 @@ fn highlighted_statement(span: &Span) -> Option<String> {
     }
     let mut snippet = String::new();
     let mut remaining = 8192_usize;
-    for line in &span.text {
+    for (index, line) in span.text.iter().enumerate() {
         remaining = remaining.checked_sub(line.text.len() + 1)?;
         let start = line.highlight_start?.checked_sub(1)?;
         let end = line.highlight_end?.checked_sub(1)?;
-        if start > end || end > line.text.chars().count() {
+        let width = line.text.chars().count();
+        // Rustc highlights a single continuous source range. Do not
+        // assemble disjoint fragments into an apparent statement or
+        // attribute a statement to a different reported start column.
+        if start > end
+            || end > width
+            || (index == 0 && start + 1 != span.column_start)
+            || (index != 0 && start != 0)
+            || (index + 1 < span.text.len() && end != width)
+        {
             return None;
         }
         snippet.extend(line.text.chars().skip(start).take(end - start));
@@ -943,7 +952,7 @@ mod tests {
             file_name: "src/main.rs".to_owned(),
             line_start: 1,
             line_end: lines.len(),
-            column_start: 1,
+            column_start: ranges.first().map_or(0, |(start, _)| *start),
             is_primary: true,
             text: lines
                 .iter()
@@ -983,6 +992,18 @@ mod tests {
         let lines = ["  operation()", "    .await", "    .ok();"];
         let ranges = [(3, 14), (1, 11), (1, 11)];
         assert!(unused_option_call_span(&span(&lines, &ranges)));
+
+        let mut mismatched = span(&[line], &[(5, line.chars().count() + 1)]);
+        mismatched.column_start = 1;
+        assert!(!unused_option_call_span(&mismatched));
+        assert!(!unused_option_call_span(&span(
+            &["operation(); extra()", ".ok();"],
+            &[(1, 12), (1, 7)]
+        )));
+        assert!(!unused_option_call_span(&span(
+            &["operation()", "ignored .ok();"],
+            &[(1, 12), (9, 15)]
+        )));
         for source in [
             "operation();",
             "let retained = operation().ok();",

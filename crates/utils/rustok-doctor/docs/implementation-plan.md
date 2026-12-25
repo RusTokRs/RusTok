@@ -4418,6 +4418,25 @@ compilation. Repository Ruleset Contract and automatic Rust Formatting
 passed. No full package/workspace suite, Clippy, local build or external
 analyzer was run.
 
+### D09: require continuous Cargo statement highlights — 2026-12-25
+
+Input main `59b6e39e45cfa7d40f352cfccd386dae73c9d153`.
+The optional compiler-backed discarded-Option check already requires an
+exact highlighted statement and matches retained compiler evidence against
+the source. Its extraction previously concatenated independently supplied
+line ranges without confirming their continuity or alignment with the
+reported starting column. A contradictory highlight could therefore be
+attributed to the wrong location, or disjoint fragments interpreted as
+one statement. Require a continuous single-range highlight before the
+existing bounded syntax check. Unrecognized highlight shapes do not
+become imported findings; existing source-identity verification,
+ordinary diagnostic imports and AST-budget failure behavior are unchanged.
+
+Focused regressions cover a real CLI import using a consistent highlighted
+statement versus an inconsistent reported column, synthetic disjoint
+ranges, the existing multi-line and Unicode controls, and selected versus
+unselected syntax admission. Exact-revision CI evidence is pending.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

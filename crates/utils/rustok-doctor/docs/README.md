@@ -955,8 +955,12 @@ text cannot bypass the observation budget. Charge only unique verified report
 locations before cloning; validate even duplicate or over-budget span identities
 so stale capture evidence is still rejected. Exhaustion returns exit 2 with the
 selected path before writing any report, regardless of report filtering.
-The optional highlighted-statement import uses the shared syntax admission
-guard on selected fragments before its AST parse. A budget violation returns
+The optional highlighted-statement import requires a continuous highlight:
+the first highlight begins at the reported start column, each intermediate
+line reaches the end of that line, and subsequent highlights begin at
+the start of their lines. Inconsistent highlights are not statement
+evidence. The import uses the shared syntax admission guard on selected
+fragments before its AST parse. A budget violation returns
 exit 2 with a capture line for capture admission failures and does not write a partial report. These are
 admission/accounting limits, not an exact process-memory guarantee.
 Normal profile selection determines whether tests, examples, build scripts, or
