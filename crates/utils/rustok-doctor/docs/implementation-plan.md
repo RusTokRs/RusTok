@@ -5793,6 +5793,35 @@ accounting, baseline/patch output parity pass. Test commands took about
 Repository Ruleset Contract passed. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: account retained Cargo observation capacities — 2026-12-25
+
+Input main `af92b4ba6c910c3f5e96b692347db6040c8a6216`.
+Charge the owned capacities of observation lint codes, retained source
+line strings and their vector slots, using saturating arithmetic.
+Observation identity remains content-based. The initial focused run
+(51811903719) on `653fbb0623080b63a38e550c062729de4ae6645c`
+passed formatting and the new capacity unit but the exact file-group
+budget control exposed spare slots inherited from the transient
+SpanLine vector. Allocate the retained String slots explicitly instead
+of reusing that larger temporary allocation. Preserve existing
+observation/file-group limits, duplicate/conflict identity and reports.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51812186979](https://github.com/RusTokRs/RusTok/actions/runs/51812186979)
+(job 160179542055) on `83076d996ad0115e429cb1bd2fa42dd90e63c0c9`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_accounts_for_retained_file_groups_once`,
+`compiler::tests::cargo_observation_evidence_charges_spare_slots_and_string_capacity`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The controls check actual spare slots and string capacities without
+changing observation equality, exact file-group budget admission and
+compact retained line slots, and joined diagnostic reports.
+Test commands took about 16 seconds including compilation, excluding
+queue time. Repository Ruleset Contract passed; automatic workspace
+Rust Formatting was pending at verification. Concurrent owner changes
+were retained. No full package/workspace tests, Clippy, local build
+or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
