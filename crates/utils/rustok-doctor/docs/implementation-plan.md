@@ -5847,6 +5847,32 @@ non-Doctor files in server, distribution and search; Repository Ruleset
 Contract was cancelled. No full package/workspace tests, Clippy,
 local build or external analyzer was manually initiated.
 
+### D09: collect AST failures in one reserved buffer — 2026-12-25
+
+Input main `e92662cc7538365abb8d051a77ab936993ac8925`.
+The CLI previously built separate baseline and current failure vectors,
+then extended one with the other. Count admitted failures, fallibly
+reserve their total slots, and move baseline failures first and current
+failures second, preserving each snapshot's target order. Track only
+unadmitted current sources for the imported Cargo report gate. Preserve
+failure messages, report schemas, exit semantics and patch handling.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51815871910](https://github.com/RusTokRs/RusTok/actions/runs/51815871910)
+(job 160191304741) on `7694e6f15d4c5ad069787ddf9e2b38372ea0a1a8`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::ast_failures_preserve_baseline_first_order_and_current_admission_flag`,
+`delimiter_depth_failure_distinguishes_git_baseline_and_staged_source`,
+and `cargo_diagnostics_fail_closed_for_unadmitted_source`.
+The new control checks baseline-first order, exact reserved capacity,
+ownership transfer, no failures and the current-only admission flag.
+Existing staged/baseline differentiation and incomplete Cargo source
+controls pass. Test commands took about 25 seconds including
+compilation. Repository Ruleset Contract passed; automatic workspace
+Rust Formatting failed while scoped Doctor formatting passed. Concurrent
+owner changes were retained. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
