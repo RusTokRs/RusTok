@@ -1287,7 +1287,7 @@ Maintainer verification before merge:
 - `cargo test --locked -p rustok-forum --test topic_sort_settings`
 - `cargo test --locked -p rustok-forum --test topic_publication_lifecycle_sqlite`
 - `cargo test --locked -p rustok-forum --test moderation_semantics_sqlite`
-- `cargo test --locked -p rustok-forum --test moderation_semantics_postgres`
+- `RUSTOK_FORUM_TEST_DATABASE_URL="<disposable PostgreSQL admin URL>" cargo test --locked -p rustok-forum --test moderation_semantics_postgres -- --ignored`
 - `cargo test --locked -p rustok-forum --test moderation_revision_concurrency_postgres -- --ignored`
 - `cargo test --locked -p rustok-forum --test votes`
 - `cargo test --locked -p rustok-forum --test vote_subscription_audience_concurrency_postgres`

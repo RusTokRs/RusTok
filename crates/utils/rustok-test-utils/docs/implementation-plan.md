@@ -1113,9 +1113,29 @@ tenant and user identities, assert the real transactional Outbox capability
 and count status changes using the canonical tenant column. Preserve the
 original accounting, body, revision and owner-receipt assertions. All
 three cases are explicitly selected by the same narrow Forum/Moderation
-CI job; no other owner graph expands. Runtime evidence pending. The
+CI job; no other owner graph expands. Exact `2303adb`
+[51697247303](https://github.com/RusTokRs/RusTok/actions/runs/51697247303)
+passed all 21 actual tests, including all three effect scenarios; five
+unrelated scoped jobs skipped. The
 remaining legacy Forum schema fixtures, including the shared SQLite/PG
 effects matrix, are not migrated by this step.
+
+### Forum reply publication ownership
+
+Split the previously schema-scoped publication target into two independent
+supervised PostgreSQL databases. The locked-topic case requires the exact
+TopicLocked domain error, proving no reply, body, counter or outbox side
+effect. The pending-reply case verifies the owner status at every
+approve/hide/reject/reapprove transition, counts public topic/category/user
+state and exactly one tenant-scoped first-publication event, and checks the
+same reply remains. Use the existing explicit read-only Taxonomy test
+provider with transactional parent projection; the actual native
+Taxonomy composition is separately tested by Distribution. Both cases
+use real Forum service and transactional Outbox; explicit disposable
+database admission and actual executed names are required in the same
+scoped CI. The manual runtime baseline selects these two ignored cases
+only for its explicit PostgreSQL profile, and requires the owner URL.
+Runtime evidence pending.
 
 ## Verification
 

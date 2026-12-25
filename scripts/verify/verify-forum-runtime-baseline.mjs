@@ -153,6 +153,19 @@ function verifyStaticBaseline() {
     "ForumModule.migrations()",
     "DROP SCHEMA IF EXISTS",
   ]);
+  requireTokens(text(files.moderationPostgres), files.moderationPostgres, "owned publication profile", [
+    "with_owned_postgres_forum_db",
+    "postgres_locked_topic_rejects_reply_without_side_effects",
+    "postgres_pending_reply_publication_and_reappearance_account_once",
+    "ForumError::TopicLocked",
+    "transport.supports_transactional_writes()",
+    "taxonomy.require_transaction = true",
+    "assert_reply_status",
+  ]);
+  const publication = text(files.moderationPostgres);
+  for (const forbidden of ["PostgresForumTestDb::setup", ".cleanup()", "return Ok(());"]) {
+    if (publication.includes(forbidden)) fail(`${files.moderationPostgres}: unexpected legacy fixture path ${forbidden}`);
+  }
   requireTokens(greenBaseline, files.greenBaseline, "green baseline", [
     "postgres_forum_tenant_schema_baseline_is_green",
     "REQUIRED_TENANT_CONSTRAINTS",
@@ -239,10 +252,10 @@ function run(label, command, commandArgs) {
 
 function requirePostgresUrl(mode) {
   const value =
-    process.env.RUSTOK_FORUM_TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? "";
+    process.env.RUSTOK_FORUM_TEST_DATABASE_URL ?? "";
   if (!value.startsWith("postgres://") && !value.startsWith("postgresql://")) {
     fail(
-      `${mode} requires RUSTOK_FORUM_TEST_DATABASE_URL (or DATABASE_URL) with a PostgreSQL URL`,
+      `${mode} requires RUSTOK_FORUM_TEST_DATABASE_URL with an explicitly disposable PostgreSQL admin URL`,
     );
   }
 }
@@ -255,6 +268,8 @@ if (knownDefects) {
   console.log("FORUM-02..08 has zero active runtime regressions.");
   process.exit(0);
 }
+
+if (postgres) requirePostgresUrl("--postgres");
 
 run("Rust formatting", "cargo", ["fmt", "--all", "--", "--check"]);
 run("forum library tests", "cargo", ["test", "-p", "rustok-forum", "--lib"]);
@@ -297,7 +312,6 @@ run("content orchestration compatibility", "cargo", [
 ]);
 
 if (postgres) {
-  requirePostgresUrl("--postgres");
   for (const testName of [
     "tenant_integrity",
     "tenant_child_integrity_postgres",
@@ -316,6 +330,7 @@ if (postgres) {
       "--test",
       testName,
       "--",
+      ...(testName === "moderation_semantics_postgres" ? ["--ignored"] : []),
       "--nocapture",
       "--test-threads=1",
     ]);

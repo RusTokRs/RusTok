@@ -237,6 +237,8 @@ def path_scope(path, read_before, read_after):
         "crates/modules/rustok-forum/tests/moderation_revision_concurrency_postgres.rs",
         "crates/modules/rustok-forum/tests/moderation_terminal_concurrency_postgres.rs",
         "crates/modules/rustok-forum/tests/moderation_effect_contract_postgres.rs",
+        "crates/modules/rustok-forum/tests/moderation_semantics_postgres.rs",
+        "scripts/verify/verify-forum-runtime-baseline.mjs",
         "scripts/verify/verify-forum-moderation-effect-postgres-contract.mjs",
         "scripts/verify/verify-forum-moderation-effect-postgres-contract.test.mjs",
         "crates/modules/rustok-forum/tests/support/postgres.rs",
