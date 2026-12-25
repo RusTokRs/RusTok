@@ -2086,7 +2086,7 @@ failed and zero ignored, confirmed from job logs. This closes Slice C.
   opaque-runtime completion, plus an already-pending status observer
   during caller cancellation. Retain all previous positive/negative tests,
   using fresh registries for separate lifecycles.
-- [ ] Verify the exact child registry, public SQLite and existing disposable
+- [x] Verify the exact child registry, public SQLite and existing disposable
   PostgreSQL fixture tests through scoped Actions.
 - [ ] Review remaining partial acquisition and caller cancellation at each
   await, resource/overflow failures and operator recovery.
@@ -2146,6 +2146,27 @@ Base `55a74a55d78089fe79916f99051b9a7e84905469`, refreshed
 Pinned scoped rustfmt, locked no-deps metadata, seven Python regressions,
 dependency and staged remediation gates, workflow YAML/Bash syntax and
 diff checks passed. No local Rust tests executed.
+
+The [second Slice D public run 51797227422](https://github.com/RusTokRs/RusTok/actions/runs/51797227422)
+on `ca1738ce06a282fc1419d2908efcfb6389e7609a` passed **172** Rust
+invocations, zero failed or ignored, including all six new cases,
+six external profiles, seven Python architecture cases, three dedicated
+trace witnesses, formatting and all-feature Clippy. The [child-only run
+51797227349](https://github.com/RusTokRs/RusTok/actions/runs/51797227349)
+passed **14/14** cases, including all three new observer/admission/EOF
+regressions and strict library Clippy. The [job-local PostgreSQL run
+51797227398](https://github.com/RusTokRs/RusTok/actions/runs/51797227398)
+passed **11/11**, including the strengthened caller-cancellation and
+stale-handle witnesses, zero failed or ignored.
+[Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51797227442),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51797227393)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51797227444)
+passed. The prior automatically triggered [owner event profile
+51795803372](https://github.com/RusTokRs/RusTok/actions/runs/51795803372)
+on `413a36be679e9680e0d01fa2495da841843ae79c` subsequently completed
+four jobs and all eleven exact cases (one each Pages, Order and Taxonomy;
+eight Outbox), zero failed or ignored. This closes the second Slice D
+verification, leaving only its final bounded-acquisition and recovery review.
 
 ### Further slices (not yet claimed)
 - [ ] Optional adapters: Translation cursor/identity/progress and typed
