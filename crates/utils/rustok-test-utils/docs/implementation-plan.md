@@ -2070,10 +2070,26 @@ failed and zero ignored, confirmed from job logs. This closes Slice C.
   preconditions fail immediately. Preserve all eight prior fixture tests.
 - [x] Verify exact public and 11 supervised fixture tests on job-local
   PostgreSQL 16 through the dedicated scoped Actions workflow.
-- [ ] Continue reviewing cancellation at each await, partial acquisition,
-  late child work, resource/timeout/overflow failures and operator recovery.
-- [ ] Review SQLite migration/rollback failure and cancellation diagnostics
-  with independent schemas and negative controls.
+- [x] Review late child admission and status/output observer locks.
+  Seal child and opaque-runtime completion registration together before
+  cleanup snapshots. Reject post-seal child and external work on escaped
+  handles; preserve current infallible compatibility wrapper plus a typed
+  fallible completion registration. Release the child mutex across pending
+  exit and pipe observations while preserving managed stdin EOF behavior.
+- [x] Review SQLite setup and rollback error reporting. Provide typed
+  fallible setup/migration/rollback variants; convenience wrappers fail
+  with redacted stage/count, and original driver errors remain available
+  only through deliberate inspection. Add actual panic/cancel rollback
+  and callback rejection/closed-pool negative witnesses.
+- [x] Add three child-registry and three SQLite regressions; strengthen
+  existing stale PostgreSQL handle witness to also reject child spawn and
+  opaque-runtime completion, plus an already-pending status observer
+  during caller cancellation. Retain all previous positive/negative tests,
+  using fresh registries for separate lifecycles.
+- [ ] Verify the exact child registry, public SQLite and existing disposable
+  PostgreSQL fixture tests through scoped Actions.
+- [ ] Review remaining partial acquisition and caller cancellation at each
+  await, resource/overflow failures and operator recovery.
 
 Base `654dff75f6b276acd0d194e4ce59feea72138d5c`, refreshed
 `3ae9080d2b7a0bc92fd6aa0987aae6638708135f` with no overlapping paths.
@@ -2110,6 +2126,26 @@ passed. The automatically triggered owner profile run 51795803372
 was not yet complete at verification time; its separate results do not
 replace the exact disposal evidence above. Further cancellation and
 SQLite rollback/diagnostic review remains open.
+
+Second Slice D source review: child registrations and opaque runtime
+completion obligations formerly had separate unsealed vectors. A clone
+could spawn or register work after the supervisor's final snapshot, and
+a pending child/output observer held the process mutex through process
+exit, preventing supervisor termination. Close registration on one lock
+before drain, and observe exit with bounded-interval nonblocking status
+probes. Existing terminate/reap remains the single process authority.
+Cancellation still discards partial output and collection is single-use.
+For SQLite failures, owner-supplied migration names and driver values were
+formatted by panic diagnostics. Typed fallible helpers preserve the driver
+error without accidental formatting; normal rollback returns only after
+explicit settlement. On cancellation/unwind the driver's transaction drop
+has no explicit result; the regression must demonstrate subsequent real
+single-session schema reuse. No new registry dependency or module fixture.
+Base `55a74a55d78089fe79916f99051b9a7e84905469`, refreshed
+`4b59bdf882493cecc183f60d91773be2484c9df0` with no overlapping paths.
+Pinned scoped rustfmt, locked no-deps metadata, seven Python regressions,
+dependency and staged remediation gates, workflow YAML/Bash syntax and
+diff checks passed. No local Rust tests executed.
 
 ### Further slices (not yet claimed)
 - [ ] Optional adapters: Translation cursor/identity/progress and typed

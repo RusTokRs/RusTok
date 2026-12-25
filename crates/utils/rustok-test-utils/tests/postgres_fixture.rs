@@ -165,6 +165,14 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
         .unwrap()
         .unwrap();
     assert!(exists(&admin, &name).await);
+    #[cfg(unix)]
+    let mut observer = Box::pin(child.wait());
+    #[cfg(unix)]
+    tokio::select! {
+        biased;
+        _ = &mut observer => panic!("child must still be running before caller cancellation"),
+        () = tokio::task::yield_now() => {}
+    }
     caller.abort();
     assert!(matches!(caller.await, Err(error) if error.is_cancelled()));
     tokio::time::timeout(Duration::from_secs(15), async {
@@ -176,7 +184,7 @@ async fn dropping_caller_cancels_work_and_supervisor_cleans_up() {
     .expect("supervisor did not remove the exclusively created fixture");
     #[cfg(unix)]
     assert!(
-        !tokio::time::timeout(Duration::from_secs(1), child.wait())
+        !tokio::time::timeout(Duration::from_secs(1), &mut observer)
             .await
             .unwrap()
             .unwrap()
@@ -523,6 +531,16 @@ async fn escaped_database_handle_cannot_attach_to_a_recreated_name() {
         let db = fresh.connection();
         db.execute_unprepared("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)").await?;
         db.execute_unprepared("INSERT INTO sentinel VALUES (42)").await?;
+        assert!(matches!(stale.try_require_external_completion(),
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe));
+        #[cfg(unix)]
+        match stale.spawn_child(tokio::process::Command::new("sh").args(["-c", "exit 0"])) {
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe),
+            Ok(child) => {
+                child.terminate().await.unwrap();
+                panic!("stale fixture admitted a new child");
+            }
+        }
         for result in [stale.connect().await, stale.connect_single_session().await] {
             assert!(matches!(result, Err(DbErr::Custom(message)) if message == "PostgreSQL fixture pool admission is closed"));
         }

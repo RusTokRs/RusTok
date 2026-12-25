@@ -356,7 +356,16 @@ impl PostgresDatabase {
     /// completion obligation. Confirm only after its explicit shutdown/drain
     /// evidence. Unconfirmed work retains all acquired databases on failure or
     /// cancellation; no arbitrary external process is signalled by this guard.
+    /// Panics if fixture cleanup has already sealed admission. Use the
+    /// fallible form when an expired fixture handle is a tested condition.
     pub fn require_external_completion(&self) -> PostgresExternalCompletion {
+        self.try_require_external_completion()
+            .expect("PostgreSQL fixture external completion admission is closed")
+    }
+
+    /// Fallible registration; rejects expired fixture handles before the
+    /// caller enters opaque runtime work.
+    pub fn try_require_external_completion(&self) -> std::io::Result<PostgresExternalCompletion> {
         self.children.require_external_completion()
     }
 }

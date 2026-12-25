@@ -17,6 +17,7 @@ use tokio::{
 };
 
 const REAP_TIMEOUT: Duration = Duration::from_secs(5);
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 type SharedChild = Arc<AsyncMutex<Child>>;
 
 /// A handle to a direct child registered with the fixture supervisor.
@@ -66,10 +67,24 @@ impl PostgresChild {
         Ok((input, output))
     }
 
-    /// Wait for exit and reap the process. The caller may bound this wait
-    /// with a timeout; the supervisor still owns the child.
+    /// Wait for exit and reap the process. Close any still-owned stdin
+    /// (as Tokio Child::wait does). Waiting does not hold the process lock
+    /// across exit, so supervisor termination can proceed even if this
+    /// observer is retained in a different task.
     pub async fn wait(&self) -> io::Result<ExitStatus> {
-        self.child.lock().await.wait().await
+        {
+            let mut child = self.child.lock().await;
+            drop(child.stdin.take());
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+        }
+        loop {
+            tokio::time::sleep(EXIT_POLL_INTERVAL).await;
+            if let Some(status) = self.try_wait().await? {
+                return Ok(status);
+            }
+        }
     }
 
     /// Probe the direct child's exit status without waiting for it to exit.
@@ -170,8 +185,12 @@ impl PostgresChild {
         }
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
+        drop(child.stdin.take());
+        // Pipe readers and the observer must not own the process mutex
+        // while pending: the supervisor still needs to terminate and reap.
+        drop(child);
         let (status, stdout, stderr) = tokio::try_join!(
-            child.wait(),
+            self.wait(),
             read_pipe(stdout, limit),
             read_pipe(stderr, limit)
         )?;
@@ -197,10 +216,23 @@ impl PostgresExternalCompletion {
     }
 }
 
+#[derive(Default)]
+struct ChildRegistrations {
+    sealed: bool,
+    children: Vec<PostgresChild>,
+    external: Vec<Arc<AtomicBool>>,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct ChildRegistry {
-    children: Arc<Mutex<Vec<PostgresChild>>>,
-    external: Arc<Mutex<Vec<Arc<AtomicBool>>>>,
+    registrations: Arc<Mutex<ChildRegistrations>>,
+}
+
+fn sealed_registry_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::BrokenPipe,
+        "PostgreSQL fixture child admission is closed",
+    )
 }
 
 impl ChildRegistry {
@@ -222,10 +254,13 @@ impl ChildRegistry {
     ) -> io::Result<PostgresChild> {
         // No await between spawn and registration. Cancellation cannot lose a
         // live child. kill_on_drop is only a fallback for runtime shutdown.
-        let mut children = self.children.lock().unwrap();
+        let mut registrations = self.registrations.lock().unwrap();
+        if registrations.sealed {
+            return Err(sealed_registry_error());
+        }
         let child = Arc::new(AsyncMutex::new(command.kill_on_drop(true).spawn()?));
         let output_claimed = Arc::new(AtomicBool::new(false));
-        children.push(PostgresChild {
+        registrations.children.push(PostgresChild {
             child: Arc::clone(&child),
             output_claimed: Arc::clone(&output_claimed),
             completion: completion.clone(),
@@ -237,14 +272,28 @@ impl ChildRegistry {
         })
     }
 
-    pub(super) fn require_external_completion(&self) -> PostgresExternalCompletion {
+    pub(super) fn require_external_completion(&self) -> io::Result<PostgresExternalCompletion> {
+        let mut registrations = self.registrations.lock().unwrap();
+        if registrations.sealed {
+            return Err(sealed_registry_error());
+        }
         let completed = Arc::new(AtomicBool::new(false));
-        self.external.lock().unwrap().push(Arc::clone(&completed));
-        PostgresExternalCompletion { completed }
+        registrations.external.push(Arc::clone(&completed));
+        Ok(PostgresExternalCompletion { completed })
     }
 
     pub(super) async fn reap_all(&self) -> Vec<CleanupFailure> {
-        let children = std::mem::take(&mut *self.children.lock().unwrap());
+        // Close both admission paths and take their evidence atomically,
+        // before any cancellable termination wait. Escaped clones cannot
+        // register work behind the cleanup supervisor's snapshot.
+        let (children, external) = {
+            let mut registrations = self.registrations.lock().unwrap();
+            registrations.sealed = true;
+            (
+                std::mem::take(&mut registrations.children),
+                std::mem::take(&mut registrations.external),
+            )
+        };
         let mut failures = Vec::new();
         for child in children.into_iter().rev() {
             if let Err(error) = child.terminate().await {
@@ -258,7 +307,6 @@ impl ChildRegistry {
                 failures.push(CleanupFailure::UnconfirmedDescendantCompletion);
             }
         }
-        let external = std::mem::take(&mut *self.external.lock().unwrap());
         failures.extend(external.into_iter().filter_map(|completed| {
             (!completed.load(Ordering::Acquire))
                 .then_some(CleanupFailure::UnconfirmedExternalCompletion)
@@ -450,6 +498,7 @@ mod tests {
             registry.reap_all().await.as_slice(),
             [CleanupFailure::UnconfirmedDescendantCompletion]
         ));
+        let registry = ChildRegistry::default();
         let confirmed = registry
             .spawn_with_completion_contract(
                 Command::new("sh")
@@ -467,15 +516,16 @@ mod tests {
     #[tokio::test]
     async fn opaque_runtime_requires_explicit_drain_confirmation() {
         let registry = ChildRegistry::default();
-        let confirmed = registry.require_external_completion();
+        let confirmed = registry.require_external_completion().unwrap();
         confirmed.confirm();
-        let unfinished = registry.require_external_completion();
+        let unfinished = registry.require_external_completion().unwrap();
         drop(unfinished);
         assert!(matches!(
             registry.reap_all().await.as_slice(),
             [CleanupFailure::UnconfirmedExternalCompletion]
         ));
-        registry.require_external_completion().confirm();
+        let registry = ChildRegistry::default();
+        registry.require_external_completion().unwrap().confirm();
         assert!(registry.reap_all().await.is_empty());
     }
 
@@ -583,5 +633,102 @@ mod tests {
         assert!(registry.reap_all().await.is_empty());
         assert!(process.lock().await.id().is_none());
         assert!(!first.wait().await.unwrap().success());
+    }
+
+    #[tokio::test]
+    async fn sealed_registry_refuses_late_child_and_external_admission() {
+        let registry = ChildRegistry::default();
+        let escaped = registry.clone();
+        let child = registry.spawn(Command::new("sleep").arg("60")).unwrap();
+        registry.require_external_completion().unwrap().confirm();
+        assert!(registry.reap_all().await.is_empty());
+        assert!(child.id().await.is_none());
+
+        // Use a stopped/short command, not an orphan as a negative control:
+        // if admission regresses, explicitly reap it before failing.
+        for result in [
+            escaped.spawn(Command::new("sh").args(["-c", "exit 0"])),
+            escaped.spawn_with_completion_contract(Command::new("sh").args(["-c", "exit 0"])),
+        ] {
+            match result {
+                Err(error) => assert_eq!(error.kind(), io::ErrorKind::BrokenPipe),
+                Ok(child) => {
+                    child.terminate().await.unwrap();
+                    panic!("sealed registry admitted a new process");
+                }
+            }
+        }
+        assert!(matches!(escaped.require_external_completion(),
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe));
+        assert!(escaped.reap_all().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn pending_wait_and_output_observers_cannot_block_supervisor_reap() {
+        for collect_output in [false, true] {
+            let registry = ChildRegistry::default();
+            let child = registry
+                .spawn(
+                    Command::new("sleep")
+                        .arg("60")
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped()),
+                )
+                .unwrap();
+            let mut observer = Box::pin(async {
+                if collect_output {
+                    child
+                        .wait_with_output_bounded(16)
+                        .await
+                        .map(|output| output.status)
+                } else {
+                    child.wait().await
+                }
+            });
+            // Poll the observer while the long-lived child is running. The
+            // future remains pending during supervisor cleanup on purpose.
+            tokio::select! {
+                biased;
+                _ = &mut observer => panic!("child should still be live"),
+                () = tokio::task::yield_now() => {}
+            }
+            let failures = registry.reap_all().await;
+            if !failures.is_empty() {
+                // Clean up even if the old observer held the mutex throughout
+                // the reap timeout. No sleeping test process survives failure.
+                drop(observer);
+                child.terminate().await.unwrap();
+                panic!("pending child observer prevented supervisor reaping");
+            }
+            let status = tokio::time::timeout(REAP_TIMEOUT, &mut observer)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!status.success());
+            assert!(child.id().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn wait_closes_owned_stdin_and_unblocks_eof_protocol() {
+        let registry = ChildRegistry::default();
+        let child = registry
+            .spawn(
+                Command::new("sh")
+                    .args(["-c", "while IFS= read -r line; do :; done; printf settled"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped()),
+            )
+            .unwrap();
+        let status = tokio::time::timeout(REAP_TIMEOUT, child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status.success());
+        let output = child.wait_with_output_bounded(16).await.unwrap();
+        assert_eq!(output.stdout, b"settled");
+        assert!(output.status.success());
+        assert!(registry.reap_all().await.is_empty());
     }
 }

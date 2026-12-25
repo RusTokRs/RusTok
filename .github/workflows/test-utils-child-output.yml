@@ -48,9 +48,9 @@ jobs:
           set -euo pipefail
           rustfmt --edition 2024 --check crates/utils/rustok-test-utils/src/postgres_fixture/child.rs
           cargo test --locked -p rustok-test-utils --no-default-features --lib postgres_fixture::child::tests:: | tee "$RUNNER_TEMP/child-output.log"
-          for scenario in output_collection_cannot_be_retried_after_success_or_cancellation overflow_preserves_child_ownership_and_completion_contract interactive_pipes_do_not_transfer_child_ownership control_only_stdin_preserves_output_pid_and_reaping control_only_stdin_works_with_redirected_stdout_and_cancelled_wait; do
+          for scenario in output_collection_cannot_be_retried_after_success_or_cancellation overflow_preserves_child_ownership_and_completion_contract interactive_pipes_do_not_transfer_child_ownership control_only_stdin_preserves_output_pid_and_reaping control_only_stdin_works_with_redirected_stdout_and_cancelled_wait sealed_registry_refuses_late_child_and_external_admission pending_wait_and_output_observers_cannot_block_supervisor_reap wait_closes_owned_stdin_and_unblocks_eof_protocol; do
             grep -Eq "^test postgres_fixture::child::tests::$scenario \.\.\. ok$" "$RUNNER_TEMP/child-output.log"
           done
-          grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/child-output.log"
+          grep -Eq '^test result: ok\. 14 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/child-output.log"
       - name: Lint changed library without default fallback
         run: cargo clippy --locked -p rustok-test-utils --no-default-features --lib --no-deps -- -D warnings

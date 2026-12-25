@@ -3,11 +3,58 @@
 //! Provides functions for setting up test databases with migrations.
 
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, Statement,
     TransactionTrait,
 };
-use std::time::Duration;
+use std::{fmt, time::Duration};
 use uuid::Uuid;
+
+/// A database fixture stage failed. Default diagnostics never format
+/// driver errors or caller-owned migration names. Inspect the typed error
+/// deliberately through [Self::driver_error] when testing failure details.
+pub enum DatabaseFixtureError {
+    Connect(DbErr),
+    PendingMigrations(DbErr),
+    ApplyMigrations { pending: usize, error: DbErr },
+    Begin(DbErr),
+    Rollback(DbErr),
+}
+
+impl DatabaseFixtureError {
+    pub fn driver_error(&self) -> &DbErr {
+        match self {
+            Self::Connect(error)
+            | Self::PendingMigrations(error)
+            | Self::ApplyMigrations { error, .. }
+            | Self::Begin(error)
+            | Self::Rollback(error) => error,
+        }
+    }
+}
+
+impl fmt::Display for DatabaseFixtureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Connect(_) => f.write_str("Failed to connect to test database"),
+            Self::PendingMigrations(_) => f.write_str("Failed to load pending migrations"),
+            Self::ApplyMigrations { pending, .. } => {
+                write!(f, "Failed to run pending migrations ({pending} pending)")
+            }
+            Self::Begin(_) => f.write_str("Failed to begin transaction"),
+            Self::Rollback(_) => f.write_str("Failed to roll back transaction"),
+        }
+    }
+}
+
+impl fmt::Debug for DatabaseFixtureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+// Do not expose driver payloads through Error::source: callers may inspect
+// driver_error explicitly, while generic error-chain formatting stays safe.
+impl std::error::Error for DatabaseFixtureError {}
 
 /// Witness a real PostgreSQL lock wait on a specific statement and blocker.
 pub async fn wait_for_postgres_blocked_statement(
@@ -65,17 +112,19 @@ pub async fn seed_sqlite_field_generation_fixture(db: &DatabaseConnection) {
 /// }
 /// ```
 pub async fn setup_test_db() -> DatabaseConnection {
+    try_setup_test_db()
+        .await
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Fallible form of [setup_test_db] with redacted stage diagnostics and
+/// explicit typed driver-error inspection.
+pub async fn try_setup_test_db() -> Result<DatabaseConnection, DatabaseFixtureError> {
     // Retain the plain fixture's multi-connection API for concurrent consumers.
     // A UUID-named shared-cache memory database gives its pool one schema.
-    let db = Database::connect(in_memory_sqlite_options(5))
+    Database::connect(in_memory_sqlite_options(5))
         .await
-        .expect("Failed to connect to test database");
-
-    // Intentionally no automatic migrations here.
-    // Tests can opt in to module-specific migrations via
-    // `setup_test_db_with_migrations::<M>()`.
-
-    db
+        .map_err(DatabaseFixtureError::Connect)
 }
 
 fn in_memory_sqlite_options(max_connections: u32) -> ConnectOptions {
@@ -141,28 +190,32 @@ pub async fn setup_test_db_with_migrations<M>() -> DatabaseConnection
 where
     M: sea_orm_migration::MigratorTrait,
 {
+    try_setup_test_db_with_migrations::<M>()
+        .await
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Fallible migrated fixture setup. The database is returned only after all
+/// pending migrations succeed; diagnostics include the stage/count, not
+/// caller-owned migration names or the driver payload.
+pub async fn try_setup_test_db_with_migrations<M>()
+-> Result<DatabaseConnection, DatabaseFixtureError>
+where
+    M: sea_orm_migration::MigratorTrait,
+{
     let db = Database::connect(in_memory_sqlite_options(1))
         .await
-        .expect("Failed to connect to test database");
-
+        .map_err(DatabaseFixtureError::Connect)?;
     let pending = M::get_pending_migrations(&db)
         .await
-        .expect("Failed to load pending migrations");
-    let pending_names: Vec<String> = pending
-        .into_iter()
-        .map(|migration| migration.name().to_string())
-        .collect();
-
-    if !pending_names.is_empty() {
-        M::up(&db, None).await.unwrap_or_else(|error| {
-            panic!(
-                "Failed to run pending migrations {:?}: {error:?}",
-                pending_names
-            )
-        });
+        .map_err(DatabaseFixtureError::PendingMigrations)?
+        .len();
+    if pending != 0 {
+        M::up(&db, None)
+            .await
+            .map_err(|error| DatabaseFixtureError::ApplyMigrations { pending, error })?;
     }
-
-    db
+    Ok(db)
 }
 
 /// Connects to a PostgreSQL database with bounded test-friendly timeouts.
@@ -452,12 +505,29 @@ pub async fn with_rollback<F, R>(db: &DatabaseConnection, f: F) -> R
 where
     F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
 {
-    let txn = db.begin().await.expect("Failed to begin transaction");
+    try_with_rollback(db, f)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Fallible rollback helper. The callback output is returned only after
+/// successful explicit rollback, including when the callback returns an Err
+/// as its value. If the future is cancelled or the callback unwinds, the
+/// driver's transaction Drop owns rollback; do not interpret that as an
+/// explicit rollback result.
+pub async fn try_with_rollback<F, R>(
+    db: &DatabaseConnection,
+    f: F,
+) -> Result<R, DatabaseFixtureError>
+where
+    F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
+{
+    let txn = db.begin().await.map_err(DatabaseFixtureError::Begin)?;
     let result = f(&txn).await;
     txn.rollback()
         .await
-        .expect("Failed to roll back transaction");
-    result
+        .map_err(DatabaseFixtureError::Rollback)?;
+    Ok(result)
 }
 
 #[cfg(test)]

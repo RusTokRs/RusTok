@@ -14,7 +14,17 @@
 
 ### Primary Modules
 - `db`: Database setup, migration execution, and schema assertions.
-  - `setup_test_db() -> DatabaseConnection`
+  - `setup_test_db() -> DatabaseConnection` and
+    `setup_test_db_with_migrations::<M>() -> DatabaseConnection`
+  - `try_setup_test_db()`, `try_setup_test_db_with_migrations::<M>()`,
+    `try_with_rollback(&db, callback)`: fallible forms returning
+    `DatabaseFixtureError` (Connect, PendingMigrations, ApplyMigrations,
+    Begin, Rollback). Default Display/Debug and error chains are redacted;
+    `driver_error()` exposes the original driver error deliberately.
+    The existing convenience wrappers still fail the test on a fixture error.
+    Callback output, including a returned owner rejection, is returned only
+    after explicit rollback succeeds. Cancellation and callback unwind rely
+    on the driver's transaction drop, not a successful explicit result.
   - `connect_postgres(...) -> DatabaseConnection`
   - `create_postgres_database(...)` / `drop_postgres_database_if_exists(...)`
   - `unique_postgres_database_name(...)` / `postgres_database_url(...)`.
@@ -56,6 +66,13 @@
   kills unknown grandchildren. `require_external_completion()` provides
   the same fail-safe retention obligation for opaque owner-managed runtime
   operations; confirm only after verified drain/shutdown.
+  `try_require_external_completion()` rejects closed admission; the existing
+  infallible registration wrapper fails loudly for an expired fixture.
+  Child spawn and external completion admission seal atomically before
+  the supervisor drains registrations. A retained handle cannot register
+  work behind the cleanup snapshot. Status/output observers release the
+  process mutex while waiting, so termination can proceed; ordinary wait
+  closes managed stdin to preserve EOF protocols.
   `wait_with_output_bounded(limit)` drains
   remaining pipes with a per-stream byte limit. Collection is single-use,
   including after overflow or cancellation; retries return `InvalidInput`
