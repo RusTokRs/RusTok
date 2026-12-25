@@ -2005,6 +2005,24 @@ Pinned scoped rustfmt, locked no-deps metadata, seven Python architecture
 regressions, staged remediation/dependency gates, workflow YAML/Bash syntax,
 and diff checks passed. No local Rust tests executed.
 
+The [first reentry/capacity retry 51794025652](https://github.com/RusTokRs/RusTok/actions/runs/51794025652)
+on `1061726b4af7025e9f46655cb592d353ac375523` stopped before any Rust
+tests: pinned Rust 1.100.1 with warnings denied rejects the deprecated
+`AtomicUsize::fetch_update` name (renamed to `try_update`). The
+[Blog owner job](https://github.com/RusTokRs/RusTok/actions/runs/51794025640/job/160121761504)
+reported the identical compiler diagnostic. Use the current atomic API with
+the same saturating closure and memory ordering, without suppressing any
+warning or changing the tests. Exact retry stays open.
+Formatting, workflow quality and ruleset passed on 1061726.
+
+The earlier [event owner profiles 51791533656](https://github.com/RusTokRs/RusTok/actions/runs/51791533656)
+on `091ab61fba8505c1db10d5b10466e72eb189250f` are all green:
+Pages, Order and Taxonomy one invocation each; Outbox eight invocations
+across strict rejection, real commit/rollback and wrapped transport in both
+feature profiles. All eleven passed, zero failed or ignored. The
+[explicit consumer matrix 51791533726](https://github.com/RusTokRs/RusTok/actions/runs/51791533726)
+still has pending jobs; do not close the full owner verification yet.
+
 ### Further slices (not yet claimed)
 - [ ] SQLite and PostgreSQL/child supervision: exclusive acquisition,
   partial creation, caller cancellation at each await, late pool/child work,

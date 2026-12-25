@@ -135,7 +135,7 @@ impl<K, V> Shared<K, V> {
         self.close();
         let previous = self
             .reentries
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 Some(count.saturating_add(1))
             })
             .expect("saturating update cannot decline");
