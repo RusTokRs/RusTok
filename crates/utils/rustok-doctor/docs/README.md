@@ -902,6 +902,8 @@ with prose escaped for literal display. Text and Markdown use the same control,
 Unicode line/paragraph separator and bidirectional character classification as
 security location displays. Ordinary JSON and CSV retain original values. GitHub annotations include
 remediation guidance when used with `--suggest-fixes`.
+GitHub annotations escape each field once, borrowing strings without escaped
+characters and preserving the existing workflow-command encoding.
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.
 

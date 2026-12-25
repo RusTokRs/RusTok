@@ -582,6 +582,35 @@ impl PatchPlan<'_> {
     }
 }
 
+// Preserve the existing distinct workflow command encodings for message
+// text and file properties, without allocating intermediate replacements.
+fn annotation_escape(value: &str, property: bool) -> Cow<'_, str> {
+    let mut escaped = None;
+    let mut start = 0;
+    for (index, ch) in value.char_indices() {
+        let replacement = match (property, ch) {
+            (_, '%') => "%25",
+            (true, '\r') => "%0D",
+            (true, '\n') => "%0A",
+            (true, ':') => "%3A",
+            (true, ',') => "%2C",
+            (false, '\r') => "",
+            (false, '\n') => " ",
+            _ => continue,
+        };
+        let output = escaped.get_or_insert_with(|| String::with_capacity(value.len()));
+        output.push_str(&value[start..index]);
+        output.push_str(replacement);
+        start = index + ch.len_utf8();
+    }
+    if let Some(mut output) = escaped {
+        output.push_str(&value[start..]);
+        Cow::Owned(output)
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
 pub(crate) fn annotations(
     findings: &[Finding],
     suggestions: bool,
@@ -596,26 +625,17 @@ pub(crate) fn annotations(
             } else {
                 "notice"
             };
-        let mut message = finding.message.clone();
-        if suggestions && let Some(fix) = &finding.suggested_fix {
-            message.push_str(" Suggested fix. ");
-            message.push_str(fix);
-        }
-        let message = message
-            .replace('%', "%25")
-            .replace('\n', " ")
-            .replace('\r', "");
-        let file = finding
-            .file
-            .replace('%', "%25")
-            .replace('\r', "%0D")
-            .replace('\n', "%0A")
-            .replace(':', "%3A")
-            .replace(',', "%2C");
+        let message = annotation_escape(&finding.message, false);
+        let (fix_prefix, fix) = if suggestions && let Some(fix) = &finding.suggested_fix {
+            (" Suggested fix. ", annotation_escape(fix, false))
+        } else {
+            ("", Cow::Borrowed(""))
+        };
+        let file = annotation_escape(&finding.file, true);
         let column = column(finding).map_or_else(String::new, |value| format!(",col={value}"));
         writeln!(
             stdout,
-            "::{level} file={},line={}{column},title={}::[{}] {message} ({})",
+            "::{level} file={},line={}{column},title={}::[{}] {message}{fix_prefix}{fix} ({})",
             file,
             finding.line,
             finding.pattern_id,
@@ -767,6 +787,41 @@ mod tests {
         let escaped = format!("{}|ignored", "日".repeat(59));
         let expected = format!("{}\\|", "日".repeat(59));
         assert_eq!(markdown_snippet(&escaped), expected.as_str());
+    }
+
+    #[test]
+    fn annotations_escape_values_in_one_pass_and_preserve_suggestions() {
+        let plain_file = annotation_escape("ordinary.rs", true);
+        let plain_message = annotation_escape("plain text", false);
+        assert!(matches!(plain_file, Cow::Borrowed(_)));
+        assert!(matches!(plain_message, Cow::Borrowed(_)));
+        let file = "日本語:%0A,\r\n.rs";
+        assert_eq!(annotation_escape(file, true), "日本語%3A%250A%2C%0D%0A.rs");
+        assert_eq!(annotation_escape("a%0A\r\nb", false), "a%250A b");
+        let finding = Finding {
+            pattern_id: "P-FIXTURE",
+            rule_name: "Fixture",
+            severity: Severity::High,
+            confidence: Confidence::High,
+            file: file.to_owned(),
+            line: 2,
+            content: "fixture".to_owned(),
+            message: "a%0A\r\nb".to_owned(),
+            suggested_fix: Some("fix\r\nx%".to_owned()),
+            evidence: Evidence::Clippy {
+                code: "clippy::fixture".to_owned(),
+                column: 3,
+            },
+        };
+        let label = finding.evidence.label();
+        for (suggestions, fix) in [(false, ""), (true, " Suggested fix. fix x%25")] {
+            let mut output = Vec::new();
+            annotations(std::slice::from_ref(&finding), suggestions, &mut output).unwrap();
+            let expected = format!(
+                "::warning file=日本語%3A%250A%2C%0D%0A.rs,line=2,col=3,title=P-FIXTURE::[high] a%250A b{fix} ({label})\n"
+            );
+            assert_eq!(String::from_utf8(output).unwrap(), expected);
+        }
     }
 
     #[test]
