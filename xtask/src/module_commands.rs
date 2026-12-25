@@ -153,7 +153,11 @@ pub(crate) fn module_test_command(args: &[String]) -> Result<()> {
         .with_context(|| format!("Unknown module slug '{slug}'"))?;
     let preview = build_module_publish_preview(&manifest_path, slug, spec, &workspace_manifest)?;
     let mut plan = build_module_test_plan(&preview, integration_test);
-    plan.scope = Some(build_module_test_scope(&manifest_path, &manifest, &preview)?);
+    plan.scope = Some(build_module_test_scope(
+        &manifest_path,
+        &manifest,
+        &preview,
+    )?);
 
     if dry_run {
         let payload = serde_json::to_string_pretty(&plan)?;
