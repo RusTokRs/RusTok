@@ -658,7 +658,8 @@ fn regular_tree_entry<'a>(
     let mut fields = metadata.split_ascii_whitespace();
     match (fields.next(), fields.next(), fields.next(), fields.next()) {
         (Some("100644" | "100755"), Some("blob"), Some(blob), None) => Ok(Some((path, blob))),
-        (Some("120000"), Some("blob"), Some(_), None) => Ok(None),
+        (Some("120000"), Some("blob"), Some(_), None)
+        | (Some("160000"), Some("commit"), Some(_), None) => Ok(None),
         _ => Err(format!("unexpected Git tree record for {}", path.display())),
     }
 }
@@ -1452,6 +1453,28 @@ mod tests {
             assert_eq!(reader.read(&target).unwrap(), "fn example() {}\n");
         }
         reader.finish().unwrap();
+    }
+
+    #[test]
+    fn baseline_tree_skips_nonregular_gitlinks_but_rejects_invalid_types() {
+        for record in [
+            &b"160000 commit deadbeef\tvendor.rs"[..],
+            &b"160000 commit deadbeef\tnested/Cargo.toml"[..],
+            &b"120000 blob deadbeef\tsymlink.rs"[..],
+        ] {
+            assert!(regular_tree_entry(record, None).unwrap().is_none());
+        }
+        for record in [
+            &b"160000 blob deadbeef\tvendor.rs"[..],
+            &b"100644 commit deadbeef\tvendor.rs"[..],
+        ] {
+            assert!(regular_tree_entry(record, None).is_err());
+        }
+        let (path, blob) = regular_tree_entry(b"100644 blob deadbeef\tsource.rs", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(path, Path::new("source.rs"));
+        assert_eq!(blob, "deadbeef");
     }
 
     #[test]

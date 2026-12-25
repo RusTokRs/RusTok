@@ -429,7 +429,10 @@ overflow stops and reaps the command, returning an operational error
 without parsing a partial response. NUL-delimited metadata must contain
 complete nonempty records; a missing terminator or empty field rejects
 the response rather than shifting or silently dropping fields. An empty
-response is valid and literal path bytes are preserved. A root probe can fall back to the
+response is valid and literal path bytes are preserved. Baseline tree selection
+ignores symlinks and Git links to submodule commits, even at Rust source or
+Cargo.toml paths; they cannot supply old source or manifest blobs.
+A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
 but not when its output capture failed. Each lazy `cat-file --batch`
 child sets `core.deltaBaseCacheLimit=8m` for that command only, including

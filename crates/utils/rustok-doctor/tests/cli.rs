@@ -3438,6 +3438,61 @@ fn baseline_skips_unused_history_without_losing_untracked_predecessors() {
 }
 
 #[test]
+fn baseline_ignores_gitlinks_named_like_rust_sources_or_manifests() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "--template="]);
+    git(root, &["config", "user.name", "Doctor Test"]);
+    git(root, &["config", "user.email", "doctor@example.invalid"]);
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("Cargo.toml"), "[dependencies]\nhelper = '1'\n").unwrap();
+    fs::write(root.join("nested/lib.rs"), "use helper::Thing;\n").unwrap();
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "-qm", "seed"]);
+    let revision = command(root, "git", &["rev-parse", "HEAD"]);
+    assert!(revision.status.success(), "{revision:?}");
+    let oid = String::from_utf8(revision.stdout).unwrap();
+    for path in ["vendor.rs", "nested/Cargo.toml"] {
+        let entry = format!("160000,{},{}", oid.trim(), path);
+        git(root, &["update-index", "--add", "--cacheinfo", &entry]);
+    }
+    git(root, &["commit", "-qm", "gitlinks"]);
+
+    // A manifest-only change requires full-tree expansion. A gitlink is
+    // neither a source nor a nested manifest boundary.
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dev-dependencies]\nhelper = '1'\n",
+    )
+    .unwrap();
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "nested/lib.rs");
+    assert_eq!(report["findings"][0]["pattern_id"], "P-DEV-DEP-PROD-LEAK");
+
+    // A regular source replacing a gitlink has no old Rust blob.
+    git(root, &["checkout", "--", "Cargo.toml"]);
+    fs::write(root.join("vendor.rs"), "include!(\"new.rs\");\n").unwrap();
+    git(root, &["add", "--", "vendor.rs"]);
+    let output = doctor(
+        root,
+        &["--diff", "HEAD", "--only-new", "--strict", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["scanned_files"], 1);
+    assert_eq!(report["baseline"]["existing_findings"], 0);
+    assert_eq!(report["total_findings"], 1);
+    assert_eq!(report["findings"][0]["file"], "vendor.rs");
+}
+
+#[test]
 fn targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
