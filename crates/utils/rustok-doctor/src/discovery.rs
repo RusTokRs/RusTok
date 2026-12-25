@@ -453,8 +453,7 @@ fn select_working(
     if !affected.is_empty() {
         for path in baseline_manifests.keys() {
             if let Some(dir) = path.parent()
-                && !affected.contains(dir)
-                && affected.iter().any(|parent| dir.starts_with(parent))
+                && is_nested_unaffected_dir(dir, &affected)
                 && is_working_file(root, path)?
                 && !boundaries.contains(dir)
             {
@@ -520,6 +519,14 @@ fn select_working(
         previous,
         manifests: baseline_manifests,
     })
+}
+
+// A directory can shield its sources only when it is not itself affected,
+// but has an affected strict ancestor. Walk path components and query the
+// ordered set instead of comparing every baseline directory with every
+// affected manifest directory.
+fn is_nested_unaffected_dir(dir: &Path, affected: &BTreeSet<PathBuf>) -> bool {
+    !affected.contains(dir) && dir.ancestors().skip(1).any(|parent| affected.contains(parent))
 }
 
 fn changed_manifest_dirs(
@@ -1475,6 +1482,35 @@ mod tests {
             .unwrap();
         assert_eq!(path, Path::new("source.rs"));
         assert_eq!(blob, "deadbeef");
+    }
+
+    #[test]
+    fn nested_manifest_boundary_lookup_uses_exact_ancestors() {
+        let mut affected: BTreeSet<_> = (0..1024)
+            .map(|index| PathBuf::from(format!("unrelated/{index}")))
+            .collect();
+        affected.insert(PathBuf::from("owner"));
+        affected.insert(PathBuf::from("owner/changed"));
+        for (dir, expected) in [
+            ("owner", false),
+            ("owner/changed", false),
+            ("owner/nested", true),
+            ("owner/changed/deeper", true),
+            ("owner-other/nested", false),
+            ("unrelated/1024/nested", false),
+            ("unrelated/10/nested", true),
+            ("", false),
+        ] {
+            assert_eq!(
+                is_nested_unaffected_dir(Path::new(dir), &affected),
+                expected,
+                "{dir}"
+            );
+        }
+        affected.insert(PathBuf::new());
+        assert!(is_nested_unaffected_dir(Path::new("another"), &affected));
+        assert!(!is_nested_unaffected_dir(Path::new("owner"), &affected));
+        assert!(!is_nested_unaffected_dir(Path::new(""), &affected));
     }
 
     #[test]

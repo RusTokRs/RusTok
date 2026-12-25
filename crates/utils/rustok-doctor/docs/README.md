@@ -459,7 +459,10 @@ the pathspec bound is exceeded; the narrow capture and retained manifest
 records are released before the wider query. Within a listing, retain
 actual baseline manifest records, explicitly requested old source blobs and
 unshielded expanded sources only, rather than building a full duplicate Rust
-path/target map. The same working selection budget charges those records,
+path/target map. Nested baseline manifest boundaries are checked against
+actual path ancestors with set lookups, not by comparing each directory
+against every affected manifest directory. The same working selection budget
+charges those records,
 affected directories, borrowed requested/boundary slots and additional
 baseline pair/map allocations before retention. The per-command raw Git
 capture limit still applies to a necessary broad listing; it is not a
