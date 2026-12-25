@@ -698,7 +698,7 @@ fn tree_manifests(
     Ok(manifests)
 }
 
-fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, String> {
+pub(crate) fn nul_records(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>, String> {
     // A successful Git command still has to return complete record
     // framing. Never silently drop empty fields or accept a partial tail.
     let records = if data.is_empty() {

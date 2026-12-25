@@ -431,8 +431,9 @@ Capture both streams concurrently to avoid pipe backpressure deadlocks;
 overflow stops and reaps the command, returning an operational error
 without parsing a partial response. NUL-delimited metadata must contain
 complete nonempty records; a missing terminator or empty field rejects
-the response rather than shifting or silently dropping fields. An empty
-response is valid and literal path bytes are preserved. Baseline tree selection
+the response rather than shifting or silently dropping fields. Report-output
+preflight applies the same framing check to the tracked-file listing.
+An empty response is valid and literal path bytes are preserved. Baseline tree selection
 ignores symlinks and Git links to submodule commits, even at Rust source or
 Cargo.toml paths; they cannot supply old source or manifest blobs.
 A root probe can fall back to the
