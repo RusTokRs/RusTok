@@ -297,6 +297,7 @@ async fn admission_rejects_a_transitive_selection_of_its_own_root() {
         ],
     )
     .expect("standalone graph is acyclic");
+    command.dependency_review_digest = Some(format!("sha256:{}", "a".repeat(64)));
     let store = CapturingStore::default();
     let installer = ModuleInstaller::new(
         FixtureRegistry(package),
@@ -554,7 +555,7 @@ async fn admission_replay_heals_pending_permission_registration_without_registry
         .await
         .expect("outbox migration");
     let module = crate::ModulesModule;
-    crate::migrations::install_sqlite_platform_state_fixture(&database)
+    install_admission_platform_fixture(&database)
         .await
         .expect("platform composition fixture");
     for migration in module.migrations() {
@@ -711,7 +712,7 @@ async fn concurrent_admission_replay_rejects_a_conflicting_fetched_descriptor() 
         .up(&SchemaManager::new(&database))
         .await
         .unwrap();
-    crate::migrations::install_sqlite_platform_state_fixture(&database)
+    install_admission_platform_fixture(&database)
         .await
         .expect("platform composition fixture");
     for migration in crate::ModulesModule.migrations() {
@@ -774,4 +775,55 @@ async fn concurrent_admission_replay_rejects_a_conflicting_fetched_descriptor() 
         .unwrap()
         .unwrap();
     assert_eq!(receipts.try_get::<i64>("", "count").unwrap(), 1);
+}
+
+#[tokio::test]
+async fn m4_admission_denies_blank_signer_and_zero_policy_revision() {
+    struct BlankSigner;
+    #[async_trait]
+    impl TrustVerifier for BlankSigner {
+        async fn verify(
+            &self,
+            request: TrustVerificationRequest,
+        ) -> Result<TrustVerificationDecision, TrustVerificationError> {
+            let mut decision = AllowTrustVerifier.verify(request).await?;
+            decision.signer_identity = " ".into();
+            Ok(decision)
+        }
+    }
+    let item = package(ArtifactPayloadKind::Rhai);
+    let store = CapturingStore::default();
+    let command = admission_command(item.reference.clone(), ModuleInstallationScope::Platform);
+    let denied = ModuleInstaller::new(
+        FixtureRegistry(item.clone()),
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        Arc::new(BlankSigner),
+        trust_policy(),
+        AllowArtifactPermissionRegistrar,
+    )
+    .admit(command.clone())
+    .await;
+    assert!(matches!(
+        denied,
+        Err(ModuleInstallationError::VerificationMismatch(_))
+    ));
+    let denied = ModuleInstaller::new(
+        FixtureRegistry(item),
+        store.clone(),
+        InMemoryArtifactBlobStore::default(),
+        trust_verifier(),
+        TrustPolicyRevision {
+            trust_policy_revision: 0,
+            ..trust_policy()
+        },
+        AllowArtifactPermissionRegistrar,
+    )
+    .admit(command)
+    .await;
+    assert!(matches!(
+        denied,
+        Err(ModuleInstallationError::VerificationMismatch(_))
+    ));
+    assert!(store.0.lock().expect("store lock").is_empty());
 }

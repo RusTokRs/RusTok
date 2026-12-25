@@ -437,6 +437,8 @@ fn admission_command_requires_a_scope_matched_command_context() {
         reference: reference.clone(),
         scope: ModuleInstallationScope::Tenant { tenant_id },
         dependency_lock: empty_dependency_lock(),
+        platform_version: env!("CARGO_PKG_VERSION").into(),
+        dependency_review_digest: None,
         sandbox_policy: SandboxPolicy::default(),
         context: lifecycle_context(None),
     };
@@ -448,6 +450,8 @@ fn admission_command_requires_a_scope_matched_command_context() {
         reference,
         scope: ModuleInstallationScope::Platform,
         dependency_lock: empty_dependency_lock(),
+        platform_version: env!("CARGO_PKG_VERSION").into(),
+        dependency_review_digest: None,
         sandbox_policy: SandboxPolicy::default(),
         context: lifecycle_context(Some(tenant_id)),
     };
@@ -664,4 +668,32 @@ fn artifact_ui_resources_cover_navigation_and_storefront_slots() {
             },
         ])
     );
+}
+
+#[test]
+fn m4_admission_historic_unreviewed_fingerprint_is_unchanged() {
+    #[derive(serde::Serialize)]
+    struct OriginalRequest<'a> {
+        reference: &'a OciArtifactReference,
+        scope: &'a ModuleInstallationScope,
+        dependency_lock: &'a ModuleDependencyLockGraph,
+        sandbox_policy: &'a SandboxPolicy,
+    }
+    let item = package(ArtifactPayloadKind::Rhai);
+    let mut command = admission_command(item.reference, ModuleInstallationScope::Platform);
+    let original = crate::trust::sha256_digest(
+        &serde_json::to_vec(&OriginalRequest {
+            reference: &command.reference,
+            scope: &command.scope,
+            dependency_lock: &command.dependency_lock,
+            sandbox_policy: &command.sandbox_policy,
+        })
+        .unwrap(),
+    );
+    assert_eq!(command.request_digest().unwrap(), original);
+    command.dependency_review_digest = Some(format!("sha256:{}", "a".repeat(64)));
+    let reviewed = command.request_digest().unwrap();
+    assert_ne!(reviewed, original);
+    command.platform_version = "1.0.0".into();
+    assert_ne!(reviewed, command.request_digest().unwrap());
 }

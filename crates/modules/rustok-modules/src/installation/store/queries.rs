@@ -114,11 +114,6 @@ impl SeaOrmArtifactInstallationStore {
         installation_id: Uuid,
         scope: &ModuleInstallationScope,
     ) -> Result<InstalledModuleArtifact, ArtifactInstallationResolveError> {
-        if installation_id.is_nil() {
-            return Err(ArtifactInstallationResolveError::InvalidRequest(
-                "exact admitted installation load requires a non-nil installation id".to_string(),
-            ));
-        }
         let transaction = self
             .db
             .begin()
@@ -127,6 +122,26 @@ impl SeaOrmArtifactInstallationStore {
         configure_rls_scope(&transaction, scope)
             .await
             .map_err(|error| ArtifactInstallationResolveError::Store(error.to_string()))?;
+        let artifact =
+            Self::load_admitted_installation_exact_on(&transaction, installation_id, scope).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| ArtifactInstallationResolveError::Store(error.to_string()))?;
+        Ok(artifact)
+    }
+
+    /// Same exact row decoder on an existing owner snapshot/commit fence.
+    pub(super) async fn load_admitted_installation_exact_on(
+        transaction: &DatabaseTransaction,
+        installation_id: Uuid,
+        scope: &ModuleInstallationScope,
+    ) -> Result<InstalledModuleArtifact, ArtifactInstallationResolveError> {
+        if installation_id.is_nil() {
+            return Err(ArtifactInstallationResolveError::InvalidRequest(
+                "exact admitted installation load requires a non-nil installation id".to_string(),
+            ));
+        }
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ArtifactInstallationResolveError::Store(error.to_string()))?;
         let mut values = vec![
@@ -176,10 +191,6 @@ impl SeaOrmArtifactInstallationStore {
             .await
             .map_err(|error| ArtifactInstallationResolveError::Store(error.to_string()))?;
         let Some(row) = row else {
-            transaction
-                .commit()
-                .await
-                .map_err(|error| ArtifactInstallationResolveError::Store(error.to_string()))?;
             return Err(ArtifactInstallationResolveError::Unavailable);
         };
         let release = ArtifactReleaseRef {
@@ -193,10 +204,6 @@ impl SeaOrmArtifactInstallationStore {
                 .try_get("", "payload_digest")
                 .map_err(|error| ArtifactInstallationResolveError::Invariant(error.to_string()))?,
         };
-        transaction
-            .commit()
-            .await
-            .map_err(|error| ArtifactInstallationResolveError::Store(error.to_string()))?;
         let artifact = decode_installed_artifact_row(&row, backend, &release)?;
         if artifact.scope != *scope {
             return Err(ArtifactInstallationResolveError::Invariant(

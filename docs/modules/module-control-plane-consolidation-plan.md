@@ -1661,14 +1661,25 @@ rollback without relying on workspace source composition.
   The solver skips malformed identities before inserting candidates, and
   installation validation rejects the installed root anywhere in its own
   dependency closure, including on persisted installation decoding.
-- [ ] Wire the production owner-backed `ModuleResolutionProvider` and
-  `resolve_module_dependencies` call into artifact admission. The adapter is
-  only called by tests in the current checkout; the existing admission
-  command accepts the precomputed graph. Bind catalog revision, trust and
-  exact selected identities to the reviewed admission and recheck them under
-  the owner fence. Verify the real entry path, stale or revoked selections,
-  transitive resolution and cross-scope denial before declaring this chain
-  production-ready.
+- [x] Wire the owner-backed `ModuleResolutionProvider` and
+  `resolve_module_dependencies` call into dependency review and admission.
+  `ModuleControlPlane` obtains the exact scope's active artifact releases
+  from a consistent owner snapshot; the immutable review digest binds active
+  native composition revision/hash, exact manifests and payloads, frozen
+  transitive locks, current trust and permission registration evidence, and
+  selection/admission/tenant-lifecycle/security/registry revisions. Selected
+  native slugs are never resolved as runtime artifacts. New dependency-bearing
+  admission must present this review, then recompute it under the composition
+  and sorted platform/tenant slug fences before installation/evidence/outbox
+  commit. A missing or stale review cannot create an installation. Exact
+  committed replay remains independent of mutable dependency state.
+- [ ] Compose the authenticated server initial-admission transport around
+  the owner review and installer factory with the authorized registry,
+  isolated verification worker, concrete platform/capability policy and
+  grant selection, reserved static-only slug policy, CAS and RBAC owner. Prove the PostgreSQL lock/race and
+  live entry/activation paths before claiming production readiness. Plain
+  activation still needs a serving-fenced recheck of the complete immutable
+  dependency closure; successful admission alone does not authorize it.
 - [x] Produce stable human/machine conflict explanations without exposing
   library-specific types as the public API. The owner error returns a canonical
   `DEPENDENCY_CONFLICT` code, stable message, and sorted involved root slugs;

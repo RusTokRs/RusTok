@@ -44,7 +44,7 @@ pub struct ModuleInstaller<R, S, B, P> {
 
 /// Owner-owned admission entrypoint. Infrastructure supplies the durable CAS
 /// and transactional metadata/outbox adapters; this service owns their order.
-pub struct ArtifactAdmissionService<S, B> {
+struct ArtifactAdmissionService<S, B> {
     store: S,
     blobs: B,
 }
@@ -54,11 +54,11 @@ where
     S: ArtifactAdmissionStore,
     B: DurableArtifactBlobStore,
 {
-    pub fn new(store: S, blobs: B) -> Self {
+    fn new(store: S, blobs: B) -> Self {
         Self { store, blobs }
     }
 
-    pub async fn find_admission_replay(
+    async fn find_admission_replay(
         &self,
         command: &ArtifactAdmissionCommand,
         request_digest: &str,
@@ -68,7 +68,7 @@ where
             .await
     }
 
-    pub async fn mark_permission_registration_complete(
+    async fn mark_permission_registration_complete(
         &self,
         installation_id: Uuid,
         scope: &ModuleInstallationScope,
@@ -78,7 +78,7 @@ where
             .await
     }
 
-    pub async fn admit(
+    async fn admit(
         &self,
         artifact: &InstalledModuleArtifact,
         media_type: &str,
@@ -96,7 +96,7 @@ where
             .await
     }
 
-    pub async fn admit_file(
+    async fn admit_file(
         &self,
         artifact: &InstalledModuleArtifact,
         media_type: &str,
@@ -303,7 +303,7 @@ where
     B: DurableArtifactBlobStore,
     P: ArtifactPermissionRegistrationPort,
 {
-    pub fn new(
+    pub(crate) fn new(
         registry: R,
         store: S,
         blobs: B,
@@ -347,6 +347,16 @@ where
                 .complete_permission_registration(replay.result, &command.scope, &replay.descriptor)
                 .await);
         }
+        if !command.dependency_lock.nodes.is_empty() && command.dependency_review_digest.is_none() {
+            return Err(ModuleInstallationError::DependencyLock(
+                "new dependency-bearing admission requires an exact owner review digest".into(),
+            ));
+        }
+        if command.platform_version != env!("CARGO_PKG_VERSION") {
+            return Err(ModuleInstallationError::DependencyLock(
+                "admission platform version does not match the compiled platform".into(),
+            ));
+        }
         let reference = command.reference.clone();
         let package = self.registry.fetch(&reference, self.limits).await?;
         let temporary_payload_path = match &package.payload {
@@ -378,7 +388,19 @@ where
         if package.descriptor.payload_kind == ArtifactPayloadKind::StaticPromoted {
             return Err(ModuleInstallationError::StaticPromotionRequired);
         }
+        super::store::validate_platform_compatibility(
+            &package.descriptor,
+            &command.platform_version,
+        )?;
         validate_sandbox_policy_for_admission(&package.descriptor, &command.sandbox_policy)?;
+        if self.trust_policy.trust_policy_revision == 0
+            || self.trust_policy.capability_policy_revision == 0
+            || self.trust_policy.capability_grant_revision == 0
+        {
+            return Err(ModuleInstallationError::VerificationMismatch(
+                "admission requires positive owner policy and grant revisions".into(),
+            ));
+        }
         let verification_request = TrustVerificationRequest {
             reference: package.reference.clone(),
             descriptor: package.descriptor.clone(),
@@ -391,9 +413,11 @@ where
             .verify(verification_request.clone())
             .await
             .map_err(ModuleInstallationError::TrustVerification)?;
-        if !decision.admitted_for(&verification_request) {
+        if decision.signer_identity.trim().is_empty()
+            || !decision.admitted_for(&verification_request)
+        {
             return Err(ModuleInstallationError::VerificationMismatch(
-                "verification decision is not admitted for the requested policy revisions".into(),
+                "verification decision lacks a signer or is not admitted for the requested policy revisions".into(),
             ));
         }
         let release = package.release_ref();

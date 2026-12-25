@@ -377,6 +377,13 @@ impl ArtifactAdmissionStore for SeaOrmArtifactInstallationStore {
                 .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
             return Ok(result);
         }
+        super::dependency_resolution::require_reviewed_dependencies_on(
+            &transaction,
+            command,
+            artifact,
+            evidence,
+        )
+        .await?;
         fence_blob_gc_candidate_for_admission(&transaction, backend, staged, committed_at).await?;
         transaction
             .execute_raw(Statement::from_sql_and_values(
