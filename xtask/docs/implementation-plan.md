@@ -59,6 +59,11 @@ not execute them. Resolve two failures before relying on these checks.
   scans into the next method and picks up the display name. Verify constant
   and literal identities without reading outside the method. Reject real
   mismatches and report unresolved expressions explicitly.
+  The reader now parses the actual trait method and resolves direct
+  crate-root and child-module string constants; unresolved expressions
+  cannot read another method. [Focused metadata CI](../../../.github/workflows/xtask-runtime-metadata.yml)
+  covers Accounting, literal escaping and mismatch/refusal controls, then
+  exercises the Accounting and Blog dry runs. Verification is pending.
 - [ ] `validate-manifest` rejected `rustok-marketplace-listing-admin`.
   The [UI declaration](../../crates/modules/rustok-marketplace-listing/rustok-module.toml)
   exists in a package selected by [Marketplace](../../modules.marketplace.toml).
@@ -68,8 +73,11 @@ not execute them. Resolve two failures before relying on these checks.
   The inventory now includes Content and Marketplace alongside the other
   tracked profiles. The [focused CI](../../../.github/workflows/xtask-inventory.yml)
   checks the shipped host UI and central registry, absence from stock and
-  Digital Case, conflicts, and the existing undeclared-UI control. CI evidence
-  is pending; this does not establish build or runtime acceptance.
+  Digital Case, conflicts, and the existing undeclared-UI control.
+  [Run 51820862626](https://github.com/RusTokRs/RusTok/actions/runs/51820862626)
+  on `0b3305a571c090b761e1dc4a5b8756f847017248` passed all three exact
+  regressions and scoped xtask formatting. The CLI validation is still
+  pending; this does not establish build or runtime acceptance.
 - [ ] Exercise [module semantics](../src/module_semantics.rs) with each
   checked-in project manifest. [Manifest loading](../src/manifest_io.rs)
   defaults to stock. The inventory also reads browser-smoke, Digital Case,
