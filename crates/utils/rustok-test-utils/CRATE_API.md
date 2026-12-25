@@ -212,18 +212,34 @@
     rotation expectations. No fixed ring schema, embedded private keys,
     global signer cache, production wiring or external executable.
   - A separate external JWT-only profile signs and verifies the consumer's
-    own claims using its own JOSE dev dependency; a different generated key
-    must reject the signature. No signing library is added to the utility.
+    own claims using its own JOSE dev dependency; mismatched keys, tampered
+    signatures, malformed PEM, public-only signing and unapproved algorithms
+    must reject. The utility verifies RSA-2048 PKCS#8/SPKI round-trip and
+    matching public identity in its tests. This is in-memory test material,
+    not a production key store, private-memory erasure guarantee or policy
+    for caller-created copies. No signing library is added to the utility.
 - `translation` (opt-in feature): Shared change-feed and text-bound conformance
   assertions for seeded, quiescent public Translation target provider fixtures.
   The base profiles do not activate `rustok-translation-targets`.
-  - `assert_change_cursor_replay(provider, context)` checks page bounds, provider identity, ordered replay, and durable terminal checkpoints.
+  - `assert_change_cursor_replay(provider, context)` checks page bounds,
+    provider descriptor/identity, cross-page ordered replay and terminal
+    checkpoints. It cannot discover an omission duplicated in both walks
+    without independent expected data. `assert_change_cursor_replay_exact`
+    also compares both walks with the caller-supplied ordered facts.
+  - `assert_progress_facts(provider, context, request, expected)` checks
+    canonical counter invariants and exact seeded facts, including an
+    opaque checkpoint when supplied by the owner.
   - `assert_trimmed_patch_text_bounds(provider, context, patch, field_key,
     max_characters, required)` verifies Unicode trim, required/optional blanks,
     internally consistent validation evidence with exact error severity and
-    field, and apply rejection. Assertion failures do not dump change identities,
-    cursor tokens, owner validation messages or successful apply receipts.
-  - Provider-returned typed port failures propagate unchanged. Owner-specific
+    field, and apply rejection with an exact issue-code token. Invalid
+    descriptor, patch, identity or required context is rejected before the
+    call. Boundary probe allocation is limited to 2 MiB (not owner policy).
+    Assertion failures do not dump change identities, cursor tokens, owner
+    validation messages or successful apply receipts.
+  - Each awaited provider call has the caller's nonzero per-call deadline;
+    pending or late results cannot claim success. Provider-returned typed
+    port failures within the deadline propagate unchanged. Owner-specific
     tests still stage real concurrent transactions and verify late commits.
 - `helpers`: Security context generators, test IDs, and assertion macros.
   - `super_admin_context()`, `admin_context()`, `manager_context()`, `customer_context()`, `user_context(role, id)`

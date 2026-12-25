@@ -8,7 +8,7 @@ use rustok_taxonomy::{
     CreateTaxonomyTermInput, ModuleTermCreateInput, TaxonomyScopeType, TaxonomyService,
     TaxonomyTermKind, TaxonomyTranslationTargetProvider, migrations::TaxonomyMigrationSource,
 };
-use rustok_test_utils::translation::assert_change_cursor_replay;
+use rustok_test_utils::translation::assert_change_cursor_replay_exact;
 use rustok_test_utils::{postgres_fixture::with_postgres_database, unique_postgres_database_name};
 use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, ReadTranslationResourceRequest,
@@ -418,8 +418,13 @@ async fn change_cursor_keeps_a_write_that_commits_after_a_later_insert() -> Test
             slow_id.to_string()
         );
         assert_eq!(second.next_cursor.unwrap().as_str(), "position:2");
-        assert_change_cursor_replay(&provider, read_context(tenant_id, "taxonomy-cursor-replay"))
-            .await?;
+        let expected = [first.changes[0].clone(), second.changes[0].clone()];
+        assert_change_cursor_replay_exact(
+            &provider,
+            read_context(tenant_id, "taxonomy-cursor-replay"),
+            &expected,
+        )
+        .await?;
         Ok::<_, Box<dyn StdError + Send + Sync>>(())
     })
     .await?;

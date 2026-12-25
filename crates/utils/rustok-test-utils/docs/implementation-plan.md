@@ -2218,10 +2218,45 @@ contract, not a guarantee against whole-runtime failure or arbitrary
 external administration. Independent owner workloads remain responsible
 for their own external completion evidence.
 
+### Slice E: optional Translation and RSA adapter conformance
+
+- [x] Inspect canonical descriptor, context, patch, cursor and progress contracts.
+  Validate descriptor/capability, exact patch identity/shape, required write
+  idempotency/deadline and bounded probe allocation before owner calls.
+  Enforce the supplied per-call deadline including synchronously late
+  responses; require exact overlong issue-code token rather than substring.
+  Redact assertion diagnostics. Preserve two-walk replay equivalence,
+  additionally offer an exact owner-supplied ordered-journal assertion and
+  exact validated progress facts with opaque cursor identity.
+- [x] Add six independent Translation regressions (equally truncated walks,
+  pending/late deadline, invalid descriptor/context, malformed patch and
+  probe bounds, deceptive apply issue token, incorrect/overflow progress).
+  Adopt exact seeded replay in existing Taxonomy/Pages owner tests and exact
+  operational-no-op progress in Region owner tests, preserving their
+  original assertions and real transaction evidence.
+- [x] Author RSA verification of actual PKCS#8 and SPKI public-key correspondence,
+  RSA-2048 modulus size, rejects public SPKI/truncated DER as private input,
+  and external JOSE invalid key format, public-only signing, modified
+  signature and disallowed algorithm. No crypto/owner dependency added.
+- [ ] Verify exact added Translation and RSA cases in default/opt-in and
+  independent Cargo profiles plus selected real owner cases through scoped
+  Actions. No workspace or full-host suite.
+
+The source review found equal wide/narrow walks can both hide the same
+missing fact; the exact expected journal is supplied by the independent
+consumer, not guessed from cursor tokens. Provider calls previously had
+no actual per-call deadline despite the caller's typed context.
+Patch helper had no pre-admission shape/identity check and accepted
+substring error-code collisions; synthetic negative cases exercise these
+failures. Progress facts are validated via the canonical SPI and compared
+with the owner's seeded expectation. RSA fixture generation already
+delegates to AWS-LC; the new proofs exercise actual DER admission and
+independent signing policy rather than inventing new keyring semantics.
+No production key storage/zeroization promise. Locked AWS-LC and
+jsonwebtoken crate source checksums verified for test APIs/error kinds.
+No dependency changes or local Rust tests.
+
 ### Further slices (not yet claimed)
-- [ ] Optional adapters: Translation cursor/identity/progress and typed
-  validation integrity; RSA generation/negative key admission and diagnostics;
-  external projects with their own schema and request/response types.
 - [ ] Reconcile public docs and actual exports, and publish exact CI evidence
   per checked profile and all remaining limitations. Expand facilities only
   when an owner-neutral missing capability has a demonstrated consumer need.
