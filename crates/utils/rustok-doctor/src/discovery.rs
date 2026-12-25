@@ -526,7 +526,11 @@ fn select_working(
 // ordered set instead of comparing every baseline directory with every
 // affected manifest directory.
 fn is_nested_unaffected_dir(dir: &Path, affected: &BTreeSet<PathBuf>) -> bool {
-    !affected.contains(dir) && dir.ancestors().skip(1).any(|parent| affected.contains(parent))
+    !affected.contains(dir)
+        && dir
+            .ancestors()
+            .skip(1)
+            .any(|parent| affected.contains(parent))
 }
 
 fn changed_manifest_dirs(
