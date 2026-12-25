@@ -569,6 +569,7 @@ mod tests {
         assert!(syn::parse_file(fba).is_ok());
         assert!(fba.contains("postgres_generated_fba_public_mounted_detail_contract"));
         assert!(fba.contains("fba_public_fixture.rs"));
+        assert_eq!(fba.matches("mod fixture;").count(), 1);
         assert!(fba.contains("generated_fba_public_mounted_collection_contract"));
         assert!(
             content(&files, "storefront/src/transport/native_server_adapter.rs")

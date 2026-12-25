@@ -1,9 +1,6 @@
 #[path = "../../../tests/record/fba_public_fixture.rs"]
 mod fixture;
 
-#[path = "../../../tests/record/fba_public_fixture.rs"]
-mod fixture;
-
 use axum::{body::Body, http::{Request, StatusCode}, response::IntoResponse};
 use fixture::{Fixture, ObservedCall, WirePage, WireRecord, CURSOR, FIRST_TITLE, SECOND_TITLE, TERM};
 use leptos::prelude::provide_context;

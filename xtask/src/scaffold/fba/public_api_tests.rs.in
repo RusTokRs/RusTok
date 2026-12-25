@@ -34,6 +34,11 @@ fn success<T: DeserializeOwned>(response: Response, path: &'static str) -> T {
     GraphqlCheck::new(path, &envelope).unwrap().assert_no_errors().unwrap().data_at(path).unwrap()
 }
 
+fn null_detail(response: Response) {
+    let envelope = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(DETAIL, &envelope).unwrap().assert_no_errors().unwrap().data_null(DETAIL).unwrap();
+}
+
 fn error(response: Response, path: &'static str, code: &str) {
     let envelope = serde_json::to_value(response).unwrap();
     let check = GraphqlCheck::new(path, &envelope).unwrap();
@@ -70,8 +75,7 @@ async fn assert_public_contract(db: DatabaseConnection) {
     assert_eq!(row.id, catalog.first);
     assert_eq!(row.title, FIRST_TITLE, "generated FBA public GraphQL title");
     for id in [catalog.draft, catalog.foreign, uuid::Uuid::new_v4()] {
-        let hidden: Option<WireRecord> = success(public.execute(detail(id)).await, DETAIL);
-        assert!(hidden.is_none(), "non-public or foreign record must be null");
+        null_detail(public.execute(detail(id)).await);
     }
     let page: WirePage = success(public.execute(browse(None)).await, LIST);
     assert_eq!(page.items, [WireRecord { id: catalog.first, title: FIRST_TITLE.into() }]);
@@ -111,8 +115,7 @@ async fn assert_public_contract(db: DatabaseConnection) {
         fixture.request(&fixture.own, Some(fixture.own_channel), Some("wrong")),
     ] {
         empty(success(public.execute(request(LIST_DOCUMENT,json!({"first":1,"locale":"fr"}),&fixture.own,Some(scope.clone()))).await, LIST));
-        let hidden: Option<WireRecord> = success(public.execute(request(DETAIL_DOCUMENT,json!({"id":catalog.first,"locale":"fr"}),&fixture.own,Some(scope))).await, DETAIL);
-        assert!(hidden.is_none());
+        null_detail(public.execute(request(DETAIL_DOCUMENT,json!({"id":catalog.first,"locale":"fr"}),&fixture.own,Some(scope))).await);
     }
     empty(success(public.execute(request(LIST_DOCUMENT,json!({"first":1,"locale":"fr"}),
         &fixture.foreign,Some(fixture.request(&fixture.foreign,Some(fixture.foreign_channel),Some("main"))))).await, LIST));
