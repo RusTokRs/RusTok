@@ -1753,7 +1753,7 @@ owner-neutral; no dependency or public utility API is added.
   non-durable positive witness and outside-transaction delivery. Update the
   bootstrap ordering guard. Exercise the real database publisher and runtime
   resolver against the owner Outbox schema with commit/rollback evidence.
-- [ ] Confirm exact host and Events owner CI in both scoped feature profiles.
+- [x] Confirm exact host and Events owner CI in both scoped feature profiles.
   Core's remaining historical direct test transport consumers are a separate
   cutover; do not claim global constructor cleanup yet.
 
@@ -1792,7 +1792,31 @@ was still imported even though its sole `DatabaseConnection::begin` caller
 was gated with the Flex write adapter. Gate that import alongside
 `ActiveModelTrait` in `34a4fd20fbad8d8b835774eb3f84b229ac6f354c`.
 No lint setting, dependency, tested behavior, or admission contract changes.
-Retry the exact host tests; final verification remains open.
+That revision left final verification open pending the exact retry.
+
+The [final composed writer retry 51780830841](https://github.com/RusTokRs/RusTok/actions/runs/51780830841)
+on `34a4fd20fbad8d8b835774eb3f84b229ac6f354c` passed all three exact
+jobs. The [minimal host](https://github.com/RusTokRs/RusTok/actions/runs/51780830841/job/160079655406)
+executed `runtime_writer_is_strict_in_feature_unified_test_graph` and
+`configured_event_runtime_is_published_before_dispatcher_startup` (each
+one passed, zero failed, zero ignored; six filtered out). The normal/build
+graph rejects test fallback and the dev graph admits it explicitly; the
+runtime test proves the positive non-durable witness, both strict selected
+writer routes, no recorded event on rejection and explicit publication
+outside a transaction. The [Events owner job](https://github.com/RusTokRs/RusTok/actions/runs/51780830841/job/160079655854)
+executed the database publisher commit/rollback case once per profile
+(`outbox-publisher` and explicit mixed Core fallback), each one passed,
+zero failed, zero ignored; fourteen filtered out. The normal Events graph
+and mixed feature selection guards passed. The [Flex/Taxonomy host](https://github.com/RusTokRs/RusTok/actions/runs/51780830841/job/160079655755)
+compiled with `--no-default-features --features mod-flex,mod-taxonomy --lib`
+and warnings denied. Repository-wide [formatting](https://github.com/RusTokRs/RusTok/actions/runs/51780830675)
+and [Category Flex source contract](https://github.com/RusTokRs/RusTok/actions/runs/51780830692)
+passed; the separate [ruleset run](https://github.com/RusTokRs/RusTok/actions/runs/51780830679)
+was cancelled, and the Category Rust/PostgreSQL jobs were skipped by their
+own schedule gates. Earlier workflow quality and ruleset success remains
+historical evidence. Four exact Rust invocations and one targeted compilation
+passed in the final retry, with no failure, ignored or zero-match case.
+No full host suite, Iggy integration suite, or unselected owner tests claimed.
 
 ## Verification
 
