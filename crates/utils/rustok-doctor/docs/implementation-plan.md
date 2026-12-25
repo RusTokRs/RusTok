@@ -5767,6 +5767,32 @@ baseline and patch parity controls pass. Test commands took about
 Ruleset Contract passed. No full package/workspace tests, Clippy,
 local build or external analyzer was manually initiated.
 
+### D09: account retained finding slots and owned text capacities — 2026-12-25
+
+Input main `01eb6e06225bb820cb709e0a0d108e6f93994ab6`.
+Aggregate report retention formerly charged only initialized finding
+slots and text lengths. Charge spare vector slots after filtering, the
+owned capacity of finding strings (including optional fixes and compiler
+codes) and AST failure strings. The pre-materialization native/compiler
+finding estimates remain length-based; the aggregate limit and sticky
+rejection behavior remain unchanged. Preserve diagnostic content and
+report schemas. This is logical retained-buffer accounting, not measured
+RSS or throughput.
+
+**Verification:** [Doctor Focused Tests run 51811416870](https://github.com/RusTokRs/RusTok/actions/runs/51811416870)
+(job 160177073806) on `762781b616a093530ae0b686fca5c3ec2652fc62`
+passed Doctor formatting and exactly three tests with zero failures:
+`cli::scan_worker_tests::retained_report_accounts_spare_finding_slots_and_owned_text_capacity`,
+`cli::scan_worker_tests::retained_report_accounts_compiler_evidence_patch_source_and_failures`,
+and `parallel_only_new_preserves_baseline_counts_filters_and_patch_bytes`.
+The new control checks spare finding slots, strings including compiler
+code and failure details with excess capacity, exact budget acceptance
+and rejection one byte below. Existing patch source and evidence
+accounting, baseline/patch output parity pass. Test commands took about
+42 seconds including compilation. Automatic Rust Formatting and
+Repository Ruleset Contract passed. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
