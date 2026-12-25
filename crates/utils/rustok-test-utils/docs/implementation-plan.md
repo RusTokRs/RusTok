@@ -2533,6 +2533,46 @@ and the [repository ruleset contract](https://github.com/RusTokRs/RusTok/actions
 passed. All 114 plan items are now closed at this scope. This evidence update
 is documentation only; the tests ran on the exact code revision above.
 
+## Follow-up: fresh combined Git consumer (2026-12-25)
+
+The earlier 114 items remain complete. Individually verified opt-ins and a
+fresh default Git resolution do not prove that a third-party project can
+activate every optional adapter on a single independently resolved graph.
+
+- [x] Add a ninth detached profile, `git-fresh-all`, with resolver 3,
+  the declared Rust minimum, semver requirements, the exact remote SDK
+  source and both locale patches. Require all four public opt-ins and
+  reject unintended feature/source identities, concrete owner dependencies
+  and compare the prior eight generated manifests and lock seeds unchanged.
+- [x] Configure all 28 existing external contract cases to execute on that one graph:
+  13 Translation, three Axum, two RSA/JOSE, nine event contracts (including
+  explicit fallback acceptance and strict fixture rejection), and one
+  owner-private schema/typed request/rollback/response case. Require exact
+  per-target counts and lock checksum stability; retain a separate artifact.
+- [ ] Verify the nine-profile graph union, all 28 combined cases and the
+  entire scoped workflow on GitHub Actions, including the separate artifact
+  and existing strict/default and seeded profiles. Record exact evidence.
+
+The combined consumer is test-only, with no inherited Cargo.lock or local
+SDK paths. The local consumer feature explicitly forwards
+`test-transport-fallback` so its event tests exercise the opt-in branch.
+The workflow validates the utility's complete feature set and checks the
+optional adapter edges, including the Git identity of the Translation
+contract. The other eight profiles remain independent; enabling fallback in
+this ninth graph must not weaken the strict fixture's semantics. No new
+production dependency, public fixture type or module-specific schema is
+introduced. Local source verification confirmed the eight prior manifests
+and lock seeds were byte-identical to their previous generated versions.
+The ninth manifest generated without a lock and declared all intended
+same-revision Git dependencies, patches and mapped features. Workflow YAML,
+shell and Python syntax, the six trigger-contract and seven architecture
+regressions, locked workspace metadata, architecture dependency guard and
+staged remediation gate (without local Rust tests) passed. Actual combined
+resolution and execution remain pending GitHub Actions.
+This is one pinned Git revision and one fresh combined graph,
+not an exhaustive feature powerset, registry publication or a real broker
+integration.
+
 ## Verification
 
 Run focused Rust checks through GitHub Actions at the exact tested checkout;

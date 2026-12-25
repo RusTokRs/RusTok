@@ -14,8 +14,13 @@ The independent test graph must not depend on a stock module implementation
 or on the platform checkout being adjacent to the consumer. For a new
 edition-2024 consumer, use resolver 3 and the SDK's declared minimum Rust
 version; generate its own lock, then run `cargo test --locked`. The
-public-boundary workflow includes a fresh-resolution profile and retains
-its independently resolved manifest, lock, checksum and tests as an artifact.
+public-boundary workflow includes strict/default and combined-opt-in
+fresh-resolution profiles. Each retains its independently resolved manifest,
+lock, checksum and tests as a separate artifact. Run the combined consumer
+with `cargo test --locked --features test-transport-fallback` to select its
+explicit mock fallback; the same graph must preserve strict fixture rejection.
+This proves joint availability of the public adapters without a built-in
+module implementation, not production registration or durability.
 Registry publication requires separate foundation packaging work.
 
 The [public boundary workflow](../../../../.github/workflows/test-utils-public-boundary.yml)

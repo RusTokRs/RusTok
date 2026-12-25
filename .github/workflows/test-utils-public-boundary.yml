@@ -252,11 +252,11 @@ jobs:
         run: |
           set -euo pipefail
           consumer_graphs=()
-          for profile in minimal translation fallback axum jwt mixed-core git-minimal git-fresh; do
+          for profile in minimal translation fallback axum jwt mixed-core git-minimal git-fresh git-fresh-all; do
           feature_flags=()
-          if test "$profile" = fallback; then feature_flags=(--features test-transport-fallback); fi
-          if test "$profile" = git-fresh; then
-            fixture="$RUNNER_TEMP/test-utils-git-fresh"
+          if test "$profile" = fallback || test "$profile" = git-fresh-all; then feature_flags=(--features test-transport-fallback); fi
+          if test "$profile" = git-fresh || test "$profile" = git-fresh-all; then
+            fixture="$RUNNER_TEMP/test-utils-$profile"
             mkdir "$fixture"
           else
             fixture="$(mktemp -d "$RUNNER_TEMP/independent-consumer.XXXXXX")"
@@ -280,10 +280,14 @@ jobs:
           else
             cp "crates/utils/rustok-test-utils/tests/$target.rs" "$fixture/tests/$target.rs"
           fi
-          if test "$profile" = minimal || test "$profile" = git-minimal || test "$profile" = git-fresh; then
+          if test "$profile" = minimal || test "$profile" = git-minimal || test "$profile" = git-fresh || test "$profile" = git-fresh-all; then
             cp crates/utils/rustok-test-utils/tests/events.rs "$fixture/tests/events.rs"
           fi
-          if test "$profile" != git-fresh; then
+          if test "$profile" = git-fresh-all; then
+            cp crates/utils/rustok-test-utils/tests/translation_contract.rs "$fixture/tests/"
+            cp crates/utils/rustok-test-utils/tests/external/{axum_consumer,jwt_consumer}.rs "$fixture/tests/"
+          fi
+          if test "$profile" != git-fresh && test "$profile" != git-fresh-all; then
             cp Cargo.lock "$fixture/Cargo.lock"
           fi
           python3 - "$fixture" "$profile" <<'PY'
@@ -297,9 +301,10 @@ jobs:
           root = pathlib.Path.cwd()
           fixture = pathlib.Path(sys.argv[1])
           profile = sys.argv[2]
-          translation = profile == "translation"
-          fresh = profile == "git-fresh"
-          git_profile = profile in {"git-minimal", "git-fresh"}
+          combined = profile == "git-fresh-all"
+          translation = profile == "translation" or combined
+          fresh = profile in {"git-fresh", "git-fresh-all"}
+          git_profile = profile in {"git-minimal", "git-fresh", "git-fresh-all"}
           workspace = tomllib.loads((root / "Cargo.toml").read_text())
           if fresh:
               assert not (fixture / "Cargo.lock").exists()
@@ -355,7 +360,24 @@ jobs:
               f'uuid = {{ version = "{requirement("uuid")}", features = ["v4", "serde"] }}\n'
               f'serde_json = "{requirement("serde_json")}"\n'
           )
-          if translation:
+          if combined:
+              # The independent consumer requests every public opt-in. Keep
+              # the fallback explicit through its own test feature mapping.
+              manifest = tomllib.loads((root / "crates/utils/rustok-test-utils/Cargo.toml").read_text())
+              assert set(manifest["features"]) == {"default", "translation", "axum", "jwt", "test-transport-fallback"}
+              feature = ', default-features = false, features = ["translation", "axum", "jwt"]'
+              extra = common + (
+                  f'rustok-core = {{ {dependency("crates/libs/rustok-core")} }}\n'
+                  f'rustok-events = {{ {dependency("crates/libs/rustok-events")} }}\n'
+                  f'rustok-api = {{ {dependency("crates/libs/rustok-api")} }}\n'
+                  f'rustok-translation-targets = {{ {dependency("crates/libs/rustok-translation-targets")} }}\n'
+                  f'async-trait = "{requirement("async-trait")}"\n'
+                  f'axum = "{requirement("axum")}"\n'
+                  f'tower = {{ version = "{requirement("tower")}", features = ["util"] }}\n'
+                  f'jsonwebtoken = {{ version = "{requirement("jsonwebtoken")}", features = ["aws_lc_rs"] }}\n'
+                  f'serde = {{ version = "{requirement("serde")}", features = ["derive"] }}\n'
+              )
+          elif translation:
               extra = common + (
                   f'rustok-api = {{ path = {json.dumps(str(root / "crates/libs/rustok-api"))} }}\n'
                   f'rustok-translation-targets = {{ path = {json.dumps(str(root / "crates/libs/rustok-translation-targets"))} }}\n'
@@ -397,9 +419,9 @@ jobs:
           consumer_cargo() {
             (cd "$fixture" && CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo "+$SDK_RUST_TOOLCHAIN" "$@")
           }
-          if test "$profile" = git-fresh; then
+          if test "$profile" = git-fresh || test "$profile" = git-fresh-all; then
             test ! -e "$fixture/Cargo.lock"
-            echo "Fresh Git consumer starts without Cargo.lock."
+            echo "Fresh Git consumer $profile starts without Cargo.lock."
           fi
           consumer_cargo metadata --filter-platform "$host" --format-version 1 "${feature_flags[@]}" > "$fixture/metadata.json"
           consumer_graphs+=("$fixture/metadata.json")
@@ -414,13 +436,14 @@ jobs:
           root = pathlib.Path.cwd()
           fixture = pathlib.Path(sys.argv[1])
           profile = sys.argv[2]
-          translation = profile == "translation"
-          fresh = profile == "git-fresh"
-          git_profile = profile in {"git-minimal", "git-fresh"}
+          combined = profile == "git-fresh-all"
+          translation = profile == "translation" or combined
+          fresh = profile in {"git-fresh", "git-fresh-all"}
+          git_profile = profile in {"git-minimal", "git-fresh", "git-fresh-all"}
           remote = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}.git'
           revision = os.environ["GITHUB_SHA"]
           git_source = f"git+{remote}?rev={revision}#{revision}"
-          fallback = profile == "fallback"
+          fallback = profile == "fallback" or combined
           core_fallback = fallback or profile == "mixed-core"
           def entries(path):
               return tomllib.loads(path.read_text())["package"]
@@ -449,6 +472,8 @@ jobs:
               # silently resolve local paths or unpatched registry locale crates.
               sdk_packages = {"rustok-test-utils", "rustok-core", "rustok-events",
                               "rustok-api", "fluent-bundle", "fluent-syntax"}
+              if translation:
+                  sdk_packages.add("rustok-translation-targets")
               for name in sdk_packages:
                   selected = [p for p in graph["packages"] if p["name"] == name]
                   assert len(selected) == 1 and selected[0]["source"] == git_source, name
@@ -481,10 +506,12 @@ jobs:
                       "axum": {"axum"},
                       "jwt": {"aws-lc-rs", "pem"},
                   }.items():
-                      selected = adapter == profile
+                      selected = adapter == profile or combined
                       assert (adapter in node["features"]) == selected, (profile, adapter, node["features"])
                       for dependency in dependencies:
                           assert (dependency in direct) == selected, (profile, dependency, direct)
+                  if combined:
+                      assert set(node["features"]) == {"translation", "axum", "jwt", "test-transport-fallback"}, node["features"]
                   print(f"Public adapter edges for {profile}: {sorted(direct)}")
           print(f"Independent selected profile: {profile}; Core fallback={core_fallback}; utility fallback={fallback}.")
           for package in graph["packages"]:
@@ -498,10 +525,21 @@ jobs:
               assert parts[:1] != ("apps",) and parts[:2] != ("crates", "workers"), package["name"]
           print("Independent manifest uses only the locked SDK foundation and public ports.")
           PY
-          if test "$profile" = git-fresh; then
+          if test "$profile" = git-fresh || test "$profile" = git-fresh-all; then
             (cd "$fixture" && sha256sum Cargo.lock > lock.sha256)
           fi
-          if test "$profile" = translation; then
+          if test "$profile" = git-fresh-all; then
+            for spec in translation_contract:13 axum_consumer:3 jwt_consumer:2 events:9 independent_consumer:1; do
+              target="${spec%:*}"
+              expected="${spec#*:}"
+              consumer_cargo test --locked "${feature_flags[@]}" --test "$target" | tee "$RUNNER_TEMP/git-fresh-all-$target.log"
+              grep -Eq "^test result: ok\. $expected passed; 0 failed; 0 ignored;" "$RUNNER_TEMP/git-fresh-all-$target.log"
+            done
+            grep -F 'test mock_transactional_fallback_matches_requested_feature ... ok' "$RUNNER_TEMP/git-fresh-all-events.log"
+            grep -F 'test strict_fixture_rejects_transaction_fallback_even_when_enabled ... ok' "$RUNNER_TEMP/git-fresh-all-events.log"
+            grep -F 'test independent_consumer_rejects_public_signing_malformed_key_and_tampered_algorithm ... ok' "$RUNNER_TEMP/git-fresh-all-jwt_consumer.log"
+            echo "Fresh combined Git consumer passed 28 tests with all four opt-ins."
+          elif test "$profile" = translation; then
             consumer_cargo test --locked --test translation_contract | tee "$RUNNER_TEMP/independent-translation.log"
             grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-translation.log"
           elif test "$profile" = fallback; then
@@ -538,7 +576,7 @@ jobs:
             grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/$label-consumer.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$label-consumer.log"
           fi
-          if test "$profile" = git-fresh; then
+          if test "$profile" = git-fresh || test "$profile" = git-fresh-all; then
             (cd "$fixture" && sha256sum -c lock.sha256)
           fi
           done
@@ -552,6 +590,17 @@ jobs:
             ${{ runner.temp }}/test-utils-git-fresh/Cargo.lock
             ${{ runner.temp }}/test-utils-git-fresh/lock.sha256
             ${{ runner.temp }}/test-utils-git-fresh/tests/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain the reproducible fresh combined consumer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: test-utils-git-fresh-all-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/test-utils-git-fresh-all/Cargo.toml
+            ${{ runner.temp }}/test-utils-git-fresh-all/Cargo.lock
+            ${{ runner.temp }}/test-utils-git-fresh-all/lock.sha256
+            ${{ runner.temp }}/test-utils-git-fresh-all/tests/
           if-no-files-found: error
           retention-days: 14
       - name: Default and explicit mock fallback contracts
