@@ -6253,6 +6253,30 @@ Doctor formatting passed; Repository Ruleset Contract was queued at
 verification. No full package/workspace tests, Clippy, local build or
 external analyzer was manually initiated.
 
+### D09: count patch lines and detect newline convention together — 2026-12-25
+
+Input main `405521f136ff14cd577ece5973b5c400b2b818ce`.
+Patch rendering previously scanned the source separately for CRLF and
+physical line count before emitting the header. Determine both from the
+same split-inclusive line enumeration. Preserve the existing choice of
+CRLF when any complete CRLF occurs, LF otherwise, exact physical counts,
+missing final newline handling, and streamed advisory patch bytes.
+No measured throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51827896024](https://github.com/RusTokRs/RusTok/actions/runs/51827896024)
+(job 160229662468) on `428ca34ac934094dbd4398fa208c7d11a8f141e4`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::patch_line_shape_preserves_physical_counts_and_newline_choice`,
+`report::tests::patch_groups_share_index_and_preserve_interleaved_same_line_order`,
+and `patch_preserves_crlf_and_missing_final_newline`.
+The new control covers empty, LF, CRLF, mixed endings, lone CR and
+Unicode with and without final newline. Existing exact patch bytes and
+isolated Git apply controls pass. Test commands took about 24 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting was still running at verification.
+Concurrent owner changes were retained. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
