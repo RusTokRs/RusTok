@@ -646,7 +646,11 @@ fn documented_ids(markdown: &str) -> BTreeSet<&str> {
                 }
                 continue;
             }
-            let cell = row.split('|').next().unwrap_or("").trim_matches([' ', '\t']);
+            let cell = row
+                .split('|')
+                .next()
+                .unwrap_or("")
+                .trim_matches([' ', '\t']);
             // Permit bare IDs or one balanced pair of inline-code
             // delimiters, not an unmatched backtick or a partial ID.
             let id = cell
