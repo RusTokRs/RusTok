@@ -11,8 +11,10 @@ use rustok_modules::{
     ModuleLifecycleDbWriterError, ModuleLifecycleExecutionError, ModuleLifecycleRecoveryCommand,
     ModuleLifecycleSettingsCommand, ModuleLifecycleToggleCommand,
     ModuleOperationRecoveryError as ModulesRecoveryError, ModuleOperationRecoveryPlan,
-    ModuleOperationStoreError, ModuleToggleValidationError, normalize_module_settings,
+    ModuleOperationStoreError, ModuleToggleValidationError,
 };
+
+use rustok_settings::normalize_module_settings;
 
 use crate::modules::{ManifestError, ManifestManager, map_module_settings_validation_error};
 use crate::services::platform_composition::PlatformCompositionService;
@@ -362,7 +364,7 @@ impl ModuleLifecycleService {
             |error| {
                 let message = error.to_string();
                 match error {
-                    rustok_modules::ModuleSettingsValidationError::InvalidValue { .. } => {
+                    rustok_settings::ModuleSettingsValidationError::InvalidValue { .. } => {
                         UpdateModuleSettingsError::Validation(message)
                     }
                     error => UpdateModuleSettingsError::Manifest(

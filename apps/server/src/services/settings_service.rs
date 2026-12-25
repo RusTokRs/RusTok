@@ -1919,6 +1919,177 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn settings_baseline_counts_category_reads_and_writes() {
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_outbox::OutboxTransport;
+        use rustok_test_utils::db::setup_test_db_with_migrations;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let mut db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
+        let tenant =
+            crate::models::tenants::ActiveModel::new("Settings baseline", "settings-baseline")
+                .insert(&db)
+                .await
+                .unwrap()
+                .id;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        db.set_metric_callback(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        let ctx = ServerRuntimeContext::new(
+            db.clone(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db)));
+        let actor = Uuid::new_v4();
+        let validators = ValidatorRegistry::default();
+        for (cat, expected) in [
+            (category::EMAIL, 0),
+            (category::CACHE, 1),
+            (category::GENERAL, 1),
+        ] {
+            calls.store(0, Ordering::Relaxed);
+            SettingsService::get_snapshot(&ctx, tenant, cat)
+                .await
+                .unwrap();
+            assert_eq!(calls.load(Ordering::Relaxed), expected, "{cat}");
+        }
+        for revision in [0, 1] {
+            calls.store(0, Ordering::Relaxed);
+            SettingsService::update_if_current(
+                &ctx,
+                &bus,
+                tenant,
+                category::GENERAL,
+                json!({"site_name": "fixture"}),
+                Some(actor),
+                &validators,
+                revision,
+            )
+            .await
+            .unwrap();
+            // Settings lookup and replacement, then Outbox clock, insert,
+            // event readback and identity readback. The metric excludes
+            // unprepared writer reservations and transaction control.
+            assert_eq!(calls.load(Ordering::Relaxed), 6);
+        }
+        calls.store(0, Ordering::Relaxed);
+        let aggregate = SettingsService::get_all_snapshots(&ctx, tenant)
+            .await
+            .unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        for (cat, snapshot) in aggregate {
+            let single = SettingsService::get_snapshot(&ctx, tenant, &cat)
+                .await
+                .unwrap();
+            assert_eq!(single.settings, snapshot.settings);
+            assert_eq!(single.schema_version, snapshot.schema_version);
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_baseline_keeps_platform_and_native_values_in_tenant_scope() {
+        use rustok_api::StaticModuleSettingsReader;
+        use rustok_migrations::SqliteTestMigrator;
+        use rustok_modules::{
+            DatabaseStaticModuleSettingsReader, ModuleCommandContext, ModuleControlPlane,
+            ModuleLifecycleSettingsCommand,
+        };
+        use rustok_outbox::OutboxTransport;
+        use rustok_settings::normalize_module_settings;
+        use sea_orm::{ConnectOptions, Database};
+        use sea_orm_migration::MigratorTrait;
+        use std::sync::Arc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.sqlite");
+        let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", path.display()));
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        SqliteTestMigrator::up(&db, None).await.unwrap();
+        let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+        let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+        let validators = ValidatorRegistry::default();
+        let registry = rustok_distribution::build_registry();
+        let writer = ModuleControlPlane::new(db.clone()).lifecycle(&registry, vec![]);
+        let reader = DatabaseStaticModuleSettingsReader::new(db.clone());
+        let schemas = rustok_distribution::compiled_module_settings_schemas();
+        let schema = schemas["channel"].as_ref().unwrap();
+        let mut tenants = Vec::new();
+        for (slug, hide_prefix) in [("settings-root", false), ("settings-customer", true)] {
+            let tenant = crate::models::tenants::ActiveModel::new(slug, slug)
+                .insert(&db)
+                .await
+                .unwrap()
+                .id;
+            let actor = Uuid::new_v4();
+            SettingsService::update_if_current(
+                &ctx,
+                &bus,
+                tenant,
+                category::GENERAL,
+                json!({"site_name": slug}),
+                Some(actor),
+                &validators,
+                0,
+            )
+            .await
+            .unwrap();
+            let settings = normalize_module_settings(
+                "channel",
+                schema,
+                json!({"hide_storefront_locale_prefix": hide_prefix}),
+            )
+            .unwrap();
+            let command = ModuleLifecycleSettingsCommand {
+                tenant_id: tenant,
+                module_slug: "channel".into(),
+                settings,
+                context: ModuleCommandContext {
+                    actor_id: actor,
+                    tenant_id: Some(tenant),
+                    trace_id: "test:settings-baseline".into(),
+                    correlation_id: Uuid::new_v4(),
+                    idempotency_key: Uuid::new_v4(),
+                },
+                expected_revision: 0,
+                expected_enabled: None,
+                expected_settings: None,
+            };
+            let saved = writer
+                .update_static_normalized_settings(command.clone())
+                .await
+                .unwrap();
+            assert_eq!(saved.revision, 1);
+            assert_eq!(
+                writer
+                    .update_static_normalized_settings(command)
+                    .await
+                    .unwrap(),
+                saved
+            );
+            tenants.push((slug, tenant, hide_prefix));
+        }
+
+        for (slug, tenant, hide_prefix) in tenants {
+            let platform = SettingsService::get_snapshot(&ctx, tenant, category::GENERAL)
+                .await
+                .unwrap();
+            assert_eq!(platform.settings["site_name"], slug);
+            assert_eq!(platform.schema_version, 1);
+            let native = reader.settings(tenant, "channel").await.unwrap().unwrap();
+            assert_eq!(
+                rustok_api::request::hide_storefront_locale_prefix(&native.settings),
+                hide_prefix
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn platform_settings_update_bumps_version_and_publishes_atomically() {
         use rustok_migrations::SqliteTestMigrator as Migrator;
         use rustok_outbox::OutboxTransport;
@@ -1932,7 +2103,12 @@ mod tests {
         );
         let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
         let validators = ValidatorRegistry::default();
-        let tenant_id = Uuid::new_v4();
+        let tenant_id =
+            crate::models::tenants::ActiveModel::new("Settings events", "settings-events")
+                .insert(&db)
+                .await
+                .unwrap()
+                .id;
         let actor_id = Uuid::new_v4();
 
         SettingsService::update(
@@ -2068,7 +2244,11 @@ mod tests {
         );
         let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
         let validators = ValidatorRegistry::default();
-        let tenant_id = Uuid::new_v4();
+        let tenant_id = crate::models::tenants::ActiveModel::new("Settings CAS", "settings-cas")
+            .insert(&db)
+            .await
+            .unwrap()
+            .id;
         let actor_id = Uuid::new_v4();
 
         let initial = SettingsService::get_snapshot(&ctx, tenant_id, category::GENERAL)

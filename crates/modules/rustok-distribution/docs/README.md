@@ -1,5 +1,11 @@
 # rustok-distribution documentation
 
+The compiled settings inventory validates schemas with
+[`rustok-settings`](../../../libs/rustok-settings/docs/README.md) before
+including them in the composition digest. A package that declares an empty
+schema and a registered module whose package evidence is unavailable have
+distinct outcomes.
+
 ## Provider binding
 
 Distribution selects providers, registers approved adapters and preserves

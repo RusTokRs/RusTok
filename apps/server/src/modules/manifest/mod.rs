@@ -519,13 +519,13 @@ impl ManifestManager {
         settings: serde_json::Value,
     ) -> Result<serde_json::Value, ManifestError> {
         let schema = Self::module_settings_schema(module_slug)?;
-        rustok_modules::normalize_module_settings(module_slug, &schema, settings)
+        rustok_settings::normalize_module_settings(module_slug, &schema, settings)
             .map_err(map_module_settings_validation_error)
     }
 
     pub fn module_settings_schema(
         module_slug: &str,
-    ) -> Result<HashMap<String, rustok_modules::ModuleSettingSpec>, ManifestError> {
+    ) -> Result<HashMap<String, rustok_settings::ModuleSettingSpec>, ManifestError> {
         let manifest = Self::load()?;
         Self::module_settings_schema_from_manifest(&manifest, module_slug)
     }
@@ -533,7 +533,7 @@ impl ManifestManager {
     fn module_settings_schema_from_manifest(
         manifest: &ModulesManifest,
         module_slug: &str,
-    ) -> Result<HashMap<String, rustok_modules::ModuleSettingSpec>, ManifestError> {
+    ) -> Result<HashMap<String, rustok_settings::ModuleSettingSpec>, ManifestError> {
         let spec = manifest
             .modules
             .get(module_slug)
@@ -542,7 +542,10 @@ impl ManifestManager {
             .ok_or_else(|| ManifestError::UnknownModule(module_slug.to_string()))?;
         let schema = apply_required_module_package_manifest(module_slug, &spec)?.settings_schema;
 
-        Ok(to_module_settings_schema(&schema))
+        Ok(schema
+            .into_iter()
+            .map(|(key, spec)| (key, spec.into()))
+            .collect())
     }
 
     pub fn validate(manifest: &ModulesManifest) -> Result<(), ManifestError> {

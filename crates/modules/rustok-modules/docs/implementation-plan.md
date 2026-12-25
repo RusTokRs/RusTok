@@ -34,11 +34,11 @@ requires acceptance before splitting the current [lifecycle aggregate](../../../
 
 ### Native owner cutover
 
-- [ ] Run the [library extraction](../../../../docs/architecture/settings-library-plan.md)
+- [x] Run the [library extraction](../../../libs/rustok-settings/docs/implementation-plan.md#extraction-verification)
   against the existing normalized writer, reviewed edits, installer, localized
   values, recovery and translation paths. Preserve replay before fresh command
   validation and the [numeric boundary](#numeric-setting-boundary-follow-up).
-- [ ] Establish a passing localization baseline. At `45f14bc330` the
+- [x] Establish a passing localization source baseline. At `45f14bc330` the
   [Translation prerequisite check](../../../../scripts/verify/verify-translation-settings-localization-prerequisite.mjs)
   expects the revision increment on one line. The [adapter](../src/translation.rs)
   splits the expression before `.checked_add(1)`. Make the check insensitive
@@ -487,8 +487,10 @@ reject `f64` bounds with absolute value at least 2^53, where the declared value
 may already have rounded before owner validation. This is deliberately
 conservative and also rejects exactly representable large bounds. Schema bounds
 remain `f64`, so an exact schema-boundary contract and migration across manifest
-and UI projections remain open. The added owner tests require execution with the Rust toolchain; they do not
-establish runtime evidence.
+and UI projections remain open. The [Settings baseline](../../../libs/rustok-settings/docs/implementation-plan.md#baseline-evidence)
+records the signed overflow at JSON admission and the difference between the
+owner and the Leptos editor for an integral float. The scoped owner tests
+passed on SQLite and retained the existing receipt fingerprint.
 
 ## Current verification evidence
 

@@ -22,7 +22,7 @@ impl RegistryGovernanceService {
         let entries = modules
             .iter()
             .map(catalog_entry_for_owner_projection)
-            .collect::<anyhow::Result<Vec<_>>>()?;
+            .collect();
         let projected = self
             .release_service()
             .apply_marketplace_projection(entries, preferred_locale, fallback_locale)
@@ -322,9 +322,8 @@ impl RegistryGovernanceService {
 
 fn catalog_entry_for_owner_projection(
     module: &CatalogManifestModule,
-) -> anyhow::Result<rustok_modules::ModuleMarketplaceEntry> {
-    let settings_schema = serde_json::from_value(serde_json::to_value(&module.settings_schema)?)?;
-    Ok(rustok_modules::ModuleMarketplaceEntry {
+) -> rustok_modules::ModuleMarketplaceEntry {
+    rustok_modules::ModuleMarketplaceEntry {
         slug: module.slug.clone(),
         name: module.name.clone().unwrap_or_default(),
         latest_version: module.version.clone().unwrap_or_default(),
@@ -365,9 +364,13 @@ fn catalog_entry_for_owner_projection(
         compatible: true,
         recommended_admin_surfaces: module.recommended_admin_surfaces.clone(),
         showcase_admin_surfaces: module.showcase_admin_surfaces.clone(),
-        settings_schema,
+        settings_schema: module
+            .settings_schema
+            .iter()
+            .map(|(key, spec)| (key.clone(), spec.clone().into()))
+            .collect(),
         installed: false,
         installed_version: None,
         update_available: false,
-    })
+    }
 }

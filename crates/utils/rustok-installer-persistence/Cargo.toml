@@ -63,6 +63,7 @@ rustok-channel.workspace = true
 rustok-installer.workspace = true
 rustok-migrations = { workspace = true, features = ["composition-base"] }
 rustok-modules.workspace = true
+rustok-settings.workspace = true
 rustok-runtime.workspace = true
 rustok-events-module = { workspace = true, features = ["outbox-publisher"] }
 rustok-rbac.workspace = true

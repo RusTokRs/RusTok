@@ -14,7 +14,7 @@ const failures = [];
 const paths = {
   centralPlan: 'docs/modules/translation-implementation-plan.md',
   localPlan: 'crates/modules/rustok-translation/docs/implementation-plan.md',
-  settings: 'crates/modules/rustok-modules/src/settings.rs',
+  settings: 'crates/libs/rustok-settings/src/lib.rs',
   lifecycle: 'crates/modules/rustok-modules/src/lifecycle_writer.rs',
   localizedOwner: 'crates/modules/rustok-modules/src/static_settings_localization.rs',
   sourceLocaleOwner: 'crates/modules/rustok-modules/src/static_settings_source_locale.rs',
@@ -222,7 +222,6 @@ for (const marker of [
   'context.tenant_id != Some(snapshot.tenant_id)',
   'patches.sort_by(|left, right| left.key.cmp(&right.key))',
   'expected_target_revision: field.target_revision.unwrap_or(0)',
-  'expected_owner_revision = expected_owner_revision.checked_add(1)',
   'derive_step_idempotency_key(',
   'bytes[6] = (bytes[6] & 0x0f) | 0x50;',
   'bytes[8] = (bytes[8] & 0x3f) | 0x80;',
@@ -232,6 +231,9 @@ for (const marker of [
   marker,
   `${paths.adapter}: pure Settings patch validation and deterministic owner apply mapping`,
 );
+if (!/expected_owner_revision\s*=\s*expected_owner_revision\s*\.checked_add\(1\)/.test(sources.adapter)) {
+  failures.push(`${paths.adapter}: owner revision must use a checked increment`);
+}
 for (const forbidden of [
   'DatabaseConnection',
   'sea_orm',

@@ -165,7 +165,7 @@
     "apps/server/src/graphql/queries.rs",
     "apps/server/src/graphql/mutations.rs",
     "apps/server/src/services/module_lifecycle.rs",
-    "crates/modules/rustok-modules/src/settings.rs",
+    "crates/libs/rustok-settings/src/lib.rs",
     "crates/modules/rustok-pages/rustok-module.toml",
     "crates/modules/rustok-pages/contracts/evidence/pages-builder-rollout-runtime-matrix-execution-contract.json"
   ],

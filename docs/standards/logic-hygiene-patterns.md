@@ -4376,6 +4376,11 @@ and [regional fallback regression](../../crates/ui/rustok-ui-i18n/tests/structur
   before checking bounds, and Next Admin parsed and reserialized the same
   documents with JavaScript `Number`. A valid integer above 2^53 can round to a
   different integer, bypass a limit, or be silently changed by an unrelated edit.
+  The Settings baseline also reproduced rounding during JSON admission.
+  `serde_json::Value` parsed `-9223372036854775809` as a float representing
+  `i64::MIN`, after which the integer schema accepted it. Preserve and check
+  the original number token before width validation. Reconcile any stored
+  float-form integers and the original receipt identity before cutover.
 - **Remediation:** Preserve the owner's numeric domain throughout the write path.
   Compare integer values without casting them to floating point; if a bound is
   represented as a finite float, compare against its mathematical ceiling or
@@ -4398,7 +4403,7 @@ The helpers above refer to the module settings editor's lossless JSON boundary;
 other owners must use the corresponding parser and object validation for their
 own document contract.
 
-Detection: `rg -n 'as_f64\(\)|JSON\.parse\(|JSON\.stringify\(' crates/modules/rustok-modules/src/settings.rs apps/next-admin/src/features/modules/components`;
+Detection: `rg -n 'as_f64\(\)|JSON\.parse\(|JSON\.stringify\(' crates/libs/rustok-settings/src/lib.rs apps/next-admin/src/features/modules/components`;
 inspect numeric values and whether the parsed document is ever written back.
 
 ## P-THISERROR-SOURCE-FIELD-COLLISION — Avoid String fields named source in thiserror types

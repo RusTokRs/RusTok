@@ -189,13 +189,13 @@ verify the shared helpers, extend the current scaffold and integration profile.
 ## Owner-managed settings
 
 Follow the [settings rollout](../../docs/architecture/settings.md#delivery-order-and-acceptance-gates)
-and [library plan](../../docs/architecture/settings-library-plan.md).
+and [library plan](../../crates/libs/rustok-settings/docs/implementation-plan.md).
 This work concerns the settings generated for real native owners.
 `rustok-settings` is a foundation package and has no module scaffold,
 Core registration, runtime feature or standalone service.
 
 The [current fixture](../src/scaffold/persistence/tests/settings.rs.in) uses
-Modules normalization, revision checks and replay. The
+`rustok-settings` for normalization and Modules for revision checks and replay. The
 [generated reader](../src/scaffold/persistence/settings.rs.in) and
 [Admin gateway](../src/scaffold/fba/admin_gateway.rs.in) consume a shared
 static reader. The [page list](../src/scaffold/ui.rs) already supplies

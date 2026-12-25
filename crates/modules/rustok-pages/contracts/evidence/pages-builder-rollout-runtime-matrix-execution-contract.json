@@ -153,7 +153,7 @@
     "apps/server/src/graphql/mutations.rs",
     "apps/server/src/services/module_lifecycle.rs",
     "apps/server/src/modules/manifest/mod.rs",
-    "crates/modules/rustok-modules/src/settings.rs",
+    "crates/libs/rustok-settings/src/lib.rs",
     "crates/modules/rustok-modules/src/lifecycle_writer.rs",
     "crates/modules/rustok-pages/contracts/evidence/pages-reference-consumer-gate-source.json"
   ],

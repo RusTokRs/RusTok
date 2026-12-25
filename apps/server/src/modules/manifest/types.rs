@@ -156,8 +156,10 @@ pub struct ManifestModuleSpec {
     pub settings_schema: HashMap<String, ModuleSettingSpec>,
 }
 
+/// Wire projection used by composition manifests and the marketplace API.
+/// Preserve its omission rules independently of the canonical schema digest.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "rustok_settings::ModuleSettingSpec")]
 pub struct ModuleSettingSpec {
     #[serde(rename = "type", default)]
     pub value_type: String,
@@ -183,6 +185,50 @@ pub struct ModuleSettingSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(no_recursion)]
     pub items: Option<Box<ModuleSettingSpec>>,
+}
+
+impl From<rustok_settings::ModuleSettingSpec> for ModuleSettingSpec {
+    fn from(spec: rustok_settings::ModuleSettingSpec) -> Self {
+        Self {
+            value_type: spec.value_type,
+            required: spec.required,
+            default: spec.default,
+            description: spec.description,
+            min: spec.min,
+            max: spec.max,
+            options: spec.options,
+            object_keys: spec.object_keys,
+            item_type: spec.item_type,
+            properties: spec
+                .properties
+                .into_iter()
+                .map(|(key, value)| (key, value.into()))
+                .collect(),
+            items: spec.items.map(|value| Box::new((*value).into())),
+        }
+    }
+}
+
+impl From<ModuleSettingSpec> for rustok_settings::ModuleSettingSpec {
+    fn from(spec: ModuleSettingSpec) -> Self {
+        Self {
+            value_type: spec.value_type,
+            required: spec.required,
+            default: spec.default,
+            description: spec.description,
+            min: spec.min,
+            max: spec.max,
+            options: spec.options,
+            object_keys: spec.object_keys,
+            item_type: spec.item_type,
+            properties: spec
+                .properties
+                .into_iter()
+                .map(|(key, value)| (key, value.into()))
+                .collect(),
+            items: spec.items.map(|value| Box::new((*value).into())),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -263,8 +309,22 @@ pub struct ModulePackageManifest {
     pub conflicts: ModulePackageConflicts,
     #[serde(default)]
     pub provides: ModulePackageProvides,
-    #[serde(default)]
-    pub settings: HashMap<String, ModuleSettingSpec>,
+    #[serde(default, serialize_with = "serialize_package_settings")]
+    pub settings: HashMap<String, rustok_settings::ModuleSettingSpec>,
+}
+
+fn serialize_package_settings<S>(
+    schema: &HashMap<String, rustok_settings::ModuleSettingSpec>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    schema
+        .iter()
+        .map(|(key, value)| (key, ModuleSettingSpec::from(value.clone())))
+        .collect::<HashMap<_, _>>()
+        .serialize(serializer)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

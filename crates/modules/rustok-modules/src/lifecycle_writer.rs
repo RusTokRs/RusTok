@@ -73,7 +73,7 @@ pub struct ModuleLifecycleDbWriter<'a> {
     static_settings_schema: Option<(
         String,
         Result<
-            HashMap<String, crate::ModuleSettingSpec>,
+            HashMap<String, rustok_settings::ModuleSettingSpec>,
             crate::executor::StaticSettingsSchemaResolutionError,
         >,
     )>,
@@ -333,7 +333,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
     pub fn with_static_settings_schema(
         self,
         module_slug: String,
-        schema: HashMap<String, crate::ModuleSettingSpec>,
+        schema: HashMap<String, rustok_settings::ModuleSettingSpec>,
     ) -> Self {
         self.with_static_settings_schema_result(
             module_slug,
@@ -347,7 +347,7 @@ impl<'a> ModuleLifecycleDbWriter<'a> {
         mut self,
         module_slug: String,
         schema: Result<
-            HashMap<String, crate::ModuleSettingSpec>,
+            HashMap<String, rustok_settings::ModuleSettingSpec>,
             impl Into<crate::executor::StaticSettingsSchemaResolutionError>,
         >,
     ) -> Self {
@@ -2634,6 +2634,79 @@ mod tests {
             Err(ModuleLifecycleDbWriterError::InvalidTenantOverrideQuery)
         ));
         transaction.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn settings_baseline_pins_normalized_receipt_and_depth_limit() {
+        let tenant = Uuid::from_u128(1);
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant]).await;
+        let settings = serde_json::json!({
+            "comments_mode": "open",
+            "use_reactions": false,
+            "storefront_home_page_id": ""
+        });
+        let request = ModuleLifecycleSettingsReceiptRequest {
+            actor_id: Uuid::from_u128(2),
+            expected_revision: 0,
+            module_slug: "blog",
+            settings: &settings,
+            expected_enabled: None,
+            expected_settings: None,
+        };
+        let scope = idempotency::OwnerOperationScope::Tenant(tenant);
+        idempotency::admit(
+            &db,
+            scope,
+            STATIC_LIFECYCLE_OWNER_SLUG,
+            "baseline",
+            STATIC_LIFECYCLE_SETTINGS_OPERATION,
+            &request,
+        )
+        .await
+        .unwrap();
+        let row = db
+            .query_one_raw(Statement::from_string(
+                sea_orm::DbBackend::Sqlite,
+                "SELECT request_hash FROM owner_operation_receipts",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<String>("", "request_hash").unwrap(),
+            "b93237eccb9da9c57d36261d2829552f6b891465d41ad108aea8750fdea897e9"
+        );
+        let nested =
+            |depth| (0..depth).fold(serde_json::json!(0), |value, _| serde_json::json!([value]));
+        let valid = nested(63);
+        let excessive = nested(64);
+        let valid_request = ModuleLifecycleSettingsReceiptRequest {
+            settings: &valid,
+            ..request
+        };
+        let invalid_request = ModuleLifecycleSettingsReceiptRequest {
+            settings: &excessive,
+            ..request
+        };
+        for (key, request) in [("valid", valid_request), ("excessive", invalid_request)] {
+            let result = idempotency::admit(
+                &db,
+                scope,
+                STATIC_LIFECYCLE_OWNER_SLUG,
+                key,
+                STATIC_LIFECYCLE_SETTINGS_OPERATION,
+                &request,
+            )
+            .await;
+            if key == "valid" {
+                assert!(matches!(result, Ok(Admission::Run(_))));
+            } else {
+                assert_eq!(
+                    result.err().unwrap().code,
+                    "outbox.operation_receipt_request_invalid"
+                );
+            }
+        }
     }
 
     #[tokio::test]

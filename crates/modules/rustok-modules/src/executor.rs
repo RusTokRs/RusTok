@@ -50,7 +50,10 @@ pub(crate) struct ModuleLifecycleToggleRequest {
     /// Host-composed schema or resolution failure. The owner checks the
     /// journal for replay before rejecting a new command with unavailable evidence.
     pub static_settings_schema: Option<
-        Result<HashMap<String, crate::ModuleSettingSpec>, StaticSettingsSchemaResolutionError>,
+        Result<
+            HashMap<String, rustok_settings::ModuleSettingSpec>,
+            StaticSettingsSchemaResolutionError,
+        >,
     >,
 }
 
@@ -435,7 +438,11 @@ pub(crate) async fn execute_module_toggle(
 
     let normalized_static_settings = if request.enabled {
         if let Some(Ok(schema)) = &request.static_settings_schema {
-            match crate::normalize_module_settings(&request.module_slug, schema, settings.clone()) {
+            match rustok_settings::normalize_module_settings(
+                &request.module_slug,
+                schema,
+                settings.clone(),
+            ) {
                 Ok(normalized) => {
                     settings = normalized.clone();
                     Some(normalized)
@@ -1859,7 +1866,7 @@ mod tests {
         .unwrap();
         let schema = HashMap::from([(
             "limit".to_string(),
-            crate::ModuleSettingSpec {
+            rustok_settings::ModuleSettingSpec {
                 value_type: "integer".into(),
                 default: Some(serde_json::json!(5)),
                 ..Default::default()

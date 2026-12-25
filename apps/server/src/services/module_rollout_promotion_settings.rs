@@ -6,8 +6,9 @@ use rustok_core::ModuleRegistry;
 use rustok_core::events::TransactionalEventWriter;
 use rustok_modules::{
     ControlPlaneInfrastructure, ModuleCommandContext, ModuleControlPlane,
-    ModuleLifecycleDbWriterError, ModuleLifecycleSettingsCommand, normalize_module_settings,
+    ModuleLifecycleDbWriterError, ModuleLifecycleSettingsCommand,
 };
+use rustok_settings::normalize_module_settings;
 
 use crate::modules::{ManifestManager, map_module_settings_validation_error};
 use crate::services::module_lifecycle::{
@@ -72,7 +73,7 @@ impl ModuleRolloutPromotionSettingsService {
             normalize_module_settings(module_slug, &settings_schema, value).map_err(|error| {
                 let message = error.to_string();
                 match error {
-                    rustok_modules::ModuleSettingsValidationError::InvalidValue { .. } => {
+                    rustok_settings::ModuleSettingsValidationError::InvalidValue { .. } => {
                         UpdateModuleSettingsError::Validation(message)
                     }
                     error => UpdateModuleSettingsError::Manifest(

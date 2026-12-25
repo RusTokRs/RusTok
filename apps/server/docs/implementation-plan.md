@@ -2174,10 +2174,10 @@ Redis, or a running host in this environment.
 - First-write races are retried when the unique `(tenant_id, category)` index
   rejects a concurrent insert. After a bounded number of attempts the service
   returns `SettingsError::WriteConflict` instead of silently overwriting.
-- GraphQL maps the conflict to a stable retryable client signal. The public
-  input/payload still does not expose `schema_version`; callers that need
-  end-to-end optimistic concurrency must add an expected-version field in a
-  separate API contract change.
+- GraphQL reads return `schemaVersion` and updates supply
+  `expectedSchemaVersion`. Stale revisions return `CONFLICT`. The
+  [SQLite baseline](../../../docs/architecture/settings.md#inventory-and-baseline-evidence)
+  measures single and aggregate reads and the revisioned write path.
 
 ### GraphQL channel propagation
 

@@ -130,7 +130,6 @@ mod schedule_materializer;
 mod secrets;
 mod security_epoch;
 mod security_state;
-mod settings;
 mod settings_claim;
 mod settings_guard;
 mod settings_transition_fence;
@@ -764,10 +763,6 @@ pub use security_state::{
     ModuleArtifactSecurityAuthorizer, ModuleArtifactSecurityCommand, ModuleArtifactSecurityError,
     ModuleArtifactSecurityReceipt, ModuleArtifactSecuritySnapshot, ModuleArtifactSecurityStatus,
     SeaOrmModuleArtifactSecurityResolver, SeaOrmModuleArtifactSecurityService,
-};
-pub use settings::{
-    ModuleSettingSpec, ModuleSettingsValidationError, normalize_module_settings,
-    validate_module_settings_schema,
 };
 pub use static_package::{
     StaticModuleCatalogContract, StaticModuleCatalogValidationError,

@@ -527,6 +527,7 @@ preserving the current edges as precedent.
 | Crate                        | Role                                                                                                                                                                       |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `rustok-core`                | Shared foundation contracts, typed primitives, validation/security helpers                                                                                                 |
+| `rustok-settings`            | [Native settings schema validation, normalization and localized field metadata](../../crates/libs/rustok-settings/docs/README.md) |
 | `rustok-api`                 | Shared host/API layer for transport adapters                                                                                                                               |
 | `rustok-events`              | Canonical import point for event contracts; runtime registration and module-owned UI are composed by `rustok-events-module` to avoid a dependency cycle with `rustok-core` |
 | `rustok-storage`             | Direct object-store runtime composition and canonical key policy                                                                                                           |

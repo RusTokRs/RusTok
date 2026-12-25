@@ -147,7 +147,7 @@ async fn setup_db(tenant_id: Uuid) -> TestResult<(DatabaseConnection, Uuid)> {
             .ok_or_else(|| std::io::Error::other(format!("missing compiled settings: {slug}")))?
             .as_ref()
             .map_err(|error| std::io::Error::other(error.clone()))?;
-        let settings = rustok_modules::normalize_module_settings(slug, schema, json!({}))?;
+        let settings = rustok_settings::normalize_module_settings(slug, schema, json!({}))?;
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",

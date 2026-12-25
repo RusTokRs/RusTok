@@ -6,8 +6,9 @@ use rustok_core::{MigrationSource, ModuleRegistry, SecurityContext};
 use rustok_modules::{
     DatabaseStaticModuleSettingsReader, ModuleCommandContext, ModuleLifecycleDbWriter,
     ModuleLifecycleDbWriterError, ModuleLifecycleExecutionError, ModuleLifecycleSettingsCommand,
-    ModuleSettingSpec, ModulesModule, normalize_module_settings,
+    ModulesModule,
 };
+use rustok_settings::{ModuleSettingSpec, normalize_module_settings};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 use serde::Deserialize;

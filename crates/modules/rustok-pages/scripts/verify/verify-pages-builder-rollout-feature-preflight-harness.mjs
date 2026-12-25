@@ -200,7 +200,8 @@ for (const marker of [
 for (const marker of [
   "Self::CapabilityDisabled(_) => PageBuilderErrorKind::FeatureDisabled",
   "Self::CapabilityDisabled(_) => Some(PAGE_BUILDER_FEATURE_DISABLED_ERROR_CODE)",
-  "ensure_capability(&self.flags, BuilderCapabilityKind::Publish)?;",
+  "self.admit(context, BuilderCapabilityKind::Publish)",
+  "ensure_capability(&self.flags, capability)?;",
 ]) need(service, marker, "canonical Page Builder feature-disabled service contract");
 
 for (const marker of ["GqlPageBuilderCapability", "GqlPageBuilderCapabilityPreflight", "GqlPageBuilderRolloutSnapshot"])
