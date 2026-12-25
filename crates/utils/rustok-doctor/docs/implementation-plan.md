@@ -5002,6 +5002,31 @@ staged control itself took 0.34 seconds. Repository Ruleset Contract
 and automatic Rust Formatting passed. No full package/workspace tests,
 Clippy, local build or external analyzer ran.
 
+### D09: regular-file admission for Cargo diagnostics captures — 2026-12-25
+
+Input main `6e506917fc8a2e58389ce9c4f9f421b15d455674`.
+The diagnostic capture reader now shares the existing regular-file
+preflight and opened-handle type validation with working source
+readers. A nonregular capture is an operational error; explicit
+aliases to regular files remain valid. Preserve the existing size,
+record, evidence and streaming admission bounds for regular captures,
+and source-reader diagnostics. This is a file-type check, not a lock
+against concurrent filesystem replacements.
+
+**Verification:** [Doctor Focused Tests run 51776675059](https://github.com/RusTokRs/RusTok/actions/runs/51776675059)
+(job 160066319626) on `61a905fca66e791af48e8ce0c4164f807e82358b`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_import_requires_regular_capture_files`,
+`discovery::tests::working_readers_require_regular_files_before_consuming`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new unit control validates regular captures, directory rejection and
+Unix regular-file aliases and nonregular inputs. The existing source
+reader and compiler-report controls preserve behavior.
+Test commands took about 23 seconds including compilation.
+Repository Ruleset Contract and automatic Rust Formatting passed.
+Concurrent owner module changes were retained. No full package/workspace
+tests, Clippy, local build or external analyzer ran.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
