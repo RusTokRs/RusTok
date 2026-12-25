@@ -77,9 +77,22 @@ Refreshed complete CodeGraph (11,596 files; 1,070,530 edges) returns 76 callers,
 no Core/SeaORM/embedded bridge; the native tree contains no Search engine.
 The strict Search layout passes, 3 portable tests, 2 projection-driver tests,
 20 audience-security tests and 17 Product named Search source mutations passed;
-Search audience source checks passed. The historical Forum guard's unrelated
-missing files and markers remain open. Native registry, generated scaffold,
-Docs and the selected host compilation are still pending. No remote transport,
+Search audience source checks passed. The native registry regression passed
+(1/1) with `cargo test --locked --offline -p rustok-search-embedded --lib`.
+The selected server/distribution library compilation without Docs passed:
+`cargo check --locked --offline -p rustok-server --lib --no-default-features
+--features mod-product,mod-blog,mod-forum,mod-pages,mod-party,mod-billing,mod-calendar,mod-calls,mod-deal,mod-finance,mod-tasks`.
+Two existing unused Flex admission warnings remain. The historical Forum
+source guard's unrelated missing files and markers remain open. Docs' missing
+locked crates were retrieved from the configured registry and its isolated
+`cargo check --locked -p rustok-docs --lib` passed. The staged diff invariants
+and architecture guard passed; direct `cargo clippy --locked --offline -p
+rustok-search-embedded --all-targets -- -D warnings` passed on the merged code.
+Generated scaffold backend tests passed 13/13 (`cargo test --locked --offline
+-p xtask scaffold::backend::tests`). Server metrics fixture source was migrated,
+but the server test target was not built in the selected library check.
+The change was included in the parallel local commit `a749c34a7d` and merged
+into `cc62ee37ac`; those owner/contract files are unchanged between revisions. No remote transport,
 live deployment or whole-rebuild deadline is claimed.
 
 
