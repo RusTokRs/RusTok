@@ -28,7 +28,8 @@ invalidation. The portable Flex RuntimeLocale regression passed for
 The locked server library (Flex/Accounting/Digital Keys) and native tabular
 Channel admin SSR compiled together (2m09s). Source FBA, admin boundary,
 Channel lifecycle, multilingual, table and documentation guards passed.
-The existing Channel → Events runtime edge remains the strict layout blocker.
+The Channel → Events runtime edge is addressed by the shared receipt storage
+cutover described below; embedded storage feature conformance remains separate.
 Mounted browser/WS behavior, channel-specific content fallback throughout
 all localized owners and a dedicated Next Channel management workspace have
 not yet been certified.
@@ -44,6 +45,48 @@ URL/locale-selector/hreflang behavior on supported clients. Keep old inherited
 policies compatible and fail closed on a mismatched selected Channel.
 See [dynamic language acceptance](../../flex/docs/implementation-plan.md#mandatory-dynamic-language-and-locale-lifecycle-acceptance).
 
+
+## Public Translation receipt boundary (pass 1)
+
+On base `9a73848649`, CodeGraph traced the selected
+`ChannelTranslationTargetProvider` through the host's
+`materialize_prepared_runtime_extensions_with_host_providers`, the portable
+Translation apply interface, and the SQLite/PostgreSQL owner fixture. The
+only Channel runtime use of Events was a re-export of the canonical
+[`rustok-outbox-storage` receipt primitive](../../../../DECISIONS/2026-08-03-owner-operation-receipts.md).
+Depend on that primitive directly, not the Events owner runtime or workers.
+The existing receipt namespace, keys, operation, schema and serialized result
+are unchanged. Exact completed receipt replay requires the original actor;
+a different authorized actor cannot claim it. After tenant admission, lock
+the live receipt before owner aggregate locks; acknowledge success only with
+the owner transaction. Release a retryable lease only after awaited rollback;
+retain the existing fence when the commit or rollback outcome is unknown.
+The source guard now admits only the canonical idempotency API, not concrete
+Events transport or owner runtime. Focused SQLite and PostgreSQL fixture regressions cover authorized actor
+substitution; SQLite additionally injects a failure after admission and
+checks unchanged owner state plus immediate exact retry. The source guard
+`verify-channel-lifecycle-invariants.mjs`, scoped `git diff --check` and
+the strict remediation gate (architecture, diff invariants and Channel
+clippy) passed. The first SQLite run was canceled below 2 GiB free; after the
+maintainer-approved incremental-cache cleanup, the locked offline
+`channel_translation_provider_round_trip_on_sqlite` test passed 1/1 (4m27s
+build), including rejected actor substitution and the forced rollback/retry.
+Normal/build dependency trees (default and `service`) select the shared
+receipt primitive without a direct Events-module import. After interrupted
+index resolution completed, CodeGraph status showed 11,578 files and
+1,066,991 edges, without the unresolved-reference warning. Re-traced
+`callers register_channel_translation_target_provider`, `callees
+ChannelTranslationTargetProvider::apply_patch`, `callees
+ChannelTranslationTargetProvider::apply`, and `impact
+ChannelTranslationTargetProvider`; traced both paths through the owner,
+Translation workflow and storage receipt implementation. `xtask module lint
+channel --fba` now reaches the next real blocker, `sea-orm` in the optional
+native contracts. PostgreSQL and standalone compiled runtime evidence and
+full-owner convergence remain open.
+The legacy admission fingerprint does not contain actor identity for pending
+leases; the existing key/digest is preserved rather than silently changing
+replay identity. Full contract convergence and embedded feature separation
+remain open.
 
 ## Channel lifecycle and invariant hardening (2026-11-26)
 

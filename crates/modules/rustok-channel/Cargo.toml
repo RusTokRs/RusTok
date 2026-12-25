@@ -36,7 +36,7 @@ rustok-channel-ports = { workspace = true, features = ["embedded-read", "embedde
 rustok-channel-embedded.workspace = true
 rustok-core = { workspace = true }
 rustok-events.workspace = true
-rustok-events-module = { workspace = true, features = ["owner-operation-receipts"] }
+rustok-outbox-storage.workspace = true
 rustok-auth-ports = { workspace = true }
 rustok-tenant-ports.workspace = true
 rustok-translation-targets.workspace = true

@@ -13818,7 +13818,7 @@ dependencies = [
  "rustok-channel-ports",
  "rustok-core",
  "rustok-events",
- "rustok-events-module",
+ "rustok-outbox-storage",
  "rustok-tenant-ports",
  "rustok-test-utils",
  "rustok-translation-targets",

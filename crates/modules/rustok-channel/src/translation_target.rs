@@ -2,12 +2,10 @@
 use std::collections::BTreeSet;
 
 use rustok_api::{
-    Action, PortActor, PortContext, PortError, Resource, RuntimeLocale, TenantLocale,
+    Action, PortActor, PortContext, PortError, PortErrorKind, Resource, RuntimeLocale, TenantLocale,
 };
 use rustok_core::{ModuleRuntimeExtensions, PermissionScope, SecurityContext};
-use rustok_events_module::owner_operation_receipts::{
-    self as idempotency, Admission, Lease, OwnerOperationScope,
-};
+use rustok_outbox_storage::idempotency::{self, Admission, Lease, OwnerOperationScope};
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,
@@ -257,18 +255,17 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
             Admission::Replay(value) => {
                 let stored: StoredReceipt =
                     serde_json::from_value(value).map_err(invalid_contract)?;
+                if stored.actor != context.actor {
+                    return Err(PortError::conflict(
+                        "channel.translation_receipt_actor_conflict",
+                        "The original translation command belongs to another actor",
+                    ));
+                }
                 return Ok(stored.receipt);
             }
             Admission::ReplayError(error) => return Err(error),
         };
-        let result = self.apply(tenant, id, &context, &request, lease).await;
-        if let Err(error) = &result
-            && !error.retryable
-            && let Err(failure) = idempotency::fail(&self.0.db, lease, error).await
-        {
-            tracing::error!(operation_id = %lease.operation_id, code = %failure.code, "Channel translation receipt failed");
-        }
-        result
+        self.apply(tenant, id, &context, &request, lease).await
     }
 
     async fn read_progress(
@@ -410,75 +407,30 @@ impl ChannelTranslationTargetProvider {
         lease: Lease,
     ) -> Result<TranslationApplicationReceipt, PortError> {
         let txn = self.0.begin_write_tx(tenant).await.map_err(owner_error)?;
-        // Use the same owner locks as the ordinary Channel and policy commands.
-        let (channel, policy) = match id.0 {
-            NameKind::Channel => (
-                Some(
-                    ChannelService::load_channel_for_write(&txn, tenant, id.1)
-                        .await
-                        .map_err(owner_error)?,
+        let result = async {
+            // Preserve tenant-parent admission, then fence the exact live receipt
+            // before acquiring the aggregate and translation-clock locks.
+            idempotency::lock_current(&txn, lease).await?;
+            // Use the same owner locks as the ordinary Channel and policy commands.
+            let (channel, policy) = match id.0 {
+                NameKind::Channel => (
+                    Some(
+                        ChannelService::load_channel_for_write(&txn, tenant, id.1)
+                            .await
+                            .map_err(owner_error)?,
+                    ),
+                    None,
                 ),
-                None,
-            ),
-            NameKind::Policy => (
-                None,
-                Some(
-                    ChannelService::load_policy_for_write(&txn, tenant, id.1)
-                        .await
-                        .map_err(owner_error)?,
+                NameKind::Policy => (
+                    None,
+                    Some(
+                        ChannelService::load_policy_for_write(&txn, tenant, id.1)
+                            .await
+                            .map_err(owner_error)?,
+                    ),
                 ),
-            ),
-        };
-        let snapshot = self
-            .snapshot(
-                &txn,
-                tenant,
-                id,
-                &request.source_locale,
-                &request.target_locale,
-            )
-            .await?;
-        let validation = validate_trimmed_text_patch(request, &snapshot);
-        if !validation.accepted {
-            return Err(validation_to_port_error(&validation));
-        }
-        let mut fields = merged_patch_values(request, &snapshot);
-        let name = required_target_value(fields.remove("name").flatten(), "name")?;
-        let name = match id.0 {
-            NameKind::Channel => normalize_channel_name(&name),
-            NameKind::Policy => normalize_policy_set_name(&name),
-        }
-        .map_err(owner_error)?;
-        let mut after = snapshot;
-        if after
-            .fields
-            .first()
-            .and_then(|field| field.exact_target_value.as_deref())
-            != Some(name.as_str())
-        {
-            let locale =
-                RuntimeLocale::new(request.target_locale.as_str()).map_err(invalid_contract)?;
-            let now = chrono::Utc::now().into();
-            if let Some(channel) = channel {
-                let mut active: crate::entities::channel::ActiveModel = channel.into();
-                active.updated_at = Set(now);
-                active.update(&txn).await.map_err(database)?;
-                set_channel_name(&txn, tenant, id.1, &locale, name)
-                    .await
-                    .map_err(owner_error)?;
-                self.0
-                    .publish_index_refresh(&txn, tenant, id.1, false)
-                    .await
-                    .map_err(owner_error)?;
-            } else if let Some(policy) = policy {
-                let mut active: policy::ActiveModel = policy.into();
-                active.updated_at = Set(now);
-                active.update(&txn).await.map_err(database)?;
-                set_policy_name(&txn, tenant, id.1, &locale, name)
-                    .await
-                    .map_err(owner_error)?;
-            }
-            after = self
+            };
+            let snapshot = self
                 .snapshot(
                     &txn,
                     tenant,
@@ -487,29 +439,101 @@ impl ChannelTranslationTargetProvider {
                     &request.target_locale,
                 )
                 .await?;
-        }
-        let receipt = TranslationApplicationReceipt {
-            provider_receipt_id: lease.operation_id.to_string(),
-            resource_revision: after.summary.resource_revision,
-            target_revision: after.target_revision.ok_or_else(missing_sql_row)?,
-            applied_field_keys: request
+            let validation = validate_trimmed_text_patch(request, &snapshot);
+            if !validation.accepted {
+                return Err(validation_to_port_error(&validation));
+            }
+            let mut fields = merged_patch_values(request, &snapshot);
+            let name = required_target_value(fields.remove("name").flatten(), "name")?;
+            let name = match id.0 {
+                NameKind::Channel => normalize_channel_name(&name),
+                NameKind::Policy => normalize_policy_set_name(&name),
+            }
+            .map_err(owner_error)?;
+            let mut after = snapshot;
+            if after
                 .fields
-                .iter()
-                .map(|field| field.key.clone())
-                .collect(),
-        };
-        let actor = context.actor.clone();
-        idempotency::complete(
-            &txn,
-            lease,
-            &StoredReceipt {
-                actor,
-                receipt: receipt.clone(),
-            },
-        )
-        .await?;
-        txn.commit().await.map_err(database)?;
-        Ok(receipt)
+                .first()
+                .and_then(|field| field.exact_target_value.as_deref())
+                != Some(name.as_str())
+            {
+                let locale =
+                    RuntimeLocale::new(request.target_locale.as_str()).map_err(invalid_contract)?;
+                let now = chrono::Utc::now().into();
+                if let Some(channel) = channel {
+                    let mut active: crate::entities::channel::ActiveModel = channel.into();
+                    active.updated_at = Set(now);
+                    active.update(&txn).await.map_err(database)?;
+                    set_channel_name(&txn, tenant, id.1, &locale, name)
+                        .await
+                        .map_err(owner_error)?;
+                    self.0
+                        .publish_index_refresh(&txn, tenant, id.1, false)
+                        .await
+                        .map_err(owner_error)?;
+                } else if let Some(policy) = policy {
+                    let mut active: policy::ActiveModel = policy.into();
+                    active.updated_at = Set(now);
+                    active.update(&txn).await.map_err(database)?;
+                    set_policy_name(&txn, tenant, id.1, &locale, name)
+                        .await
+                        .map_err(owner_error)?;
+                }
+                after = self
+                    .snapshot(
+                        &txn,
+                        tenant,
+                        id,
+                        &request.source_locale,
+                        &request.target_locale,
+                    )
+                    .await?;
+            }
+            let receipt = TranslationApplicationReceipt {
+                provider_receipt_id: lease.operation_id.to_string(),
+                resource_revision: after.summary.resource_revision,
+                target_revision: after.target_revision.ok_or_else(missing_sql_row)?,
+                applied_field_keys: request
+                    .fields
+                    .iter()
+                    .map(|field| field.key.clone())
+                    .collect(),
+            };
+            let actor = context.actor.clone();
+            idempotency::complete(
+                &txn,
+                lease,
+                &StoredReceipt {
+                    actor,
+                    receipt: receipt.clone(),
+                },
+            )
+            .await?;
+            Ok::<_, PortError>(receipt)
+        }
+        .await;
+        match result {
+            Ok(receipt) => {
+                // A lost commit response is not proof of rollback. Keep the
+                // original receipt fence and let an exact retry reconcile it.
+                txn.commit().await.map_err(database)?;
+                Ok(receipt)
+            }
+            Err(error) => {
+                // Only a known rollback permits immediate retry or a terminal
+                // failure receipt. A rollback failure retains the fence.
+                txn.rollback().await.map_err(database)?;
+                if error.retryable {
+                    idempotency::release_retryable(&self.0.db, lease, &error).await?;
+                } else if matches!(
+                    error.kind,
+                    PortErrorKind::Validation | PortErrorKind::NotFound | PortErrorKind::Conflict
+                ) {
+                    idempotency::fail(&self.0.db, lease, &error).await?;
+                }
+                Err(error)
+            }
+        }
     }
 }
 
