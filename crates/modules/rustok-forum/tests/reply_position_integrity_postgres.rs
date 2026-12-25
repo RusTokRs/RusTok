@@ -1,5 +1,9 @@
 #[path = "support/posting_cooldown.rs"]
 mod posting_cooldown;
+#[path = "support/taxonomy_reads.rs"]
+mod taxonomy_reads;
+
+use rustok_forum as forum_under_test;
 
 mod support;
 
@@ -9,22 +13,43 @@ use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{CreateReplyInput, ReplyService};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
-use tokio::sync::Barrier;
 use uuid::Uuid;
 
-use support::postgres::{PostgresForumTestDb, execute, expect_rejected};
+use support::postgres::{
+    PostgresRejection, contend_forum_creates, execute, expect_postgres_rejected,
+    with_owned_postgres_forum_db,
+};
 use support::{TestResult, test_error};
+use taxonomy_reads::TestTaxonomy;
 
 #[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin database"]
 async fn postgres_allocates_unique_contiguous_reply_positions() -> TestResult<()> {
-    let Some(context) = PostgresForumTestDb::setup("reply_positions").await? else {
-        return Ok(());
-    };
-
-    let outcome = async {
+    with_owned_postgres_forum_db("reply_positions", |context| async move {
         let seed = seed_forum(&context.db).await?;
-        install_reply_insert_delay(&context.db).await?;
-        create_concurrent_replies(&context, seed, 8).await?;
+        let mut taxonomy = TestTaxonomy::new();
+        taxonomy.tenant = seed.tenant_id;
+        taxonomy.category = seed.category_id;
+        taxonomy.parent_projection = Some([(seed.category_id, None)].into_iter().collect());
+        taxonomy.require_transaction = true;
+        let taxonomy = Arc::new(taxonomy);
+        contend_forum_creates(&context, seed.tenant_id, |index, db| {
+            let taxonomy = taxonomy.clone();
+            async move {
+                ReplyService::new(db.clone(), event_bus(db))
+                    .with_settings_providers(posting_cooldown::zero_cooldown_providers())
+                    .with_taxonomy_port(taxonomy)
+                    .create(
+                        seed.tenant_id,
+                        SecurityContext::new(UserRole::Customer, Some(seed.authors[index])),
+                        seed.topic_id,
+                        reply_input(&format!("concurrent reply {index}")),
+                    )
+                    .await?;
+                Ok(())
+            }
+        }).await?;
+        assert_eq!(next_position(&context.db, seed).await?, 9);
 
         let positions = query_positions(&context.db, seed.tenant_id, seed.topic_id).await?;
         let expected = (1_i64..=8).collect::<Vec<_>>();
@@ -58,7 +83,13 @@ async fn postgres_allocates_unique_contiguous_reply_positions() -> TestResult<()
             )));
         }
 
-        expect_rejected(
+        // A query error unrelated to the position constraint is not evidence.
+        assert!(expect_postgres_rejected(
+            &context.db,
+            "SELECT no_such_fixture_column",
+            PostgresRejection::Unique("uq_forum_replies_tenant_topic_position"),
+        ).await.is_err());
+        expect_postgres_rejected(
             &context.db,
             format!(
                 "UPDATE forum_replies
@@ -66,11 +97,14 @@ async fn postgres_allocates_unique_contiguous_reply_positions() -> TestResult<()
                  WHERE tenant_id = '{}' AND id = '{second_reply_id}'",
                 direct.tenant_id
             ),
-            "duplicate reply position update",
+            PostgresRejection::Unique("uq_forum_replies_tenant_topic_position"),
         )
         .await?;
 
-        expect_rejected(
+        assert_eq!(query_positions(&context.db, direct.tenant_id, direct.topic_id).await?, vec![1, 2]);
+        assert_eq!(next_position(&context.db, direct).await?, 3);
+
+        expect_postgres_rejected(
             &context.db,
             format!(
                 "UPDATE forum_replies
@@ -78,16 +112,19 @@ async fn postgres_allocates_unique_contiguous_reply_positions() -> TestResult<()
                  WHERE tenant_id = '{}' AND id = '{first_reply_id}'",
                 direct.tenant_id
             ),
-            "non-positive reply position update",
+            PostgresRejection::Check("chk_forum_replies_position_positive"),
         )
         .await?;
 
+        assert_eq!(query_positions(&context.db, direct.tenant_id, direct.topic_id).await?, vec![1, 2]);
+        assert_eq!(next_position(&context.db, direct).await?, 3);
+        let third = Uuid::new_v4();
+        execute(&context.db, format!("INSERT INTO forum_replies (id, tenant_id, topic_id, status, position) VALUES ('{third}', '{}', '{}', 'approved', 777)", direct.tenant_id, direct.topic_id)).await?;
+        assert_eq!(query_positions(&context.db, direct.tenant_id, direct.topic_id).await?, vec![1, 2, 3]);
+        assert_eq!(next_position(&context.db, direct).await?, 4);
         Ok(())
-    }
-    .await;
-
-    context.cleanup().await?;
-    outcome
+    })
+    .await
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +132,7 @@ struct ForumSeed {
     tenant_id: Uuid,
     category_id: Uuid,
     topic_id: Uuid,
+    authors: [Uuid; 8],
 }
 
 async fn seed_forum(db: &sea_orm::DatabaseConnection) -> TestResult<ForumSeed> {
@@ -102,7 +140,23 @@ async fn seed_forum(db: &sea_orm::DatabaseConnection) -> TestResult<ForumSeed> {
         tenant_id: Uuid::new_v4(),
         category_id: Uuid::new_v4(),
         topic_id: Uuid::new_v4(),
+        authors: std::array::from_fn(|_| Uuid::new_v4()),
     };
+    execute(
+        db,
+        format!("INSERT INTO tenants (id) VALUES ('{}')", seed.tenant_id),
+    )
+    .await?;
+    for author in seed.authors {
+        execute(
+            db,
+            format!(
+                "INSERT INTO users (id, tenant_id) VALUES ('{author}', '{}')",
+                seed.tenant_id
+            ),
+        )
+        .await?;
+    }
     execute(
         db,
         format!(
@@ -121,61 +175,13 @@ async fn seed_forum(db: &sea_orm::DatabaseConnection) -> TestResult<ForumSeed> {
     Ok(seed)
 }
 
-async fn install_reply_insert_delay(db: &sea_orm::DatabaseConnection) -> TestResult<()> {
-    execute(
-        db,
-        r#"
-CREATE FUNCTION forum_test_delay_reply_position_insert()
-RETURNS trigger AS $$
-BEGIN
-    PERFORM pg_sleep(0.15);
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE TRIGGER forum_99_test_delay_reply_position_insert
-BEFORE INSERT ON forum_replies
-FOR EACH ROW EXECUTE FUNCTION forum_test_delay_reply_position_insert();
-"#,
-    )
-    .await
-}
-
-async fn create_concurrent_replies(
-    context: &PostgresForumTestDb,
-    seed: ForumSeed,
-    count: usize,
-) -> TestResult<()> {
-    let barrier = Arc::new(Barrier::new(count));
-    let mut handles = Vec::with_capacity(count);
-
-    for index in 0..count {
-        let db = context.peer().await?;
-        let barrier = barrier.clone();
-        handles.push(tokio::spawn(async move {
-            let service = ReplyService::new(db.clone(), event_bus(db))
-                .with_settings_providers(posting_cooldown::zero_cooldown_providers());
-            barrier.wait().await;
-            service
-                .create(
-                    seed.tenant_id,
-                    customer_security(),
-                    seed.topic_id,
-                    reply_input(&format!("concurrent reply {index}")),
-                )
-                .await
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        }));
-    }
-
-    for handle in handles {
-        let result = handle
-            .await
-            .map_err(|error| test_error(format!("reply task failed to join: {error}")))?;
-        result.map_err(test_error)?;
-    }
-    Ok(())
+async fn next_position(db: &sea_orm::DatabaseConnection, seed: ForumSeed) -> TestResult<i64> {
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "SELECT next_reply_position AS value FROM forum_topics WHERE tenant_id = $1 AND id = $2",
+        [seed.tenant_id.into(), seed.topic_id.into()],
+    )).await?.ok_or_else(|| test_error("topic allocator disappeared"))?;
+    Ok(row.try_get("", "value")?)
 }
 
 async fn query_positions(
@@ -202,10 +208,6 @@ async fn query_positions(
 
 fn event_bus(db: sea_orm::DatabaseConnection) -> TransactionalEventBus {
     TransactionalEventBus::new(Arc::new(OutboxTransport::new(db)))
-}
-
-fn customer_security() -> SecurityContext {
-    SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()))
 }
 
 fn reply_input(content: &str) -> CreateReplyInput {

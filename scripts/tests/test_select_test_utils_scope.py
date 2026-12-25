@@ -87,6 +87,13 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(scope.select(["crates/modules/rustok-distribution/tests/product_linked_target_availability_equivalence_postgres.rs"], None, None),
                          {"distribution-postgres"})
 
+    def test_forum_counter_and_position_use_owner_scope(self):
+        for target in ("counter_integrity_postgres", "reply_position_integrity_postgres"):
+            self.assertEqual(
+                scope.select([f"crates/modules/rustok-forum/tests/{target}.rs"], None, None),
+                {"forum-moderation-postgres"},
+            )
+
     def test_forum_revision_uses_existing_focused_job(self):
         paths = [
             "crates/modules/rustok-forum/tests/moderation_revision_migration_contract.rs",

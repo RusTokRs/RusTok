@@ -198,6 +198,19 @@ and parent-reply admission with exact FK/trigger evidence and positive controls.
 Taxonomy owns the separate append-only localized tenant-identity migration;
 Forum does not alter Taxonomy storage.
 
+The counter and reply-position concurrency targets also use independently owned
+template0 databases. Run `cargo test --locked -p rustok-forum
+--no-default-features --features server --test counter_integrity_postgres
+-- --ignored` and repeat with `--test reply_position_integrity_postgres`.
+Eight registered PostgreSQL command sessions contend behind the actual
+category-tree transaction lock, with each blocker edge observed before release.
+The owner-local Taxonomy read provider requires the borrowed transaction; real
+Forum commands, rows, counters, Outbox publication and allocator state are
+verified. The reply-position target additionally checks exact unique-index and
+positive-check SQLSTATE/constraint diagnoses, unchanged state after rejection
+and the next successful allocation. No database URL fallback or detached task
+is permitted; the ordinary test profile ignores these explicit live cases.
+
 ## Related documents
 
 - [README crate](../README.md)
