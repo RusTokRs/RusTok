@@ -5162,6 +5162,32 @@ the over-limit control itself took 0.25 seconds. Repository Ruleset
 Contract and automatic Rust Formatting passed. No full package/workspace
 tests, Clippy, local build or external analyzer was manually initiated.
 
+### D09: borrow baseline tree paths until retention — 2026-12-25
+
+Input main `b14ce26bf9713f605922b98242ccb442db0f953a`.
+Both baseline tree passes previously constructed an owned path for every
+tree record, including unselected files. Borrow the path and blob ID
+from the bounded capture, preserving native Unix path bytes and the
+non-Unix UTF-8 admission contract. Allocate paths only for retained
+manifest, requested old-source or expanded-baseline entries, after
+selection and budget admission. Keep exact path filtering, nested
+boundaries, rename associations and existing accounting unchanged.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51783981247](https://github.com/RusTokRs/RusTok/actions/runs/51783981247)
+(job 160089727679) on `1b261fafbfab567bb57a53a5b63da66f02305ca4`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::baseline_tree_entries_borrow_paths_until_retained`,
+`discovery::tests::baseline_manifest_map_accounts_only_retained_entries_and_supports_release`,
+and `baseline_tree_selection_avoids_version_only_expansion_and_bounds_unshielded_sources`.
+The new unit fixture verifies path borrowing by pointer identity on Unix,
+literal non-UTF-8 path bytes, exact path filtering and irrelevant entries.
+The existing controls preserve manifest accounting and both narrow and
+wide baseline selection. Test commands took about 24 seconds including
+compilation. Automatic Rust Formatting and Repository Ruleset Contract
+passed. No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
