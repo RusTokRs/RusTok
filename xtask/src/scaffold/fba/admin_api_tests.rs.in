@@ -1,0 +1,551 @@
+#![cfg(feature = "graphql")]
+
+#[path = "record/fixtures.rs"]
+mod fixtures;
+
+use __OWNER__::{
+    __MODULE_STEM__Module,
+    graphql::{__MODULE_STEM__AdminMutation, __MODULE_STEM__Query, attach_schema_data},
+};
+use __OWNER___ports::{RecordOperation, RecordView};
+use async_graphql::{EmptySubscription, Request, Response, Schema, Variables};
+use rustok_api::{
+    Action, AuthContext, HostRuntimeContext, Permission, PortError, RequestContext, Resource,
+    SharedStaticModuleSettingsReader, StaticModuleSettingsReader, StaticModuleSettingsSnapshot,
+    TenantContext,
+    admin_delegation::{AdminDelegation, AdminDelegationAuthority},
+    graphql::GraphqlRuntimeInputs,
+    has_effective_permission,
+};
+use rustok_core::{ModuleRuntimeExtensions, RusToKModule};
+use rustok_events::{
+    ContractEventEnvelope, ContractEventPayload, LOCALIZED_INDEX_REFRESH_EVENT_TYPE,
+};
+use rustok_outbox_storage::{
+    SysEvents,
+    idempotency::{
+        OwnerOperationScope, ReceiptObservation, observe_receipt, scoped_caller_idempotency_key,
+    },
+};
+use rustok_test_utils::{
+    db::{setup_test_db, unique_postgres_database_name},
+    postgres_fixture::with_postgres_database,
+    response::GraphqlCheck,
+};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, Statement};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use uuid::Uuid;
+
+const RESOURCE: Resource = Resource::__RESOURCE__;
+const CREATE: &str = "/__MODULE_FIELD__CreateAdminRecord";
+const EDIT: &str = "/__MODULE_FIELD__SaveAdminRecordTitle";
+const PUBLISH: &str = "/__MODULE_FIELD__SetAdminRecordPublication";
+const READ: &str = "/__MODULE_FIELD__AdminRecord";
+const LIST: &str = "/__MODULE_FIELD__AdminRecords";
+type AdminSchema = Schema<__MODULE_STEM__Query, __MODULE_STEM__AdminMutation, EmptySubscription>;
+
+macro_rules! document {
+    ($name:literal) => {
+        concat!(
+            include_str!(concat!("../contracts/graphql/", $name, ".graphql")),
+            "\n",
+            include_str!("../contracts/graphql/admin_record_fields.graphql")
+        )
+    };
+}
+
+// A fixture-local authority makes tenant and permission admission explicit.
+// It does not claim production credential, RBAC, or module-policy evidence.
+struct FixtureAuthority([Uuid; 2]);
+
+#[async_trait::async_trait]
+impl AdminDelegationAuthority for FixtureAuthority {
+    async fn authorize(
+        &self,
+        auth: &AuthContext,
+        module: &str,
+        permission: Permission,
+    ) -> Result<Duration, PortError> {
+        if module != "__SLUG__"
+            || !self.0.contains(&auth.tenant_id)
+            || !has_effective_permission(&auth.permissions, &permission)
+        {
+            return Err(PortError::forbidden(
+                "fixture.admin_denied",
+                "Permission denied",
+            ));
+        }
+        Ok(Duration::from_secs(3))
+    }
+}
+
+struct FixtureSettings([Uuid; 2]);
+
+#[async_trait::async_trait]
+impl StaticModuleSettingsReader for FixtureSettings {
+    async fn settings(
+        &self,
+        tenant: Uuid,
+        module: &str,
+    ) -> Result<Option<StaticModuleSettingsSnapshot>, PortError> {
+        assert_eq!(module, "__SLUG__");
+        Ok(self
+            .0
+            .contains(&tenant)
+            .then(|| StaticModuleSettingsSnapshot {
+                enabled: Some(true),
+                settings: json!({ "__PUBLIC_DISCOVERY_KEY__": false }),
+            }))
+    }
+}
+
+fn schema(db: &DatabaseConnection, tenants: [Uuid; 2], authority: bool) -> AdminSchema {
+    // The actual module contribution publishes the selected embedded provider;
+    // there is no test replacement of the owner port or GraphQL resolver.
+    let mut extensions = ModuleRuntimeExtensions::default();
+    __MODULE_STEM__Module
+        .register_runtime_extensions(&mut extensions)
+        .unwrap();
+    let host = extensions
+        .apply_to_host_runtime(HostRuntimeContext::new(db.clone()))
+        .with_shared_value(SharedStaticModuleSettingsReader(Arc::new(FixtureSettings(
+            tenants,
+        ))));
+    let host = if authority {
+        host.with_shared_value(AdminDelegation(Arc::new(FixtureAuthority(tenants))))
+    } else {
+        host
+    };
+    Schema::build(
+        __MODULE_STEM__Query::default(),
+        __MODULE_STEM__AdminMutation,
+        EmptySubscription,
+    )
+    .data(attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap())
+    .finish()
+}
+
+fn auth(tenant: Uuid) -> AuthContext {
+    AuthContext {
+        user_id: Uuid::new_v4(),
+        session_id: Uuid::new_v4(),
+        tenant_id: tenant,
+        permissions: [
+            Action::List,
+            Action::Read,
+            Action::Create,
+            Action::Update,
+            Action::Publish,
+        ]
+        .map(|action| Permission::new(RESOURCE, action))
+        .to_vec(),
+        client_id: None,
+        scopes: Vec::new(),
+        grant_type: "password".into(),
+    }
+}
+
+fn request(document: &str, variables: Value, tenant: Uuid, auth: Option<&AuthContext>) -> Request {
+    let request = Request::new(document)
+        .variables(Variables::from_json(variables))
+        .data(TenantContext {
+            id: tenant,
+            name: "Fixture".into(),
+            slug: tenant.to_string(),
+            domain: None,
+            settings: json!({}),
+            default_locale: "en".into(),
+            is_active: true,
+        })
+        .data(RequestContext {
+            tenant_id: tenant,
+            user_id: auth.map(|actor| actor.user_id),
+            channel_id: None,
+            channel_slug: None,
+            channel_resolution_source: None,
+            locale: "en".into(),
+            correlation_id: Uuid::new_v4().to_string(),
+        });
+    match auth {
+        Some(actor) => request.data(actor.clone()),
+        None => request,
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Record {
+    id: Uuid,
+    revision: String,
+    published: bool,
+    title: String,
+    requested_locale: String,
+    effective_locale: String,
+    available_locales: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Page {
+    items: Vec<Record>,
+    total: u64,
+    page: u32,
+    per_page: u16,
+}
+
+fn success<T: DeserializeOwned>(response: Response, path: &'static str) -> T {
+    let envelope = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(path, &envelope)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_at(path)
+        .unwrap()
+}
+
+fn error(response: Response, path: &'static str, code: &str) {
+    let envelope = serde_json::to_value(response).unwrap();
+    let check = GraphqlCheck::new(path, &envelope).unwrap();
+    check.assert_error_count(1).unwrap();
+    check.error_code(0, code).unwrap();
+    check
+        .error_path(0, &[json!(path.strip_prefix('/').unwrap())])
+        .unwrap();
+    check.data_missing(path).unwrap();
+}
+
+async fn receipt_count(db: &DatabaseConnection) -> i64 {
+    db.query_one_raw(Statement::from_string(
+        db.get_database_backend(),
+        "SELECT COUNT(*) AS total FROM owner_operation_receipts",
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "total")
+    .unwrap()
+}
+
+async fn completed_receipt(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    actor: Uuid,
+    key: Uuid,
+    operation: &str,
+    subject: Option<Uuid>,
+    intent: &RecordOperation,
+    record: &Record,
+) {
+    let scoped = scoped_caller_idempotency_key(
+        "__SLUG__:admin",
+        tenant,
+        actor,
+        operation,
+        subject,
+        &key.to_string(),
+    );
+    let receipt = observe_receipt(
+        db,
+        OwnerOperationScope::Tenant(tenant),
+        "__SLUG__",
+        &scoped,
+        operation,
+        intent,
+    )
+    .await
+    .unwrap();
+    let ReceiptObservation::Completed(value) = receipt else {
+        panic!("expected a completed owner operation receipt: {receipt:?}");
+    };
+    let stored: RecordView = serde_json::from_value(value).unwrap();
+    assert_eq!(stored.id, record.id);
+    assert_eq!(stored.revision.to_string(), record.revision);
+    assert_eq!(stored.title, record.title);
+    assert_eq!(stored.published, record.published);
+}
+
+async fn assert_contract(db: DatabaseConnection) {
+    let (tenant, foreign) = fixtures::seed(&db).await;
+    let tenants = [tenant, foreign];
+    let schema_without_authority = schema(&db, tenants, false);
+    let schema = schema(&db, tenants, true);
+    let actor = auth(tenant);
+    let outsider = auth(foreign);
+    let mut revoked = actor.clone();
+    revoked.permissions.clear();
+
+    let create_key = Uuid::new_v4();
+    let create = |key: Uuid, title: &str| {
+        json!({
+            "input": {"locale": "en", "title": title}, "idempotencyKey": key,
+        })
+    };
+    let create_request = |authority: Option<&AuthContext>, key, title| {
+        request(
+            document!("create_admin_record"),
+            create(key, title),
+            tenant,
+            authority,
+        )
+    };
+    error(
+        schema
+            .execute(create_request(None, create_key, "Draft"))
+            .await,
+        CREATE,
+        "UNAUTHENTICATED",
+    );
+    error(
+        schema_without_authority
+            .execute(create_request(Some(&actor), create_key, "Draft"))
+            .await,
+        CREATE,
+        "INTERNAL_ERROR",
+    );
+    error(
+        schema
+            .execute(create_request(Some(&revoked), create_key, "Draft"))
+            .await,
+        CREATE,
+        "PERMISSION_DENIED",
+    );
+    error(
+        schema
+            .execute(create_request(Some(&outsider), create_key, "Draft"))
+            .await,
+        CREATE,
+        "PERMISSION_DENIED",
+    );
+    error(
+        schema
+            .execute(create_request(Some(&actor), Uuid::nil(), "Draft"))
+            .await,
+        CREATE,
+        "BAD_USER_INPUT",
+    );
+    assert_eq!(receipt_count(&db).await, 0);
+    assert!(SysEvents::find().all(&db).await.unwrap().is_empty());
+
+    let created: Record = success(
+        schema
+            .execute(create_request(Some(&actor), create_key, "Draft"))
+            .await,
+        CREATE,
+    );
+    assert!(!created.id.is_nil());
+    assert_eq!(
+        created.title, "Draft",
+        "generated FBA create response title"
+    );
+    assert_eq!(created.revision, "1");
+    assert!(!created.published);
+    assert_eq!(
+        (&*created.requested_locale, &*created.effective_locale),
+        ("en", "en")
+    );
+    assert_eq!(created.available_locales, ["en"]);
+    assert_eq!(receipt_count(&db).await, 1);
+    completed_receipt(
+        &db,
+        tenant,
+        actor.user_id,
+        create_key,
+        "create",
+        None,
+        &RecordOperation::Create(fixtures::title("en", "Draft")),
+        &created,
+    )
+    .await;
+    let replay: Record = success(
+        schema
+            .execute(create_request(Some(&actor), create_key, "Draft"))
+            .await,
+        CREATE,
+    );
+    assert_eq!(replay, created);
+    error(
+        schema
+            .execute(create_request(Some(&actor), create_key, "Different"))
+            .await,
+        CREATE,
+        "CONFLICT",
+    );
+    error(
+        schema
+            .execute(create_request(Some(&revoked), create_key, "Draft"))
+            .await,
+        CREATE,
+        "PERMISSION_DENIED",
+    );
+    assert_eq!(receipt_count(&db).await, 1);
+
+    let read = |tenant, authority, locale| {
+        request(
+            document!("admin_record"),
+            json!({"id": created.id, "locale": locale}),
+            tenant,
+            Some(authority),
+        )
+    };
+    error(
+        schema.execute(read(foreign, &outsider, "en")).await,
+        READ,
+        "NOT_FOUND",
+    );
+    let page: Page = success(
+        schema
+            .execute(request(
+                document!("admin_records"),
+                json!({}),
+                tenant,
+                Some(&actor),
+            ))
+            .await,
+        LIST,
+    );
+    assert_eq!((page.total, page.page, page.per_page), (1, 1, 25));
+    assert_eq!(page.items, [created.clone()]);
+
+    let edit_key = Uuid::new_v4();
+    let edit = |tenant, authority, key| {
+        request(
+            document!("save_admin_record_title"),
+            json!({"id": created.id, "expectedRevision": "1", "input": {"locale": "fr", "title": "Révisé"},
+            "idempotencyKey": key}),
+            tenant,
+            Some(authority),
+        )
+    };
+    error(
+        schema.execute(edit(tenant, &revoked, edit_key)).await,
+        EDIT,
+        "PERMISSION_DENIED",
+    );
+    error(
+        schema.execute(edit(foreign, &outsider, edit_key)).await,
+        EDIT,
+        "NOT_FOUND",
+    );
+    let unchanged: Record = success(schema.execute(read(tenant, &actor, "en")).await, READ);
+    assert_eq!(unchanged, created);
+    assert!(SysEvents::find().all(&db).await.unwrap().is_empty());
+    let edited: Record = success(schema.execute(edit(tenant, &actor, edit_key)).await, EDIT);
+    assert_eq!(
+        (edited.id, edited.title.as_str(), edited.revision.as_str()),
+        (created.id, "Révisé", "2")
+    );
+    assert_eq!(edited.available_locales, ["en", "fr"]);
+    let edit_intent = RecordOperation::SaveTitle {
+        id: created.id,
+        revision: 1,
+        input: fixtures::title("fr", "Révisé"),
+    };
+    completed_receipt(
+        &db,
+        tenant,
+        actor.user_id,
+        edit_key,
+        "save_title",
+        Some(created.id),
+        &edit_intent,
+        &edited,
+    )
+    .await;
+    let count = receipt_count(&db).await;
+    let replay: Record = success(schema.execute(edit(tenant, &actor, edit_key)).await, EDIT);
+    assert_eq!(replay, edited);
+    assert_eq!(receipt_count(&db).await, count);
+    error(
+        schema.execute(edit(tenant, &actor, Uuid::new_v4())).await,
+        EDIT,
+        "CONFLICT",
+    );
+    let current: Record = success(schema.execute(read(tenant, &actor, "fr")).await, READ);
+    assert_eq!(current, edited);
+
+    let publish_key = Uuid::new_v4();
+    let publish = |authority| {
+        request(
+            document!("set_admin_record_publication"),
+            json!({"id": created.id, "expectedRevision": "2", "published": true, "locale": "fr",
+            "idempotencyKey": publish_key}),
+            tenant,
+            Some(authority),
+        )
+    };
+    let published: Record = success(schema.execute(publish(&actor)).await, PUBLISH);
+    assert_eq!(
+        (
+            published.id,
+            published.revision.as_str(),
+            published.published
+        ),
+        (created.id, "3", true)
+    );
+    let publish_intent = RecordOperation::SetPublication {
+        id: created.id,
+        revision: 2,
+        published: true,
+        locale: "fr".into(),
+    };
+    completed_receipt(
+        &db,
+        tenant,
+        actor.user_id,
+        publish_key,
+        "set_publication",
+        Some(created.id),
+        &publish_intent,
+        &published,
+    )
+    .await;
+    let count = receipt_count(&db).await;
+    let first_facts = SysEvents::find().all(&db).await.unwrap();
+    assert_eq!(first_facts.len(), 1);
+    let row = &first_facts[0];
+    assert_eq!(row.tenant_id, Some(tenant));
+    assert_eq!(row.event_type, LOCALIZED_INDEX_REFRESH_EVENT_TYPE);
+    let envelope: ContractEventEnvelope = serde_json::from_value(row.payload.clone()).unwrap();
+    assert_eq!(envelope.actor_id(), Some(actor.user_id));
+    let ContractEventPayload::LocalizedIndexRefresh(event) = envelope.payload().unwrap() else {
+        panic!("expected generated owner Index refresh");
+    };
+    assert_eq!(event.record_id, created.id);
+    assert_eq!(event.module_slug, "__SLUG__");
+    assert_eq!(event.source_version, 3);
+
+    let replay: Record = success(schema.execute(publish(&actor)).await, PUBLISH);
+    assert_eq!(replay, published);
+    error(
+        schema.execute(publish(&revoked)).await,
+        PUBLISH,
+        "PERMISSION_DENIED",
+    );
+    assert_eq!(receipt_count(&db).await, count);
+    let facts = SysEvents::find().all(&db).await.unwrap();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].id, first_facts[0].id);
+    let current: Record = success(schema.execute(read(tenant, &actor, "fr")).await, READ);
+    assert_eq!(current, published);
+}
+
+#[tokio::test]
+async fn generated_fba_admin_graphql_receipts() {
+    assert_contract(setup_test_db().await).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly disposable RUSTOK_SCAFFOLD_TEST_POSTGRES_URL with CREATE DATABASE"]
+async fn postgres_generated_fba_admin_graphql_receipts() {
+    let url = std::env::var("RUSTOK_SCAFFOLD_TEST_POSTGRES_URL")
+        .expect("set the dedicated test PostgreSQL URL");
+    let name = unique_postgres_database_name("scaffold_fba_graphql");
+    with_postgres_database(&url, &name, |fixture| async move {
+        assert_contract(fixture.connection()).await;
+        Ok::<_, sea_orm::DbErr>(())
+    })
+    .await
+    .unwrap();
+}

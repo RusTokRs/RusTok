@@ -10,8 +10,23 @@ use std::process::{Command, Output};
 
 mod fixtures;
 
-pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
+pub(crate) const USAGE: &str = "cargo xtask module verify-scaffold [--offline] [--generated-api-tests-only | --generated-fba-api-tests-only | --record-ports-only | --flex-donor-only | --public-index-only | --public-search-only | --public-cache-only | --public-events-only | --standalone-outbox-only | --standalone-projections-only | --composition-only | --admin-clients-only | --storefront-browser-only] [--postgres (generated API tests only)] [--dry-run (generated API tests only)]";
 
+const GENERATED_FBA_API_OWNER: &str = "rustok-scaffold-matrix-fba-api";
+const GENERATED_FBA_API_TEST: &str = "generated_fba_admin_graphql_receipts";
+const GENERATED_FBA_POSTGRES_TEST: &str = "postgres_generated_fba_admin_graphql_receipts";
+const GENERATED_FBA_API_FIXTURE: &[&str] = &[
+    "scaffold_matrix_fba_api",
+    "--with-db",
+    "--entity",
+    "product",
+    "--fba-resource",
+    "Posts",
+    "--admin-resource",
+    "Posts",
+    "--ui",
+    "admin",
+];
 const GENERATED_API_OWNER: &str = "rustok-scaffold-matrix-localized";
 const GENERATED_API_TEST: &str =
     "graphql::admin_graphql_uses_the_tenant_settings_and_owner_commands";
@@ -74,15 +89,99 @@ fn generated_api_test_args(case: &'static str, postgres: bool) -> Vec<&'static s
     args
 }
 
-fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
-    let cargo = |command: &str, args: &[&str]| {
-        let mut argv = vec!["cargo".to_owned(), command.to_owned()];
-        if offline {
-            argv.push("--offline".to_owned());
+fn fba_api_tree_args() -> Vec<&'static str> {
+    GENERATED_API_TREE_ARGS
+        .iter()
+        .map(|arg| {
+            if *arg == GENERATED_API_OWNER {
+                GENERATED_FBA_API_OWNER
+            } else {
+                *arg
+            }
+        })
+        .collect()
+}
+
+const FBA_API_PORTS: &str = "rustok-scaffold-matrix-fba-api-ports";
+const FBA_API_FEATURE_ARGS: &[&str] = &[
+    "-p",
+    GENERATED_FBA_API_OWNER,
+    "--no-default-features",
+    "--features",
+    "graphql",
+    "--edges",
+    "features",
+    "--prefix",
+    "none",
+];
+
+fn fba_remote_features_absent(graph: &str) -> bool {
+    // The platform telemetry dependency itself uses tonic. Check the generated
+    // owner's actual service/client feature selection rather than forbidding
+    // a transport library that is also used outside the owner binding.
+    let forbidden = [
+        format!("{GENERATED_FBA_API_OWNER} feature \"service\""),
+        format!("{GENERATED_FBA_API_OWNER} feature \"grpc-client\""),
+        format!("{FBA_API_PORTS} feature \"grpc-client\""),
+        format!("{FBA_API_PORTS} feature \"grpc-server\""),
+    ];
+    !graph.lines().any(|line| {
+        forbidden
+            .iter()
+            .any(|feature| line.trim_start().starts_with(feature))
+    })
+}
+
+fn fba_api_test_args(case: &'static str, postgres: bool) -> Vec<&'static str> {
+    generated_api_test_args(case, postgres)
+        .into_iter()
+        .map(|arg| match arg {
+            GENERATED_API_OWNER => GENERATED_FBA_API_OWNER,
+            "record" => "fba_graphql",
+            other => other,
+        })
+        .collect()
+}
+
+fn preview_cargo(offline: bool, command: &str, args: &[&str]) -> Vec<String> {
+    let mut argv = vec!["cargo".to_owned(), command.to_owned()];
+    if offline {
+        argv.push("--offline".to_owned());
+    }
+    argv.extend(args.iter().map(|arg| (*arg).to_owned()));
+    argv
+}
+
+fn generated_fba_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
+    let cargo = |command: &str, args: &[&str]| preview_cargo(offline, command, args);
+    let positive = cargo("test", &fba_api_test_args(GENERATED_FBA_API_TEST, false));
+    serde_json::json!({
+        "profile": "generated-fba-api-tests-only",
+        "owner_package": GENERATED_FBA_API_OWNER,
+        "integration_target": "fba_graphql",
+        "fixture": GENERATED_FBA_API_FIXTURE,
+        "database": if postgres { "disposable in-memory SQLite and exclusively created PostgreSQL database" } else { "disposable in-memory SQLite" },
+        "providers": ["owner migrations", "actual registered embedded RecordAdminPort", "fixture AdminDelegationAuthority", "fixture static module settings", "durable owner receipts and transactional Outbox"],
+        "actor_fixture": "explicit tenant and actor; two independent tenants",
+        "external_services": if postgres {
+            vec![format!("explicit disposable PostgreSQL with CREATE DATABASE via {GENERATED_POSTGRES_URL}")]
+        } else { Vec::new() },
+        "dependency_graph": cargo("tree", &fba_api_tree_args()),
+        "feature_graph": cargo("tree", FBA_API_FEATURE_ARGS),
+        "positive": positive,
+        "postgres_positive": if postgres {
+            vec![cargo("test", &fba_api_test_args(GENERATED_FBA_POSTGRES_TEST, true))]
+        } else { Vec::new() },
+        "negative": {
+            "mutation": "replace generated GraphQL response title mapping in disposable source",
+            "command": positive,
+            "expected_failure": "generated FBA create response title"
         }
-        argv.extend(args.iter().map(|arg| (*arg).to_owned()));
-        argv
-    };
+    })
+}
+
+fn generated_api_preview(offline: bool, postgres: bool) -> serde_json::Value {
+    let cargo = |command: &str, args: &[&str]| preview_cargo(offline, command, args);
     let postgres_commands = if postgres {
         [
             GENERATED_POSTGRES_ADMIN_TEST,
@@ -147,6 +246,7 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--dry-run" if !dry_run => dry_run = true,
             "--postgres" if !generated_postgres => generated_postgres = true,
             "--generated-api-tests-only"
+            | "--generated-fba-api-tests-only"
             | "--record-ports-only"
             | "--flex-donor-only"
             | "--public-index-only"
@@ -165,15 +265,23 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             _ => anyhow::bail!("Usage: {USAGE}"),
         }
     }
+    let generated_api = matches!(
+        profile,
+        Some("--generated-api-tests-only" | "--generated-fba-api-tests-only")
+    );
     ensure!(
-        !(dry_run || generated_postgres) || profile == Some("--generated-api-tests-only"),
+        !(dry_run || generated_postgres) || generated_api,
         "Usage: {USAGE}"
     );
+    let preview = || {
+        if profile == Some("--generated-fba-api-tests-only") {
+            generated_fba_api_preview(offline, generated_postgres)
+        } else {
+            generated_api_preview(offline, generated_postgres)
+        }
+    };
     if dry_run {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&generated_api_preview(offline, generated_postgres))?
-        );
+        println!("{}", serde_json::to_string_pretty(&preview())?);
         return Ok(());
     }
     if generated_postgres {
@@ -184,11 +292,8 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
             "--postgres requires an explicitly disposable {GENERATED_POSTGRES_URL} with CREATE DATABASE"
         );
     }
-    if profile == Some("--generated-api-tests-only") {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&generated_api_preview(offline, generated_postgres))?
-        );
+    if generated_api {
+        println!("{}", serde_json::to_string_pretty(&preview())?);
     }
     ensure!(
         !matches!(
@@ -265,6 +370,11 @@ pub(crate) fn command(args: &[String]) -> Result<()> {
                 "Generated native admin/public GraphQL contracts passed (SQLite); response regression rejected. PostgreSQL not selected."
             );
         }
+    } else if profile == Some("--generated-fba-api-tests-only") {
+        matrix.generated_fba_api_tests(generated_postgres)?;
+        println!(
+            "Generated FBA admin GraphQL receipt contract passed; disposable response regression rejected."
+        );
     } else if profile == Some("--record-ports-only") {
         matrix.record_ports(&scratch.root, record_postgres)?;
         if record_postgres {
@@ -814,14 +924,10 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         self.xtask(&[&["module", "new"], options].concat())
     }
 
-    fn generated_api_tests(&self, postgres: bool) -> Result<()> {
-        self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
+    fn generated_api_graph(&self, args: &[&str], additional_forbidden: &[&str]) -> Result<()> {
         // Resolve the complete test graph, including development dependencies,
         // before locking it for execution. A generated UI is not a test host.
-        let graph = self
-            .cargo_process("tree")
-            .args(GENERATED_API_TREE_ARGS)
-            .output()?;
+        let graph = self.cargo_process("tree").args(args).output()?;
         ensure!(
             graph.status.success(),
             "Generated test graph failed: {}",
@@ -837,9 +943,10 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
             "rustok-forum",
             "rustok-accounting",
             "rustok-product",
-            "rustok-scaffold-matrix-localized-admin",
-            "rustok-scaffold-matrix-localized-storefront",
-        ] {
+        ]
+        .into_iter()
+        .chain(additional_forbidden.iter().copied())
+        {
             ensure!(
                 !dependencies
                     .lines()
@@ -847,32 +954,33 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
                 "Generated API test unexpectedly selects {forbidden}"
             );
         }
-        let mut cases = vec![(GENERATED_API_TEST, false), (GENERATED_PUBLIC_TEST, false)];
-        if postgres {
-            cases.extend([
-                (GENERATED_POSTGRES_ADMIN_TEST, true),
-                (GENERATED_POSTGRES_PUBLIC_TEST, true),
-            ]);
-        }
-        for (name, postgres_case) in cases {
-            let positive = self
-                .cargo_process("test")
-                .args(generated_api_test_args(name, postgres_case))
-                .output()?;
-            let positive_log = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&positive.stdout),
-                String::from_utf8_lossy(&positive.stderr)
-            );
-            ensure!(
-                positive.status.success()
-                    && positive_log.contains(format!("test {name} ... ok").as_str())
-                    && positive_log.contains("test result: ok. 1 passed; 0 failed"),
-                "Expected one successful generated GraphQL test:\n{positive_log}"
-            );
-            println!("Generated API contract {name}: 1 passed, 0 failed.");
-        }
+        Ok(())
+    }
 
+    fn generated_api_case(&self, name: &str, args: &[&str]) -> Result<()> {
+        let positive = self.cargo_process("test").args(args).output()?;
+        let positive_log = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&positive.stdout),
+            String::from_utf8_lossy(&positive.stderr)
+        );
+        ensure!(
+            positive.status.success()
+                && positive_log.contains(format!("test {name} ... ok").as_str())
+                && positive_log.contains("test result: ok. 1 passed; 0 failed"),
+            "Expected one successful generated GraphQL test:\n{positive_log}"
+        );
+        println!("Generated API contract {name}: 1 passed, 0 failed.");
+        Ok(())
+    }
+
+    fn generated_api_negative(
+        &self,
+        owner: &str,
+        test: &str,
+        args: &[&str],
+        expected: &str,
+    ) -> Result<()> {
         // Prove the actual generated consumer detects a changed response, not
         // just a failed build or arbitrary nonzero command. The positive case
         // above runs unchanged; this mutation is confined to the disposable
@@ -880,7 +988,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         let types = self
             .source
             .join("crates/modules")
-            .join(GENERATED_API_OWNER)
+            .join(owner)
             .join("src/graphql/types.rs");
         let original = fs::read_to_string(&types)?;
         let marker = "title: view.title,";
@@ -895,10 +1003,7 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
                 "title: String::from(\"wrong scaffold response title\"),",
             ),
         )?;
-        let broken = self
-            .cargo_process("test")
-            .args(GENERATED_API_TEST_ARGS)
-            .output();
+        let broken = self.cargo_process("test").args(args).output();
         fs::write(&types, original)?;
         let broken = broken?;
         let combined = format!(
@@ -908,16 +1013,86 @@ pub fn new_record(_: &dyn RecordPort) -> RecordOperation {
         );
         ensure!(
             !broken.status.success()
-                && combined.contains(format!("test {GENERATED_API_TEST} ... FAILED").as_str())
+                && combined.contains(format!("test {test} ... FAILED").as_str())
                 && combined.contains("test result: FAILED. 0 passed; 1 failed")
-                && combined.contains("generated create response title")
+                && combined.contains(expected)
                 && combined.contains("wrong scaffold response title"),
             "Expected the generated title assertion to fail, not another error:\n{combined}"
         );
-        println!(
-            "Disposable response regression rejected by the generated create response title assertion."
-        );
+        println!("Disposable response regression rejected by the {expected} assertion.");
         Ok(())
+    }
+
+    fn generated_api_tests(&self, postgres: bool) -> Result<()> {
+        self.generate_with_matching_previews(GENERATED_API_FIXTURE)?;
+        self.generated_api_graph(
+            GENERATED_API_TREE_ARGS,
+            &[
+                "rustok-scaffold-matrix-localized-admin",
+                "rustok-scaffold-matrix-localized-storefront",
+            ],
+        )?;
+        let mut cases = vec![(GENERATED_API_TEST, false), (GENERATED_PUBLIC_TEST, false)];
+        if postgres {
+            cases.extend([
+                (GENERATED_POSTGRES_ADMIN_TEST, true),
+                (GENERATED_POSTGRES_PUBLIC_TEST, true),
+            ]);
+        }
+        for (name, postgres_case) in cases {
+            self.generated_api_case(name, &generated_api_test_args(name, postgres_case))?;
+        }
+        self.generated_api_negative(
+            GENERATED_API_OWNER,
+            GENERATED_API_TEST,
+            GENERATED_API_TEST_ARGS,
+            "generated create response title",
+        )
+    }
+
+    fn generated_fba_api_tests(&self, postgres: bool) -> Result<()> {
+        self.generate_with_matching_previews(GENERATED_FBA_API_FIXTURE)?;
+        self.generated_api_graph(
+            &fba_api_tree_args(),
+            &[
+                "rustok-scaffold-matrix-fba-api-admin",
+                "rustok-scaffold-matrix-fba-api-storefront",
+            ],
+        )?;
+        let features = self
+            .cargo_process("tree")
+            .args(FBA_API_FEATURE_ARGS)
+            .output()?;
+        ensure!(
+            features.status.success(),
+            "Generated FBA feature graph failed: {}",
+            String::from_utf8_lossy(&features.stderr)
+        );
+        let graph = String::from_utf8(features.stdout)?;
+        ensure!(
+            graph
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(FBA_API_PORTS)),
+            "Generated FBA feature graph omitted the generated ports package"
+        );
+        ensure!(
+            fba_remote_features_absent(&graph),
+            "Generated embedded FBA API test unexpectedly selected remote service or client feature"
+        );
+        let args = fba_api_test_args(GENERATED_FBA_API_TEST, false);
+        self.generated_api_case(GENERATED_FBA_API_TEST, &args)?;
+        if postgres {
+            self.generated_api_case(
+                GENERATED_FBA_POSTGRES_TEST,
+                &fba_api_test_args(GENERATED_FBA_POSTGRES_TEST, true),
+            )?;
+        }
+        self.generated_api_negative(
+            GENERATED_FBA_API_OWNER,
+            GENERATED_FBA_API_TEST,
+            &args,
+            "generated FBA create response title",
+        )
     }
 
     fn public_index(&self) -> Result<()> {
@@ -1533,6 +1708,77 @@ mod generated_api_tests {
         assert_eq!(offline["positive"][2], "--offline");
         assert_eq!(offline["dependency_graph"][2], "--offline");
         assert_eq!(online["postgres_positive"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn generated_fba_graph_checks_owner_features_not_telemetry_transport() {
+        assert!(fba_remote_features_absent(
+            "tonic feature \"default\"\nrustok-telemetry feature \"default\""
+        ));
+        assert!(!fba_remote_features_absent(&format!(
+            "{FBA_API_PORTS} feature \"grpc-client\" (*)"
+        )));
+        assert!(!fba_remote_features_absent(&format!(
+            "{FBA_API_PORTS} feature \"grpc-server\""
+        )));
+        assert!(!fba_remote_features_absent(&format!(
+            "{GENERATED_FBA_API_OWNER} feature \"service\""
+        )));
+    }
+
+    #[test]
+    fn generated_fba_api_preview_selects_named_embedded_graphql_cases() {
+        let plan = generated_fba_api_preview(false, true);
+        assert_eq!(plan["positive"], plan["negative"]["command"]);
+        assert_eq!(
+            plan["feature_graph"],
+            serde_json::json!(preview_cargo(false, "tree", FBA_API_FEATURE_ARGS))
+        );
+        assert_eq!(
+            plan["positive"],
+            serde_json::json!([
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                GENERATED_FBA_API_OWNER,
+                "--no-default-features",
+                "--features",
+                "graphql",
+                "--test",
+                "fba_graphql",
+                GENERATED_FBA_API_TEST,
+                "--",
+                "--exact"
+            ])
+        );
+        assert_eq!(
+            plan["postgres_positive"],
+            serde_json::json!([[
+                "cargo",
+                "test",
+                "--locked",
+                "-p",
+                GENERATED_FBA_API_OWNER,
+                "--no-default-features",
+                "--features",
+                "graphql",
+                "--test",
+                "fba_graphql",
+                GENERATED_FBA_POSTGRES_TEST,
+                "--",
+                "--exact",
+                "--ignored"
+            ]])
+        );
+        assert_eq!(
+            generated_fba_api_preview(true, false)["postgres_positive"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            generated_fba_api_preview(true, false)["external_services"],
+            serde_json::json!([])
+        );
     }
 
     #[test]

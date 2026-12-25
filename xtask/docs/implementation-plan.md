@@ -152,6 +152,32 @@ policy providers without reading the actual connection URL. This profile is
 native schema evidence only, not mounted HTTP, external provider or FBA
 receipt replay evidence. Record execution results separately.
 
+**Native GraphQL PostgreSQL evidence, 2026-12-25.** On PR
+[#4946](https://github.com/RusTokRs/RusTok/pull/4946) code head
+`174e5362335b10d4a4ab001f03128152039d7d91`, the targeted
+`cargo xtask module verify-scaffold --generated-api-tests-only --postgres`
+exited 0 (snapshot
+`026a88bd60479a2ffead321898def6aa57066c076084039818095575f32e70c1`).
+All four unchanged SQLite/PostgreSQL 18.7 cases and the intentional
+response-title failure passed; three filtered xtask unit tests and dry-run
+passed. The PR integrated as `fcd3a82173ae1da72ad72dd3c90cebe6baa08ae6`.
+
+**Generated FBA admin GraphQL increment.** Generate an integration test
+only for the wired FBA admin profile. It uses actual module registration,
+the embedded owner port, explicit fixture-local host delegation and static
+settings, independent typed response shapes from generated documents, and
+the owner receipt observation API to check create/edit/publication replay,
+revocation, foreign tenant denial and exact Outbox effects. A dedicated
+`--generated-fba-api-tests-only` profile previews and runs the named SQLite
+case and, only with explicit `--postgres`, the same case against a supervised
+PostgreSQL fixture. Its negative control changes a disposable response title
+mapping; the graph excludes host, UI and unrelated owners. This does not
+claim mounted HTTP, real host RBAC/middleware, remote gRPC or public Index
+read evidence. The embedded graph also checks the generated owner and ports
+feature selection: Tonic is legitimately linked by the platform telemetry
+stack, so a package-name ban would reject the embedded profile even without
+the generated gRPC client/server. Record executable acceptance separately.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 
