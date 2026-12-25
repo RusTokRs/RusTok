@@ -24,7 +24,9 @@ Run `cargo xtask doctor coverage` from the repository. Use `--json` for
 a mapping by pattern ID and counts for source checks, Cargo diagnostics, and
 owner review. Coverage reads the working-tree hygiene catalog and reports
 whether every implemented diagnostic has a heading or a first-column pattern
-ID in a catalog table; a prose reference alone is not an entry. A missing catalog entry
+ID in a catalog table; a prose reference alone is not an entry. Headings and
+table rows inside top-level fenced code examples do not register entries.
+This is a narrow catalog convention, not a general Markdown parser. A missing catalog entry
 for an active rule returns exit code 2. Both ordinary and security coverage
 admit at most 8 MiB of working-tree catalog text through Doctor's bounded
 regular-file reader. An oversized or invalid UTF-8 catalog returns exit 2

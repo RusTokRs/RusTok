@@ -379,6 +379,24 @@ fn coverage_reports_the_repository_catalog_and_detects_missing_documentation() {
     let output = doctor(checkout.path(), &["coverage", "--json"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("P-LINT-SUPPRESSION"));
+    headings.push_str(concat!(
+        "````markdown\n",
+        "### P-LINT-SUPPRESSION\n",
+        "```\n",
+        "| `P-LINT-SUPPRESSION` | Example only |\n",
+        "````\n",
+    ));
+    fs::write(&catalog, &headings).unwrap();
+    for args in [
+        &["coverage", "--json"][..],
+        &["coverage", "--security", "--json"][..],
+    ] {
+        let output = doctor(checkout.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("P-LINT-SUPPRESSION"));
+    }
+
     headings.push_str("| `P-LINT-SUPPRESSION` | Documented rule |\n");
     fs::write(catalog, headings).unwrap();
     assert!(

@@ -4337,6 +4337,24 @@ local build, Clippy or external analyzer was run. No new diagnostic, rule
 semantics, external tool integration, general CI trigger or scanner gate
 is introduced.
 
+### D07.10: catalog entries exclude fenced examples — 2026-12-25
+
+Input main `60c6ea122c05cb99b4109f48688b734a19c76660`.
+The catalog's existing line matcher treated heading-shaped and
+first-column table-shaped examples inside fenced code as actual
+inventory declarations. Track top-level backtick and tilde fences
+before matching the same entry shapes, retaining their deliberate
+duplicate-ID deduplication. Recognize matching closing delimiters
+only; an unclosed fence remains example content to end of document.
+No general Markdown parser, new diagnostic or gate is introduced.
+
+A static comparison on the current catalog produced the same 866
+distinct IDs before and after exclusion, with no change in membership.
+Focused tests exercise fence width, delimiter kind, unclosed examples,
+a missing active rule mentioned only within a fenced example, and
+ordinary/security inventory reconciliation. Exact-revision CI evidence
+is pending.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

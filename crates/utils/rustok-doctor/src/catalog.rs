@@ -558,16 +558,57 @@ struct CatalogReport<'a> {
     contract_review_rules: BTreeSet<&'a str>,
 }
 
-fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
+// The inventory recognizes top-level headings and first-column table
+// entries, not examples within Markdown fenced code blocks.
+fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let marker = *trimmed.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let width = trimmed.bytes().take_while(|&byte| byte == marker).count();
+    (width >= 3).then(|| (marker, width, &trimmed[width..]))
+}
+
+fn documented_ids(markdown: &str) -> BTreeSet<&str> {
     static IDS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^(?:#{1,6}[ \t]+[^\r\n]*?\b(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b|\|[ \t]*`?(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?[ \t]*\|)")
+        Regex::new(r"^(?:#{1,6}[ \t]+[^\r\n]*?\b(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b|\|[ \t]*`?(P-[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)`?[ \t]*\|)")
             .expect("valid catalog entry regex")
     });
-    let documented: BTreeSet<_> = IDS
-        .captures_iter(markdown)
-        .filter_map(|entry| entry.get(1).or_else(|| entry.get(2)))
-        .map(|id| id.as_str())
-        .collect();
+    let mut documented = BTreeSet::new();
+    let mut fence = None;
+    for line in markdown.lines() {
+        let candidate = fence_marker(line);
+        if let Some((marker, width)) = fence {
+            if let Some((closing, length, tail)) = candidate
+                && closing == marker
+                && length >= width
+                && tail.trim_matches([' ', '\t']).is_empty()
+            {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some((marker, width, tail)) = candidate
+            && (marker != b'`' || !tail.contains('`'))
+        {
+            fence = Some((marker, width));
+            continue;
+        }
+        if let Some(entry) = IDS.captures(line)
+            && let Some(id) = entry.get(1).or_else(|| entry.get(2))
+        {
+            documented.insert(id.as_str());
+        }
+    }
+    documented
+}
+
+fn coverage(markdown: &str) -> Result<CatalogReport<'_>, String> {
+    let documented = documented_ids(markdown);
     let active: BTreeMap<_, _> = rule::ACTIVE
         .iter()
         .map(|rule| (rule.id, rule.coverage))
@@ -792,4 +833,39 @@ pub(crate) fn run_security(
         }
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::documented_ids;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn catalog_entries_ignore_fenced_examples() {
+        let markdown = r#"### P-ACTUAL-HEADING
+````markdown
+### P-EXAMPLE-HEADING
+```
+| `P-EXAMPLE-TABLE` | Example |
+~~~~
+### P-MISMATCHED-FENCE
+````
+   ~~~markdown
+### P-TILDE-EXAMPLE
+~~~ not a closing fence
+| P-EXAMPLE-AFTER-INVALID-CLOSE | Example |
+   ~~~~
+| `P-ACTUAL-TABLE` | Rule |
+```rust
+### P-UNCLOSED-EXAMPLE
+"#;
+        assert_eq!(
+            documented_ids(markdown),
+            BTreeSet::from(["P-ACTUAL-HEADING", "P-ACTUAL-TABLE"])
+        );
+        assert_eq!(
+            documented_ids("```bad`info\n### P-ACTUAL-HEADING\n"),
+            BTreeSet::from(["P-ACTUAL-HEADING"])
+        );
+    }
 }
