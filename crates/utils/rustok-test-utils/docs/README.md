@@ -95,6 +95,21 @@ No MAC-root provisioning, process invocation, implicit signing or key storage.
 The Auth owner's four-purpose configuration has moved to its own private
 test support, not a public utility API.
 
+## Optional public Translation target assertions
+
+Enable `features = ["translation"]` on the dev dependency only when testing
+a consumer implementation of the foundational `TranslationTargetProvider`
+contract. Neither the default nor the strict database/event/response profile
+loads that dependency. The owner supplies real or scripted provider values,
+resource identities, cursor tokens, and text limits. The conformance assertion
+does not assume a stock module or token encoding. It drains wide and one-row
+pages (including advancing empty pages and terminal checkpoints), rejects
+cycles, stalls, identity drift and page oversize, and compares ordered facts
+without displaying resource data. The text check validates consistent
+typed validation evidence, required/optional Unicode boundaries, and refused
+apply. These assertions do not prove owner transaction persistence or
+concurrent late commits; those require owner integration tests.
+
 ## Recipe for fixture-local port expectations
 
 At a demonstrated owner port, create an `ExpectedCalls` owner and give its

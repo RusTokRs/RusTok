@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 
 use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_translation_targets::{
-    MAX_TRANSLATION_RESOURCE_PAGE_SIZE, OpaqueCursor, TranslationPatchRequest,
-    TranslationTargetCapability, TranslationTargetChange, TranslationTargetChangesRequest,
-    TranslationTargetProvider,
+    MAX_TRANSLATION_RESOURCE_PAGE_SIZE, OpaqueCursor, TranslationPatchIssueSeverity,
+    TranslationPatchRequest, TranslationTargetCapability, TranslationTargetChange,
+    TranslationTargetChangesRequest, TranslationTargetProvider,
+    TranslationTargetProviderDescriptor,
 };
 
 /// Check that a quiescent, isolated fixture replays the same ordered journal
@@ -37,6 +38,7 @@ pub async fn assert_change_cursor_replay(
         provider,
         &context,
         MAX_TRANSLATION_RESOURCE_PAGE_SIZE,
+        &descriptor,
         &scope,
     )
     .await?;
@@ -44,9 +46,9 @@ pub async fn assert_change_cursor_replay(
         wide.len() >= 2,
         "{scope}: fixture must exercise multiple one-row pages"
     );
-    let narrow = drain(provider, &context, 1, &scope).await?;
-    assert_eq!(
-        narrow, wide,
+    let narrow = drain(provider, &context, 1, &descriptor, &scope).await?;
+    assert!(
+        narrow == wide,
         "{scope}: replay dropped, duplicated or reordered changes"
     );
     Ok(())
@@ -56,9 +58,9 @@ async fn drain(
     provider: &dyn TranslationTargetProvider,
     context: &PortContext,
     limit: u16,
+    descriptor: &TranslationTargetProviderDescriptor,
     scope: &str,
 ) -> Result<Vec<TranslationTargetChange>, PortError> {
-    let descriptor = provider.descriptor();
     let mut after: Option<OpaqueCursor> = None;
     let mut seen = BTreeSet::new();
     let mut changes = Vec::new();
@@ -86,10 +88,13 @@ async fn drain(
             );
         }
         for change in page.changes {
-            assert_eq!(change.identity.owner_slug, descriptor.owner_slug, "{scope}");
-            assert_eq!(
-                change.identity.resource_kind, descriptor.resource_kind,
-                "{scope}"
+            assert!(
+                change.identity.owner_slug == descriptor.owner_slug,
+                "{scope}: unexpected change owner"
+            );
+            assert!(
+                change.identity.resource_kind == descriptor.resource_kind,
+                "{scope}: unexpected change resource kind"
             );
             changes.push(change);
         }
@@ -118,6 +123,9 @@ pub async fn assert_trimmed_patch_text_bounds(
     max_characters: usize,
     required: bool,
 ) -> Result<(), PortError> {
+    let over_limit = max_characters
+        .checked_add(1)
+        .expect("fixture character limit overflow");
     let index = patch
         .fields
         .iter()
@@ -128,48 +136,70 @@ pub async fn assert_trimmed_patch_text_bounds(
         .validate_patch(context.clone(), patch.clone())
         .await?;
     assert!(
+        boundary.validate().is_ok(),
+        "{field_key}: invalid boundary validation evidence"
+    );
+    assert!(
         boundary.accepted,
-        "{field_key}: padded value at the Unicode character limit was rejected: {boundary:?}"
+        "{field_key}: padded value at the Unicode character limit was rejected"
     );
 
     patch.fields[index].value = "  ".to_string();
     let blank = provider
         .validate_patch(context.clone(), patch.clone())
         .await?;
+    assert!(
+        blank.validate().is_ok(),
+        "{field_key}: invalid blank validation evidence"
+    );
     assert_eq!(
         blank.accepted, !required,
-        "{field_key}: blank value was handled incorrectly: {blank:?}"
+        "{field_key}: blank value was handled incorrectly"
     );
     if required {
-        assert!(blank.issues.iter().any(|issue| {
-            issue.code == "required_target_value_missing"
-                && issue
-                    .field
-                    .as_ref()
-                    .is_some_and(|key| key.as_str() == field_key)
-        }));
+        assert!(
+            blank.issues.iter().any(|issue| {
+                issue.code == "required_target_value_missing"
+                    && issue.severity == TranslationPatchIssueSeverity::Error
+                    && issue
+                        .field
+                        .as_ref()
+                        .is_some_and(|key| key.as_str() == field_key)
+            }),
+            "{field_key}: missing required-field error evidence"
+        );
     }
 
-    patch.fields[index].value = "é".repeat(max_characters + 1);
+    patch.fields[index].value = "é".repeat(over_limit);
     let too_long = provider
         .validate_patch(context.clone(), patch.clone())
         .await?;
     assert!(
+        too_long.validate().is_ok(),
+        "{field_key}: invalid overlong validation evidence"
+    );
+    assert!(
         !too_long.accepted,
         "{field_key}: overlong value passed validation"
     );
-    assert!(too_long.issues.iter().any(|issue| {
-        issue.code == "target_value_too_long"
-            && issue
-                .field
-                .as_ref()
-                .is_some_and(|key| key.as_str() == field_key)
-    }));
-    let error = provider
-        .apply_patch(context, patch)
-        .await
-        .expect_err("overlong value must not be persisted");
+    assert!(
+        too_long.issues.iter().any(|issue| {
+            issue.code == "target_value_too_long"
+                && issue.severity == TranslationPatchIssueSeverity::Error
+                && issue
+                    .field
+                    .as_ref()
+                    .is_some_and(|key| key.as_str() == field_key)
+        }),
+        "{field_key}: missing overlong-field error evidence"
+    );
+    let Err(error) = provider.apply_patch(context, patch).await else {
+        panic!("{field_key}: overlong value must not be persisted");
+    };
     assert_eq!(error.kind, PortErrorKind::Validation);
-    assert!(error.message.contains("target_value_too_long"));
+    assert!(
+        error.message.contains("target_value_too_long"),
+        "{field_key}: apply did not identify the overlong value"
+    );
     Ok(())
 }

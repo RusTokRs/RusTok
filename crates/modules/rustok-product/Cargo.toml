@@ -107,7 +107,7 @@ flex = { workspace = true, features = ["attached"] }
 tokio.workspace = true
 flex-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
 rustok-outbox.workspace = true
-rustok-test-utils.workspace = true
+rustok-test-utils = { workspace = true, features = ["translation"] }
 rustok-taxonomy.workspace = true
 tokio-stream = { version = "0.1", features = ["net"] }
 tonic.workspace = true

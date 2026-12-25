@@ -113,9 +113,17 @@
   - The consumer chooses purpose identities, key IDs, document encoding and
     rotation expectations. No fixed ring schema, embedded private keys,
     global signer cache, production wiring or external executable.
-- `translation`: Shared change-feed conformance assertions for seeded, quiescent provider fixtures.
+- `translation` (opt-in feature): Shared change-feed and text-bound conformance
+  assertions for seeded, quiescent public Translation target provider fixtures.
+  The base profiles do not activate `rustok-translation-targets`.
   - `assert_change_cursor_replay(provider, context)` checks page bounds, provider identity, ordered replay, and durable terminal checkpoints.
-  - Owner-specific tests still stage real concurrent transactions and check that late commits are delivered.
+  - `assert_trimmed_patch_text_bounds(provider, context, patch, field_key,
+    max_characters, required)` verifies Unicode trim, required/optional blanks,
+    internally consistent validation evidence with exact error severity and
+    field, and apply rejection. Assertion failures do not dump change identities,
+    cursor tokens, owner validation messages or successful apply receipts.
+  - Provider-returned typed port failures propagate unchanged. Owner-specific
+    tests still stage real concurrent transactions and verify late commits.
 - `helpers`: Security context generators, test IDs, and assertion macros.
   - `super_admin_context()`, `admin_context()`, `manager_context()`, `customer_context()`, `user_context(role, id)`
   - `unique_test_id()`, `unique_email()`, `unique_slug()`

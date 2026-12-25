@@ -54,6 +54,10 @@ fluent-syntax = { path = "../RusTok/crates/utils/fluent-syntax-vendored" }
 The consumer provides its own migration, typed requests, port adapter and
 expected results. No stock module needs to be enabled. Add `axum` or `jwt`
 only when the corresponding adapter or RSA fixture material is needed.
+Enable `translation` only for a fixture testing the public
+`TranslationTargetProvider` contract. Neither default nor strict fixture
+profiles activate the Translation target contract. The caller provides
+its own resource identities, journal and patch-validation responses.
 The caller defines its own key purposes and document format. The mock
 transaction fallback is a test-only compatibility choice, not commit proof.
 This external-project SDK checkout recipe is distinct from publishing separate

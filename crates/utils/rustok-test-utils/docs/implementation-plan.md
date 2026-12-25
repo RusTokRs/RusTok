@@ -24,9 +24,9 @@ modules and must remain confined to test dependencies; it owns no production
 runtime or domain behavior.
 The opt-in JWT module generates fresh caller-selected in-memory RSA key
 material; each consumer owns purpose identities, document assembly and
-validation. [Translation](../src/translation.rs) already provides reusable
-cursor replay and trimmed text boundary checks. Keep those checks with
-their existing consumers.
+validation. The opt-in [Translation](../src/translation.rs) adapter provides
+reusable cursor replay and trimmed text boundary checks. Owners select the
+feature explicitly; other fixtures do not activate the target SPI.
 
 Planning snapshot on 2026-12-23 at `1a419676bf`. Local Cargo metadata
 listed 27 direct consumers, all dev dependencies. The [contract surface
@@ -1337,6 +1337,33 @@ locked metadata, dependency guard, owner test-import path checks, no shared
 fixed-purpose symbols or remaining legacy imports, workflow YAML/Python/shell
 syntax, remediation diff/dependency guard and diff checks passed. Runtime Rust
 tests are run only through the scoped CI workflow.
+
+## Optional public Translation target adapter (2026-12-25)
+
+- [x] Gate the existing public Translation assertions and foundational target
+  dependency behind the explicit `translation` feature; preserve all six
+  actual direct dev-dependency consumers (five independent modules and host),
+  without touching their runtime code or registering a stock module.
+- [x] Preserve opaque checkpoint semantics and typed provider failures.
+  Compare against the original descriptor; fail closed on inconsistent
+  validation acceptance/severity and avoid dumping owner change data or
+  provider diagnostic payloads in assertion failures.
+- [x] Add independent scripted-provider conformance tests with invented
+  owner/resource/field identities, sparse and terminal cursor pages,
+  order/size/scope/cycle/stall negative controls, propagated timeout, required
+  and optional Unicode text bounds, and redacted negative diagnostics.
+- [ ] Record exact scoped public and out-of-workspace CI results, feature
+  graphs, and dev-only consumer selection. Existing real owner/host
+  PostgreSQL integration remains separate evidence.
+
+Base `615b357d64d68865cbbc32ab7ec2ffb82bc4478c`: source inventory
+found 25 direct import files across six dev consumers. Pinned rustfmt,
+locked no-deps metadata, six dependency-guard regression cases, architecture
+and remediation dependency/diff gates, workflow YAML/shell/Python syntax,
+generated independent manifests and consumer-feature source checks passed.
+Shared APIs and affected owners were compared against refreshed main
+`3f8f4ad74a7ec8f4f1bb75ee630db70c54196f67`; no overlapping changes.
+Rust runtime tests are reserved for the scoped GitHub Actions run.
 
 ## Verification
 

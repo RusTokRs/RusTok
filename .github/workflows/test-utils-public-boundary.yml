@@ -65,6 +65,42 @@ jobs:
           fi
           cargo tree --locked -p rustok-test-utils --no-default-features --features test-transport-fallback -e features -i rustok-core > "$RUNNER_TEMP/opt-in-features.txt"
           grep -F 'rustok-core feature "test-transport-fallback"' "$RUNNER_TEMP/opt-in-features.txt"
+          for profile in default strict; do
+            flags=()
+            if test "$profile" = strict; then flags=(--no-default-features); fi
+            cargo tree --locked -p rustok-test-utils "${flags[@]}" -e normal,build --prefix none > "$RUNNER_TEMP/$profile-translation-tree.txt"
+            if grep -F 'rustok-translation-targets v' "$RUNNER_TEMP/$profile-translation-tree.txt"; then
+              echo "::error::Translation adapter must be opt-in"
+              exit 1
+            fi
+          done
+          cargo tree --locked -p rustok-test-utils --no-default-features --features translation -e normal,build --prefix none > "$RUNNER_TEMP/translation-opt-in.txt"
+          grep -F 'rustok-translation-targets v' "$RUNNER_TEMP/translation-opt-in.txt"
+          cargo metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/consumer-metadata.json"
+          python3 - "$RUNNER_TEMP/consumer-metadata.json" <<'PY'
+          import json
+          import pathlib
+          import re
+          import sys
+
+          packages = json.loads(pathlib.Path(sys.argv[1]).read_text())["packages"]
+          for package in packages:
+              if package["name"] == "rustok-test-utils":
+                  continue
+              owner = pathlib.Path(package["manifest_path"]).parent
+              # Test-only imports must select the public optional adapter explicitly.
+              # Workspace members are checked independently.
+              uses = any(
+                  re.search(r"rustok_test_utils::translation\b", path.read_text())
+                  for directory in (owner / "src", owner / "tests")
+                  if directory.is_dir()
+                  for path in directory.rglob("*.rs")
+              )
+              if uses:
+                  dependencies = [d for d in package["dependencies"] if d["name"] == "rustok-test-utils"]
+                  assert len(dependencies) == 1 and dependencies[0]["kind"] == "dev" and "translation" in dependencies[0]["features"], package["name"]
+          print("All owner translation helper imports select the dev-only feature.")
+          PY
       - name: Strict public utility contracts and independent consumer
         shell: bash
         run: |
@@ -72,15 +108,27 @@ jobs:
           cargo test --locked -p rustok-test-utils --no-default-features --lib --test contract_surface --test independent_consumer --test fixtures --test events --test calls --test response | tee "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test mock_transactional_fallback_matches_requested_feature ... ok' "$RUNNER_TEMP/public-contracts.log"
+      - name: Public opt-in Translation provider conformance
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --no-default-features --features translation --test translation_contract | tee "$RUNNER_TEMP/translation-contract.log"
+          grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/translation-contract.log"
       - name: Run as an independent Cargo project outside the workspace
         shell: bash
         run: |
           set -euo pipefail
+          for profile in minimal translation; do
           fixture="$(mktemp -d "$RUNNER_TEMP/independent-consumer.XXXXXX")"
           mkdir -p "$fixture/tests"
-          cp crates/utils/rustok-test-utils/tests/independent_consumer.rs "$fixture/tests/independent_consumer.rs"
+          if test "$profile" = translation; then
+            target=translation_contract
+          else
+            target=independent_consumer
+          fi
+          cp "crates/utils/rustok-test-utils/tests/$target.rs" "$fixture/tests/$target.rs"
           cp Cargo.lock "$fixture/Cargo.lock"
-          python3 - "$fixture" <<'PY'
+          python3 - "$fixture" "$profile" <<'PY'
           import json
           import pathlib
           import sys
@@ -88,6 +136,7 @@ jobs:
 
           root = pathlib.Path.cwd()
           fixture = pathlib.Path(sys.argv[1])
+          translation = sys.argv[2] == "translation"
           lock = tomllib.loads((root / "Cargo.lock").read_text())
           def pinned(name):
               versions = {p["version"] for p in lock["package"] if p["name"] == name}
@@ -96,15 +145,21 @@ jobs:
           # Cargo ignores [patch] in dependency workspaces. Replicate the
           # two SDK foundation patches used by rustok-api's locale contract.
           patches = tomllib.loads((root / "Cargo.toml").read_text())["patch"]["crates-io"]
+          feature = ', features = ["translation"]' if translation else ""
+          extra = (
+              f'rustok-api = {{ path = {json.dumps(str(root / "crates/libs/rustok-api"))} }}\n'
+              f'rustok-translation-targets = {{ path = {json.dumps(str(root / "crates/libs/rustok-translation-targets"))} }}\n'
+              f'async-trait = "{pinned("async-trait")}"\n'
+          ) if translation else ""
           (fixture / "Cargo.toml").write_text(
               '[package]\nname = "independent-observatory-fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
               '[workspace]\n[dev-dependencies]\n'
-              f'rustok-test-utils = {{ path = {json.dumps(str(root / "crates/utils/rustok-test-utils"))}, default-features = false }}\n'
+              f'rustok-test-utils = {{ path = {json.dumps(str(root / "crates/utils/rustok-test-utils"))}, default-features = false{feature} }}\n'
               f'sea-orm = {{ version = "{pinned("sea-orm")}", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }}\n'
               f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt"] }}\n'
               f'uuid = {{ version = "{pinned("uuid")}", features = ["v4", "serde"] }}\n'
               f'serde_json = "{pinned("serde_json")}"\n'
-              '[patch.crates-io]\n'
+              + extra + '[patch.crates-io]\n'
               + "".join(f'{name} = {{ path = {json.dumps(str(root / patches[name]["path"]))} }}\n'
                         for name in ("fluent-bundle", "fluent-syntax"))
           )
@@ -114,13 +169,14 @@ jobs:
           host="$(rustc -vV | sed -n 's/^host: //p')"
           cargo metadata --filter-platform "$host" --format-version 1 --manifest-path "$fixture/Cargo.toml" > "$fixture/metadata.json"
           # Reject every new registry version or local owner implementation.
-          python3 - "$fixture" <<'PY'
+          python3 - "$fixture" "$profile" <<'PY'
           import pathlib
           import sys
           import tomllib
 
           root = pathlib.Path.cwd()
           fixture = pathlib.Path(sys.argv[1])
+          translation = sys.argv[2] == "translation"
           def entries(path):
               return tomllib.loads(path.read_text())["package"]
           allowed = {(p["name"], p["version"], p.get("source")) for p in entries(root / "Cargo.lock")}
@@ -128,6 +184,8 @@ jobs:
           assert all((p["name"], p["version"], p.get("source")) in allowed or p["name"] == "independent-observatory-fixture" for p in consumer)
           import json
           graph = json.loads((fixture / "metadata.json").read_text())
+          names = {package["name"] for package in graph["packages"]}
+          assert ("rustok-translation-targets" in names) == translation, names
           for package in graph["packages"]:
               path = pathlib.Path(package["manifest_path"])
               try:
@@ -139,9 +197,15 @@ jobs:
               assert parts[:1] != ("apps",) and parts[:2] != ("crates", "workers"), package["name"]
           print("Independent manifest uses only the locked SDK foundation and public ports.")
           PY
-          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"
-          grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/independent-consumer.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-consumer.log"
+          if test "$profile" = translation; then
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test translation_contract | tee "$RUNNER_TEMP/independent-translation.log"
+            grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-translation.log"
+          else
+            CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test independent_consumer -- --exact independent_consumer_supplies_its_own_schema_requests_and_expectations | tee "$RUNNER_TEMP/independent-consumer.log"
+            grep -F 'test independent_consumer_supplies_its_own_schema_requests_and_expectations ... ok' "$RUNNER_TEMP/independent-consumer.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-consumer.log"
+          fi
+          done
       - name: Default and explicit mock fallback contracts
         shell: bash
         run: |
