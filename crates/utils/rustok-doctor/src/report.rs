@@ -37,6 +37,19 @@ fn column(finding: &Finding) -> Option<usize> {
     }
 }
 
+// Optional compiler columns render directly, with a format-specific
+// prefix only when present. Source-only findings retain an empty field.
+struct DisplayColumn(Option<usize>, &'static str);
+
+impl fmt::Display for DisplayColumn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(value) = self.0 {
+            write!(f, "{}{value}", self.1)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(serde::Serialize)]
 pub(crate) struct AstParseFailure {
     pub file: String,
@@ -232,7 +245,7 @@ pub(crate) fn print(
             group.count
         )?;
         for finding in &group.examples {
-            let column = column(finding).map_or_else(String::new, |value| format!(":{value}"));
+            let column = DisplayColumn(column(finding), ":");
             writeln!(
                 stdout,
                 "  {}:{}{column} [{}] ({})",
@@ -429,7 +442,7 @@ pub(crate) fn markdown(
                 markdown_cell(&finding.file),
                 finding.line,
                 finding.line,
-                column(finding).map_or_else(String::new, |value| value.to_string()),
+                DisplayColumn(column(finding), ""),
                 confidence(finding.confidence),
                 markdown_cell(finding.evidence.label()),
                 snippet,
@@ -647,7 +660,7 @@ pub(crate) fn annotations(
             ("", Cow::Borrowed(""))
         };
         let file = annotation_escape(&finding.file, true);
-        let column = column(finding).map_or_else(String::new, |value| format!(",col={value}"));
+        let column = DisplayColumn(column(finding), ",col=");
         writeln!(
             stdout,
             "::{level} file={},line={}{column},title={}::[{}] {message}{fix_prefix}{fix} ({})",
@@ -681,6 +694,53 @@ pub(crate) fn write_buffered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_columns_preserve_absence_and_format_specific_prefixes() {
+        let finding = |line, evidence| Finding {
+            pattern_id: "P-FIXTURE",
+            rule_name: "Fixture",
+            severity: Severity::High,
+            confidence: Confidence::High,
+            file: "source.rs".to_owned(),
+            line,
+            content: "fixture".to_owned(),
+            message: "review".to_owned(),
+            suggested_fix: None,
+            evidence,
+        };
+        let findings = [
+            finding(1, Evidence::Lexical),
+            finding(
+                2,
+                Evidence::Clippy {
+                    code: "clippy::fixture".to_owned(),
+                    column: usize::MAX,
+                },
+            ),
+        ];
+        let maximum = usize::MAX;
+        let mut output = Vec::new();
+        print(&findings, 1, "fixture", false, false, false, &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("source.rs:1 [high]"));
+        let present = format!("source.rs:2:{maximum} [high]");
+        assert!(text.contains(&present));
+
+        let mut output = Vec::new();
+        markdown(&findings, 1, "fixture", None, &[], &mut output).unwrap();
+        let markdown = String::from_utf8(output).unwrap();
+        assert!(markdown.contains("| `source.rs:1` | 1 |  | high |"));
+        let present = format!("| `source.rs:2` | 2 | {maximum} | high |");
+        assert!(markdown.contains(&present));
+
+        let mut output = Vec::new();
+        annotations(&findings, false, &mut output).unwrap();
+        let annotations = String::from_utf8(output).unwrap();
+        assert!(annotations.contains("file=source.rs,line=1,title=P-FIXTURE"));
+        let present = format!("file=source.rs,line=2,col={maximum},title=P-FIXTURE");
+        assert!(annotations.contains(&present));
+    }
 
     #[test]
     fn patch_path_formatter_preserves_plain_and_octal_quoted_bytes() {
