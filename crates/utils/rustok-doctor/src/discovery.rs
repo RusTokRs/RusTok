@@ -1217,15 +1217,46 @@ pub(crate) fn open_regular_file(path: &Path, kind: &str) -> io::Result<(fs::File
 // SourceReader's existing operator-report boundary.
 fn read_working_bounded(path: &Path, limit: u64) -> io::Result<Admission<Vec<u8>>> {
     let (file, metadata) = open_regular_file(path, "source")?;
-    if metadata.len() > limit {
+    read_working_payload(file, metadata.len(), limit)
+}
+
+// Metadata is an allocation hint, not proof that the opened file will
+// retain that length. Cap both retained bytes and requested capacity as
+// it grows, and consume only one extra byte to detect overflow.
+fn read_working_payload(
+    input: impl Read,
+    size_hint: u64,
+    limit: u64,
+) -> io::Result<Admission<Vec<u8>>> {
+    if size_hint > limit {
         return Ok(Admission::Skipped(size_limit(limit)));
     }
+    let bound = usize::try_from(limit).map_err(io::Error::other)?;
+    let initial = usize::try_from(size_hint).map_err(io::Error::other)?;
     let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        return Ok(Admission::Skipped(size_limit(limit)));
+    let reserved = bytes.try_reserve_exact(initial);
+    reserved.map_err(io::Error::other)?;
+    let mut input = input.take(limit.saturating_add(1));
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let count = match input.read(&mut chunk) {
+            Ok(0) => return Ok(Admission::Admitted(bytes)),
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if count > bound - bytes.len() {
+            return Ok(Admission::Skipped(size_limit(limit)));
+        }
+        let needed = bytes.len() + count;
+        if needed > bytes.capacity() {
+            let capacity = needed.max(bytes.capacity().saturating_mul(2)).min(bound);
+            bytes
+                .try_reserve_exact(capacity - bytes.len())
+                .map_err(io::Error::other)?;
+        }
+        bytes.extend_from_slice(&chunk[..count]);
     }
-    Ok(Admission::Admitted(bytes))
 }
 
 /// One lazy batch per reader. Working-tree reads never start Git.
@@ -1523,6 +1554,39 @@ impl Drop for GitBlobBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn working_payload_bounds_growth_beyond_metadata_hint() {
+        let data = vec![b'x'; 65537];
+        let limit = data.len() as u64;
+        for hint in [0, 1, 32768, limit] {
+            let mut input = io::Cursor::new(&data);
+            let admitted = read_working_payload(&mut input, hint, limit).unwrap();
+            let Admission::Admitted(bytes) = admitted else {
+                panic!("expected complete payload");
+            };
+            assert_eq!(bytes, data);
+            assert!(bytes.capacity() <= data.len());
+            assert_eq!(input.position(), limit);
+        }
+
+        let mut input = io::Cursor::new(&data);
+        let rejected = read_working_payload(&mut input, 1, 123).unwrap();
+        assert!(matches!(rejected, Admission::Skipped(_)));
+        assert_eq!(input.position(), 124);
+
+        let mut input = io::Cursor::new(&data);
+        let rejected = read_working_payload(&mut input, limit, 123).unwrap();
+        assert!(matches!(rejected, Admission::Skipped(_)));
+        assert_eq!(input.position(), 0);
+
+        let empty = read_working_payload(io::empty(), 0, 0).unwrap();
+        let Admission::Admitted(bytes) = empty else {
+            panic!("expected empty payload");
+        };
+        assert!(bytes.is_empty());
+        assert_eq!(bytes.capacity(), 0);
+    }
 
     #[test]
     fn working_readers_require_regular_files_before_consuming() {
