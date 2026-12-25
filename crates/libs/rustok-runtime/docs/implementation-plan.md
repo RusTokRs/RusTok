@@ -54,8 +54,11 @@ runtime lookup code while server composition stays host-neutral.
    This is a bounded precondition, not automatic cleanup or a claim of
    filesystem containment against a noncooperating concurrent writer.
    [Focused CI](../../../../.github/workflows/runtime-layout-admission.yml)
-   covers both refusals and existing exact resume; Windows junction execution
-   evidence remains separate.
+   covers both refusals and existing exact resume.
+   [Run 51838413397](https://github.com/RusTokRs/RusTok/actions/runs/51838413397)
+   passed nine exact Linux layout cases, a feature-neutral installer placement
+   case and scoped formatting on `6e52a32dd283e148f73d96b598a4ec9717b1b382`.
+   Windows junction execution evidence remains separate.
    **Depends on:** deployment-agent and service-runtime composition.
    **Done when:** installer, server, CLI, workers, and recovery code derive all
    instance-owned paths from the same layout and cross-platform tests cover two

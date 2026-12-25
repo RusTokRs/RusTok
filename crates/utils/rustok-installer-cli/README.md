@@ -27,6 +27,24 @@ with a composed adapter retains the same report if its policy gate refuses
 before opening the target. Unconfigured apply still fails closed before
 target resolution. None of these previews attest to actual deployment.
 
+A live executor failure returns exit 1 and a redacted structured report.
+`installer_execution_refused` means the executor did not classify the
+attempt as recovery-required; review preflight, secret availability and
+trusted host preparation before retrying. `installer_recovery_required`
+means effects may have crossed the recovery boundary: reconcile the exact
+target, instance marker, session receipts and approved recovery evidence
+before retrying. Neither result prints adapter error text or claims rollback.
+The `requested_session_id` is the CLI-issued attempt correlation ID passed
+to the shared executor, not evidence that a durable target session exists.
+The `requires_recovery` and `next_action` fields are machine-readable.
+
+## Known Limitations / Pending Implementation
+
+A process loss may prevent this report from being returned; automatic
+resume, cleanup and cross-database reconciliation are not implemented by
+this diagnostic. The existing `install status` reads the configured runtime
+database's latest session, not proof of the exact requested session.
+
 ## Core build
 
 Build the normal platform CLI for the minimal Core composition with

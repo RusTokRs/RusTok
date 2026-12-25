@@ -195,6 +195,9 @@ performed afterwards.
    nested roots (including pending ancestors) before creating or promoting
    any marker. [Focused layout admission](../../../../.github/workflows/runtime-layout-admission.yml)
    checks that the pending witness/root and unrelated files survive refusal.
+   [Run 51838413397](https://github.com/RusTokRs/RusTok/actions/runs/51838413397)
+   passed nine exact runtime layout regressions, one feature-neutral installer
+   placement regression and scoped formatting on `6e52a32dd283e148f73d96b598a4ec9717b1b382`.
    This is not evidence of actual cleanup, durable database rollback or install.
    **Done when:** a trusted local plan can select any supported instance root,
    derive the same logical layout, represent monolith and distributed
@@ -242,7 +245,17 @@ performed afterwards.
    exercises these refusals without an ambient runtime database or any actual
    installation. [Run 51836548305](https://github.com/RusTokRs/RusTok/actions/runs/51836548305)
    on `47405e71b39e79de4ea3d7cd2065dfea8cc7d4a1` passed all seven exact Core
-   CLI regressions and scoped formatting.
+   CLI regressions and scoped formatting. When the shared executor returns a
+   classified failure, CLI now projects that classification as a redacted
+   nonzero outcome with the requested session ID and a safe next action.
+   The correlation ID is bound by the CLI before execution but does not prove
+   durable session creation. Refusal prompts a review of preflight and host
+   preparation; recovery-required prompts exact target reconciliation before
+   retry. No adapter error text, rollback claim, automatic retry or restore
+   is emitted. The focused workflow covers redaction and lock/session
+   correlation plus the existing owner-side pre/post-mutation cases.
+   Process-loss and actual backup reconciliation on an installed release
+   remain open.
 
 4. **Implement the shared admitted-bundle installation pipeline.**
    Use this pipeline for monolith and distributed topologies. Resolve and

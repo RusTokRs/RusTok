@@ -239,8 +239,13 @@ prepared loopback host and fixture credentials; dry-run does not start or
 contact a host. Planner and browser runtime evidence are tracked separately. [Browser plan run 51834828121](https://github.com/RusTokRs/RusTok/actions/runs/51834828121)
 on `34b9dc721dbe7557881b9a6461aea13645a681f6` passed two exact xtask
 regressions, plan/refusal CLI controls and scoped formatting. Its live job
-also passed selection parity for server and Leptos Admin feature roots;
-actual startup, migration and Chromium results remain pending.
+also passed selection parity for server and Leptos Admin feature roots,
+applied the exact PostgreSQL migrations, built embedded Admin assets and the
+monolith, started the host, and completed the exact Chromium case: 1 passed,
+0 failed, 0 skipped. Disposable credentials, database and role were cleaned
+up. This is a mounted Leptos Admin authentication result for that isolated
+Core fixture, not evidence for Next.js, Storefront or installed-release
+lifecycle acceptance.
 [Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
 [Inventory 51834828097](https://github.com/RusTokRs/RusTok/actions/runs/51834828097),
 [Cargo Graph 51834828069](https://github.com/RusTokRs/RusTok/actions/runs/51834828069)

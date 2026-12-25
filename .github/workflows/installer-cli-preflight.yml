@@ -7,6 +7,8 @@ on:
       - '.github/workflows/installer-cli-preflight.yml'
       - 'crates/utils/rustok-installer-cli/src/lib.rs'
       - 'crates/utils/rustok-installer-cli/src/contract_tests.rs'
+      - 'crates/utils/rustok-installer/src/execution.rs'
+      - 'crates/utils/rustok-installer/tests/base_bundle_install_tests.rs'
   workflow_dispatch:
 
 permissions:
@@ -44,10 +46,24 @@ jobs:
             tests::preflight_returns_nonzero_with_redacted_report_when_rollout_is_unavailable \
             tests::apply_dry_run_uses_shared_preflight_without_runtime_database \
             tests::apply_explains_unavailable_rollout_without_reading_the_target \
+            tests::apply_failure_preserves_recovery_classification_and_redacts_causes \
+            tests::apply_options_bind_the_requested_session_and_unique_attempt_owner \
             contract_tests::tests::test_installer_command_descriptors
           do
             cargo test --locked -p rustok-installer-cli --no-default-features --lib "$test_name" -- --exact | tee "$RUNNER_TEMP/installer-preflight.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/installer-preflight.log"
+          done
+      - name: Verify owner execution recovery classification before and after mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test_name in \
+            invalid_prerequisites_do_not_prepare_the_root_or_database \
+            another_install_preparation_cannot_create_layout_or_database \
+            bootstrap_failure_after_owner_schema_requires_recovery
+          do
+            cargo test --locked -p rustok-installer --test base_bundle_install_tests "$test_name" -- --exact | tee "$RUNNER_TEMP/installer-recovery.log"
+            grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/installer-recovery.log"
           done
       - name: Check installer CLI formatting
         if: always()

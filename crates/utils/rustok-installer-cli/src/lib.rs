@@ -1247,7 +1247,8 @@ impl InstallerCommandProvider {
             )));
         }
         let plan = parse_install_plan(args, Some(dry_run))?;
-        let apply_options = parse_apply_options(args)?;
+        let requested_session_id = Uuid::new_v4();
+        let apply_options = parse_apply_options(args, requested_session_id)?;
         let report = rustok_installer::evaluate_preflight_with_host_capabilities(
             &plan,
             deployment_available,
@@ -1271,11 +1272,14 @@ impl InstallerCommandProvider {
             .with_deployment(deployment)
             .with_static_settings(&static_settings)
             .with_demo_importer(&importer);
-        let output = execute_install_apply(&ports, plan, apply_options)
-            .await
-            .map_err(failed)?;
-        Ok(CommandOutcome::success("Installer apply completed")
-            .with_data(serde_json::to_value(output).map_err(failed)?))
+        match execute_install_apply(&ports, plan, apply_options).await {
+            Ok(output) => Ok(CommandOutcome::success("Installer apply completed")
+                .with_data(serde_json::to_value(output).map_err(failed)?)),
+            Err(error) => Ok(render_install_execution_failure(
+                &error,
+                requested_session_id,
+            )),
+        }
     }
 
     async fn install_status_command(&self) -> CliCoreResult<CommandOutcome> {
@@ -1518,7 +1522,39 @@ fn render_install_preflight(
     }))
 }
 
-fn parse_apply_options(args: &serde_json::Value) -> Result<InstallApplyOptions, CliCoreError> {
+// Preserve the executor owner's recovery classification without exposing
+// arbitrary adapter errors, which may contain credentials or database details.
+// The requested ID correlates the attempt; it is not proof a session exists.
+fn render_install_execution_failure(
+    error: &InstallExecutionError,
+    requested_session_id: Uuid,
+) -> CommandOutcome {
+    let requires_recovery = error.requires_recovery();
+    let (code, next_action, message) = if requires_recovery {
+        (
+            "installer_recovery_required",
+            "reconcile_target_before_retry",
+            "Installer apply requires recovery. Reconcile the exact target, instance marker, session receipts and approved recovery evidence before retrying. Do not assume rollback.",
+        )
+    } else {
+        (
+            "installer_execution_refused",
+            "review_preflight_and_host_preparation",
+            "Installer apply was refused before the recovery-required boundary. Review preflight, local secret availability and trusted host preparation before retrying.",
+        )
+    };
+    CommandOutcome::failure(1, message).with_data(serde_json::json!({
+        "code": code,
+        "requires_recovery": requires_recovery,
+        "requested_session_id": requested_session_id,
+        "next_action": next_action,
+    }))
+}
+
+fn parse_apply_options(
+    args: &serde_json::Value,
+    requested_session_id: Uuid,
+) -> Result<InstallApplyOptions, CliCoreError> {
     let options = &args["options"];
     let lock_ttl_secs = option(options, "lock_ttl_secs")
         .map(|value| {
@@ -1534,13 +1570,13 @@ fn parse_apply_options(args: &serde_json::Value) -> Result<InstallApplyOptions, 
         )));
     }
     Ok(InstallApplyOptions {
-        session_id: None,
+        session_id: Some(requested_session_id),
         lock_owner: build_install_lock_owner(
             option(options, "lock_owner")
                 .filter(|label| !label.trim().is_empty())
                 .as_deref()
                 .or(Some("rustok-cli install apply")),
-            None,
+            Some(requested_session_id),
             Uuid::new_v4(),
         ),
         lock_ttl_secs,
@@ -2145,6 +2181,68 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE));
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE));
+    }
+
+    #[test]
+    fn apply_failure_preserves_recovery_classification_and_redacts_causes() {
+        let requested_session_id = Uuid::new_v4();
+        let raw_cause = "postgres://user:fixture-db-secret@target/tenant; fixture-admin-secret";
+        for (error, code, action, requires_recovery) in [
+            (
+                rustok_installer::InstallExecutionError::new(raw_cause),
+                "installer_execution_refused",
+                "review_preflight_and_host_preparation",
+                false,
+            ),
+            (
+                rustok_installer::InstallExecutionError::new(raw_cause).mark_recovery_required(),
+                "installer_recovery_required",
+                "reconcile_target_before_retry",
+                true,
+            ),
+            (
+                rustok_installer::InstallExecutionError::requiring_recovery(raw_cause),
+                "installer_recovery_required",
+                "reconcile_target_before_retry",
+                true,
+            ),
+        ] {
+            let outcome = super::render_install_execution_failure(&error, requested_session_id);
+            assert_eq!(outcome.exit_code, 1);
+            assert_eq!(
+                outcome.data,
+                serde_json::json!({
+                    "code": code,
+                    "requested_session_id": requested_session_id,
+                    "requires_recovery": requires_recovery,
+                    "next_action": action,
+                })
+            );
+            let output = serde_json::to_string(&outcome).unwrap();
+            assert!(!output.contains("fixture-db-secret"));
+            assert!(!output.contains("fixture-admin-secret"));
+            assert!(!output.contains("postgres://"));
+            if requires_recovery {
+                assert!(outcome.message.contains("before retrying"));
+                assert!(outcome.message.contains("Do not assume rollback"));
+            } else {
+                assert!(outcome.message.contains("Review preflight"));
+            }
+        }
+    }
+
+    #[test]
+    fn apply_options_bind_the_requested_session_and_unique_attempt_owner() {
+        let requested_session_id = Uuid::new_v4();
+        let args = serde_json::json!({"options": {"lock_owner": "operator"}});
+        let first = super::parse_apply_options(&args, requested_session_id).unwrap();
+        let second = super::parse_apply_options(&args, requested_session_id).unwrap();
+        assert_eq!(first.session_id, Some(requested_session_id));
+        assert_eq!(second.session_id, Some(requested_session_id));
+        let prefix = format!("operator:{requested_session_id}:");
+        assert!(first.lock_owner.starts_with(&prefix));
+        assert!(second.lock_owner.starts_with(&prefix));
+        assert_ne!(first.lock_owner, second.lock_owner);
     }
 
     fn valid_install_args(
