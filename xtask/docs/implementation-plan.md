@@ -100,7 +100,12 @@ not execute them. Resolve two failures before relying on these checks.
   [Run 51822828333](https://github.com/RusTokRs/RusTok/actions/runs/51822828333)
   on `06a3b0dcf6c80fd50dad4723e3d673e4d4a0f063` passed all four exact
   tests, explicit valid/invalid local override controls, the default stock
-  validation with an invalid ignored override, and scoped xtask formatting. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
+  validation with an invalid ignored override, and scoped xtask formatting.
+  All-local inputs now share the release deployment validator, including
+  selected co-requisites independent of tenant defaults. Mixed-source inputs
+  retain declared version checks but cannot establish native package evidence
+  without materialization. The focused Product and mixed-source controls are
+  pending CI. See the [profile results](../../docs/modules/module-presets-plan.md#module-interaction-review).
 
 ### Extend the planner
 

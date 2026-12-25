@@ -46,6 +46,8 @@ jobs:
             root_commands::inventory_tests::workspace_inventory_keeps_dedicated_packages_out_of_stock_selection \
             root_commands::inventory_tests::shipped_inventory_matches_host_ui_and_central_registry \
             module_semantics::tests::digital_case_project_dependencies_reject_edge_and_version_drift \
+            module_semantics::tests::local_project_uses_release_corequisites_even_without_defaults \
+            module_semantics::tests::mixed_source_project_retains_declared_version_checks_without_native_evidence \
             tests::contracts::validate_host_ui_inventory_contract_rejects_orphan_module_ui_dependency
           do
             cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/xtask-inventory.log"

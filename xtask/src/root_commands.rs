@@ -132,6 +132,11 @@ pub(crate) fn validate_manifest(args: &[String]) -> Result<()> {
                 path.display()
             );
             println!("  Modules: {}", manifest.modules.len());
+            if manifest.modules.values().any(|spec| spec.source != "path") {
+                println!(
+                    "  External package declarations only; native package evidence is unresolved"
+                );
+            }
             return Ok(());
         }
         _ => anyhow::bail!("Usage: cargo xtask validate-manifest [--manifest <path>]"),
@@ -169,32 +174,6 @@ pub(crate) fn validate_manifest(args: &[String]) -> Result<()> {
     let mut module_manifest_count = 0usize;
 
     for (slug, spec) in &manifest.modules {
-        match spec.source.as_str() {
-            "path" => {
-                if spec.path.is_none() {
-                    anyhow::bail!("Module '{}' has source='path' but no path specified", slug);
-                }
-            }
-            "git" => {
-                if spec.git.is_none() {
-                    anyhow::bail!(
-                        "Module '{}' has source='git' but no git URL specified",
-                        slug
-                    );
-                }
-            }
-            "registry" | "crates-io" => {
-                if spec.version.is_none() {
-                    anyhow::bail!(
-                        "Module '{}' has source='{}' but no version specified",
-                        slug,
-                        spec.source
-                    );
-                }
-            }
-            other => anyhow::bail!("Module '{}' has invalid source '{}'", slug, other),
-        }
-
         let missing_dependencies = spec
             .depends_on
             .as_deref()
