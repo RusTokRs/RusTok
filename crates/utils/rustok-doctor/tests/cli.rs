@@ -6647,7 +6647,7 @@ fn report_outputs_reject_hard_links_and_dangling_symlinks_before_writing() {
 fn markdown_escapes_unusual_source_paths() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
-    let name = "pipe|tick`\nline.rs";
+    let name = "pipe|tick`\n\t\u{202e}line.rs";
     fs::write(root.join(name), "include!(\"local.rs\");\n").unwrap();
     let output = doctor(
         root,
@@ -6657,8 +6657,16 @@ fn markdown_escapes_unusual_source_paths() {
     let json: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json["findings"][0]["file"], name);
     let markdown = fs::read_to_string(root.join("out.md")).unwrap();
-    assert!(markdown.contains("`pipe\\|tick'\\nline.rs:1`"));
+    assert!(markdown.contains("`pipe\\|tick'\\n\\t\\u{202e}line.rs:1`"));
     assert!(!markdown.contains(name));
+    for control in ['\t', '\u{202e}'] {
+        assert!(!markdown.contains(control));
+    }
+    let output = doctor(root, &["--path", name]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("pipe|tick`\\n\\t\\u{202e}line.rs"));
+    assert!(!text.contains('\u{202e}'));
 }
 
 #[test]

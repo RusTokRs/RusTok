@@ -4260,6 +4260,21 @@ No runtime or gate changes; full workspace/runtime tests remain
 with maintainer. D07.7 evidence-led; D08 conditional on managed
 Rust CodeQL evidence.
 
+### D06.5/D09: consistent human-readable report display — 2026-12-25
+
+Input main `86565be6a80b0ff698ff1bfefd33a40cf723fb95`. Ordinary text
+and Markdown previously used different control-character policies from
+the security location projection. Reuse a single display-control predicate
+for these presentation boundaries, retaining existing Markdown separator
+and prose escaping and ordinary JSON/CSV location identity. This is report
+maintenance, not a new scanner rule, security profile or gate.
+
+Focused controls cover Unicode text, display separators and controls in
+text and Markdown values, unusual source-path rendering through the CLI,
+and the unchanged security location projection. The exact-source targeted
+GitHub Actions checks are pending; no full package/workspace suite or
+external analyzer run is claimed.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

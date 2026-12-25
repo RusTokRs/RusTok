@@ -841,10 +841,11 @@ untracked reports can still be updated) or outside the checkout, then
 review and explicitly copy any report intended for version control.
 These conflicts return exit code 2 before any report is written. The
 preflight is not a lock against concurrent filesystem or index changes.
-Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and line breaks in source paths and content, while machine-readable reports retain the original values.
+Existing destinations must be regular files; dangling output symlinks and multiply linked destinations on Unix are rejected before reports are written. Markdown escapes table separators and display-control characters in source paths and content, while machine-readable reports retain the original values.
 Markdown includes the diagnostic message separately from its recommendation,
-with prose escaped for literal display. Text reports escape control characters
-in report data; JSON and CSV retain original values. GitHub annotations include
+with prose escaped for literal display. Text and Markdown use the same control,
+Unicode line/paragraph separator and bidirectional character classification as
+security location displays. Ordinary JSON and CSV retain original values. GitHub annotations include
 remediation guidance when used with `--suggest-fixes`.
 GitHub annotations and JSON use separate invocations. Unknown or ambiguous
 crate selectors return an operational error.

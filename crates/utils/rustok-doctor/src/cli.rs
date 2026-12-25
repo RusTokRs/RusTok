@@ -753,9 +753,7 @@ fn selected_finding(options: &Options, finding: &Finding) -> bool {
 fn security_display_path(path: &str) -> String {
     let mut escaped = String::with_capacity(path.len());
     for ch in path.chars() {
-        if ch.is_control()
-            || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
+        if report::display_control(ch) {
             escaped.extend(ch.escape_default());
         } else {
             escaped.push(ch);
