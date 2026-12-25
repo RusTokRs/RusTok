@@ -4432,10 +4432,18 @@ existing bounded syntax check. Unrecognized highlight shapes do not
 become imported findings; existing source-identity verification,
 ordinary diagnostic imports and AST-budget failure behavior are unchanged.
 
-Focused regressions cover a real CLI import using a consistent highlighted
-statement versus an inconsistent reported column, synthetic disjoint
-ranges, the existing multi-line and Unicode controls, and selected versus
-unselected syntax admission. Exact-revision CI evidence is pending.
+**Verification:** [Doctor Focused Tests run 51708827325](https://github.com/RusTokRs/RusTok/actions/runs/51708827325)
+(job 159847769716) on `d5ae852683a7d113ccbdfee19d2966c3daef9f9f`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::unused_results_import_requires_option_and_exact_discarded_ok_span`,
+`cargo_diagnostics_require_contiguous_highlight_for_discarded_option`,
+and `cargo_diagnostics_bound_highlight_parser_and_skip_unselected_fragments`.
+They cover the CLI import with consistent versus inconsistent coordinates,
+disjoint ranges, Unicode and multiline controls, and selected versus
+unselected syntax admission. The three commands took approximately
+24 seconds including compilation. Repository Ruleset Contract and
+automatic Rust Formatting passed. No full package/workspace tests,
+Clippy, local build or external analyzer was run.
 
 ### Verified state
 
