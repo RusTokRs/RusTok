@@ -1352,9 +1352,28 @@ tests are run only through the scoped CI workflow.
   owner/resource/field identities, sparse and terminal cursor pages,
   order/size/scope/cycle/stall negative controls, propagated timeout, required
   and optional Unicode text bounds, and redacted negative diagnostics.
-- [ ] Record exact scoped public and out-of-workspace CI results, feature
+- [x] Record exact scoped public and out-of-workspace CI results, feature
   graphs, and dev-only consumer selection. Existing real owner/host
   PostgreSQL integration remains separate evidence.
+
+Exact [run 51750583345](https://github.com/RusTokRs/RusTok/actions/runs/51750583345)
+on `348d731e4dd91337da81e09b7be754fb6ce29335` succeeded. Actual
+execution: 61 strict Rust cases (33 library, three calls, one contract
+surface, three events, 14 fixtures, one independent consumer, six
+response); seven opt-in Translation provider conformance cases; one
+external minimal Cargo consumer and seven external opt-in Translation
+provider cases; one default and one explicit mock-fallback case; 24
+doctests. Total: 102 passed, zero failed, zero ignored. Six Python
+guard regressions, architecture guard, exact checked-out SHA, formatting
+and all-feature library Clippy passed. Default and strict dependency trees
+excluded the Translation target SPI; the explicit feature activated it.
+The 25 actual owner import paths across six dev consumers passed the
+feature-selection guard. Both distinct external manifests used the locked
+SDK foundation/public ports and locale patches without a concrete module
+runtime; their resolved graphs confirmed absence/presence of the optional
+contract as selected. Workflow quality and repository ruleset checks
+also passed. This verifies the public assertions and independent checkout
+consumer, not real owner/host PostgreSQL integration or registry publication.
 
 Base `615b357d64d68865cbbc32ab7ec2ffb82bc4478c`: source inventory
 found 25 direct import files across six dev consumers. Pinned rustfmt,
