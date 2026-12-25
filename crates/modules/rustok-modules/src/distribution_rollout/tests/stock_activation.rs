@@ -2330,7 +2330,33 @@ impl StockActivation {
 
         let result = self.cli("update-activate-plan", &cfg, &key_text).await;
         let plan: Value = cli_json(result);
-        assert_eq!(plan["lease"], serde_json::to_value(renewed).unwrap());
+        // Renewal returns a fresh, shorter transport budget at settlement;
+        // activation inspection returns the original durable issue time.
+        // Match the exact persisted lease and observation, allowing only
+        // that intentional clock-sample difference from the renewal reply.
+        let tx = db.begin().await.unwrap();
+        let stored =
+            super::super::native_serving::load_serving_lease(&tx, rollout, renewed.lease_key)
+                .await
+                .unwrap()
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(plan["lease"], serde_json::to_value(&stored.lease).unwrap());
+        assert_eq!(plan["executor_id"], json!(stored.executor_id));
+        assert_eq!(
+            plan["observation_digest"],
+            json!(stored.last_observation_digest)
+        );
+        assert!(stored.lease.issued_at <= renewed.issued_at);
+        assert!(stored.lease.remaining_window().is_some());
+        assert!(renewed.remaining_window().is_some());
+        assert_eq!(
+            stored.lease,
+            ModuleStaticNativeServingLease {
+                issued_at: stored.lease.issued_at,
+                ..renewed.clone()
+            }
+        );
         let payload = json!({
             "contract": "rustok.core_update_activation",
             "rollout_id": rollout, "lease_key": renewed.lease_key,

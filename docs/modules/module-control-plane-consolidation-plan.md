@@ -1731,8 +1731,14 @@ rollback without relying on workspace source composition.
   races) and a real disposable HTTPS OCI registry publication/digest-readback
   round-trip with strict certificate verification. These are meaningful
   component and owner proofs, not mounted production OCI/verifier/RBAC/CAS
-  composition or observed stock activation. Authenticated registry, worker,
-  browser, storage and real traffic/recovery end-to-end proof remain pending.
+  composition. The subsequent scoped stock rehearsal on `81ed39c985` passed
+  on independently linked Content debug server/CLI, real mTLS controller,
+  disposable PostgreSQL 17.12 and actual node-agent successor supervision:
+  the CLI/owner activation scenario and managed launch-through-activation
+  cutover both passed. It observed continuous serving on the same process
+  and port; the predecessor stop, schema and Recovery evidence were fixtures.
+  Authenticated production registry, signed production artifacts, production
+  placement, two-artifact migration and real Recovery cutover remain pending.
   See the [Modules implementation plan](../../crates/modules/rustok-modules/docs/implementation-plan.md)
   for the exact scoped regression evidence and fixture repairs.
 - [x] Revalidate the exact admitted graph before plain/governed activation and
