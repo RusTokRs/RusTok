@@ -441,8 +441,10 @@ preflight applies the same framing check to the tracked-file listing.
 An empty response is valid and literal path bytes are preserved. Baseline tree selection
 ignores symlinks and Git links to submodule commits, even at Rust source or
 Cargo.toml paths; they cannot supply old source or manifest blobs.
-Tree record paths and blob IDs borrow the bounded capture during selection;
-only retained entries are copied after admission. A root probe can fall back to the
+Baseline tree and staged index record paths borrow the bounded capture during
+selection; retained entries are copied after admission. Staged manifest changes
+still read the necessary old and new manifest blobs to compare context.
+A root probe can fall back to the
 working directory when Git is unavailable or returns a nonzero status,
 but not when its output capture failed. Each lazy `cat-file --batch`
 child sets `core.deltaBaseCacheLimit=8m` for that command only, including
