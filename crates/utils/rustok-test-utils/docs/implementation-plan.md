@@ -2422,7 +2422,7 @@ the SDK's resolved dependency versions. Registry publication remains separate.
   `git-fresh` profile, keeping the seeded profile's exact registry version
   guard intact, and provide a consumer lock/manifest/test artifact for
   reproducibility. Document the first-use recipe and limits.
-- [ ] Verify the fresh profile's six exact runtime cases through GitHub
+- [x] Verify the fresh profile's six exact runtime cases through GitHub
   Actions, unchanged lock checksum after all six tests, uploaded reproducible
   consumer and all existing public profiles. Record the tested revision,
   fresh lock identity and counts.
@@ -2436,11 +2436,41 @@ requirements, asserts lock absence before resolution, admits the exact Git
 source and crates.io checksummed packages, verifies the owner-neutral host
 dependency graph and strict/default feature selection, then runs with
 `--locked`. The generated manifest, lock, lock checksum and public integration
-test sources are retained as an Actions artifact for 14 days. The source
+test sources are retained as an Actions artifact with 14 days requested
+(subject to GitHub's actual retention). The source
 workflow still preserves locked-version admission in the seven seeded
 profiles. No registry package has been published, no new dependency versions have
 been forcibly pinned for third-party consumers, and no future registry
 compatibility or full feature-matrix claim follows from a single fresh graph.
+
+The [public boundary run 51809891782](https://github.com/RusTokRs/RusTok/actions/runs/51809891782)
+on `a197faea9973cef323058806294304fc98fa7214` passed **199 Rust test
+invocations**, zero failed or ignored, including the seven seeded profiles
+and all six exact fresh Git cases. The job confirmed an absent initial lock,
+458 resolved lock entries, the exact pinned Git source including both Fluent
+patches, owner-neutral host dependency closure, and strict/default features
+with both utility and Core fallback disabled. All five event probes and the
+private-schema/typed request/rollback/response case passed on the freshly
+resolved graph. The generated consumer lock's SHA-256 was
+`a682354a75aca9258966b887f8021d2dabcbe63fe7b5782c4a52d41b9fe3530c`;
+the checksum check passed after the tests.
+
+The [reproducible consumer ZIP](https://github.com/RusTokRs/RusTok/actions/runs/51809891782/artifacts/17859380008)
+(artifact ID `17859380008`) uploaded five files successfully: Cargo.toml,
+Cargo.lock, lock.sha256 and the two integration test sources. Artifact ZIP
+SHA-256: `542c9d19b72a109b4efa0a5b34e4f02eda0f34a71b6fc0c383dd7b734b0d0da8`.
+Although the workflow requests 14 days, GitHub reports that this specific
+artifact expires at 2026-12-28 15:50:27 UTC. It is temporary evidence and
+a reproducible example, not a permanent release.
+
+Scoped formatting, seven Python architecture regressions, dependency/feature
+guards, doctests and all-feature library Clippy passed.
+[Workflow Quality](https://github.com/RusTokRs/RusTok/actions/runs/51809891664)
+and the [repository ruleset contract](https://github.com/RusTokRs/RusTok/actions/runs/51809891634)
+also passed. All 111 plan checklist items are closed for the scoped work.
+Registry publication and untested integration/feature scopes remain separate.
+This last plan update is documentation only; the runtime evidence refers to
+the exact revision above.
 
 ## Verification
 
