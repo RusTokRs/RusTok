@@ -5188,6 +5188,32 @@ compilation. Automatic Rust Formatting and Repository Ruleset Contract
 passed. No full package/workspace tests, Clippy, local build or external
 analyzer was manually initiated.
 
+### D09: borrow staged index paths until retention — 2026-12-25
+
+Input main `5cb71bf0c1e97ce7102416cbb47adec13d41fefa`.
+Extend the baseline tree borrowing approach to staged raw diffs, index
+expansion and staged manifest enumeration. Index metadata and paths
+borrow each complete bounded capture, including literal Unix bytes.
+Source and manifest inventory paths are copied only after their existing
+selection and budget checks; temporary targets for old/new manifest
+context reads are still constructed when required. Preserve ordering,
+boundary lookup, metadata validation and accounting. No measured RSS or
+throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51784484174](https://github.com/RusTokRs/RusTok/actions/runs/51784484174)
+(job 160091327989) on `30f757c03a2de51f5da7b42ae448c52009553a27`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::index::tests::index_records_borrow_paths_and_preserve_literal_bytes`,
+`discovery::index::tests::staged_budget_charges_owned_record_and_unique_boundaries_before_insertion`,
+and `staged_manifest_only_review_uses_index_context_and_nested_boundaries`.
+The unit control verifies borrowed metadata and Unix path pointer identity,
+literal non-UTF-8 bytes and missing separator rejection. The existing
+controls preserve exact budget admission and staged nested manifest
+boundaries. Test commands took about 24 seconds including compilation.
+Automatic Rust Formatting and Repository Ruleset Contract passed.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
