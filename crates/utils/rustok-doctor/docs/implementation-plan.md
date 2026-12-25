@@ -4323,10 +4323,19 @@ before parsing or writing any inventory. Ordinary coverage JSON now
 streams through the same serializer entry point used by security
 coverage, retaining its schema and formatting.
 
-Focused checks cover both projections at the admission boundary and
-their existing real-catalog inventory reconciliation; exact-revision
-CI evidence is pending. No new diagnostic, rule semantics, external
-tool integration, general CI trigger or scanner gate is introduced.
+**Verification:** [Doctor Focused Tests run 51705138108](https://github.com/RusTokRs/RusTok/actions/runs/51705138108)
+(job 159835636385) on `24c00797a6c820675174d3789b21142a87039564`
+passed Doctor formatting and exactly three CLI tests, one test per
+invocation and zero failures:
+`coverage_catalog_admission_is_bounded_for_both_projections`,
+`coverage_reports_the_repository_catalog_and_detects_missing_documentation`,
+and `security_coverage_reconciles_every_rule_with_family_and_full_catalog`.
+The three test commands completed in approximately 12 seconds, including
+compilation. Repository Ruleset Contract passed; the separate automatic
+Rust Formatting run was cancelled. No full package/workspace test suite,
+local build, Clippy or external analyzer was run. No new diagnostic, rule
+semantics, external tool integration, general CI trigger or scanner gate
+is introduced.
 
 ### Verified state
 
