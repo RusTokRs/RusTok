@@ -956,7 +956,11 @@ working-tree capture.
 Doctor imports the [cataloged lint codes](../../../../docs/standards/logic-hygiene-patterns.md#rustc-and-clippy-diagnostics)
 from warning or error diagnostics at primary spans. It matches source paths
 against the current selection, resolving existing filesystem path aliases when
-an exact path does not match. It checks reported lines against current source and
+an exact path does not match. The selected-path index has a separate
+32 MiB accounted budget for distinct absolute and canonical path keys
+and map-record slots. An exact path takes precedence over canonical
+aliases; duplicate keys are charged once. An over-limit index fails
+before importing records. It checks reported lines against current source and
 deduplicates the same lint at the same file, line, and column across build targets.
 Individual JSON records are admitted up to 4 MiB (including line ending);
 oversized records are rejected without deserializing a prefix. The complete

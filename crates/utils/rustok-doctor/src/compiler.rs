@@ -17,6 +17,9 @@ const MAX_CARGO_CAPTURE_BYTES: usize = 512 * 1024 * 1024;
 const MAX_CARGO_RECORDS: usize = 1_000_000;
 const MAX_IMPORT_OBSERVATIONS: usize = 100_000;
 const MAX_IMPORT_EVIDENCE_BYTES: usize = 32 * 1024 * 1024;
+// Exact and canonical selected paths can be longer than the original
+// selection records (including the repeated workspace root).
+const MAX_SELECTED_PATH_BYTES: usize = 32 * 1024 * 1024;
 // Observation keys do not contain the full selected path or rendered lint
 // text. Bound the expanded findings independently before cloning them.
 const MAX_IMPORTED_FINDING_BYTES: usize = 32 * 1024 * 1024;
@@ -30,6 +33,7 @@ struct ImportLimits {
     records: usize,
     observations: usize,
     evidence_bytes: usize,
+    selected_path_bytes: usize,
     aliases: usize,
     alias_bytes: usize,
 }
@@ -40,9 +44,40 @@ const IMPORT_LIMITS: ImportLimits = ImportLimits {
     records: MAX_CARGO_RECORDS,
     observations: MAX_IMPORT_OBSERVATIONS,
     evidence_bytes: MAX_IMPORT_EVIDENCE_BYTES,
+    selected_path_bytes: MAX_SELECTED_PATH_BYTES,
     aliases: MAX_CACHED_ALIASES,
     alias_bytes: MAX_CACHED_ALIAS_BYTES,
 };
+
+fn selected_path_bytes(path: &Path) -> usize {
+    std::mem::size_of::<(PathBuf, &PathBuf)>().saturating_add(path.as_os_str().len())
+}
+
+fn retain_selected_path<'a>(
+    selected: &mut BTreeMap<PathBuf, &'a PathBuf>,
+    remaining: &mut usize,
+    path: PathBuf,
+    target: &'a PathBuf,
+    exact: bool,
+) -> Result<(), String> {
+    use std::collections::btree_map::Entry;
+    match selected.entry(path) {
+        Entry::Occupied(mut entry) => {
+            // An exact path takes priority over a canonical alias;
+            // canonical aliases keep the first existing mapping.
+            if exact {
+                entry.insert(target);
+            }
+        }
+        Entry::Vacant(entry) => {
+            *remaining = remaining
+                .checked_sub(selected_path_bytes(entry.key()))
+                .ok_or("Cargo selected source path index exceeds import budget")?;
+            entry.insert(target);
+        }
+    }
+    Ok(())
+}
 
 pub(crate) struct CargoDiagnostics {
     pub build_succeeded: bool,
@@ -424,12 +459,28 @@ impl CargoDiagnostics {
         input: impl Read,
     ) -> Result<Self, String> {
         let mut selected = BTreeMap::new();
+        let mut remaining_selected_paths = limits.selected_path_bytes;
         for target in targets {
             let path = root.join(&target.path);
             let canonical =
                 fs::canonicalize(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            selected.insert(path, &target.path);
-            selected.entry(canonical).or_insert(&target.path);
+            retain_selected_path(
+                &mut selected,
+                &mut remaining_selected_paths,
+                path,
+                &target.path,
+                true,
+            )
+            .and_then(|()| {
+                retain_selected_path(
+                    &mut selected,
+                    &mut remaining_selected_paths,
+                    canonical,
+                    &target.path,
+                    false,
+                )
+            })
+            .map_err(|error| format!("{}: {error}", target.path.display()))?;
         }
         // Cache resolutions of non-exact span paths across repeated diagnostics.
         let mut aliases = BTreeMap::new();
@@ -726,6 +777,89 @@ mod tests {
             .unwrap()
             .contains("capture.jsonl:4: Cargo capture exceeds")
         );
+    }
+
+    #[test]
+    fn cargo_import_bounds_selected_path_index_and_preserves_exact_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let target = Target {
+            path: PathBuf::from("selected.rs"),
+            blob: None,
+        };
+        let absolute = root.join(&target.path);
+        fs::write(&absolute, "fn example() {}").unwrap();
+        let canonical = fs::canonicalize(&absolute).unwrap();
+        let bytes = selected_path_bytes(&absolute)
+            + if canonical == absolute {
+                0
+            } else {
+                selected_path_bytes(&canonical)
+            };
+        let capture = br#"{"reason":"build-finished","success":true}"#;
+        let path = root.join("capture.jsonl");
+        let targets = [target];
+        let limits = ImportLimits {
+            selected_path_bytes: bytes,
+            ..IMPORT_LIMITS
+        };
+        assert!(
+            CargoDiagnostics::read_capture(&root, &path, &targets, limits, capture.as_slice())
+                .unwrap()
+                .build_succeeded
+        );
+        let below = ImportLimits {
+            selected_path_bytes: bytes - 1,
+            ..limits
+        };
+        let error =
+            CargoDiagnostics::read_capture(&root, &path, &targets, below, capture.as_slice())
+                .err()
+                .unwrap();
+        assert!(error.contains("selected source path index exceeds import budget"));
+
+        let first = PathBuf::from("first.rs");
+        let second = PathBuf::from("second.rs");
+        let mut selected = BTreeMap::new();
+        let mut remaining = selected_path_bytes(&absolute);
+        retain_selected_path(
+            &mut selected,
+            &mut remaining,
+            absolute.clone(),
+            &first,
+            false,
+        )
+        .unwrap();
+        retain_selected_path(
+            &mut selected,
+            &mut remaining,
+            absolute.clone(),
+            &second,
+            false,
+        )
+        .unwrap();
+        assert_eq!(selected[&absolute], &first);
+        retain_selected_path(
+            &mut selected,
+            &mut remaining,
+            absolute.clone(),
+            &second,
+            true,
+        )
+        .unwrap();
+        assert_eq!(selected[&absolute], &second);
+        assert_eq!(remaining, 0);
+        assert!(
+            retain_selected_path(
+                &mut selected,
+                &mut remaining,
+                root.join("other.rs"),
+                &first,
+                true,
+            )
+            .is_err()
+        );
+        assert_eq!(selected.len(), 1);
     }
 
     #[test]
