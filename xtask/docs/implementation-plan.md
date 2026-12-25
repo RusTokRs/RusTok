@@ -217,7 +217,12 @@ contain only their owner. [Module plan run 51832359175](https://github.com/RusTo
 and [inventory run 51832359100](https://github.com/RusTokRs/RusTok/actions/runs/51832359100)
 passed their exact cases and CLI checks too. All three runs only failed scoped
 formatting in the new graph source; fix `a347355f07c8bc64980ac47dacd4cf67ebc74abe`
-addresses the reported hunks; its rerun remains pending.
+addresses the reported hunks. [Graph rerun 51832973547](https://github.com/RusTokRs/RusTok/actions/runs/51832973547)
+passed both exact cases, all live owner-tree controls and scoped xtask formatting.
+The exact graph source also passed local Rust 1.100.1 `rustfmt --check --edition 2024`.
+The separate workspace-wide formatting run still reports pre-existing Search,
+server metrics and Distribution test formatting; those concurrent owner paths
+are not changed by this increment.
 
 - [ ] Compare clean and incremental elapsed time, peak memory and package
   counts on the same machine and revision. Inspect [server features](../../apps/server/Cargo.toml),
