@@ -1529,7 +1529,7 @@ registry publication and module admission were not executed.
   contract data; test the same public redaction case in an independent
   Cargo consumer. Exercise both busy and poisoned locks and capture the
   actual rejected publication trace with a test-local subscriber.
-- [ ] Record exact CI counts, trace/lock/public independent fixture proof,
+- [x] Record exact CI counts, trace/lock/public independent fixture proof,
   format and feature isolation. No production/host audit is implied.
 
 Base `f050c2d80aa8fea463af432838068f21afe5854c`: repository-wide
@@ -1538,6 +1538,28 @@ no-deps metadata, seven architecture regressions, architecture and
 remediation dependency/diff guards, and workflow YAML/shell/Python syntax
 passed. No local Rust runtime tests were run; targeted CI is the runtime
 proof. This changes diagnostics, not runtime admission or delivery.
+
+Exact [public run 51762838367](https://github.com/RusTokRs/RusTok/actions/runs/51762838367)
+on `a9be231d1124cb8f32b767beabce620a4c5148a1` succeeded: 121 Rust
+cases passed, zero failed or ignored. The two new library tests
+`debug_does_not_wait_for_busy_or_poisoned_recorders` and
+`rejected_publication_trace_does_not_format_payload` passed, as did the
+public recorder Debug test in both the workspace and the independent
+minimal Cargo consumer. The previous 117 cases were repeated. Seven
+Python regressions, all five independently resolved dependency profiles,
+scoped formatting, all-feature library Clippy, lock and checkout checks
+passed. The separate [owner run 51762838517](https://github.com/RusTokRs/RusTok/actions/runs/51762838517)
+on the same revision completed all six exact tests (Order creation,
+Pages unpublished save/restore, Taxonomy read, and Outbox nontransactional
+rejection/commit/rollback), each 1 passed, 0 failed, 0 ignored; graph
+guards confirmed the intended strict/opt-in profiles. Workflow Quality
+([51762838507](https://github.com/RusTokRs/RusTok/actions/runs/51762838507))
+and repository ruleset ([51762838380](https://github.com/RusTokRs/RusTok/actions/runs/51762838380))
+passed. Repository-wide [formatting 51762838335](https://github.com/RusTokRs/RusTok/actions/runs/51762838335)
+failed only on unrelated concurrent edits in `rustok-modules/src/settings.rs`
+and `rustok-doctor/src/discovery.rs`. Pinned formatting for the changed
+Core and utility Rust files passed. No full owner/host/production suite
+was run.
 
 ## Verification
 
