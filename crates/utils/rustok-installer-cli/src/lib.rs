@@ -1246,34 +1246,18 @@ impl InstallerCommandProvider {
                 "{DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE}: {DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE}"
             )));
         }
-        let plan = parse_install_plan(args)?;
-        let registry = rustok_distribution::build_registry();
-        plan.modules
-            .validate_admitted(
-                |slug| registry.contains(slug),
-                |slug| registry.is_core(slug),
-            )
-            .map_err(input)?;
+        let plan = parse_install_plan(args, Some(dry_run))?;
+        let apply_options = parse_apply_options(args)?;
         let report = rustok_installer::evaluate_preflight_with_host_capabilities(
             &plan,
             deployment_available,
             SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
         );
-        if dry_run {
-            return Ok(
-                CommandOutcome::success("Installer apply dry run completed").with_data(
-                    serde_json::json!({
-                        "passed": report.passed(),
-                        "report": report,
-                        "redacted_plan": redact_install_plan(&plan),
-                    }),
-                ),
-            );
-        }
-        if !report.passed() {
-            return Err(failed("installer preflight failed"));
+        if dry_run || !report.passed() {
+            return Ok(render_install_preflight(&plan, report, dry_run));
         }
 
+        let registry = rustok_distribution::build_registry();
         let importer = CliStarterDemoImporter;
         let composition = rustok_distribution::composition_identity();
         let static_settings = InstallerStaticModuleSettings::new(
@@ -1287,7 +1271,7 @@ impl InstallerCommandProvider {
             .with_deployment(deployment)
             .with_static_settings(&static_settings)
             .with_demo_importer(&importer);
-        let output = execute_install_apply(&ports, plan, parse_apply_options(args)?)
+        let output = execute_install_apply(&ports, plan, apply_options)
             .await
             .map_err(failed)?;
         Ok(CommandOutcome::success("Installer apply completed")
@@ -1495,7 +1479,8 @@ fn option(options: &serde_json::Value, name: &str) -> Option<String> {
 }
 
 fn install_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
-    let plan = parse_install_plan(args)?;
+    let plan = parse_install_plan(args, None)?;
+    plan.topology.validate().map_err(input)?;
     Ok(CommandOutcome::success("Installer plan validated")
         .with_data(serde_json::json!({ "redacted_plan": redact_install_plan(&plan) })))
 }
@@ -1504,30 +1489,33 @@ fn install_preflight_command(
     args: &serde_json::Value,
     deployment: &InstallerDeployment,
 ) -> CliCoreResult<CommandOutcome> {
-    let plan = parse_install_plan(args)?;
-    let registry = rustok_distribution::build_registry();
-    plan.modules
-        .validate_admitted(
-            |slug| registry.contains(slug),
-            |slug| registry.is_core(slug),
-        )
-        .map_err(input)?;
+    let plan = parse_install_plan(args, None)?;
     let report = rustok_installer::evaluate_preflight_with_host_capabilities(
         &plan,
         deployment.supports_distribution_deployment(),
         SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
     );
+    Ok(render_install_preflight(&plan, report, false))
+}
+
+fn render_install_preflight(
+    plan: &InstallPlan,
+    report: rustok_installer::PreflightReport,
+    dry_run: bool,
+) -> CommandOutcome {
     let passed = report.passed();
-    let outcome = if passed {
+    let outcome = if dry_run {
+        CommandOutcome::success("Installer apply dry run completed")
+    } else if passed {
         CommandOutcome::success("Installer preflight passed")
     } else {
         CommandOutcome::failure(1, "Installer preflight failed")
     };
-    Ok(outcome.with_data(serde_json::json!({
+    outcome.with_data(serde_json::json!({
         "passed": passed,
         "report": report,
-        "redacted_plan": redact_install_plan(&plan),
-    })))
+        "redacted_plan": redact_install_plan(plan),
+    }))
 }
 
 fn parse_apply_options(args: &serde_json::Value) -> Result<InstallApplyOptions, CliCoreError> {
@@ -1562,8 +1550,133 @@ fn parse_apply_options(args: &serde_json::Value) -> Result<InstallApplyOptions, 
     })
 }
 
-fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreError> {
+/// Validate normalized CLI inputs before resolving a receipt or target. An
+/// explicitly supplied option is never treated as absent just because its
+/// value has the wrong type. Secrets are never included in error messages.
+fn validate_install_options(
+    args: &serde_json::Value,
+    apply_dry_run: Option<bool>,
+) -> Result<(), CliCoreError> {
+    const TEXT_OPTIONS: &[&str] = &[
+        "root",
+        "database_url",
+        "database_secret_ref",
+        "admin_password",
+        "admin_password_ref",
+        "topology",
+        "event_delivery",
+        "base_distribution_receipt",
+        "base_distribution_public_key",
+        "environment",
+        "profile",
+        "database_engine",
+        "tenant_slug",
+        "tenant_name",
+        "admin_email",
+        "enable_modules",
+        "disable_modules",
+        "seed_profile",
+        "secrets_mode",
+    ];
+    const APPLY_TEXT_OPTIONS: &[&str] = &["lock_owner", "lock_ttl_secs", "pg_admin_url"];
+    let options = args["options"]
+        .as_object()
+        .ok_or_else(|| input("installer requires a normalized options object"))?;
+    if args
+        .get("positionals")
+        .is_some_and(|values| !values.as_array().is_some_and(Vec::is_empty))
+    {
+        return Err(input("installer plan does not accept positional arguments"));
+    }
+
+    for (name, value) in options {
+        if TEXT_OPTIONS.contains(&name.as_str())
+            || (apply_dry_run.is_some() && APPLY_TEXT_OPTIONS.contains(&name.as_str()))
+        {
+            if !value.as_str().is_some_and(|text| !text.trim().is_empty()) {
+                return Err(input(format!(
+                    "installer option --{} requires a nonempty value",
+                    name.replace('_', "-")
+                )));
+            }
+        } else if matches!(name.as_str(), "create_database" | "import_demo_data") {
+            parse_install_bool(&args["options"], name).map(|_| ())?;
+        } else if name == "dry_run" && apply_dry_run == Some(true) && value.as_bool() == Some(true)
+        {
+            // The normalized runner request is the execution authority.
+        } else {
+            return Err(input("unsupported or inconsistent installer plan option"));
+        }
+    }
+    Ok(())
+}
+
+fn parse_install_bool(
+    options: &serde_json::Value,
+    name: &str,
+) -> Result<Option<bool>, CliCoreError> {
+    let Some(value) = options.get(name) else {
+        return Ok(None);
+    };
+    value
+        .as_bool()
+        .or_else(|| match value.as_str() {
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            _ => None,
+        })
+        .map(Some)
+        .ok_or_else(|| {
+            input(format!(
+                "installer option --{} must be true or false",
+                name.replace('_', "-")
+            ))
+        })
+}
+
+fn install_module_csv(
+    options: &serde_json::Value,
+    name: &str,
+) -> Result<Vec<String>, CliCoreError> {
+    let Some(value) = option(options, name) else {
+        return Ok(Vec::new());
+    };
+    value
+        .split(',')
+        .map(|part| {
+            let slug = part.trim();
+            if slug.is_empty() {
+                return Err(input("empty installer module selection item"));
+            }
+            Ok(slug.to_owned())
+        })
+        .collect()
+}
+
+fn validated_install_module_selection(
+    options: &serde_json::Value,
+) -> Result<ModuleSelection, CliCoreError> {
+    let selection = ModuleSelection {
+        enable: install_module_csv(options, "enable_modules")?,
+        disable: install_module_csv(options, "disable_modules")?,
+    };
+    let registry = rustok_distribution::build_registry();
+    selection
+        .validate_admitted(
+            |slug| registry.contains(slug),
+            |slug| registry.is_core(slug),
+        )
+        .map_err(input)?;
+    Ok(selection)
+}
+
+fn parse_install_plan(
+    args: &serde_json::Value,
+    apply_dry_run: Option<bool>,
+) -> Result<InstallPlan, CliCoreError> {
+    validate_install_options(args, apply_dry_run)?;
     let options = &args["options"];
+    let modules = validated_install_module_selection(options)?;
     let database_url = secret_option(options, "database_url", "database_secret_ref")?;
     let admin_password = secret_option(options, "admin_password", "admin_password_ref")?;
     let topology_mode = option(options, "topology")
@@ -1636,7 +1749,7 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
                 .map_err(input)?
                 .unwrap_or(DatabaseEngine::Postgres),
             url: database_url,
-            create_if_missing: options["create_database"].as_bool().unwrap_or(false),
+            create_if_missing: parse_install_bool(options, "create_database")?.unwrap_or(false),
         },
         tenant: TenantBootstrap {
             slug: option(options, "tenant_slug").unwrap_or_else(|| "demo".to_string()),
@@ -1646,10 +1759,7 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
             email: option(options, "admin_email").unwrap_or_else(|| "admin@local".to_string()),
             password: admin_password,
         },
-        modules: ModuleSelection {
-            enable: csv_option(options, "enable_modules"),
-            disable: csv_option(options, "disable_modules"),
-        },
+        modules,
         topology,
         seed_profile,
         import_demo_data,
@@ -1667,6 +1777,13 @@ fn secret_option(
     plaintext_name: &str,
     reference_name: &str,
 ) -> Result<SecretValue, CliCoreError> {
+    if options.get(plaintext_name).is_some() && options.get(reference_name).is_some() {
+        return Err(input(format!(
+            "installer options --{} and --{} are mutually exclusive",
+            plaintext_name.replace('_', "-"),
+            reference_name.replace('_', "-")
+        )));
+    }
     if let Some(value) = option(options, plaintext_name) {
         return Ok(SecretValue::Plaintext { value });
     }
@@ -1686,22 +1803,7 @@ fn parse_install_seed_intent(options: &serde_json::Value) -> CliCoreResult<(Seed
         .map(SeedProfile::parse_cli_value)
         .transpose()
         .map_err(input)?;
-    let requested = options
-        .get("import_demo_data")
-        .filter(|value| !value.is_null())
-        .map(|value| {
-            value
-                .as_bool()
-                .or_else(|| {
-                    value.as_str().and_then(|raw| match raw {
-                        "true" => Some(true),
-                        "false" => Some(false),
-                        _ => None,
-                    })
-                })
-                .ok_or_else(|| input("import_demo_data must be true or false"))
-        })
-        .transpose()?;
+    let requested = parse_install_bool(options, "import_demo_data")?;
     // Only an explicit opt-out conflicts with a legacy Dev profile.
     // Content import can be selected alongside Minimal without Dev.
     if profile == Some(SeedProfile::Dev) && requested == Some(false) {
@@ -1745,8 +1847,13 @@ fn failed(error: impl std::fmt::Display) -> CliCoreError {
 }
 #[cfg(test)]
 mod tests {
-    use super::{RuntimeComposition, SeedProfile, command_provider, parse_install_seed_intent};
-    use rustok_cli_core::CommandRequest;
+    use super::{
+        RuntimeComposition, SeedProfile, command_provider, parse_install_plan,
+        parse_install_seed_intent,
+    };
+    use rustok_cli_core::{CliCoreError, CommandRequest};
+    use std::path::Path;
+    use uuid::Uuid;
 
     fn signed_base_distribution_receipt(
         now: chrono::DateTime<chrono::Utc>,
@@ -2038,6 +2145,165 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE));
         assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE));
+    }
+
+    fn valid_install_args(
+        receipt_path: &Path,
+        receipt_public_key: &str,
+        root: &Path,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "options": {
+                "root": root,
+                "database_url": "postgres://rustok:fixture-db-secret@localhost/rustok",
+                "admin_password": "fixture-admin-secret",
+                "base_distribution_receipt": receipt_path,
+                "base_distribution_public_key": receipt_public_key
+            },
+            "positionals": []
+        })
+    }
+
+    #[tokio::test]
+    async fn plan_preflight_and_apply_dry_run_refuse_ambiguous_inputs_before_target_mutation() {
+        let (receipt_path, public_key) = write_test_receipt();
+        let root = std::env::temp_dir().join(format!("rustok-invalid-plan-{}", Uuid::new_v4()));
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        for (options, expected) in [
+            (
+                serde_json::json!({"database_secret_ref": "env:DB_SECRET"}),
+                "mutually exclusive",
+            ),
+            (
+                serde_json::json!({"admin_password_ref": "env:ADMIN_SECRET"}),
+                "mutually exclusive",
+            ),
+            (
+                serde_json::json!({"enable_modules": "never-admitted-owner"}),
+                "not in the admitted native build",
+            ),
+            (
+                serde_json::json!({"disable_modules": "auth"}),
+                "cannot be disabled",
+            ),
+            (
+                serde_json::json!({"enable_modules": "auth,auth"}),
+                "contradictory module selection",
+            ),
+            (
+                serde_json::json!({"enable_modules": "auth", "disable_modules": "auth"}),
+                "contradictory module selection",
+            ),
+            (
+                serde_json::json!({"enable_modules": "auth,,cache"}),
+                "empty installer module selection item",
+            ),
+            (serde_json::json!({"enable_module": "auth"}), "unsupported"),
+            (
+                serde_json::json!({"environment": true}),
+                "--environment requires a nonempty value",
+            ),
+            (
+                serde_json::json!({"create_database": "maybe"}),
+                "--create-database must be true or false",
+            ),
+        ] {
+            let mut args = valid_install_args(&receipt_path, &public_key, &root);
+            args["options"]
+                .as_object_mut()
+                .unwrap()
+                .extend(options.as_object().unwrap().clone());
+            for (command, dry_run) in [("plan", false), ("preflight", false), ("apply", true)] {
+                let error = provider
+                    .execute(CommandRequest::new(
+                        "install",
+                        command,
+                        args.clone(),
+                        dry_run,
+                    ))
+                    .await
+                    .expect_err("unsafe or contradictory input must be rejected");
+                assert!(matches!(&error, CliCoreError::InvalidInput { .. }));
+                let message = error.to_string();
+                assert!(message.contains(expected), "{command}: {message}");
+                assert!(!message.contains("fixture-db-secret"));
+                assert!(!message.contains("fixture-admin-secret"));
+                assert!(!root.exists());
+            }
+        }
+        let mut positional = valid_install_args(&receipt_path, &public_key, &root);
+        positional["positionals"] = serde_json::json!(["unexpected positional"]);
+        for (command, dry_run) in [("plan", false), ("preflight", false), ("apply", true)] {
+            let error = provider
+                .execute(CommandRequest::new(
+                    "install",
+                    command,
+                    positional.clone(),
+                    dry_run,
+                ))
+                .await
+                .expect_err("installer must not silently ignore positional input");
+            assert!(
+                error
+                    .to_string()
+                    .contains("does not accept positional arguments")
+            );
+        }
+        assert!(!root.exists());
+        std::fs::remove_file(receipt_path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn plan_checks_receipt_topology_and_dry_run_validates_execution_options() {
+        let (receipt_path, public_key) = write_test_receipt();
+        let root = std::env::temp_dir().join(format!("rustok-topology-plan-{}", Uuid::new_v4()));
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        let mut args = valid_install_args(&receipt_path, &public_key, &root);
+        args["options"]["topology"] = serde_json::json!("distributed");
+        let error = provider
+            .execute(CommandRequest::new("install", "plan", args.clone(), false))
+            .await
+            .expect_err("monolith receipt cannot validate the distributed plan");
+        assert!(
+            error
+                .to_string()
+                .contains("role absent from the admitted distribution bundle")
+        );
+        let preflight = provider
+            .execute(CommandRequest::new("install", "preflight", args, false))
+            .await
+            .unwrap();
+        assert_eq!(preflight.exit_code, 1);
+        assert!(
+            preflight.data["report"]["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|issue| issue["code"] == "invalid_topology")
+        );
+
+        let mut args = valid_install_args(&receipt_path, &public_key, &root);
+        args["options"]["create_database"] = serde_json::json!("true");
+        let parsed = parse_install_plan(&args, None).unwrap();
+        assert!(parsed.database.create_if_missing);
+        args["options"]["create_database"] = serde_json::json!("false");
+        assert!(
+            !parse_install_plan(&args, None)
+                .unwrap()
+                .database
+                .create_if_missing
+        );
+
+        args["options"]["lock_ttl_secs"] = serde_json::json!("0");
+        let error = provider
+            .execute(CommandRequest::new("install", "apply", args, true))
+            .await
+            .expect_err("invalid apply lock TTL cannot pass dry-run");
+        assert!(error.to_string().contains("--lock-ttl-secs"));
+        assert!(!root.exists());
+        std::fs::remove_file(receipt_path).unwrap();
     }
 
     #[test]

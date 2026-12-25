@@ -37,7 +37,7 @@
 
 3. **`install plan`:**
    - Options: `--root`, `--database_url` or `--database_secret_ref`, `--admin_password` or `--admin_password_ref`, `--base-distribution-receipt`, `--base-distribution-public-key`.
-   - Behavior: Validates input, verifies receipt signature and composition match, and renders redacted install plan without database access.
+   - Behavior: Rejects unknown/positional/missing-value options and mutually exclusive plaintext/reference credentials, applies the shared admitted module-selection gate and verifies the signed receipt's executable composition and requested topology. Renders the redacted plan without database access.
 
 4. **`install preflight`:**
    - Behavior: Evaluates preflight policy checks (e.g. database engine, secret mode, topology) and reports diagnostic issues without modifying state.
@@ -45,7 +45,7 @@
 
 5. **`install apply` (with `--dry-run`):**
    - Options: Same as `install plan` plus `--lock-owner`, `--lock-ttl-secs`, `--pg-admin-url`.
-   - Behavior: Executes the complete installer state machine through `rustok-installer`. Dry-run mode evaluates and returns preflight report without state mutations.
+   - Behavior: Executes the complete installer state machine through `rustok-installer`. Dry-run validates apply-only execution options (including lock TTL), evaluates the same preflight gate and returns the redacted report without target mutations. Its exit 0 is preview completion; inspect `passed` for admissibility. A real apply with a composed adapter returns the same report and exit 1 on preflight refusal; an unconfigured adapter still fails before target resolution.
 
 6. **`install update-stage`:**
    - Options: An absolute installed `--root` and a local `--database-secret-ref`.
@@ -98,7 +98,7 @@
 
 ### Error Taxonomy
 - `CliCoreError::InvalidInput`: Missing required options, invalid integers, unsupported engines/environments, or invalid receipt paths.
-- `CliCoreError::CommandFailed`: Apply preflight failure, DB connection failure, or seed/migration errors.
+- `CliCoreError::CommandFailed`: Missing deployment adapter, DB connection failure, or seed/migration errors. A composed apply's static preflight rejection is a nonzero `CommandOutcome` with the redacted report.
 - `CliCoreError::UnknownCommand`: Unrecognized namespace/name dispatches.
 
 ---

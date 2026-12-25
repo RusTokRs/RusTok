@@ -224,6 +224,17 @@ performed afterwards.
    it can create it when requested.
    **Done when:** no `rustok-server install ...` parser or command path exists.
    **Verification:** CLI registry generation check and focused provider tests.
+   The CLI plan/preflight/apply-dry-run share strict normalized option and
+   admitted module-selection validation at the adapter boundary, including
+   ambiguous secret inputs, invalid booleans and missing option values.
+   Plan rejects a signed bundle lacking the requested topology roles; dry-run
+   also validates execution-only lock options. A policy refusal in real apply
+   with a composed deployment provider produces the same redacted preflight
+   report rather than an unstructured error. The pre-existing unconfigured
+   apply remains fail-closed before target resolution. The focused Core CLI
+   [preflight workflow](../../../../.github/workflows/installer-cli-preflight.yml)
+   exercises these refusals without an ambient runtime database or any actual
+   installation. Evidence is pending.
 
 4. **Implement the shared admitted-bundle installation pipeline.**
    Use this pipeline for monolith and distributed topologies. Resolve and
