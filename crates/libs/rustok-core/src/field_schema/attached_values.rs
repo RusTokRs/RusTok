@@ -2,9 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use rustok_api::{
-    PLATFORM_FALLBACK_LOCALE, build_locale_candidates, locale_tags_match, normalize_locale_tag,
-};
+use rustok_api::normalize_locale_tag;
 use serde_json::{Map, Value};
 
 use super::{CustomFieldsSchema, FieldDefinition, FlexError, validate_value_payload};
@@ -162,6 +160,7 @@ pub fn prepare_donor_attached_values_update_from_values(
 
 /// Resolves donor metadata using one schema and locale preference for a batch.
 pub struct AttachedPayloadResolver {
+    active_keys: HashSet<String>,
     localized: Option<(HashSet<String>, Vec<String>)>,
 }
 
@@ -172,23 +171,31 @@ impl AttachedPayloadResolver {
         tenant_default_locale: &str,
     ) -> Self {
         let definitions = schema.active_definitions();
+        let active_keys = definitions
+            .iter()
+            .map(|field| field.field_key.clone())
+            .collect();
         let localized = (!definitions.is_empty()).then(|| {
             let keys = definitions
                 .into_iter()
                 .filter(|definition| definition.is_localized)
                 .map(|definition| definition.field_key.clone())
                 .collect();
-            let candidates = build_locale_candidates(
-                [
-                    Some(preferred_locale),
-                    Some(tenant_default_locale),
-                    Some(PLATFORM_FALLBACK_LOCALE),
-                ],
-                true,
-            );
+            // Only the explicitly admitted locale and fallback may participate.
+            let mut candidates = Vec::new();
+            for locale in [preferred_locale, tenant_default_locale] {
+                if let Some(locale) = normalize_locale_tag(locale) {
+                    if !candidates.contains(&locale) {
+                        candidates.push(locale);
+                    }
+                }
+            }
             (keys, candidates)
         });
-        Self { localized }
+        Self {
+            active_keys,
+            localized,
+        }
     }
 
     pub fn resolve(
@@ -210,6 +217,21 @@ impl AttachedPayloadResolver {
                 Some(Value::Object(payload.clone()))
             }
         }
+    }
+    /// Explicit Flex reads expose active custom fields, never owner metadata
+    /// or historical archived values.
+    pub fn resolve_active(
+        &self,
+        shared_metadata: &Value,
+        localized_by_locale: Option<&BTreeMap<String, Map<String, Value>>>,
+    ) -> Result<Option<Value>, FlexError> {
+        require_object(shared_metadata)?;
+        let Some(Value::Object(mut values)) = self.resolve(shared_metadata, localized_by_locale)
+        else {
+            return Ok(None);
+        };
+        values.retain(|key, _| self.active_keys.contains(key));
+        Ok((!values.is_empty()).then_some(Value::Object(values)))
     }
 }
 
@@ -251,15 +273,11 @@ fn resolve_localized_values(
     // definitions may participate in locale selection or override metadata.
     let eligible =
         |values: &Map<String, Value>| values.keys().any(|key| localized_keys.contains(key));
-    let selected = candidates
-        .iter()
-        .find_map(|candidate| {
-            localized_by_locale
-                .iter()
-                .find(|(locale, values)| locale_tags_match(locale, candidate) && eligible(values))
-                .map(|(_, values)| values)
-        })
-        .or_else(|| localized_by_locale.values().find(|values| eligible(values)))?;
+    let selected = candidates.iter().find_map(|candidate| {
+        localized_by_locale
+            .get(candidate)
+            .filter(|values| eligible(values))
+    })?;
 
     Some(
         selected
@@ -571,6 +589,33 @@ mod tests {
                 .expect("resolve"),
             Some(json!({"nickname": "current", "source": "order", "bio": "fallback"}))
         );
+    }
+
+    #[test]
+    fn attached_reads_do_not_fall_back_to_unadmitted_locales_or_expose_owner_keys() {
+        let mut retired = definition("retired", false);
+        retired.is_active = false;
+        let schema = CustomFieldsSchema::new(vec![definition("bio", true), retired]);
+        let shared = json!({"source":"internal", "retired":"archived"});
+        let rows = BTreeMap::from([
+            (
+                "en".into(),
+                Map::from_iter([("bio".into(), json!("disabled"))]),
+            ),
+            (
+                "fr".into(),
+                Map::from_iter([("bio".into(), json!("unadmitted parent"))]),
+            ),
+        ]);
+        let resolver = AttachedPayloadResolver::new(&schema, "fr-CA", "gd");
+        assert_eq!(resolver.resolve(&shared, Some(&rows)), Some(shared.clone()));
+        assert_eq!(resolver.resolve_active(&shared, Some(&rows)).unwrap(), None);
+        let resolver = AttachedPayloadResolver::new(&schema, "gd", "fr");
+        assert_eq!(
+            resolver.resolve_active(&shared, Some(&rows)).unwrap(),
+            Some(json!({"bio":"unadmitted parent"}))
+        );
+        assert!(resolver.resolve_active(&json!([]), Some(&rows)).is_err());
     }
 
     #[test]

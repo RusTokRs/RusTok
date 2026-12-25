@@ -6,7 +6,7 @@ use flex_ports::{
 };
 use rustok_core::field_schema::attached_values::{
     AttachedPayloadResolver, PreparedAttachedValuesWrite, canonical_locale,
-    merge_donor_flex_metadata, prepare_attached_values_update_from_values,
+    merge_reserved_donor_metadata, prepare_attached_values_update_from_values,
     prepare_donor_attached_values_create, prepare_donor_attached_values_update_from_values,
     split_donor_metadata,
 };
@@ -674,12 +674,12 @@ impl TopicService {
             .iter()
             .any(|definition| definition.is_localized)
         {
-            return Ok(resolver.resolve(&topic.metadata, None));
+            return resolver.resolve_active(&topic.metadata, None);
         }
         let localized = read_verified_localized_batch(port, db, &scope)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        Ok(resolver.resolve(&topic.metadata, localized.get(&topic_id)))
+        resolver.resolve_active(&topic.metadata, localized.get(&topic_id))
     }
 
     /// Embedded transaction participant for Flex administration. The host
@@ -727,10 +727,8 @@ impl TopicService {
             Value::Object(exact),
             payload,
         )?;
-        let metadata = match prepared.metadata.as_ref() {
-            Some(values) => merge_donor_flex_metadata(&schema, &topic.metadata, values),
-            None => topic.metadata.clone(),
-        };
+        let (reserved, _) = split_donor_metadata(&schema, &topic.metadata);
+        let metadata = merge_reserved_donor_metadata(reserved, prepared.metadata);
         let mut active: forum_topic::ActiveModel = topic.into();
         active.metadata = Set(metadata);
         active.updated_at = Set(Utc::now().into());
@@ -1365,11 +1363,8 @@ impl TopicService {
         let deleted_topic_ids = Self::load_deleted_topic_ids(&txn, tenant_id, &topic_ids).await?;
         let schema = load_topic_custom_fields_schema(&txn, tenant_id).await?;
         let mut metadata_by_topic_id = std::collections::HashMap::new();
-        let resolver = AttachedPayloadResolver::new(
-            &schema,
-            locale,
-            fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE),
-        );
+        let resolver =
+            AttachedPayloadResolver::new(&schema, locale, fallback_locale.unwrap_or(locale));
         let needs_localized = schema
             .active_definitions()
             .iter()
@@ -1622,11 +1617,8 @@ impl TopicService {
         fallback_locale: Option<&str>,
     ) -> ForumResult<Value> {
         let schema = load_topic_custom_fields_schema(txn, tenant_id).await?;
-        let resolver = AttachedPayloadResolver::new(
-            &schema,
-            locale,
-            fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE),
-        );
+        let resolver =
+            AttachedPayloadResolver::new(&schema, locale, fallback_locale.unwrap_or(locale));
         let localized = if schema
             .active_definitions()
             .iter()

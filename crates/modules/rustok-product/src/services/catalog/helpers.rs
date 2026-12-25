@@ -1364,7 +1364,16 @@ mod product_metadata_tests {
             resolved.get("shipping_profile"),
             metadata.get("shipping_profile")
         );
-        assert_eq!(resolved.get("headline"), Some(&json!("French headline")));
+        assert!(
+            resolved.get("headline").is_none(),
+            "unadmitted stored locale must not appear"
+        );
+        let admitted = resolve_product_metadata_with_schema(
+            &db, tenant_id, product_id, &metadata, "gd", "fr", &schema,
+        )
+        .await
+        .expect("resolve with explicit fallback");
+        assert_eq!(admitted.get("headline"), Some(&json!("French headline")));
     }
 }
 

@@ -1572,7 +1572,22 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
     .unwrap();
     assert_eq!(result["delivery_note"], "careful");
     assert_eq!(result["gift_message"], "hello");
-    assert_eq!(result["source"], "order-test");
+    assert!(result.get("source").is_none());
+    let unadmitted = OrderService::read_flex_attached_values_on(
+        &txn,
+        flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")]).unwrap(),
+        )
+        .as_ref(),
+        tenant_id,
+        created.id,
+        "gd",
+        "fr-CA",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(unadmitted, serde_json::json!({"delivery_note":"careful"}));
     txn.rollback().await.unwrap();
 
     let txn = db.begin().await.unwrap();
@@ -1608,6 +1623,55 @@ async fn exercise_embedded_flex_order_commands(db: sea_orm::DatabaseConnection) 
             .await
             .unwrap()
             .is_none()
+    );
+
+    // With only a localized active definition, normalize an identical legacy
+    // inline copy even when the prepared shared envelope is absent.
+    let shared_definition = order_field_definitions::Entity::find()
+        .filter(order_field_definitions::Column::TenantId.eq(tenant_id))
+        .filter(order_field_definitions::Column::FieldKey.eq("delivery_note"))
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut shared_definition: order_field_definitions::ActiveModel = shared_definition.into();
+    shared_definition.is_active = Set(false);
+    shared_definition.update(&db).await.unwrap();
+    let row = order::Entity::find_by_id(next.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut row: order::ActiveModel = row.into();
+    row.metadata = Set(serde_json::json!({"gift_message":"selected"}));
+    row.update(&db).await.unwrap();
+    let txn = db.begin().await.unwrap();
+    OrderService::update_flex_attached_values_in_tx(
+        &txn,
+        flex::in_process_attached_values_transaction_port(
+            flex_ports::FlexDonorRegistry::owner_values([("order", "order")]).unwrap(),
+        )
+        .as_ref(),
+        tenant_id,
+        next.id,
+        "en",
+        Some(serde_json::json!({"gift_message":"changed"})),
+    )
+    .await
+    .unwrap();
+    txn.commit().await.unwrap();
+    let row = order::Entity::find_by_id(next.id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.metadata, serde_json::json!({}));
+    assert_eq!(
+        flex::load_exact_locale_values(&db, tenant_id, "order", next.id, "en")
+            .await
+            .unwrap()
+            .unwrap()["gift_message"],
+        "changed"
     );
 }
 

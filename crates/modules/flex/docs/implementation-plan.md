@@ -532,6 +532,37 @@ cache workflow passes its compiled and PostgreSQL jobs on one revision.
    checked schema evolution, multiple replicas, and logical slot isolation.
    Total: 575 distinct passing tests; 10 actual PostgreSQL tests. Contract,
    docs, ADR, FBA table and attached/service dependency graph checks passed.
+   **Owner integration review (2026-12-25):** explicit attached reads admit
+   only the selected preferred and fallback locales; active-value responses
+   exclude unrelated owner metadata, archived values and wrong-scope copies.
+   Historical inline duplicates normalize only when equal. All selected native
+   attached replacements verify actual exact-localized content, not only proof
+   identity or field membership; cleanup rejects a successful proof if any
+   values survive. Auth rejects explicit undeclared custom-field keys even
+   with no active schema. Order and Forum normalize localized-only legacy
+   copies without preserving stale inline data; Accounting preserves omitted
+   localized updates and returns typed unknown-field validation.
+   **Executed evidence:** 1,510 passing library tests (core, Flex, ports and
+   all six owner modules), 44 owner integration tests, two additional native
+   PostgreSQL library scenarios, and one selected Forum–Taxonomy distribution
+   locale regression: 1,557 distinct passing tests, including eight isolated
+   real PostgreSQL 16.13 scenarios. Tested replacement/cleanup proof corruption,
+   exact and fallback locale isolation, conflicting/equal legacy copies,
+   rollback, Product schema projection and migration, Category storage and
+   Accounting posted-journal preservation. The Forum category locale regression
+   now runs against the selected Taxonomy adapter instead of its detached
+   no-op fixture; the existing Auth JWT regression respects terminal shutdown
+   without changing production security behavior. Nine Flex source-boundary
+   tests, documentation/ADR/contract guards, and the FBA contract-table
+   guard passed. CodeGraph caller traces were cross-checked against source.
+   Other ignored PostgreSQL suites outside this Flex scope and the full mounted
+   server suite were not executed in this batch; no full second-pass
+   certification or complete owner-local evolution claim is made.
+   **Outstanding:** owner-local checked evolution needs owner-provided complete
+   stored-value proof under the same schema-generation fence as all writers.
+   Product shared/projected schema, Order and Forum ordinary and explicit writes
+   still require a selected generation-fence review before enabling that proof;
+   do not relax the present fail-closed behavior or claim full conformity.
    **Follow-up:** owner-local verification and intentional type/scope migration
    remain separate work, plus mounted runtime validation and UI parity for
    all existing donor clients. No central

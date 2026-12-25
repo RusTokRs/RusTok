@@ -7,11 +7,12 @@ use flex_ports::{
     replace_verified_exact_locale,
 };
 use rustok_core::field_schema::{
-    CustomFieldsSchema, FlexError,
+    CustomFieldsSchema, FieldErrorCode, FieldValidationError, FlexError,
     attached_values::{
         AttachedPayloadResolver, PreparedAttachedValuesWrite, canonical_locale,
         merge_donor_flex_metadata, merge_reserved_donor_metadata, prepare_attached_values_create,
         prepare_attached_values_update_from_values, split_donor_metadata,
+        validate_explicit_field_patch,
     },
 };
 use sea_orm::DatabaseTransaction;
@@ -42,6 +43,21 @@ fn storage_error(error: rustok_api::PortError) -> FlexError {
     FlexError::Database("User Flex storage proof failed".into())
 }
 
+// Auth's admin mutation contract uses structured field errors for rejected
+// user input. Keep storage/proof errors distinct from validation.
+fn input_error(error: FlexError) -> FlexError {
+    let (field_key, message) = match error {
+        FlexError::InvalidFieldKey(message) => ("custom_fields", message),
+        FlexError::InvalidLocale(_) => ("locale", "Invalid custom-field locale".into()),
+        other => return other,
+    };
+    FlexError::ValidationFailed(vec![FieldValidationError {
+        field_key: field_key.into(),
+        message,
+        error_code: FieldErrorCode::InvalidFormat,
+    }])
+}
+
 pub fn unchanged() -> PreparedAttachedValuesWrite {
     PreparedAttachedValuesWrite {
         metadata: None,
@@ -55,7 +71,10 @@ pub fn prepare_create(
     payload: Option<Value>,
     locale: &str,
 ) -> Result<PreparedAttachedValuesWrite, FlexError> {
-    prepare_attached_values_create(schema, payload, locale)
+    if let Some(payload) = &payload {
+        validate_explicit_field_patch(&schema, payload).map_err(input_error)?;
+    }
+    prepare_attached_values_create(schema, payload, locale).map_err(input_error)
 }
 
 /// The caller has locked the exact user and admitted the schema on this
@@ -70,9 +89,12 @@ pub async fn prepare_update_in_tx(
     metadata: &Value,
     payload: Option<Value>,
 ) -> Result<PreparedAttachedValuesWrite, FlexError> {
+    if let Some(payload) = &payload {
+        validate_explicit_field_patch(&schema, payload).map_err(input_error)?;
+    }
     let scope = scope(tenant_id, user_id);
     scope.validate().map_err(storage_error)?;
-    let locale = canonical_locale(locale)?;
+    let locale = canonical_locale(locale).map_err(input_error)?;
     let has_fields = !schema.active_definitions().is_empty();
     // Read the exact locale even for shared-only active schemas: a field can
     // have changed storage scope, and its old exact value must be retained.
@@ -89,15 +111,15 @@ pub async fn prepare_update_in_tx(
         metadata,
         Value::Object(exact),
         payload,
-    )?;
+    )
+    .map_err(input_error)?;
     if has_fields {
         // Remove legacy inline localized keys even when every active field
         // is localized; preserve all unrelated owner metadata.
         let (reserved, _) = split_donor_metadata(&schema, metadata);
         prepared.metadata = Some(merge_reserved_donor_metadata(reserved, prepared.metadata));
     } else if let Some(fields) = prepared.metadata.as_ref().filter(|value| value.is_object()) {
-        // Empty-schema compatibility still accepts the historical object
-        // payload, but a patch must not erase unrelated owner-owned keys.
+        // An empty active schema still retains unrelated owner-owned keys.
         prepared.metadata = Some(merge_donor_flex_metadata(&schema, metadata, fields));
     }
     Ok(prepared)
@@ -117,20 +139,7 @@ pub async fn persist_in_tx(
     let scope = scope(tenant_id, user_id);
     replace_verified_exact_locale(port, txn, &scope, locale, values)
         .await
-        .map_err(storage_error)?;
-    let readback = read_verified_exact_locale(port, txn, &scope, locale)
-        .await
-        .map_err(storage_error)?;
-    // PostgreSQL JSONB may normalize numeric representations. Scope and
-    // exact field membership are portable proof, not JSON lexical equality.
-    if !values.as_object().is_some_and(|expected| {
-        expected.len() == readback.len() && expected.keys().all(|key| readback.contains_key(key))
-    }) {
-        return Err(FlexError::Database(
-            "User Flex write readback differs from prepared field scope".into(),
-        ));
-    }
-    Ok(())
+        .map_err(storage_error)
 }
 
 /// Caller reads user metadata, schema and Flex values from one snapshot.
@@ -156,12 +165,12 @@ pub async fn read_on(
         .iter()
         .any(|definition| definition.is_localized)
     {
-        return Ok(resolver.resolve(metadata, None));
+        return resolver.resolve_active(metadata, None);
     }
     let localized = read_verified_localized_batch(participant(port)?, txn, &scope)
         .await
         .map_err(storage_error)?;
-    Ok(resolver.resolve(metadata, localized.get(&user_id)))
+    resolver.resolve_active(metadata, localized.get(&user_id))
 }
 
 pub fn reserved_metadata(schema: &CustomFieldsSchema, metadata: &Value) -> Value {
@@ -180,22 +189,5 @@ pub async fn clear_in_tx(
     let scope = scope(tenant_id, user_id);
     delete_verified_all_locales(port, txn, &scope)
         .await
-        .map_err(storage_error)?;
-    let batch = FlexAttachedBatchScope {
-        tenant_id,
-        donor: FlexDonorId("user".into()),
-        entity_ids: vec![user_id],
-    };
-    let readback = read_verified_localized_batch(port, txn, &batch)
-        .await
-        .map_err(storage_error)?;
-    if readback
-        .values()
-        .any(|locales| locales.values().any(|values| !values.is_empty()))
-    {
-        return Err(FlexError::Database(
-            "User Flex cleanup did not remove all values".into(),
-        ));
-    }
-    Ok(())
+        .map_err(storage_error)
 }

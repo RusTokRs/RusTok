@@ -1868,15 +1868,24 @@ mod tests {
             JwtAdmission::Admitted
         );
         assert!(!fence.renew(&a).await.unwrap());
-        a.publish(2, second.clone()).unwrap();
+        // revoke_lease is terminal host shutdown, not a renewable clock
+        // expiry. Stopped publishers must not reopen at a later generation.
+        assert!(a.publish(2, second.clone()).is_err());
+        assert!(b.publish(2, second.clone()).is_err());
         assert!(issue(&live_a).is_err());
-        assert!(fence.renew(&a).await.unwrap());
-        assert!(issue(&live_a).is_ok());
-        assert!(decode_access_token(&live_a, &old).is_err());
         assert!(issue(&live_b).is_err());
-        b.publish(2, second).unwrap();
+
+        let (next_a, a) = second.clone().into_cluster_jwt(2).unwrap();
+        let (next_b, b) = second.into_cluster_jwt(2).unwrap();
+        assert!(issue(&next_a).is_err());
+        assert!(issue(&next_b).is_err());
+        assert!(fence.renew(&a).await.unwrap());
         assert!(fence.renew(&b).await.unwrap());
-        assert!(decode_access_token(&live_b, &issue(&live_a).unwrap()).is_ok());
+        assert!(issue(&next_a).is_ok());
+        assert!(decode_access_token(&next_a, &old).is_err());
+        assert!(decode_access_token(&next_b, &issue(&next_a).unwrap()).is_ok());
+        assert!(issue(&live_a).is_err());
+        assert!(issue(&live_b).is_err());
     }
 
     #[tokio::test]

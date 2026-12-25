@@ -15,8 +15,7 @@ use chrono::Utc;
 use rustok_core::field_schema::{
     CustomFieldsSchema, FieldErrorCode, FieldValidationError, FlexError,
     attached_values::{
-        canonical_locale, prepare_attached_values_update_from_values,
-        resolve_attached_payload_from_values,
+        AttachedPayloadResolver, canonical_locale, prepare_attached_values_update_from_values,
     },
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult, Statement, Value as SqlValue};
@@ -101,11 +100,13 @@ impl AccountingDocument {
             payload,
         )?;
         values.shared = to_object(prepared.metadata)?;
-        let localized = to_object(prepared.localized_values)?;
-        if localized.is_empty() {
-            values.localized.remove(&locale);
-        } else {
-            values.localized.insert(locale.clone(), localized);
+        if let Some(localized) = prepared.localized_values {
+            let localized = to_object(Some(localized))?;
+            if localized.is_empty() {
+                values.localized.remove(&locale);
+            } else {
+                values.localized.insert(locale.clone(), localized);
+            }
         }
         if values.localized.len() > MAX_LOCALES {
             return Err(invalid("too many locales for this accounting document"));
@@ -209,17 +210,8 @@ fn resolve(
     locale: &str,
     tenant_default_locale: &str,
 ) -> Result<Option<Value>, FlexError> {
-    let active = schema.active_definitions();
-    let mut shared = values.shared;
-    shared.retain(|key, _| active.iter().any(|field| field.field_key == *key));
-    let shared = Value::Object(shared);
-    resolve_attached_payload_from_values(
-        schema,
-        &shared,
-        &values.localized,
-        locale,
-        tenant_default_locale,
-    )
+    AttachedPayloadResolver::new(schema, locale, tenant_default_locale)
+        .resolve_active(&Value::Object(values.shared), Some(&values.localized))
 }
 
 fn to_object(value: Option<Value>) -> Result<Map<String, Value>, FlexError> {
@@ -311,6 +303,9 @@ fn annotation_error(error: FlexError) -> PortError {
             "accounting.annotation_locale_invalid",
             "Invalid annotation locale",
         ),
+        FlexError::InvalidFieldKey(message) => {
+            PortError::validation("accounting.annotation_invalid", message)
+        }
         FlexError::ValidationFailed(errors) => PortError::validation(
             "accounting.annotation_invalid",
             errors

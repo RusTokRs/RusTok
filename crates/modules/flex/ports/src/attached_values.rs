@@ -236,7 +236,45 @@ pub async fn replace_verified_exact_locale<
     })?;
     port.replace_exact_locale_in_tx(txn, scope, locale, fields)
         .await?
-        .verify_scope(scope, Some(locale))
+        .verify_scope(scope, Some(locale))?;
+    let actual = read_verified_exact_locale(port, txn, scope, locale).await?;
+    if !map_equivalent(fields, &actual) {
+        return Err(PortError::invariant_violation(
+            "flex.attached_write_readback_mismatch",
+            "Attached values differ from the prepared replacement",
+        ));
+    }
+    Ok(())
+}
+
+/// JSONB may normalize an integral float. Never round distinct large integers
+/// into equality; compare all other values recursively.
+fn map_equivalent(left: &Map<String, Value>, right: &Map<String, Value>) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|(key, value)| {
+            right
+                .get(key)
+                .is_some_and(|other| value_equivalent(value, other))
+        })
+}
+
+fn value_equivalent(left: &Value, right: &Value) -> bool {
+    if left == right {
+        return true;
+    }
+    match (left, right) {
+        (Value::Object(a), Value::Object(b)) => map_equivalent(a, b),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| value_equivalent(a, b))
+        }
+        (Value::Number(a), Value::Number(b)) if a.is_f64() != b.is_f64() => {
+            const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_991.0;
+            a.as_f64()
+                .zip(b.as_f64())
+                .is_some_and(|(a, b)| a == b && a.abs() <= MAX_EXACT_INTEGER)
+        }
+        _ => false,
+    }
 }
 
 pub async fn delete_verified_all_locales<
@@ -250,12 +288,48 @@ pub async fn delete_verified_all_locales<
     scope.validate()?;
     port.delete_all_locales_in_tx(txn, scope)
         .await?
-        .verify_scope(scope, None)
+        .verify_scope(scope, None)?;
+    let batch = FlexAttachedBatchScope {
+        tenant_id: scope.tenant_id,
+        donor: scope.donor.clone(),
+        entity_ids: vec![scope.entity_id],
+    };
+    let actual = read_verified_localized_batch(port, txn, &batch).await?;
+    if actual
+        .values()
+        .any(|locales| locales.values().any(|values| !values.is_empty()))
+    {
+        return Err(PortError::invariant_violation(
+            "flex.attached_delete_readback_mismatch",
+            "Attached values remain after complete cleanup",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn readback_compares_nested_values_without_rounding_large_integers() {
+        use serde_json::json;
+        assert!(value_equivalent(
+            &json!({"nested":[1.0, 2]}),
+            &json!({"nested":[1, 2.0]})
+        ));
+        assert!(!value_equivalent(
+            &json!({"nested":[1, 2]}),
+            &json!({"nested":[1, 3]})
+        ));
+        assert!(!value_equivalent(
+            &json!(9007199254740993_u64),
+            &json!(9007199254740992.0)
+        ));
+        assert!(!value_equivalent(
+            &json!(9007199254740993_u64),
+            &json!(9007199254740992_u64)
+        ));
+    }
     #[test]
     fn exact_scope_and_locale_proofs_reject_corruption() {
         let tenant_id = Uuid::new_v4();

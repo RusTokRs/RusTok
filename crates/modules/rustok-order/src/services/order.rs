@@ -7,7 +7,7 @@ use flex_ports::{
 use rust_decimal::Decimal;
 use rustok_core::field_schema::attached_values::{
     AttachedPayloadResolver, PreparedAttachedValuesWrite, canonical_locale,
-    merge_donor_flex_metadata, prepare_attached_values_create,
+    merge_reserved_donor_metadata, prepare_attached_values_create,
     prepare_attached_values_update_from_values, prepare_donor_attached_values_create,
     split_donor_metadata,
 };
@@ -312,12 +312,12 @@ impl OrderService {
             .iter()
             .any(|definition| definition.is_localized)
         {
-            return Ok(resolver.resolve(&order.metadata, None));
+            return resolver.resolve_active(&order.metadata, None);
         }
         let localized = read_verified_localized_batch(port, db, &scope)
             .await
             .map_err(|error| FlexError::Database(error.to_string()))?;
-        Ok(resolver.resolve(&order.metadata, localized.get(&order_id)))
+        resolver.resolve_active(&order.metadata, localized.get(&order_id))
     }
 
     /// Embedded transaction participant for Flex administration. The host
@@ -363,10 +363,8 @@ impl OrderService {
             Value::Object(exact),
             payload,
         )?;
-        let metadata = match prepared.metadata.as_ref() {
-            Some(values) => merge_donor_flex_metadata(&schema, &order.metadata, values),
-            None => order.metadata.clone(),
-        };
+        let (reserved, _) = split_donor_metadata(&schema, &order.metadata);
+        let metadata = merge_reserved_donor_metadata(reserved, prepared.metadata);
         let mut active: entities::order::ActiveModel = order.into();
         active.metadata = Set(metadata);
         active.updated_at = Set(Utc::now().into());
@@ -1747,7 +1745,7 @@ impl OrderService {
         let resolver = AttachedPayloadResolver::new(
             &schema,
             preferred_locale,
-            fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE),
+            fallback_locale.unwrap_or(preferred_locale),
         );
         if !schema
             .active_definitions()

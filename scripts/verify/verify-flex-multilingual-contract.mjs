@@ -88,8 +88,18 @@ expectContains(
 );
 expectContains(
   "crates/libs/rustok-core/src/field_schema/attached_values.rs",
-  "or_else(|| localized_by_locale.values().find(|values| eligible(values)))",
-  "attached display fallback to select a stored row with an active localized field",
+  ".get(candidate)",
+  "attached display fallback to select only an explicitly admitted exact locale",
+);
+expectNotContains(
+  "crates/libs/rustok-core/src/field_schema/attached_values.rs",
+  "localized_by_locale.values().find",
+  "arbitrary historical locale fallback in attached display",
+);
+expectContains(
+  "crates/libs/rustok-core/src/field_schema/attached_values.rs",
+  ".filter(|values| eligible(values))",
+  "attached display fallback to skip rows without an active localized field",
 );
 expectNotContains(
   "crates/libs/rustok-core/src/field_schema/attached_values.rs",

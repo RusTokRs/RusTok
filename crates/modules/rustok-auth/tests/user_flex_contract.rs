@@ -39,8 +39,10 @@ fn schema() -> CustomFieldsSchema {
 enum Corruption {
     WriteScope,
     Readback,
+    ReadbackValue,
     BatchScope,
     DeleteScope,
+    DeleteNoop,
 }
 
 struct Corrupt {
@@ -62,6 +64,11 @@ impl FlexAttachedValuesReadPort<DatabaseTransaction> for Corrupt {
             result
                 .values
                 .insert("different_field".into(), json!("wrong readback"));
+        }
+        if matches!(self.mode, Corruption::ReadbackValue) {
+            result
+                .values
+                .insert("tagline".into(), json!("wrong content"));
         }
         Ok(result)
     }
@@ -101,6 +108,12 @@ impl FlexAttachedValuesTransactionPort<DatabaseTransaction> for Corrupt {
         tx: &DatabaseTransaction,
         scope: &FlexAttachedValueScope,
     ) -> Result<FlexAttachedWriteProof, PortError> {
+        if matches!(self.mode, Corruption::DeleteNoop) {
+            return Ok(FlexAttachedWriteProof {
+                scope: scope.clone(),
+                locale: None,
+            });
+        }
         let mut result = self.inner.delete_all_locales_in_tx(tx, scope).await?;
         if matches!(self.mode, Corruption::DeleteScope) {
             result.scope.entity_id = Uuid::new_v4();
@@ -180,9 +193,24 @@ async fn exercise(db: DatabaseConnection) {
         .await
         .unwrap();
     }
-    // The exact stored locale outranks an obsolete inline localized value.
+    // Conflicting historical copies fail closed; identical copies normalize.
     let mut legacy_metadata = metadata.clone();
     legacy_metadata["tagline"] = json!("obsolete inline");
+    assert!(
+        user_flex::prepare_update_in_tx(
+            &tx,
+            Some(port.as_ref()),
+            tenant,
+            user,
+            schema(),
+            "en",
+            &legacy_metadata,
+            Some(json!({"badge":"gold"})),
+        )
+        .await
+        .is_err()
+    );
+    legacy_metadata["tagline"] = json!("Hello");
     let exact = user_flex::prepare_update_in_tx(
         &tx,
         Some(port.as_ref()),
@@ -251,6 +279,7 @@ async fn exercise(db: DatabaseConnection) {
         .unwrap();
         assert_eq!(result["tagline"], expected);
         assert_eq!(result["badge"], "silver");
+        assert!(result.get("operational").is_none());
     }
     assert!(
         user_flex::read_on(&tx, None, tenant, user, &schema(), &metadata, "ru", "en")
@@ -291,7 +320,11 @@ async fn exercise(db: DatabaseConnection) {
     );
     tx.rollback().await.unwrap();
 
-    for mode in [Corruption::WriteScope, Corruption::Readback] {
+    for mode in [
+        Corruption::WriteScope,
+        Corruption::Readback,
+        Corruption::ReadbackValue,
+    ] {
         let tx = db.begin().await.unwrap();
         tx.execute_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
@@ -341,17 +374,19 @@ async fn exercise(db: DatabaseConnection) {
         read_tx.rollback().await.unwrap();
     }
 
-    let tx = db.begin().await.unwrap();
-    let corrupt = Corrupt {
-        inner: port.clone(),
-        mode: Corruption::DeleteScope,
-    };
-    assert!(
-        user_flex::clear_in_tx(&tx, Some(&corrupt), tenant, user)
-            .await
-            .is_err()
-    );
-    tx.rollback().await.unwrap();
+    for mode in [Corruption::DeleteScope, Corruption::DeleteNoop] {
+        let tx = db.begin().await.unwrap();
+        let corrupt = Corrupt {
+            inner: port.clone(),
+            mode,
+        };
+        assert!(
+            user_flex::clear_in_tx(&tx, Some(&corrupt), tenant, user)
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
+    }
     let tx = db.begin().await.unwrap();
     assert_eq!(
         read_verified_exact_locale(port.as_ref(), &tx, &scope, "en")
@@ -389,6 +424,22 @@ async fn exercise(db: DatabaseConnection) {
     tx.commit().await.unwrap();
 }
 
+#[test]
+fn explicit_user_fields_require_an_active_definition() {
+    let error = user_flex::prepare_create(
+        CustomFieldsSchema::new(vec![]),
+        Some(json!({"undeclared":"value"})),
+        "en",
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, rustok_core::field_schema::FlexError::ValidationFailed(errors)
+        if errors.len() == 1 && errors[0].field_key == "custom_fields")
+    );
+    assert!(
+        user_flex::prepare_create(CustomFieldsSchema::new(vec![]), Some(json!({})), "en").is_ok()
+    );
+}
 #[tokio::test]
 async fn selected_user_flex_contract_sqlite() {
     exercise(Database::connect("sqlite::memory:").await.unwrap()).await;
