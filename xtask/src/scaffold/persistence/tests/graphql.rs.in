@@ -487,14 +487,15 @@ async fn public_graphql_requires_active_channel_and_effective_policy() {
         .unwrap()
         .data_null(PATH)
         .unwrap();
-    let missing = schema(host)
-        .execute(public(tenant, Some(PUBLIC_CHANNEL), Some("main")))
-        .await;
-    let envelope = serde_json::to_value(missing).unwrap();
-    let check = GraphqlCheck::new(PATH, &envelope).unwrap();
-    check.assert_error_count(1).unwrap();
-    check
-        .error_path(0, &[json!("storefront__MODULE_STEM__Record")])
-        .unwrap();
-    check.data_null(PATH).unwrap();
+    let without_channel = HostRuntimeContext::new(db.clone())
+        .with_shared_value(settings.clone())
+        .with_shared_value(fixture_policy(settings));
+    for incomplete in [host, without_channel] {
+        let missing = schema(incomplete)
+            .execute(public(tenant, Some(PUBLIC_CHANNEL), Some("main")))
+            .await;
+        // The schema returns one typed execution error and no successful root
+        // field for missing infrastructure, unlike policy denial (null data).
+        error_code(missing, PATH, "INTERNAL_ERROR");
+    }
 }
