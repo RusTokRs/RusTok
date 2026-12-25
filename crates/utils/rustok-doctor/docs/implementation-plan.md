@@ -5980,6 +5980,32 @@ formatting passed. Concurrent owner changes were retained. No full
 package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: reuse working-file probe paths during Git selection — 2026-12-25
+
+Input main `a7f7511bee29737f58ce7a34ab7b470eb2d95c93`.
+Working-tree Git selections previously joined a new PathBuf for each
+regular-file check. Reuse one transient joined path during changed
+selection and baseline expansion, without caching filesystem metadata.
+Preserve working-file and symlink semantics, missing/not-a-directory
+handling, literal path identities, manifest boundaries and Git
+selection budgets. No measured RSS or throughput improvement is
+claimed.
+
+**Verification:** [Doctor Focused Tests run 51820137866](https://github.com/RusTokRs/RusTok/actions/runs/51820137866)
+(job 160204928603) on `01ce7084aad3c33dcf7cb5b7cf544960a782012f`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::working_file_probe_reuses_paths_without_caching_file_state`,
+`manifest_only_baseline_skips_removed_directories_replaced_with_files`,
+and `baseline_skips_unused_history_without_losing_untracked_predecessors`.
+The real-file control verifies scratch storage reuse, absolute joining,
+missing/nonregular and not-a-directory paths, refreshed file state
+and Unix symlink exclusion. Existing manifest expansion and untracked
+predecessor controls pass. Test commands took about 24 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting failed while scoped Doctor formatting passed.
+No full package/workspace tests, Clippy, local build or external
+analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
