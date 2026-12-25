@@ -1056,7 +1056,8 @@ and [rustc span format](https://doc.rust-lang.org/rustc/json.html#diagnostics).
 It accepts the same target selection options as hygiene, plus `--top N` and
 `--json`. The default limit is 20. Test files are labeled in the result.
 Files under `vendor`, `vendored`, `vendored-*`, or `vendored_*` directories
-are counted as vendored exclusions. A leading Rust comment on one of the
+are counted as vendored exclusions. Component matching is ASCII
+case-insensitive without allocating lowercase path copies. A leading Rust comment on one of the
 first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
 not hide the comment. Marker matching is ASCII case-insensitive without

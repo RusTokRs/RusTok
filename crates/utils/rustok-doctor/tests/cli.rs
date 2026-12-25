@@ -5260,11 +5260,17 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("tests")).unwrap();
     fs::create_dir_all(root.join("vendor")).unwrap();
+    fs::create_dir_all(root.join("VENDORED-abc")).unwrap();
+    fs::create_dir_all(root.join("vendored_abc")).unwrap();
+    fs::create_dir_all(root.join("vendorish")).unwrap();
     fs::write(root.join("src/long.rs"), "a\nb\nc\n").unwrap();
     fs::write(root.join("src/short.rs"), "a\n").unwrap();
     fs::write(root.join("tests/test.rs"), "a\nb\n").unwrap();
     fs::write(root.join("src/generated.rs"), "// @generated\na\nb\nc\nd\n").unwrap();
     fs::write(root.join("vendor/copied.rs"), "a\nb\nc\nd\n").unwrap();
+    fs::write(root.join("VENDORED-abc/upper.rs"), "a\nb\nc\nd\n").unwrap();
+    fs::write(root.join("vendored_abc/under.rs"), "a\nb\nc\nd\n").unwrap();
+    fs::write(root.join("vendorish/ordinary.rs"), "a\n").unwrap();
     let output = doctor(root, &["hotspots", "--path", ".", "--top", "2", "--json"]);
     assert!(
         output.status.success(),
@@ -5272,10 +5278,10 @@ fn hotspots_rank_selected_files_and_exclude_generated_and_vendored() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["selected_files"], 5);
-    assert_eq!(report["ranked_files"], 3);
+    assert_eq!(report["selected_files"], 8);
+    assert_eq!(report["ranked_files"], 4);
     assert_eq!(report["excluded_generated"], 1);
-    assert_eq!(report["excluded_vendor"], 1);
+    assert_eq!(report["excluded_vendor"], 3);
     assert_eq!(report["files"][0]["file"], "src/long.rs");
     assert_eq!(report["files"][0]["lines"], 3);
     assert_eq!(report["files"][1]["kind"], "test");

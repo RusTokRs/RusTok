@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::ffi::OsStr;
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 
@@ -169,6 +170,20 @@ struct HotspotsReport<'a> {
     target: &'a str,
 }
 
+fn vendored_component(name: &OsStr) -> bool {
+    // ASCII bytes are preserved by OsStr's native encoding. Non-ASCII
+    // suffixes do not change the existing ASCII-only prefix match.
+    let name = name.as_encoded_bytes();
+    if name.eq_ignore_ascii_case(b"vendor") {
+        return true;
+    }
+    let Some(prefix) = name.get(..8) else {
+        return false;
+    };
+    let suffix = name.get(8);
+    prefix.eq_ignore_ascii_case(b"vendored") && matches!(suffix, None | Some(b'-' | b'_'))
+}
+
 pub(crate) fn run(
     root: &Path,
     targets: &[discovery::Target],
@@ -187,13 +202,10 @@ pub(crate) fn run(
     let mut excluded_generated = 0usize;
     let mut excluded_vendor = 0usize;
     for target in targets {
-        let vendor = target.path.components().any(|part| {
-            let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
-            name == "vendor"
-                || name == "vendored"
-                || name.starts_with("vendored-")
-                || name.starts_with("vendored_")
-        });
+        let vendor = target
+            .path
+            .components()
+            .any(|part| vendored_component(part.as_os_str()));
         if vendor {
             excluded_vendor += 1;
             continue;
@@ -285,11 +297,54 @@ pub(crate) fn run(
 mod tests {
     use super::{
         RankedFile, can_enter_top, count_body_lines, generated_header, generated_marker,
-        measure_source,
+        measure_source, vendored_component,
     };
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
+    use std::ffi::OsStr;
     use std::io::{Cursor, ErrorKind};
+
+    #[test]
+    fn vendor_component_matches_ascii_case_without_lossy_copy() {
+        let legacy = |name: &OsStr| {
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            name == "vendor"
+                || name == "vendored"
+                || name.starts_with("vendored-")
+                || name.starts_with("vendored_")
+        };
+        for name in [
+            "",
+            "vendor",
+            "VENDOR",
+            "VeNdOrEd",
+            "VENDORED-日本語",
+            "Vendored_🦀",
+            "vendored-",
+            "vendorish",
+            "vendor_src",
+            "vendored.rs",
+            "vendoredish",
+            "vеndor", // Cyrillic е.
+            "日本語",
+        ] {
+            let name = OsStr::new(name);
+            assert_eq!(vendored_component(name), legacy(name), "{name:?}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            for bytes in [
+                &b"VENDORED-\xff"[..],
+                &b"vendored_\xff"[..],
+                &b"vendor\xff"[..],
+                &b"v\xffndored-"[..],
+            ] {
+                let name = OsStr::from_bytes(bytes);
+                assert_eq!(vendored_component(name), legacy(name), "{name:?}");
+            }
+        }
+    }
 
     #[test]
     fn top_rank_prefilter_preserves_ties_and_unfilled_heaps() {
