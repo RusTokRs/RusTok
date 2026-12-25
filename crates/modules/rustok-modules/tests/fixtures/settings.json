@@ -1,0 +1,73 @@
+[
+  {
+    "schema": {
+      "rules": {
+        "type": "array",
+        "max": 2,
+        "items": {
+          "type": "object",
+          "properties": {
+            "limit": {"type": "integer", "required": true},
+            "enabled": {"type": "boolean", "default": false}
+          }
+        }
+      }
+    },
+    "input": {"rules": [{"limit": -9223372036854775808}, {"limit": 18446744073709551615}]},
+    "normalized": {"rules": [{"limit": -9223372036854775808, "enabled": false}, {"limit": 18446744073709551615, "enabled": false}]}
+  },
+  {
+    "schema": {"rules": {"type": "array", "items": {"type": "object", "properties": {"limit": {"type": "integer"}}}}},
+    "input": {"rules": [{"limit": 1.5}]},
+    "error": "value",
+    "key": "rules[0].limit"
+  },
+  {
+    "schema": {"rules": {"type": "object", "properties": {"limit": {"type": "integer"}}}},
+    "input": {"rules": {"extra": true}},
+    "error": "value",
+    "key": "rules"
+  },
+  {
+    "schema": {"limit": {"type": "integer", "min": 0}},
+    "input": {"limit": -1},
+    "error": "value",
+    "key": "limit"
+  },
+  {
+    "schema": {"limit": {"type": "integer"}},
+    "input": {"limit": 18446744073709551616},
+    "error": "value",
+    "key": "limit"
+  },
+  {
+    "schema": {"limit": {"type": "integer", "max": 9007199254740991}},
+    "input": {"limit": 9007199254740991},
+    "normalized": {"limit": 9007199254740991}
+  },
+  {
+    "schema": {"limit": {"type": "integer", "max": 9007199254740992}},
+    "input": {},
+    "error": "schema",
+    "key": "limit"
+  },
+  {
+    "schema": {"limit": {"type": "integer", "default": 1, "min": 2}},
+    "input": {},
+    "error": "schema",
+    "key": "limit"
+  },
+  {
+    "schema": {"badKey": {"type": "string"}},
+    "input": {},
+    "error": "key",
+    "key": "badKey"
+  },
+  {
+    "schema": {"limit": {"type": "integer", "maximum": 10}},
+    "input": {},
+    "error": "parse"
+  },
+  {"schema": {}, "input": {}, "normalized": {}},
+  {"schema": {}, "input": {"unknown": true}, "error": "value", "key": "$root"}
+]
