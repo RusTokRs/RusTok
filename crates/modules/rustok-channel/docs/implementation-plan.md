@@ -88,6 +88,53 @@ leases; the existing key/digest is preserved rather than silently changing
 replay identity. Full contract convergence and embedded feature separation
 remain open.
 
+## Portable native Channel contracts (pass 1)
+
+The strict layout check after `1b630db65b` identified `sea-orm` in the
+native-feature ports package. CodeGraph `implementations` and `impact` on
+`ChannelWriteReferencePort`, `ChannelReferenceReadPort`,
+`ChannelActiveIdentityTransactionReadPort` and
+`ChannelIndexIdentityTransactionReadPort` identified the owner and the actual
+Blog, Pricing, Product, Distribution and server bindings. The existing
+Taxonomy/Flex generic native transaction pattern is sufficient: parameterize
+connection, transaction, and storage error types without introducing another
+registry, provider or package. All concrete native participants continue to
+select the exact same SeaORM handles at the owner/consumer composition
+boundary; the borrowed reference view remains copyable independently of the
+backend handle. Native error variants, tenant admission, lock/isolation,
+transaction ownership, static PostgreSQL projection and gRPC behavior are
+unchanged. Remove `sea-orm` from the portable package and its lock entry.
+
+Focused evidence so far: 5/5 portable tests with both native features, 108/108
+Channel unit tests and 20/20 SQLite lifecycle tests. Locked normal/build tree
+with `embedded-read,embedded-write` contains neither ORM/storage drivers nor
+owner runtime; FBA owner layout passes. Reference-contract guard now traces
+the selected native active-selection adapter and excludes only actual inline
+Blog test fixtures; 42/42 source mutation tests passed, including missing
+native tenant/active enforcement and production private persistence access.
+Channel retirement and Product Channel resolver guards passed. The strict
+remediation gate passed scope, architecture and cargo clippy checks for the
+Channel owner and Channel ports. On refreshed
+CodeGraph (11,578 files, 1,067,230 edges, no outstanding reference warning),
+`callers` re-traced the four native traits (20/13/4/8 references);
+`implementations` returned zero after parameterization, a generic-implementation
+index limitation. Source cross-check recovered all nine concrete implementations
+(four Channel owner adapters and five Blog/Pricing/Distribution fixtures),
+including two test implementations already missed by the earlier graph.
+The host and consumer selections use the same concrete handles. The locked
+`cargo check --offline -p rustok-server --lib --no-default-features --features mod-blog,mod-pricing`
+passed after a first bounded attempt timed out and a cached continuation
+finished in 3m41s. This compiled Blog, Pricing, Product, Distribution and the
+actual host selection. Fourteen warnings in the pre-existing dirty Flex
+host files are outside this boundary; none was suppressed.
+`cargo check --locked --offline -p rustok-blog -p rustok-pricing --tests`
+passed (2m37s), and the selected Distribution test target
+`cargo check --locked --offline -p rustok-distribution --features mod-pricing
+--test product_linked_target_availability_equivalence_postgres` also passed
+(2m36s, two unrelated existing dead-code warnings). These are compile checks,
+not executed Blog/Pricing/PostgreSQL test cases. No isolated PostgreSQL or
+deployment claim is made.
+
 ## Channel lifecycle and invariant hardening (2026-11-26)
 
 Landed in code, **not compiled or executed** in the authoring sandbox (no Rust

@@ -117,14 +117,16 @@ impl ChannelIndexIdentityReadPort for PostgresChannelIndexIdentity {
 }
 
 pub fn in_process_index_identity_transaction_read_port()
--> Arc<dyn ChannelIndexIdentityTransactionReadPort> {
+-> Arc<dyn ChannelIndexIdentityTransactionReadPort<sea_orm::DatabaseTransaction>> {
     Arc::new(PostgresChannelIndexIdentityTransaction)
 }
 
 struct PostgresChannelIndexIdentityTransaction;
 
 #[async_trait]
-impl ChannelIndexIdentityTransactionReadPort for PostgresChannelIndexIdentityTransaction {
+impl ChannelIndexIdentityTransactionReadPort<sea_orm::DatabaseTransaction>
+    for PostgresChannelIndexIdentityTransaction
+{
     async fn read_index_identity_in(
         &self,
         transaction: &DatabaseTransaction,

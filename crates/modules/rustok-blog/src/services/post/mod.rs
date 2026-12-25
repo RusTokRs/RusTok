@@ -63,7 +63,8 @@ pub struct PostService {
     event_bus: TransactionalEventBus,
     pub(crate) taxonomy_port: Arc<dyn BlogTaxonomyPort>,
     channel_availability: crate::BlogChannelAvailability,
-    channel_write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
+    channel_write_reference:
+        Option<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>,
     scheduled_publish_admission: Option<SharedScheduledPublishAdmission>,
 }
 

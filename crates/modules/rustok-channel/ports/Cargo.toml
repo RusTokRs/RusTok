@@ -11,8 +11,8 @@ description = "Channel owner ports and optional gRPC adapters for RusToK"
 [features]
 default = []
 postgres-projection = []
-embedded-read = ["dep:sea-orm", "dep:thiserror"]
-embedded-write = ["dep:sea-orm", "dep:thiserror"]
+embedded-read = ["dep:thiserror"]
+embedded-write = ["dep:thiserror"]
 grpc-client = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:tokio"]
 grpc-server = ["dep:prost", "dep:tonic", "dep:tonic-prost", "dep:protoc-bin-vendored", "dep:tonic-prost-build", "dep:sha2", "dep:subtle", "dep:tokio"]
 
@@ -21,7 +21,6 @@ async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rustok-api.workspace = true
-sea-orm = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 uuid.workspace = true
 prost = { workspace = true, optional = true }

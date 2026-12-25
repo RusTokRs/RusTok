@@ -11,13 +11,15 @@ struct SelectedChannelWriter {
 }
 
 #[async_trait::async_trait]
-impl ChannelWriteReferencePort for SelectedChannelWriter {
+impl ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>
+    for SelectedChannelWriter
+{
     async fn lock_channel_reference(
         &self,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         selector: ChannelSelection,
-    ) -> Result<ChannelIdentity, ChannelWriteReferenceError> {
+    ) -> Result<ChannelIdentity, ChannelWriteReferenceError<sea_orm::DbErr>> {
         assert_eq!(tenant_id, self.tenant);
         assert_eq!(selector, ChannelSelection::Slug("web".into()));
         // This table exists only to observe transaction identity, not as part

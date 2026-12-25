@@ -338,8 +338,8 @@ impl From<rustok_api::PortError> for BlogError {
     }
 }
 
-impl From<rustok_channel_ports::ChannelWriteReferenceError> for BlogError {
-    fn from(value: rustok_channel_ports::ChannelWriteReferenceError) -> Self {
+impl From<rustok_channel_ports::ChannelWriteReferenceError<sea_orm::DbErr>> for BlogError {
+    fn from(value: rustok_channel_ports::ChannelWriteReferenceError<sea_orm::DbErr>) -> Self {
         use rustok_channel_ports::ChannelWriteReferenceError;
         match value {
             ChannelWriteReferenceError::InvalidReference(message) => Self::Validation(message),

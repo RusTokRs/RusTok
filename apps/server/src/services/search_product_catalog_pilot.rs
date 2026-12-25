@@ -66,8 +66,11 @@ pub(super) fn configure(
                 "Product Search pilot requires a valid exact tenant, Channel and locale".into(),
             ));
         }
-        type Channel =
-            std::sync::Arc<dyn rustok_channel_ports::ChannelActiveIdentityTransactionReadPort>;
+        type Channel = std::sync::Arc<
+            dyn rustok_channel_ports::ChannelActiveIdentityTransactionReadPort<
+                    sea_orm::DatabaseTransaction,
+                >,
+        >;
         if !extensions.contains::<Option<Channel>>() && !extensions.contains::<Channel>() {
             extensions.insert(Some(
                 rustok_channel::in_process_active_identity_transaction_read_port(),

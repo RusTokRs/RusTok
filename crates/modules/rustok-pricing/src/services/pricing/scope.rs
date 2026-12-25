@@ -20,7 +20,7 @@ use crate::entities;
 /// Resolves both persisted channel aliases so transaction participants cannot
 /// store an ID-only or slug-only scope that downstream projections cannot match.
 pub(crate) async fn resolve_channel_scope_in_tx(
-    owner: Option<&dyn ChannelWriteReferencePort>,
+    owner: Option<&dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
@@ -33,8 +33,14 @@ pub(crate) async fn resolve_channel_scope_in_tx(
 
 /// Resolve persisted aliases on the caller's storage view without taking a write lock.
 pub(crate) async fn resolve_channel_identity(
-    owner: Option<&dyn ChannelReferenceReadPort>,
-    conn: ChannelReferenceConnection<'_>,
+    owner: Option<
+        &dyn ChannelReferenceReadPort<
+            sea_orm::DatabaseConnection,
+            sea_orm::DatabaseTransaction,
+            sea_orm::DbErr,
+        >,
+    >,
+    conn: ChannelReferenceConnection<'_, sea_orm::DatabaseConnection, sea_orm::DatabaseTransaction>,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
     channel_slug: Option<&str>,
@@ -80,7 +86,7 @@ pub(crate) async fn resolve_channel_identity(
 
 /// Keep the owner identity alive until the Pricing write commits.
 pub(crate) async fn resolve_channel_identity_for_write(
-    owner: Option<&dyn ChannelWriteReferencePort>,
+    owner: Option<&dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,
@@ -142,7 +148,7 @@ fn channel_identity_matches(
 }
 
 pub(crate) async fn validate_channel_scope_in_tx(
-    owner: Option<&dyn ChannelWriteReferencePort>,
+    owner: Option<&dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>,
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Option<Uuid>,

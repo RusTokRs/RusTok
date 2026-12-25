@@ -135,9 +135,11 @@ references are valid for management writes. An unscoped write does not call the
 port. A conflict requires rolling back and retrying the whole transaction;
 attempting to recover locally inside the failed transaction is not supported.
 
-This port is co-located and uses the optional SeaORM transaction type. It
-does not advertise a remote adapter. Read-only consumers do not need the
-`embedded-write` feature.
+This port is co-located and generic over the host-selected transaction and
+storage error (`ChannelWriteReferencePort<T, E>`). Native RusToK selects
+`DatabaseTransaction` and `DbErr` in its owner and consumer code, not in the
+portable package. It does not advertise a remote adapter. Read-only consumers
+do not need the `embedded-write` feature.
 
 ## Embedded reference reads
 
@@ -146,8 +148,13 @@ ID, slug or pair in the caller's existing database connection or transaction,
 without taking the write-reference lock. Inactive channels still have valid
 identities. A foreign, missing or contradictory reference fails instead of
 falling back to an unscoped result. This is not storefront channel admission;
-public access must be checked separately. Clients of the default ports do not
-pull in SeaORM for this embedded boundary.
+public access must be checked separately. `ChannelReferenceReadPort<C, T, E>`
+borrows a `ChannelReferenceConnection<'_, C, T>` from its caller. Both
+`ChannelIndexIdentityTransactionReadPort<T>` and
+`ChannelActiveIdentityTransactionReadPort<T>` similarly use the host's exact
+transaction. Neither default nor native-feature ports depend on a database
+driver or owner runtime; the concrete types and implementations stay at the
+native owner and composition boundary.
 
 ## Embedded PostgreSQL projections
 

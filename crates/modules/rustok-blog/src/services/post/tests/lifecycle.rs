@@ -740,12 +740,19 @@ async fn foreign_channel_replacement_rolls_back_post_revision_visibility_and_eve
 }
 
 struct RetryOnceChannelWrite {
-    real: Arc<dyn rustok_channel_ports::ChannelWriteReferencePort>,
+    real: Arc<
+        dyn rustok_channel_ports::ChannelWriteReferencePort<
+                sea_orm::DatabaseTransaction,
+                sea_orm::DbErr,
+            >,
+    >,
     fail: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait::async_trait]
-impl rustok_channel_ports::ChannelWriteReferencePort for RetryOnceChannelWrite {
+impl rustok_channel_ports::ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>
+    for RetryOnceChannelWrite
+{
     async fn lock_channel_reference(
         &self,
         txn: &DatabaseTransaction,
@@ -753,7 +760,7 @@ impl rustok_channel_ports::ChannelWriteReferencePort for RetryOnceChannelWrite {
         selector: rustok_channel_ports::ChannelSelection,
     ) -> Result<
         rustok_channel_ports::ChannelIdentity,
-        rustok_channel_ports::ChannelWriteReferenceError,
+        rustok_channel_ports::ChannelWriteReferenceError<sea_orm::DbErr>,
     > {
         // Prove the provider gets the actual Blog transaction: the uncommitted
         // post is visible through this handle, not another connection.
@@ -837,7 +844,9 @@ async fn channel_lock_conflict_retries_the_same_durable_creation_command() {
 struct MismatchedChannelWrite;
 
 #[async_trait::async_trait]
-impl rustok_channel_ports::ChannelWriteReferencePort for MismatchedChannelWrite {
+impl rustok_channel_ports::ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>
+    for MismatchedChannelWrite
+{
     async fn lock_channel_reference(
         &self,
         _txn: &DatabaseTransaction,
@@ -845,7 +854,7 @@ impl rustok_channel_ports::ChannelWriteReferencePort for MismatchedChannelWrite 
         _selector: rustok_channel_ports::ChannelSelection,
     ) -> Result<
         rustok_channel_ports::ChannelIdentity,
-        rustok_channel_ports::ChannelWriteReferenceError,
+        rustok_channel_ports::ChannelWriteReferenceError<sea_orm::DbErr>,
     > {
         Ok(rustok_channel_ports::ChannelIdentity {
             id: Uuid::new_v4(),

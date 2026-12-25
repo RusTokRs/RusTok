@@ -33,7 +33,8 @@ pub use rustok_pricing_ports::{
 /// remain separate Pricing concerns and deliberately do not change the localized-copy revision.
 pub struct PriceListOwnerService {
     db: DatabaseConnection,
-    channel_write_reference: Option<Arc<dyn ChannelWriteReferencePort>>,
+    channel_write_reference:
+        Option<Arc<dyn ChannelWriteReferencePort<sea_orm::DatabaseTransaction, sea_orm::DbErr>>>,
 }
 
 impl PriceListOwnerService {
