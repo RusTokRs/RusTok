@@ -5080,6 +5080,32 @@ Repository Ruleset Contract and automatic Rust Formatting passed.
 No full package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: format GitHub annotation values in one pass — 2026-12-25
+
+Input main `82e3fa567458ef206e05b6e15a07f1dfeeb504cb`.
+GitHub annotation formatting previously cloned each message, appended
+the optional recommendation and chained several replacements on both
+message and path. Borrow values with no escaping, escape each changed
+value in a single pass, and format the optional recommendation
+separately. Preserve the existing distinction between file-property
+encoding and message text, percent handling, line/column metadata,
+severity/confidence and output ordering. This removes intermediate
+string allocations, not a measured throughput or RSS improvement.
+
+**Verification:** [Doctor Focused Tests run 51780909234](https://github.com/RusTokRs/RusTok/actions/runs/51780909234)
+(job 160079905232) on `0806266da795779fb8dfd292d5c78187f6cff194`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::annotations_escape_values_in_one_pass_and_preserve_suggestions`,
+`annotations_escape_file_properties`, and
+`cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new unit control checks borrowed plain strings, mixed Unicode,
+property escaping, literal percent sequences, CRLF, compiler column
+and exact output with and without suggestions. Both CLI controls pass.
+Test commands took about 15 seconds including compilation. Automatic
+checks at last inspection: Rust Formatting: success; Repository Ruleset Contract: queued.
+Concurrent owner changes were retained. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
