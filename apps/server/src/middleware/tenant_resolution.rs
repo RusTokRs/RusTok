@@ -30,7 +30,7 @@ impl TenantIdentifierKind {
     }
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub(crate) enum ResolvedTenantIdentifier {
     Uuid(Uuid),
     Slug(String),

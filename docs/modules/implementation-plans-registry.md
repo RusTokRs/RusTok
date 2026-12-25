@@ -11,6 +11,10 @@ Start with the [public contract inventory for every module](../research/fluid-ba
 The [platform roadmap](../roadmaps/platform-delivery.md#start-here) sets the order across teams.
 Local priorities below apply within each stage.
 
+The [settings rollout](../architecture/settings.md#settings-implementation-plan)
+coordinates Tenant, Modules, Cache and xtask. The [settings library plan](../architecture/settings-library-plan.md)
+stays with the architecture documents until its foundation package exists.
+
 ## Live plans
 
 | Module/Crate | Local plan | Status | Nearest priority |

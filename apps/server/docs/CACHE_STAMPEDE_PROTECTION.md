@@ -1,250 +1,70 @@
-# Cache Stampede Protection Implementation
+# Tenant cache stampede protection
 
-## Quick Summary
+The host registers one `TenantCacheInfrastructure` with its runtime
+[`CacheService`](../../../crates/modules/rustok-cache/README.md#managed-typed-snapshots).
+All [tenant profiles](../../../docs/operations/tenant-runtime-profiles.md)
+use this path. A fixed installation supplies a UUID. A request can supply
+a validated UUID, slug or host in a request-derived profile. The cache
+never selects an organization or authorizes a user.
 
-This server now includes **cache stampede protection** for tenant resolution, preventing database overload when multiple concurrent requests need the same uncached tenant data.
+## Resolution
 
-The serialized lookup and negative cache below apply to request-derived
-profiles. [Single-site selection](../../../docs/operations/tenant-runtime-profiles.md#production-single-tenant)
-coalesces the active record in a typed process-local cache keyed by the
-trusted Tenant generation. It skips both shared value lookups.
+1. The host checks the durable Tenant generation and listener readiness.
+   If the listener cannot vouch for the generation, a bounded direct owner
+   read bypasses positive and negative storage.
+2. Cache looks up a typed snapshot keyed by generation, selector kind and
+   value. A hit skips serialized key construction, negative lookup,
+   deserialization and the Tenant owner read.
+3. Concurrent misses on one key share a load. The loader checks the existing
+   negative backend once for an unknown or disabled tenant. Otherwise it
+   asks the configured positive backend for a schema-3 envelope. The
+   namespace remains `tenant-cache:v2`. Memory mode needs no external
+   service. Backend selection belongs to Cache.
+4. A positive backend miss invokes the Tenant read port. Missing and
+   disabled results have distinct negative reasons. Owner and transport
+   failures propagate without creating negative entries. The next request
+   can retry. A successful fill must match the selector and identify an
+   active tenant with a non-nil UUID.
+5. The host rechecks the generation and readiness before accepting a
+   result, including an error. A rotation makes older fills unreachable.
+   Four consecutive changes fail the request. A hit is still checked
+   against the selector. WebSocket slug assertions remain mandatory where
+   required by the transport.
 
-## What Was Changed?
+## Bounds and invalidation
 
-Tenant cache schema version 2 stores the structured tenant `settings` value as
-compact JSON text inside the Postcard envelope. This preserves nested JSON
-objects and arrays without relying on Postcard's unsupported
-`deserialize_any` path. Existing schema-version-1 entries are invalidated and
-refilled through the normal typed-cache path.
+| Data | Maximum lifetime | Per-process budget |
+| --- | --- | --- |
+| Decoded active contexts | Earlier of five minutes or the envelope hard deadline | 16 MiB by selector size, metadata and encoded payload weight |
+| Serialized contexts | Five minutes with downward jitter | 16 MiB for the memory backend |
+| Missing or inactive results | One minute with downward jitter | 1 MiB for the memory backend |
+| Site language policies | One minute | 8 MiB by projection weight |
 
-### File: `src/middleware/tenant.rs`
+Tenant lifecycle changes rotate the existing generation. The routing and
+locale listeners use the same service and invalidation channel. Locale
+has its own per-tenant tokens because its projection and lifetime differ
+from the routing record. Language negotiation remains request-specific.
+A change to one language policy invalidates that tenant's entries. Gaps
+or ambiguous invalidation events force a wider reset.
 
-#### 1. Added Singleflight Pattern
+Quiescing the service closes access to decoded snapshots in both profiles.
+Replacement and retirement prevent late results from serving under a new
+target. None of these caches replace credential or write-side admission.
 
-```rust
-// New field in TenantCacheInfrastructure
-in_flight: Arc<Mutex<HashMap<String, Arc<Notify>>>>
+## Verification
+
+`rustok_tenant_cache_hits` counts successful decoded or serialized hits.
+`rustok_tenant_cache_coalesced_requests` counts requests sharing a successful
+fill. A warm request leaves `rustok_tenant_cache_negative_misses` unchanged.
+Occupancy and eviction counters describe the selected serialized backends.
+Aggregate per-process metrics across replicas.
+
+The [mounted resolver tests](../tests/tenant_resolver_invariants_test.rs)
+cover both profiles, duplicate misses, isolation, invalidation, closed
+database connections, cache quiescence and listener loss.
+
+```sh
+cargo test -p rustok-cache --lib -- local::tests:: typed::tests::
+cargo test -p rustok-server --no-default-features --test tenant_resolver_invariants_test
+cargo test -p rustok-server --no-default-features --lib -- middleware::locale:: tenant_locale_generation
 ```
-
-This tracks in-progress database queries, ensuring only one request performs the expensive lookup while others wait.
-
-#### 2. New Method: `get_or_load_with_coalescing`
-
-```rust
-async fn get_or_load_with_coalescing<F, Fut>(
-    &self,
-    cache_key: &str,
-    loader: F,
-) -> Result<TenantContext, StatusCode>
-```
-
-This method:
-- Checks if a request for the same cache key is already in-flight
-- If yes: Waits for the result
-- If no: Executes the database query and notifies waiters
-
-#### 3. Updated `resolve` Middleware
-
-The tenant resolution middleware now uses coalescing for all lookups, automatically preventing stampede without requiring code changes elsewhere.
-
-#### 4. New Metric: `coalesced_requests`
-
-```rust
-pub struct TenantCacheStats {
-    // ...
-    pub coalesced_requests: u64,  // Requests that waited instead of querying
-}
-```
-
-## How It Works
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  100 Concurrent Requests for tenant "acme-corp"             │
-└───────────┬─────────────────────────────────────────────────┘
-            │
-            ▼
-   ┌────────────────┐
-   │  Cache Miss?   │
-   └────────┬───────┘
-            │ Yes
-            ▼
-   ┌───────────────────────┐
-   │  Check in_flight map  │
-   └────────┬──────────────┘
-            │
-      ┌─────┴──────┐
-      │            │
-   First        Others (99)
-   Request         │
-      │            │
-      │      ┌─────▼────────┐
-      │      │ Wait for     │
-      │      │ notification │
-      │      └─────┬────────┘
-      │            │
-      ▼            │
-   ┌────────────┐  │
-   │ DB Query   │  │
-   │ (1 only)   │  │
-   └─────┬──────┘  │
-         │         │
-         ▼         │
-   ┌────────────┐  │
-   │ Cache it   │  │
-   └─────┬──────┘  │
-         │         │
-         ▼         │
-   ┌────────────┐  │
-   │ Notify all │──┘
-   └─────┬──────┘
-         │
-         ▼
-   All 100 requests get the result
-   (1 from DB, 99 from cache after coalescing)
-```
-
-## Performance Impact
-
-### Before
-
-- **1000 concurrent requests** → **1000 database queries**
-- Database connection pool: Exhausted
-- Response time: ~500ms (DB overload)
-
-### After
-
-- **1000 concurrent requests** → **1 database query**
-- Database connection pool: 1 connection used
-- Response time: ~50ms for first request, ~5ms for others (cache)
-
-**Result:** 99.9% reduction in database load during cache misses
-
-## Monitoring
-
-Check the effectiveness of stampede protection:
-
-```bash
-# View all tenant cache metrics
-curl http://localhost:3000/metrics | grep rustok_tenant_cache
-
-# Key metrics to watch:
-# - rustok_tenant_cache_coalesced_requests: Number of requests that waited (higher is better)
-# - rustok_tenant_cache_misses: Should be low relative to coalesced_requests
-# - rustok_tenant_active_total / rustok_tenant_inactive_total: Active tenant signals
-```
-
-The tenant activity gauges count active and inactive tenants from one database
-statement snapshot, so a status transition cannot affect the two counts
-differently. An unavailable snapshot still reports collection status 0 and
-unknown counts (`NaN`), not misleading zeroes.
-
-### Grafana Dashboard Query
-
-```promql
-# Coalescing effectiveness rate
-rate(rustok_tenant_cache_coalesced_requests[5m]) / 
-(rate(rustok_tenant_cache_coalesced_requests[5m]) + rate(rustok_tenant_cache_misses[5m]))
-
-# Should be close to 1.0 (100%) during cache invalidation events
-```
-
-## Testing
-
-### Unit Tests
-
-Run the stampede protection tests:
-
-```bash
-cargo test tenant_cache_stampede --package rustok-server
-```
-
-Tests verify:
-1. Without coalescing: N requests = N DB queries
-2. With coalescing: N requests = 1 DB query
-3. Resolver integration invariants (header/host/subdomain + disabled/not-found semantics) stay stable in `tests/tenant_resolver_invariants_test.rs`
-
-### Load Test
-
-Simulate a cache stampede:
-
-```bash
-# Clear cache (if you have redis-cli)
-redis-cli DEL "tenant-cache:v1:*"
-
-# Generate 1000 concurrent requests
-ab -n 1000 -c 1000 \
-   -H "X-Tenant-ID: your-tenant-id" \
-   http://localhost:3000/api/health
-
-# Check coalescing metrics
-curl http://localhost:3000/metrics | grep rustok_tenant_cache_coalesced
-```
-
-Expected: `coalesced_requests` ≈ 999
-
-## When Does This Matter?
-
-Stampede protection is critical in these scenarios:
-
-1. **Cold Start**: Server restart with empty cache
-2. **Cache Invalidation**: Tenant data updated (e.g., settings changed)
-3. **Cache Expiry**: TTL expires during high traffic
-4. **High Concurrency**: Many simultaneous requests for same tenant
-
-## Provisioning/Deprovisioning Invalidation Contract
-
-When provisioning or deprovisioning a tenant, host flows must call
-`invalidate_tenant_cache_by_uuid`, `invalidate_tenant_cache_by_slug`, or
-`invalidate_tenant_cache_by_host` after create/update/deactivate/domain changes.
-The resolver regression matrix covers stale positive cache after deactivate/update,
-negative cache after create-like flows, host cache after domain changes, and UUID
-invalidation refreshes.
-
-Without explicit invalidation, stale resolver state can persist until TTL expiry:
-- positive cache: `TENANT_CACHE_TTL = 300s`
-- negative cache: `TENANT_NEGATIVE_CACHE_TTL = 60s`
-
-## Implementation Notes
-
-### Why `Arc<Notify>` instead of channels?
-
-- `Notify` is designed for this exact pattern
-- More efficient than channels (no allocations per waiter)
-- Supports multiple waiters naturally
-- Built into tokio, no extra dependencies
-
-### Why `Mutex` not `RwLock`?
-
-- Lock is held very briefly (only during map lookup/insert)
-- Database query happens **outside** the lock
-- `Mutex` is simpler and has less overhead for short critical sections
-
-### Error Handling
-
-If the database query fails:
-- Error is propagated to **all** waiting requests
-- No error caching (failure doesn't get cached)
-- Next request will retry the query
-
-## References
-
-- Full documentation: `docs/tenant-cache-stampede-protection.md`
-- Tests: `tests/tenant_cache_stampede_test.rs`
-- Architecture recommendations: `ARCHITECTURE_RECOMMENDATIONS.md` (Section 1.4)
-
-## Related Improvements
-
-This implementation is part of Phase 1 Critical Fixes:
-
-1. ✅ Event Schema Versioning
-2. ✅ Transactional Event Publishing
-3. ✅ Test Utilities Crate
-4. ✅ **Cache Stampede Protection** ← You are here
-5. ⏳ RBAC Enforcement (next)
-6. ⏳ Rate Limiting
-
----
-
-**Implemented:** February 11, 2026  
-**Status:** Production Ready ✅

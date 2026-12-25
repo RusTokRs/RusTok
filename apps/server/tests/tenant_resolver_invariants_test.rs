@@ -6,7 +6,7 @@ use axum::{
     routing::get,
 };
 use rustok_api::context::LoginTenant;
-use rustok_cache::CacheService;
+use rustok_cache::{CacheDeploymentMode, CacheService};
 use rustok_migrations::SqliteTestMigrator as Migrator;
 use rustok_server::{
     common::settings::{RustokSettings, TenantResolutionMode, TenantRuntimeProfile},
@@ -55,7 +55,7 @@ async fn setup_tenant_router_on(
     db: DatabaseConnection,
 ) -> (DatabaseConnection, ServerRuntimeContext, Router) {
     let runtime_ctx = ServerRuntimeContext::new(db.clone(), settings);
-    let cache_service = CacheService::from_url(None);
+    let cache_service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
     tenant::init_tenant_cache_infrastructure(&runtime_ctx, &cache_service)
         .await
         .expect("initialize tenant cache");
@@ -253,7 +253,7 @@ async fn fixed_installation_retries_setup_and_serves_warm_requests_without_a_dat
 
 #[tokio::test]
 #[serial]
-async fn single_tenant_login_and_requests_share_one_local_snapshot() {
+async fn single_tenant_login_and_requests_share_the_runtime_cache() {
     let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
     let site = insert_tenant(&db, "real-site", None, true).await;
     let foreign = insert_tenant(&db, "foreign", None, true).await;
@@ -261,7 +261,7 @@ async fn single_tenant_login_and_requests_share_one_local_snapshot() {
     settings.tenant.profile = TenantRuntimeProfile::SingleTenant;
     settings.tenant.default_id = Some(site.id);
     let (db, ctx, app) = setup_tenant_router_on(settings, db).await;
-    assert!(!ctx.shared_contains::<std::sync::Arc<tenant::TenantCacheInfrastructure>>());
+    assert!(ctx.shared_contains::<std::sync::Arc<tenant::TenantCacheInfrastructure>>());
     assert_eq!(
         login_options(&app).await,
         serde_json::json!({"mode":"fixed", "slug":"real-site"})
@@ -277,7 +277,21 @@ async fn single_tenant_login_and_requests_share_one_local_snapshot() {
     let stats = tenant::tenant_cache_stats(&ctx).await;
     assert_eq!(stats.misses, 1);
     assert!(stats.hits >= 2);
-    assert_eq!((stats.negative_hits, stats.negative_misses), (0, 0));
+    assert_eq!((stats.negative_hits, stats.negative_misses), (0, 1));
+    // Even warm login and routing depend on the host's exact CacheService.
+    let cache = ctx.shared_get::<CacheService>().unwrap();
+    let pause = cache
+        .quiesce_value_backends(std::time::Duration::from_secs(1))
+        .await
+        .unwrap();
+    for path in ["/tenant-probe", "/api/auth/login-options"] {
+        assert_eq!(
+            request_path(&app, path, None).await,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+    drop(pause);
+    assert_eq!(login_options(&app).await["slug"], "real-site");
 
     let mut updated: rustok_tenant::entities::tenant::ActiveModel = site.into();
     updated.slug = Set("renamed-site".to_owned());
@@ -294,6 +308,53 @@ async fn single_tenant_login_and_requests_share_one_local_snapshot() {
     for path in ["/tenant-probe", "/api/auth/login-options"] {
         assert_eq!(request_path(&app, path, None).await, StatusCode::FORBIDDEN);
     }
+}
+
+#[tokio::test]
+#[serial]
+async fn request_selectors_share_the_runtime_cache_without_crossing_tenants() {
+    let (db, ctx, app) = setup_tenant_router(RustokSettings::default()).await;
+    let first = insert_tenant(&db, "first-site", None, true).await;
+    let second = insert_tenant(&db, "second-site", None, true).await;
+    let one = first.id.to_string();
+    let two = second.id.to_string();
+    let (a, b) = tokio::join!(
+        request_tenant_slug(&app, &one),
+        request_tenant_slug(&app, &one)
+    );
+    assert_eq!(a, (StatusCode::OK, Some(first.slug.clone())));
+    assert_eq!(a, b);
+    assert_eq!(
+        request_tenant_slug(&app, &two).await,
+        (StatusCode::OK, Some(second.slug.clone()))
+    );
+    let cold = tenant::tenant_cache_stats(&ctx).await;
+    assert_eq!(cold.negative_misses, 2, "one cache fill per selector");
+    let cache = ctx.shared_get::<CacheService>().unwrap();
+    let pause = cache
+        .quiesce_value_backends(std::time::Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        request_path(&app, "/tenant-probe", Some(&one)).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    drop(pause);
+
+    db.close().await.unwrap();
+    for (id, slug) in [(&one, first.slug), (&two, second.slug)] {
+        assert_eq!(
+            request_tenant_slug(&app, id).await,
+            (StatusCode::OK, Some(slug))
+        );
+    }
+    let warm = tenant::tenant_cache_stats(&ctx).await;
+    assert_eq!(warm.hits, cold.hits + 2);
+    assert_eq!(
+        warm.negative_misses, cold.negative_misses,
+        "warm hits do not probe the shared backends"
+    );
+    shutdown_runtime_workers(&ctx).await.unwrap();
 }
 
 #[tokio::test]

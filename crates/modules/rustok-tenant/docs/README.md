@@ -8,9 +8,10 @@ each serving or background owner must enforce that scope independently.
 
 For [single-site deployments](../../../../docs/operations/tenant-runtime-profiles.md#production-single-tenant)
 the same owner enforces active status and stores the site language settings.
-The host pins the installation UUID, skips request-based routing and reuses
-a generation-checked snapshot. Changing the site language does not require a
-new installation or a login form field.
+The host pins the installation UUID and skips request-based routing. Both
+profiles use the [same CacheService path](../../../../apps/server/docs/CACHE_STAMPEDE_PROTECTION.md)
+for generation-checked resolution and locale settings. Changing the site
+language does not require a new installation or a login form field.
 
 ## Purpose
 

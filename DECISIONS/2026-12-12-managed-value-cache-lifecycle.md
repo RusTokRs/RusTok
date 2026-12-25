@@ -170,3 +170,16 @@ Lua numeric conversion and does not certify a repair rejected by the local
 monotonic observation. Candidate preparation rejects exhausted counters.
 Cross-target atomic publication, owner-specific recovery and distributed
 subscriber coordination remain open.
+
+## Managed snapshots (2026-12-25)
+
+CacheService can retain bounded decoded values under an owner-fenced key
+for repeated reads within a process. The service scopes handles to its
+activation revision, blocks access under quiescence and rejects late
+results on retirement or replacement. Loader futures may call the same
+service, so they retain no admission lease across the load. Retired or
+superseded fills are unreachable. The service checks the original hard
+deadline in addition to the snapshot TTL. The owner must check its existing
+generation before and after use. A snapshot never establishes distributed
+authority. This applies to Tenant resolution and language policy. Explicit
+independent local caches and distributed backend selection are unchanged.

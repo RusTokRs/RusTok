@@ -133,7 +133,7 @@ pub use key::{
     MAX_CACHE_KEY_INPUT_BYTES,
 };
 pub use lease::{CacheLeaseError, CacheLeaseOptions, CacheLeaseOutcome, DistributedCacheLease};
-pub use local::LocalCache;
+pub use local::{LocalCache, SnapshotCache, SnapshotError};
 pub use local_admission_state::{
     BoundedLocalAdmissionState, LocalAdmissionMutation, LocalAdmissionStateError,
 };

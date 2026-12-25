@@ -145,6 +145,51 @@ verify the shared helpers, extend the current scaffold and integration profile.
    before writing. Prove preservation of handwritten code, interruption
    recovery and an empty repeat diff. Never regenerate over an owner.
 
+## Owner-managed settings
+
+Follow the [settings rollout](../../docs/architecture/settings.md#delivery-order-and-acceptance-gates)
+and [library plan](../../docs/architecture/settings-library-plan.md).
+This work concerns the settings generated for real native owners.
+`rustok-settings` is a foundation package and has no module scaffold,
+Core registration, runtime feature or standalone service.
+
+The [current fixture](../src/scaffold/persistence/tests/settings.rs.in) uses
+Modules normalization, revision checks and replay. The
+[generated reader](../src/scaffold/persistence/settings.rs.in) and
+[Admin gateway](../src/scaffold/fba/admin_gateway.rs.in) consume a shared
+static reader. The [page list](../src/scaffold/ui.rs) already supplies
+Settings and record settings routes. Keep these baselines until the
+[ownership proposal](../../DECISIONS/2026-12-25-tenant-module-settings.md)
+is accepted and the corresponding hand-written operation has passed.
+
+- [ ] During library extraction update imports, schema parsing and fixtures
+  with the shared implementation. Keep the same persistence behavior.
+  Compare the generated schema with the compiled distribution and both
+  installers. Reject unknown keys and unavailable schema evidence.
+- [ ] After the Blog pilot, generate settings only for a selected profile
+  with declared fields and a real consumer. Use the same validated inputs
+  for both command aliases. Generate typed values, owner migration and
+  constraints, service operations, receipts, change facts and cache use
+  where justified. Add external ports only for actual cross-owner operations.
+  Register the native owner once through existing composition.
+- [ ] Move page size and public discovery to the generated owner's read
+  path. Preserve explicit enablement and effective policy checks on cold
+  and warm reads. Test denial, withdrawal and isolation in local and
+  supported independent profiles. Neither adapter may require a second
+  settings RPC to perform an owner-local read.
+- [ ] Project approved placement metadata to both Admin hosts. Cover a
+  General Settings contribution, an owner submenu and no UI. Emit localized
+  labels, permissions, routes, form validation and transport tests together.
+  Avoid duplicate contextual links and hidden unauthorized direct routes.
+  Emit no table, dependency or UI for an owner without settings.
+- [ ] Rehearse preview, apply, lint, validation and interrupted recovery in
+  disposable checkouts. Assert no unexpected edits outside the diff. Run
+  `cargo test -p xtask --bin xtask scaffold` and scoped generated-owner tests.
+  Prove a save changes the list or discovery result, replay is stable,
+  stale saves conflict, disable retains values and a second tenant is
+  unchanged. Record PostgreSQL, SQLite, both browser and transport evidence
+  separately under the [existing verification gates](#verification-and-evidence).
+
 ## Current implementation and review findings
 
 ### Flex donor profile (opt-in, conformity gate)

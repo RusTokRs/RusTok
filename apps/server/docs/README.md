@@ -1578,8 +1578,10 @@ still reports Redis mode and unhealthy runtime status, not memory mode.
 Changing the configured target still requires restart. Focused regressions
 are authored, not executed.
 
-Tenant resolution data and negative entries continue to use the CacheService
-backend factories, including their generation and degradation policy.
+All Tenant profiles share [one resolution cache](CACHE_STAMPEDE_PROTECTION.md)
+from the runtime CacheService. Hits reuse decoded values. Cold reads and
+negative entries use the existing service-selected backends and generation
+policy. Locale snapshots use the same service with per-tenant versions.
 Tenant hit/miss, negative-cache and coalescing counters are now replica-local
 in every backend mode. They do not execute Redis INCR/GET or change counter
 authority during Redis failure and recovery. Aggregate these counters across
@@ -2187,13 +2189,11 @@ tests for long chains and context-sensitive cycles are present but unrun.
   bounded registry eviction and exhaustion remain fail-closed; value storage,
   coalescing, TTLs and durable invalidation contracts are unchanged.
   A shared-fence isolation and exhaustion regression is authored, not run.
-  Locale and Channel value storage now uses the cache module's typed
-  LocalCache API rather than importing Moka. Locale keeps its 60-second
-  TTL and 8 MiB weight budget; Channel keeps 60-second positive and
-  10-second negative TTLs and a 16 MiB weight budget. Local tokens and
-  owner readiness checks remain mandatory and separate from physical
-  eviction. This API is deliberately process-local, not a Redis-backed
-  value cache. Shared adaptive backends remain owned by CacheService.
+  Locale uses CacheService managed snapshots with a 60-second TTL
+  and 8 MiB weight budget. Channel retains the Cache module's LocalCache
+  API with 60-second positive and 10-second negative TTLs and a 16 MiB
+  weight budget. Both require owner tokens and readiness checks in
+  addition to physical eviction.
   Marketplace registry catalog and module detail caches now also use
   LocalCache, preserving provider isolation, weighted capacity, single-flight
   loads, positive/negative TTL policy and existing failure semantics.

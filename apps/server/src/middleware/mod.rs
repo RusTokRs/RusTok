@@ -44,6 +44,9 @@ pub mod tenant {
         cache_service: &CacheService,
     ) -> crate::error::Result<()> {
         super::tenant_runtime::init_tenant_cache_infrastructure(ctx, cache_service).await?;
+        // Repeated initialization must bind both listeners to the same
+        // canonical service as the resolver, even if another candidate raced.
+        let cache_service = crate::services::cache_runtime::ensure_cache_service(ctx);
         crate::services::tenant_cache_generation::start_tenant_cache_generation_listener(
             ctx,
             cache_service.clone(),

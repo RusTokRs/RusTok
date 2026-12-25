@@ -4,10 +4,8 @@
 
 `rustok-tenant` owns tenant identity and validation, tenant lifecycle events,
 read-only tenant-module projections, the `TenantReadPort` projection and the
-revisioned `TenantLocalePolicyPort` aggregate. The server owns resolver
-middleware, cache infrastructure, provisioning orchestration, module lifecycle
-writes and runtime composition; it must not become a second owner of tenant
-business rules.
+revisioned `TenantLocalePolicyPort` aggregate. The server composes routing,
+Cache, provisioning and lifecycle adapters. Modules owns module lifecycle writes.
 
 The current source contract includes:
 
@@ -102,6 +100,70 @@ do not change the Tenant-owner count.
   and `crates/modules/rustok-tenant/contracts/evidence/tenant-runtime-fallback-smoke.json`.
 - The admin overview remains a documented native-only exception. No public
   GraphQL/REST tenant-bootstrap UI contract exists.
+
+## Root Tenant administration
+
+Planned under the [settings rollout](../../../../docs/architecture/settings.md#settings-implementation-plan)
+and the [proposed ownership decision](../../../../DECISIONS/2026-12-25-tenant-module-settings.md).
+These are delivery tasks. The current [operator API](../../../../apps/server/src/controllers/tenant_operator.rs)
+requires host authority and the active multi-tenant profile. It creates a
+company with an initial Admin. The existing Tenant overview is native-only.
+
+### Identity and access
+
+- [ ] Bind the installation to exactly one ordinary, permanent Root Tenant
+  UUID through Installer and Tenant. Reuse verified installation evidence.
+  For upgrades, refuse ambiguous or absent identity until reconciled. Never
+  infer Root from ordering, a slug or a user-supplied selector. Protect the
+  binding against races, reassignment, deletion and suspension.
+- [ ] Use the existing SuperAdmin role. For tenant management, verify the
+  active Root session, current [RBAC membership](../../../../DECISIONS/2026-11-27-rbac-membership-revision.md)
+  and grants at execution. Bind actor, acting tenant and explicit target to
+  the audit record. Deny a customer SuperAdmin, ordinary Root user, stale
+  session and forged target even on direct API calls. Never mint broad host
+  authority from the role. Preserve existing host operator and recovery flows.
+- [ ] Exercise provisioning, transfer, last Root SuperAdmin protection and
+  recovery. Specify the initial customer administrator grant explicitly and
+  verify that it cannot grant access to another tenant. Keep tenant-local
+  language editing under its existing permissions.
+
+### Profile transition
+
+- [ ] Use explicit `single_tenant` for new standalone installations. Preserve
+  [existing profile semantics](../../../../docs/operations/tenant-runtime-profiles.md)
+  for deployments with omitted configuration. Show only the multi-tenancy
+  switch in Root tenant management while fixed. Hide the tenant selector in
+  both sign-in forms. Keep the site's existing UUID, users and module choices.
+- [ ] Define the deployment-owned apply operation before enabling the switch.
+  Distinguish requested and active profiles. Preflight route selection, Root
+  reachability and recovery. Apply through coordinated restart or rollout,
+  reconcile HTTP, WebSocket sessions, jobs and cache generations on every
+  replica, then verify login discovery and routing before admitting customers.
+  A failed apply must preserve access to the original site. Block a return
+  to single-tenant operation while another tenant or retained work requires it.
+
+### Tenant workspace
+
+- [ ] Compose the same authorized list, create, inspect, pause and resume
+  flows in Leptos and Next.js. Add the missing Next Tenant surface. Reuse
+  provisioning and verify identity, languages, initial administrator, role
+  and event commit together. Keep customer administration outside the global
+  management routes. Clear outstanding reads and drafts on scope changes.
+- [ ] Show the [Modules assignment view](../../rustok-modules/docs/implementation-plan.md#tenant-assignment-and-native-settings)
+  in a tenant card. Present registered, allowed, enabled and effective
+  state with reasons. Submit scoped changes through Modules. Link to the
+  authorized owner editor for values. Record tenant preferences through
+  Tenant with the shared [library](../../../../docs/architecture/settings-library-plan.md).
+- [ ] Distinguish permission to manage available modules, install marketplace
+  packages, supply tenant extensions, connect services and run scripts.
+  Verify per-installation authorization and withdrawal with Modules and RBAC.
+  Hide unsupported actions. Broad tenant permissions alone grant no execution.
+
+**Evidence.** Extend the [two-company smoke](../../../../docs/operations/tenant-runtime-profiles.md#two-company-runtime-smoke)
+with a Root session and two customer sessions. Exercise mode changes, stale
+permissions, equal module slugs with different grants, disabled tenants,
+direct URLs, requests and jobs. Record both Admin results and the existing
+host-operator denial checks separately from the new Root commands.
 
 ## Open results
 

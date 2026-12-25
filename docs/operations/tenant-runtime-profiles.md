@@ -92,12 +92,13 @@ tenant-bound requests. The host retries after setup completes. For an
 externally provisioned database, set `tenant.default_id` to the actual UUID.
 Restart the host to rebind. A request header or hostname cannot override it.
 
-The identity stays fixed. The active Tenant record can change. A healthy
-host serves it from a process-local snapshot for at most five minutes.
-A cold read, expiry or generation change requires an owner read. Concurrent
-fills share that read. If invalidation loses trust, the host reads the
-owner directly until recovery. Shared Cache still owns cross-process
-invalidation. The login form and WebSocket handshake use the same record.
+The identity stays fixed. The active Tenant record can change. All profiles
+use the [same CacheService](../../apps/server/docs/CACHE_STAMPEDE_PROTECTION.md).
+Warm requests reuse a decoded record for at most five minutes, bounded by
+its original expiration. On a miss the service checks the configured backend
+before the host reads the owner. Concurrent requests for the same key share
+that work. Loss of invalidation readiness requires a direct owner read until
+recovery. The login form and WebSocket handshake use the same record.
 Authentication, permissions and request language remain request-specific.
 
 Both admin sign-in forms use `GET /api/auth/login-options` or its embedded

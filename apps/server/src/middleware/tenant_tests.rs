@@ -91,24 +91,13 @@ fn cached_tenant_context_round_trips_structured_settings() {
 #[tokio::test]
 async fn tenant_cache_rejects_mismatched_and_disabled_payloads_on_real_hits() {
     use super::*;
-    let service = CacheService::from_url(None);
-    // Use private in-memory backends, independently of runtime Redis and
-    // process-wide generation state. The production typed loader is unchanged.
-    let metrics = TenantCacheMetricsStore::default();
+    let service = CacheService::from_mode(rustok_cache::CacheDeploymentMode::Memory, None);
+    // Seed exact bytes under private keys without coupling to a generation
+    // rotated by another test. Keep the production policies and snapshots.
     let infra = TenantCacheInfrastructure {
         tenant_cache: service.memory_backend(TENANT_CACHE_TTL, 32),
         tenant_negative_cache: service.memory_backend(TENANT_NEGATIVE_CACHE_TTL, 32),
-        metrics: Arc::new(metrics),
-        key_builder: TenantCacheKeyBuilder::new(TENANT_CACHE_VERSION),
-        load_policy: CacheLoadPolicy::new(CacheTtlPolicy::fixed(TENANT_CACHE_TTL).unwrap()),
-        negative_policy: NegativeCachePolicy::deterministic_jittered(
-            TENANT_NEGATIVE_SCHEMA_VERSION,
-            TENANT_NEGATIVE_CACHE_TTL,
-            TENANT_CACHE_JITTER_PERCENT,
-            "test-tenant-negative",
-        )
-        .unwrap(),
-        cache_service: service,
+        ..TenantCacheInfrastructure::new(&service).await.unwrap()
     };
     let context = tenant_context_from_projection(sample_tenant_projection(true)).unwrap();
     let mut inactive = context.clone();
@@ -189,14 +178,18 @@ async fn tenant_cache_rejects_mismatched_and_disabled_payloads_on_real_hits() {
             .get_or_load_with_coalescing(&key, &identifier, || async { Ok(context.clone()) })
             .await
             .unwrap();
-        assert_eq!(loaded.id, context.id);
+        assert_eq!(loaded.context.id, context.id);
+        assert!(loaded.hard_expires_at_unix_ms.is_some());
+        assert!(loaded.encoded_len > 0);
         let hit = infra
             .get_or_load_with_coalescing(&key, &identifier, || async {
                 panic!("valid tenant must be served from cache")
             })
             .await
             .unwrap();
-        assert_eq!(hit.id, context.id);
+        assert_eq!(hit.context.id, context.id);
+        assert_eq!(hit.hard_expires_at_unix_ms, loaded.hard_expires_at_unix_ms);
+        assert_eq!(hit.encoded_len, loaded.encoded_len);
     }
 }
 

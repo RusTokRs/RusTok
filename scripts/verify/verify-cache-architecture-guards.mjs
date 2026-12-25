@@ -41,7 +41,6 @@ console.log('Verifying cache_architecture_guard invariants...');
 for (const rel of [
   'apps/server/src/services/field_definition_cache_base.rs',
   'apps/server/src/services/rbac_runtime.rs',
-  'apps/server/src/middleware/locale.rs',
   'apps/server/src/middleware/channel.rs',
   'apps/server/src/services/marketplace_catalog_cache_base.rs',
 ]) {
@@ -49,6 +48,11 @@ for (const rel of [
   assert(s.includes('LocalCache::weighted'), `variable-size host cache must use the Cache-owned weighted factory: ${rel}`);
 }
 
+for (const middleware of ['tenant', 'locale']) {
+  const host = source(`apps/server/src/middleware/${middleware}.rs`);
+  assert(host.includes('.snapshot_cache(') && !host.includes('LocalCache::'), `${middleware} snapshots must use the runtime CacheService`);
+}
+assert(source('crates/modules/rustok-cache/src/local.rs').includes('values: LocalCache::weighted('), 'managed snapshots must retain weighted capacity');
 assert(source('crates/modules/rustok-cache/src/local.rs').includes('.weigher(move |key, value| weigher(key, value).max(1))'), 'Cache weighted factory must have a byte weigher');
 assert(source('crates/modules/rustok-cache/src/local.rs').includes('.max_capacity(local_capacity(max_weight_bytes))'), 'Cache weighted factory must enforce capacity');
 const seoRedirectCache = source('crates/modules/rustok-seo/src/services/redirects.rs');
@@ -59,6 +63,7 @@ assert(seoRedirectCache.includes('redirect_lookup_cache_entry_weight(&key.0, loo
 
 // 2. database_backed_hot_misses_are_coalesced
 for (const rel of [
+  'apps/server/src/middleware/tenant.rs',
   'apps/server/src/middleware/locale.rs',
   'apps/server/src/middleware/channel.rs',
   'crates/modules/rustok-seo/src/services/redirects.rs',

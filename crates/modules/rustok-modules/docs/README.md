@@ -912,8 +912,9 @@ disable retains settings. The server supplies the active schema to the owner
 for ordinary enables and enable-direction compensation; the owner validates
 retained settings under the lifecycle claim and commits normalized settings
 with the intent and revision. Dormant settings can be repaired while disabled
-via `update_static_normalized_settings`. The standalone installer does not yet
-compose the static schema for seed toggles. Static rows do not yet
+via `update_static_normalized_settings`. The CLI and server installers supply
+[compiled settings schemas](../../rustok-distribution/src/static_settings.rs)
+for seed enablement. Static rows do not yet
 persist the exact schema digest plus `not_applicable`/`ready`/`migration_required`
 columns. The server manifest adapter rejects an unknown module or missing package
 manifest rather than treating it as an empty schema. The package schema still

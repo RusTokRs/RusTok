@@ -421,7 +421,12 @@ impl CacheService {
             ) {
                 Ok(envelope) if !envelope.is_hard_expired(now_unix_ms) => {
                     let freshness = envelope.freshness(now_unix_ms);
-                    let cache = typed_hit_result(envelope, freshness);
+                    let cache = crate::typed::typed_result(
+                        envelope,
+                        CacheLoadSource::Hit,
+                        now_unix_ms,
+                        observed_bytes.len(),
+                    );
                     let refresh = if freshness == CacheEnvelopeFreshness::Stale {
                         let refresh_backend = Arc::clone(&backend);
                         let refresh_key = key.clone();
@@ -481,21 +486,6 @@ impl CacheService {
             cache,
             refresh: CacheRefreshSchedule::Filled,
         })
-    }
-}
-
-fn typed_hit_result<T>(
-    envelope: CacheEnvelope<T>,
-    freshness: CacheEnvelopeFreshness,
-) -> TypedCacheLoadResult<T> {
-    let generated_at_unix_ms = envelope.generated_at_unix_ms();
-    let source_revision = envelope.source_revision().map(ToOwned::to_owned);
-    TypedCacheLoadResult {
-        value: envelope.into_payload(),
-        source: CacheLoadSource::Hit,
-        freshness,
-        generated_at_unix_ms,
-        source_revision,
     }
 }
 

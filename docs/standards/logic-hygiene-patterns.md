@@ -20,6 +20,28 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-CACHE-SNAPSHOT-LIFECYCLE — Bind decoded snapshots to the runtime service
+
+This cache-coherence pattern concerns state transitions and concurrency.
+The fixed Tenant resolver and site-language cache created independent
+storage. A warmed record could still be returned while the runtime had
+closed value-cache admission. A profile switch also changed which cache
+served the same tenant UUID.
+
+Resolve the selector first. For snapshots that must follow runtime
+quiescence, activation and retirement, create one handle per projection
+from the host service. Include the owner generation in the key and recheck
+it after the read. Keep the original hard deadline on decoded envelopes.
+
+```rust
+let snapshots = service.snapshot_cache(ttl, budget, weight, |v| v.hard_expires_at_unix_ms);
+let result = snapshots.try_get_with((generation, selector), load).await;
+```
+
+Review constructors with `rg -n 'LocalCache::|snapshot_cache\(' apps/server/src/middleware/{tenant,locale}.rs`.
+The [resolver tests](../../apps/server/tests/tenant_resolver_invariants_test.rs)
+pause the same service after warmup in both profiles and check recovery.
+
 ### P-CACHE-STAMP-ENTRY-ATOMICITY — Keep the invalidation fence through entry access
 
 - **Category / dimensions:** cache coherence, synchronization and TOCTOU.

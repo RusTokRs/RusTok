@@ -149,7 +149,6 @@ struct SharedBackendRegistry {
     admission: Arc<ValueBackendAdmission>,
     construction_gates: HashMap<SharedBackendKey, Arc<AsyncMutex<()>>>,
     constructions: u64,
-    activation_revision: u64,
 }
 
 impl SharedBackendRegistry {
@@ -374,7 +373,7 @@ impl CacheService {
             };
             prefixes.sort_unstable();
             prefixes.dedup();
-            (registry.activation_revision, prefixes)
+            (registry.admission.activation_revision(), prefixes)
         };
         let channels = self.invalidations.candidate_channel_snapshot()?;
         let channel_refs: Vec<&str> = channels.iter().map(String::as_str).collect();
@@ -432,7 +431,10 @@ impl CacheService {
                 .shared_registry()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !candidate.matches(&registry.admission, registry.activation_revision) {
+            if !candidate.matches(
+                &registry.admission,
+                registry.admission.activation_revision(),
+            ) {
                 return Err(Error::Cache("cache candidate is foreign or stale".into()));
             }
         }
@@ -448,11 +450,15 @@ impl CacheService {
                 if registry.admission.is_retired() {
                     return Err(Error::Cache(VALUE_BACKENDS_RETIRED.into()));
                 }
-                if !candidate.matches(&registry.admission, registry.activation_revision) {
+                if !candidate.matches(
+                    &registry.admission,
+                    registry.admission.activation_revision(),
+                ) {
                     return Err(Error::Cache("cache candidate is foreign or stale".into()));
                 }
                 let next = registry
-                    .activation_revision
+                    .admission
+                    .activation_revision()
                     .checked_add(1)
                     .ok_or_else(|| Error::Cache("cache activation revision exhausted".into()))?;
                 // Strong references prevent pruning during preparation; the
@@ -479,7 +485,7 @@ impl CacheService {
             // Retirement and publication use the same registry lock. No
             // admitted operation can observe a partially replaced target set.
             let old_targets = {
-                let mut registry = self
+                let registry = self
                     .shared_registry()
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -493,7 +499,7 @@ impl CacheService {
                 for (handle, target) in replacements {
                     old.push(handle.replace_quiesced_target(target, &barrier));
                 }
-                registry.activation_revision = revision;
+                barrier.publish_activation(revision);
                 old
             };
             let count = old_targets.len();
@@ -686,7 +692,7 @@ impl CacheService {
         self.value_backend_admission().is_retired()
     }
 
-    fn value_backend_admission(&self) -> Arc<ValueBackendAdmission> {
+    pub(crate) fn value_backend_admission(&self) -> Arc<ValueBackendAdmission> {
         Arc::clone(
             &self
                 .shared_registry()

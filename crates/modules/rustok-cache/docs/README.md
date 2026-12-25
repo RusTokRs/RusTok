@@ -51,6 +51,12 @@ Use the factory matching the payload profile:
 | `memory_backend` | entries | local small-value caches |
 | `backend_weighted` | bytes | variable-size serialized values with Redis/fallback selection |
 | `memory_backend_weighted` | bytes | local variable-size values |
+| `snapshot_cache` | bytes | managed typed projections under an owner generation, shared by handle clones |
+
+The [managed snapshot contract](../README.md#managed-typed-snapshots)
+covers lifecycle admission and maximum age. A warm snapshot requires no
+serialized backend lookup. A miss runs the supplied loader once per key.
+The Tenant host uses the same service in fixed and request-selected profiles.
 
 Weighted entries account for key bytes, payload bytes and per-entry metadata. Modules should
 not construct Redis clients or fallback stacks themselves.

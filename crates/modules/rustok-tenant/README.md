@@ -48,7 +48,7 @@ Tenant routing domain is not a list of the tenant's storefront domains.
   [Channel publication policy](../rustok-channel/docs/implementation-plan.md#channel-language-policy-gap)
   narrows delivery to its own subset/default without owning or mutating Tenant
   languages; adding a Tenant locale does not widen explicit channels.
-- `apps/server` tenant resolver consumes that owner port for cache-miss loads while retaining host-owned cache/coalescing/invalidation concerns.
+- The `apps/server` resolver supplies the selector, generation and owner port. One runtime `CacheService` handles storage and coalescing for every tenant profile.
 - Installer/bootstrap calls to `TenantService::ensure_tenant` use the same creation
   transaction and `tenant.created` event contract as ordinary tenant creation;
   concurrent unique-slug losers replay the committed tenant.

@@ -3,6 +3,7 @@
 //! A shared admission barrier tracks construction and backend I/O. The
 //! target mutex is only held while taking a snapshot, never across I/O.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,6 +23,8 @@ pub(crate) const VALUE_BACKENDS_RETIRED: &str = "cache value backend lifecycle i
 /// Shared by every managed handle and construction in one service registry.
 /// Read leases are cancellation-safe; exclusive access proves local quiescence.
 pub(crate) struct ValueBackendAdmission {
+    // Readable by managed snapshots without locking the backend registry.
+    activation_revision: AtomicU64,
     retired: watch::Sender<bool>,
     operations: Arc<RwLock<()>>,
     transition: Arc<AsyncMutex<()>>,
@@ -30,6 +33,7 @@ pub(crate) struct ValueBackendAdmission {
 impl Default for ValueBackendAdmission {
     fn default() -> Self {
         Self {
+            activation_revision: AtomicU64::new(0),
             retired: watch::channel(false).0,
             operations: Arc::new(RwLock::new(())),
             transition: Arc::new(AsyncMutex::new(())),
@@ -46,7 +50,20 @@ pub struct ValueBackendQuiescence {
     owner: Arc<ValueBackendAdmission>,
 }
 
+impl ValueBackendQuiescence {
+    /// Publish only after all replacements, under the exclusive admission barrier.
+    pub(crate) fn publish_activation(&self, revision: u64) {
+        self.owner
+            .activation_revision
+            .store(revision, Ordering::Release);
+    }
+}
+
 impl ValueBackendAdmission {
+    pub(crate) fn activation_revision(&self) -> u64 {
+        self.activation_revision.load(Ordering::Acquire)
+    }
+
     pub(crate) fn is_retired(&self) -> bool {
         *self.retired.borrow()
     }
@@ -55,7 +72,7 @@ impl ValueBackendAdmission {
         self.retired.send_replace(true);
     }
 
-    fn ensure_active(&self) -> CacheResult<()> {
+    pub(crate) fn ensure_active(&self) -> CacheResult<()> {
         if self.is_retired() {
             return Err(CacheBackendError(VALUE_BACKENDS_RETIRED.to_string()));
         }

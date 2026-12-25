@@ -9,7 +9,7 @@ use rustok_api::context::LoginTenant;
 use rustok_cache::{
     CacheBackendGenerationSnapshot, CacheEnvelope, CacheKeyBuilder as CanonicalCacheKeyBuilder,
     CacheLoadPolicy, CacheLoadSource, CacheService, CacheTtlPolicy, NegativeCachePolicy,
-    cache_backend_generation_snapshot,
+    SnapshotCache, SnapshotError, cache_backend_generation_snapshot,
 };
 use rustok_cache_ports::CacheBackend;
 use rustok_core::Error as CoreError;
@@ -28,7 +28,6 @@ use super::{
     },
     tenant_route_policy::{TenantRouteScope, tenant_route_scope},
 };
-use crate::common::settings::TenantRuntimeProfile;
 use crate::context::{TenantContext, TenantContextExtension};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
@@ -323,8 +322,32 @@ fn tenant_port_error_to_core_error(error: PortError) -> CoreError {
     }
 }
 
+type TenantSnapshotKey = (u64, ResolvedTenantIdentifier);
+
+#[derive(Debug)]
+struct TenantSnapshot {
+    context: TenantContext,
+    hard_expires_at_unix_ms: Option<u64>,
+    encoded_len: usize,
+}
+
+fn tenant_snapshot_weight(key: &TenantSnapshotKey, value: &Arc<TenantSnapshot>) -> u32 {
+    let selector_bytes = match &key.1 {
+        ResolvedTenantIdentifier::Uuid(_) => 0,
+        ResolvedTenantIdentifier::Slug(slug) | ResolvedTenantIdentifier::Host(slug) => slug.len(),
+    };
+    std::mem::size_of::<TenantSnapshotKey>()
+        .saturating_add(std::mem::size_of::<TenantSnapshot>())
+        .saturating_add(selector_bytes)
+        .saturating_add(value.encoded_len)
+        .min(u32::MAX as usize) as u32
+}
+
 #[derive(Clone)]
 pub struct TenantCacheInfrastructure {
+    // Only installation identity is pinned. Every selector uses the same cache.
+    installed: Arc<tokio::sync::OnceCell<uuid::Uuid>>,
+    snapshots: SnapshotCache<TenantSnapshotKey, Arc<TenantSnapshot>>,
     tenant_cache: Arc<dyn CacheBackend>,
     tenant_negative_cache: Arc<dyn CacheBackend>,
     metrics: Arc<TenantCacheMetricsStore>,
@@ -427,6 +450,20 @@ struct TenantCacheMetricsStore {
 }
 
 impl TenantCacheMetricsStore {
+    fn record(&self, source: CacheLoadSource) {
+        match source {
+            CacheLoadSource::Hit => {
+                self.local_hits.fetch_add(1, Ordering::Relaxed);
+            }
+            CacheLoadSource::Filled | CacheLoadSource::Coalesced => {
+                self.local_misses.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        if source == CacheLoadSource::Coalesced {
+            self.coalesced_requests.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     fn snapshot(
         &self,
         base: rustok_cache_ports::CacheStats,
@@ -473,6 +510,13 @@ impl TenantCacheInfrastructure {
         .map_err(|error| crate::error::Error::Cache(error.to_string()))?;
 
         Ok(Self {
+            installed: Arc::default(),
+            snapshots: cache_service.snapshot_cache(
+                TENANT_CACHE_TTL,
+                TENANT_CACHE_MAX_WEIGHT_BYTES,
+                tenant_snapshot_weight,
+                |snapshot| snapshot.hard_expires_at_unix_ms,
+            ),
             tenant_cache: cache_service
                 .backend_weighted(
                     &format!("tenant-cache:{}:data", TENANT_CACHE_VERSION),
@@ -550,7 +594,7 @@ impl TenantCacheInfrastructure {
         cache_key: &str,
         identifier: &ResolvedTenantIdentifier,
         loader: F,
-    ) -> Result<TenantContext, TenantContextLoadError>
+    ) -> Result<Arc<TenantSnapshot>, TenantContextLoadError>
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = rustok_core::Result<TenantContext>>,
@@ -587,23 +631,14 @@ impl TenantCacheInfrastructure {
             .await
             .map_err(core_error_to_load_error)?;
 
-        match result.source {
-            CacheLoadSource::Hit => {
-                self.metrics.local_hits.fetch_add(1, Ordering::Relaxed);
-            }
-            CacheLoadSource::Filled | CacheLoadSource::Coalesced => {
-                self.metrics.local_misses.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        if result.source == CacheLoadSource::Coalesced {
-            self.metrics
-                .coalesced_requests
-                .fetch_add(1, Ordering::Relaxed);
-        }
-
+        self.metrics.record(result.source);
         let context = TenantContext::from(result.value);
         validate_loaded_tenant_context(&context, identifier).map_err(core_error_to_load_error)?;
-        Ok(context)
+        Ok(Arc::new(TenantSnapshot {
+            context,
+            hard_expires_at_unix_ms: result.hard_expires_at_unix_ms,
+            encoded_len: result.encoded_len,
+        }))
     }
 }
 
@@ -615,13 +650,6 @@ pub async fn init_tenant_cache_infrastructure(
     let canonical_cache_service = ctx.shared_get::<CacheService>().ok_or_else(|| {
         crate::error::Error::Cache("tenant cache service is unavailable".to_string())
     })?;
-
-    if ctx.settings().tenant.profile == TenantRuntimeProfile::SingleTenant {
-        crate::services::tenant_cache_generation::bind_tenant_backend_generations()
-            .map_err(|error| crate::error::Error::Cache(error.to_string()))?;
-        ctx.shared_get_or_insert_with(|| Arc::new(FixedTenant::new()));
-        return Ok(());
-    }
 
     if ctx.shared_contains::<Arc<TenantCacheInfrastructure>>() {
         return Ok(());
@@ -636,24 +664,7 @@ fn tenant_infra(ctx: &ServerRuntimeContext) -> Option<Arc<TenantCacheInfrastruct
     ctx.shared_get::<Arc<TenantCacheInfrastructure>>()
 }
 
-/// The installation identity is immutable for this process. Only the active
-/// owner snapshot expires. No serialized keys or shared value backend here.
-struct FixedTenant {
-    installed: tokio::sync::OnceCell<uuid::Uuid>,
-    snapshots: rustok_cache::LocalCache<u64, Arc<TenantContext>>,
-    metrics: TenantCacheMetricsStore,
-}
-
-impl FixedTenant {
-    fn new() -> Self {
-        Self {
-            installed: tokio::sync::OnceCell::new(),
-            // A rotation can overlap a fill for the preceding generation.
-            snapshots: rustok_cache::LocalCache::weighted(TENANT_CACHE_TTL, 2, |_, _| 1),
-            metrics: TenantCacheMetricsStore::default(),
-        }
-    }
-
+impl TenantCacheInfrastructure {
     async fn identity(
         &self,
         ctx: &ServerRuntimeContext,
@@ -679,38 +690,44 @@ impl FixedTenant {
             .copied()
     }
 
-    async fn load(
+    /// Runs only on a decoded snapshot miss. The service coalesces concurrent
+    /// callers, including negative lookups, before any backend key is built.
+    async fn load_snapshot(
         &self,
         ctx: &ServerRuntimeContext,
-    ) -> Result<TenantContext, TenantContextLoadError> {
-        let identifier = ResolvedTenantIdentifier::Uuid(self.identity(ctx).await?);
-        for _ in 0..TENANT_CACHE_GENERATION_STABILITY_ATTEMPTS {
-            let Some(generation) = ready_tenant_cache_generation(ctx)? else {
-                return read_active_tenant(ctx, &identifier).await;
-            };
-            let key = generation.generation;
-            let result = if let Some(hit) = self.snapshots.get(&key).await {
-                self.metrics.local_hits.fetch_add(1, Ordering::Relaxed);
-                Ok(hit)
-            } else {
-                self.metrics.local_misses.fetch_add(1, Ordering::Relaxed);
-                self.snapshots
-                    .try_get_with(key, async {
-                        read_active_tenant(ctx, &identifier).await.map(Arc::new)
-                    })
-                    .await
-                    .map_err(|error| (*error).clone())
-            };
-            if ready_tenant_cache_generation(ctx)? == Some(generation) {
-                let context = result?;
-                validate_loaded_tenant_context(&context, &identifier)
-                    .map_err(core_error_to_load_error)?;
-                return Ok((*context).clone());
-            }
+        identifier: &ResolvedTenantIdentifier,
+        generation: CacheBackendGenerationSnapshot,
+    ) -> Result<Arc<TenantSnapshot>, TenantContextLoadError> {
+        let value = identifier.value();
+        let negative_key =
+            self.key_builder
+                .kind_negative_key(identifier.kind(), &value, generation.generation);
+        if let Some(reason) = self.check_negative(&negative_key).await? {
+            return Err(reason.into());
         }
-        Err(TenantContextLoadError::BackendUnavailable(
-            "tenant cache generation changed continuously during resolution".into(),
-        ))
+        let cache_key = self
+            .key_builder
+            .kind_key(identifier.kind(), &value, generation.generation);
+        self.get_or_load_with_coalescing(&cache_key, identifier, || async {
+            match load_tenant_from_owner(ctx, identifier).await? {
+                Ok(context) => Ok(context),
+                Err(reason) => {
+                    if ready_tenant_cache_generation(ctx)
+                        .map_err(|err| CoreError::Cache(err.to_string()))?
+                        == Some(generation)
+                        && let Err(error) = self.set_negative(negative_key.clone(), reason).await
+                    {
+                        tracing::warn!(
+                            %error,
+                            error_code = "tenant_negative_cache_write_failed",
+                            "Tenant negative cache write failed"
+                        );
+                    }
+                    Err(tenant_cache_miss_error(reason))
+                }
+            }
+        })
+        .await
     }
 }
 
@@ -734,87 +751,46 @@ pub(crate) async fn load_tenant_context(
     ctx: &ServerRuntimeContext,
     selection: &TenantSelection,
 ) -> Result<TenantContext, TenantContextLoadError> {
+    let infra = tenant_infra(ctx).ok_or(TenantContextLoadError::InfrastructureUnavailable)?;
+    let fixed;
     let identifier = match selection {
         TenantSelection::Fixed => {
-            return ctx
-                .shared_get::<Arc<FixedTenant>>()
-                .ok_or(TenantContextLoadError::InfrastructureUnavailable)?
-                .load(ctx)
-                .await;
+            fixed = ResolvedTenantIdentifier::Uuid(infra.identity(ctx).await?);
+            &fixed
         }
         TenantSelection::Request(identifier) => identifier,
     };
-    let Some(infra) = tenant_infra(ctx) else {
-        return Err(TenantContextLoadError::InfrastructureUnavailable);
-    };
 
-    let identifier_value = identifier.value();
-
-    // Keep the whole cache operation in one healthy generation. An isolated
-    // boot cache, or a generation whose listener can no longer vouch for
-    // freshness, is not routing authority for either hits or misses.
     for _attempt in 0..TENANT_CACHE_GENERATION_STABILITY_ATTEMPTS {
         let Some(generation) = ready_tenant_cache_generation(ctx)? else {
             return read_active_tenant(ctx, identifier).await;
         };
-        let cache_key =
-            infra
-                .key_builder
-                .kind_key(identifier.kind(), &identifier_value, generation.generation);
-        let negative_key = infra.key_builder.kind_negative_key(
-            identifier.kind(),
-            &identifier_value,
-            generation.generation,
-        );
-
-        match infra.check_negative(&negative_key).await {
-            Ok(None) => {}
-            result => {
-                if ready_tenant_cache_generation(ctx)? != Some(generation) {
-                    continue;
-                }
-                if let Some(reason) = result? {
-                    return Err(reason.into());
-                }
-            }
-        }
-
         let result = infra
-            .get_or_load_with_coalescing(&cache_key, identifier, || async {
-                if let Some(reason) = infra
-                    .check_negative(&negative_key)
-                    .await
-                    .map_err(|err| CoreError::Cache(err.to_string()))?
-                {
-                    return Err(tenant_cache_miss_error(reason));
-                }
-
-                match load_tenant_from_owner(ctx, identifier).await? {
-                    Ok(context) => Ok(context),
-                    Err(reason) => {
-                        if ready_tenant_cache_generation(ctx)
-                            .map_err(|err| CoreError::Cache(err.to_string()))?
-                            == Some(generation)
-                            && let Err(error) =
-                                infra.set_negative(negative_key.clone(), reason).await
-                        {
-                            tracing::warn!(
-                                %error,
-                                error_code = "tenant_negative_cache_write_failed",
-                                "Tenant negative cache write failed"
-                            );
-                        }
-                        Err(tenant_cache_miss_error(reason))
-                    }
-                }
-            })
+            .snapshots
+            .try_get_with(
+                (generation.generation, identifier.clone()),
+                infra.load_snapshot(ctx, identifier, generation),
+            )
             .await;
-
-        if ready_tenant_cache_generation(ctx)? == Some(generation) {
-            return result;
+        // Old fills remain unreachable after a rotation. Fence failures and
+        // negative results too, since they refer to the same selector.
+        if ready_tenant_cache_generation(ctx)? != Some(generation) {
+            continue;
         }
+        let (snapshot, source) = result.map_err(|error| match error {
+            SnapshotError::Cache(error) => {
+                TenantContextLoadError::CacheUnavailable(error.to_string())
+            }
+            SnapshotError::Load(error) => (*error).clone(),
+        })?;
+        // The inner load already recorded the serialized hit or owner fill.
+        if source != CacheLoadSource::Filled {
+            infra.metrics.record(source);
+        }
+        validate_loaded_tenant_context(&snapshot.context, identifier)
+            .map_err(core_error_to_load_error)?;
+        return Ok(snapshot.context.clone());
     }
-
     Err(TenantContextLoadError::BackendUnavailable(
         "tenant cache generation changed continuously during resolution".to_string(),
     ))
@@ -1030,13 +1006,6 @@ pub struct TenantCacheStats {
 }
 
 pub async fn tenant_cache_stats(ctx: &ServerRuntimeContext) -> TenantCacheStats {
-    if let Some(fixed) = ctx.shared_get::<Arc<FixedTenant>>() {
-        let stats = rustok_cache_ports::CacheStats {
-            entries: fixed.snapshots.entry_count(),
-            ..Default::default()
-        };
-        return fixed.metrics.snapshot(stats, Default::default());
-    }
     let Some(infra) = tenant_infra(ctx) else {
         return TenantCacheStats {
             hits: 0,

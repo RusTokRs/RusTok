@@ -83,11 +83,15 @@ of the host. An incomplete installation can be retried. Missing, ambiguous
 or corrupt evidence cannot select an arbitrary workspace. Changing the
 installation requires restarting the host. Development fallback stays separate.
 
-HTTP and WebSocket use the same active Tenant read for a fixed identity.
-A process-local typed snapshot removes two sequential shared-cache reads on
-every hit and contention on one routing key. It expires within five minutes,
-uses the existing trusted generation before and after a hit or fill, and
-bypasses storage during listener degradation. No new generation or worker.
+HTTP and WebSocket use one CacheService resolution path for every profile.
+The profile determines only the selector. An installation identity resolves
+to the same UUID key as a request for that UUID. One bounded typed snapshot
+per selector and generation avoids shared backend reads on warm requests.
+CacheService owns admission, expiry and coalescing. On a miss the configured
+backends retain the existing typed envelopes and negative policy. A snapshot
+cannot outlive the envelope or five minutes. The host checks the trusted
+generation before and after a hit or fill and reads the owner directly during
+listener degradation. No new generation, configuration or worker.
 Only the identity is fixed. Permissions, authentication and write fences
 remain live. WebSocket slug assertions must still agree.
 

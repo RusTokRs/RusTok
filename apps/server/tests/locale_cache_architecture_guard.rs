@@ -18,17 +18,18 @@ fn source(relative: &str) -> String {
 fn tenant_locale_cache_is_weighted_coalesced_and_registered_atomically() {
     let locale = source("apps/server/src/middleware/locale.rs");
     for required in [
-        ".weigher(tenant_locale_entry_weight)",
+        "ensure_cache_service(ctx)",
+        "service.snapshot_cache(",
+        "tenant_locale_entry_weight,",
+        "TENANT_LOCALE_CACHE_MAX_WEIGHT_BYTES",
         ".try_get_with(",
-        "let candidate = Arc::new(TenantLocaleCache::new());",
-        "ctx.shared_insert_if_absent(candidate.clone())",
+        "ctx.shared_get_or_insert_with(|| Arc::new(TenantLocaleCache::new(&service)))",
         "ctx.shared_get::<Arc<TenantLocaleCache>>()",
-        ".unwrap_or(candidate)",
     ] {
         assert!(
             locale.contains(required),
             "tenant locale cache must retain {required}"
         );
     }
-    assert!(!locale.contains("ctx.shared_insert(cache.clone());"));
+    assert!(!locale.contains("LocalCache::"));
 }

@@ -7,6 +7,11 @@
 - **Core Module Registration**: Exposes `CacheModule` implementing `RusToKModule` (slug `"cache"`, kind `ModuleKind::Core`) and `MigrationSource`.
 - **Cache Service & Backends**:
   - `CacheService` / `CacheBackendOptions` / `CacheLoadResult`
+  - [`CacheService::snapshot_cache`](README.md#managed-typed-snapshots) returns a
+    `SnapshotCache<K, V>` whose clones share weighted storage and load coalescing.
+    `SnapshotError<E>` separates service failure from the source error.
+    `TypedCacheLoadResult` includes `encoded_len` and the original
+    `hard_expires_at_unix_ms` for bounded decoded snapshots.
   - `CacheRuntime` carries the host-owned service and deployment namespace
   - `CacheRuntime::public_record_cache` exposes the
     [public-record cache port](ports/README.md#embedded-public-record-cache)
