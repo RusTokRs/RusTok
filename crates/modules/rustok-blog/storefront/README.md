@@ -51,6 +51,12 @@ Only the editorial feed selection and presentation remain SSR-gated. The
 [scoped Blog check workflow](../../../../.github/workflows/xtask-blog-check-evidence.yml)
 checks the default storefront package separately from the backend/Admin and
 runs the three exact localized archive-link routing cases.
+[Run 51851355908](https://github.com/RusTokRs/RusTok/actions/runs/51851355908)
+passed the independent default-feature Storefront check and all three exact
+routing cases with no default features on `06e2535`. The separate
+[mounted native Content storefront fixture](https://github.com/RusTokRs/RusTok/actions/runs/51851355758)
+passed with demo off/on at that revision. Broader client acceptance remains
+separate.
 
 ## Entry Points
 

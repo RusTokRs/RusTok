@@ -308,8 +308,12 @@ separately, with a fresh target, locked graph and shared normalized Cargo
 artifact reader. The workflow refuses platform hosts and sibling UI
 packages, and never executes the default plan's library tests. The Storefront
 job separately executes only three named routing unit cases with no default
-features. These default-feature host-target checks are not linked binaries, WASM or
-mounted client evidence.
+features. [Run 51851355908](https://github.com/RusTokRs/RusTok/actions/runs/51851355908)
+passed all three independent package checks and the three exact Storefront
+routing cases on `06e2535`. The default-feature host-target checks themselves
+are not linked binaries, WASM or mounted client evidence. The separate
+[mounted native Content storefront fixture](https://github.com/RusTokRs/RusTok/actions/runs/51851355758)
+passed with demo off/on at that revision.
 
 Dependency-specific checks on manifest/lockfile changes, release workflows,
 and required repository approval evaluators retain their own triggers.

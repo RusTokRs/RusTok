@@ -358,12 +358,21 @@ passed their complete scoped checks on the same revision.
   Admin 465 records, 353 IDs and 364 variants (graph 353/364; root
   `default`). The separate Storefront check failed with E0433 because its
   normal selected-post card called an SSR-gated editorial archive link.
-  Move the pure archive/category/tag link builders and their tests to the
-  feature-neutral storefront routing core, leaving the owner feed and
-  editorial presentation SSR-only. The workflow rechecks each exact
-  package and separately runs three localized routing cases on the default
-  Storefront feature set. Storefront acceptance remains pending; broader
-  release profiles are still open.
+  The pure archive/category/tag link builders and their tests now live in the
+  feature-neutral storefront routing core; owner feed and editorial
+  presentation remain SSR-only.
+  [Run 51851355908](https://github.com/RusTokRs/RusTok/actions/runs/51851355908)
+  on `06e2535b933a16489686ec20a8250036f2d02d42` passed all three
+  independent package checks and parser/refusal controls. Observed
+  compiler-artifact records were all nonfresh: backend 509 records
+  (414 package IDs/423 feature variants, 280.572 s), Admin 465
+  (353/364, 247.540 s), and Storefront 355 (275/283, root `default`,
+  179.953 s). Each of the three exact localized routing cases passed
+  with no default features (one passed, zero failed per invocation).
+  [Run 51851355758](https://github.com/RusTokRs/RusTok/actions/runs/51851355758)
+  passed the separate mounted native Content storefront SQLite fixture
+  with demo off/on at the same revision. This is scoped observed evidence,
+  not a full suite, linked release, WASM or broader client acceptance.
 
 ### Generated API tests
 
