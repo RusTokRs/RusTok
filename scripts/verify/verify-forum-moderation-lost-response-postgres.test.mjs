@@ -47,3 +47,20 @@ test("lost-response guard still rejects removal of the replay revision assertion
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /contract is missing.*revision_after_first/);
 });
+
+test("lost-response guard rejects unregistered peer connections", () => {
+  const result = fixture((source) => source.replace("self.owner.connect_single_session().await?", "connect_unregistered().await?"));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /contract is missing.*self.owner.connect_single_session/);
+});
+test("lost-response guard rejects the generic database URL fallback", () => {
+  const result = fixture((source) => source + '\nfn forbidden() { env::var("DATABASE_URL"); }');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /bypasses database ownership/);
+});
+
+test("lost-response guard rejects writing retired category storage directly", () => {
+  const result = fixture((source) => source + '\nlet obsolete = "INSERT INTO forum_categories";');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /bypasses database ownership/);
+});

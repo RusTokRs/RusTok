@@ -29,6 +29,8 @@ const adminRoot = read("crates/modules/rustok-forum/admin/src/ui/root.rs");
 const adminUi = read("crates/modules/rustok-forum/admin/src/ui/category_dnd.rs");
 const storefrontUi = read("crates/modules/rustok-forum/storefront/src/ui/leptos.rs");
 const treeOwner = read("crates/modules/rustok-forum/src/services/category_taxonomy_tree_read.rs");
+const forumTaxonomyPort = read("crates/modules/rustok-forum/src/ports/taxonomy.rs");
+const nativeTaxonomyPort = read("crates/modules/rustok-distribution/src/forum_taxonomy_port.rs");
 const routeMount = read("apps/storefront/src/forum_category_route.rs");
 
 if (contract.status !== "source_ready_maintainer_execution_pending") {
@@ -407,8 +409,11 @@ for (const marker of [
 }
 
 for (const marker of [
-  "TaxonomyOwnerCategoryReader",
-  "load_scoped_categories",
+  "ForumTaxonomyPort",
+  ".load_scoped_categories(",
+  "Taxonomy Category projection is missing",
+  "projection contains duplicate or foreign identities",
+  "validate_category_parent_projection",
   "requested_locale",
   "effective_locale",
   "category.position",
@@ -417,6 +422,22 @@ for (const marker of [
 ]) {
   need(treeOwner, marker, "Taxonomy-backed Forum Category tree owner");
 }
+// The Category tree read consumes the Forum-owned port. Its selected native
+// implementation binds that port to the real scoped Taxonomy projection;
+// requiring a direct Taxonomy reader in Forum would resurrect owner leakage.
+need(forumTaxonomyPort, "pub trait ForumTaxonomyPort", "Forum-owned Taxonomy port");
+need(forumTaxonomyPort, "async fn load_scoped_categories(", "Forum scoped Category read port");
+for (const marker of [
+  "impl ForumTaxonomyPort for NativeForumTaxonomyPort",
+  "TaxonomyOwnerCategoryReader::load_scoped_categories_in_strict",
+  "TaxonomyScopeType::Module, Some(FORUM_MODULE_SLUG)",
+  "on_connection!(conn, db => TaxonomyOwnerCategoryReader",
+]) {
+  need(nativeTaxonomyPort, marker, "native Taxonomy-backed Forum Category tree projection");
+}
+forbid(treeOwner, "rustok_taxonomy::", "Forum Category tree owner port boundary");
+forbid(nativeTaxonomyPort, "rustok_taxonomy::entities", "native Taxonomy owner access boundary");
+
 for (const marker of [
   "resolve_storefront_category_route",
   "StorefrontForumCategoryRouteDisposition::Redirect",

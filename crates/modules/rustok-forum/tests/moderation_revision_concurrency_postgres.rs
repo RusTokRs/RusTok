@@ -21,10 +21,13 @@ use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
     TransactionTrait,
 };
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 use uuid::Uuid;
 
-use support::postgres::{PostgresForumTestDb, execute};
+use support::postgres::{
+    OwnedPostgresForumTestDb, assert_application_waits_while_edit_owns_revision, at_postgres_stage,
+    execute, postgres_backend_pid, with_owned_postgres_forum_db,
+};
 use support::{TestResult, test_error};
 
 const REVISION_CONFLICT: &str = "forum.moderation_subject_revision_conflict";
@@ -43,26 +46,31 @@ struct RaceSeed {
 }
 
 #[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]
 async fn postgres_concurrent_content_edits_fence_topic_lock_and_reply_hide() -> TestResult<()> {
-    let Some(database) = PostgresForumTestDb::setup("moderation_revision_concurrency").await?
-    else {
-        return Ok(());
-    };
-
-    let outcome = async {
-        topic_translation_edit_fences_permanent_lock(&database).await?;
-        reply_body_edit_fences_hide_application(&database).await?;
-        reply_translation_respects_category_and_parent_fences(&database).await?;
+    with_owned_postgres_forum_db("moderation_revision_concurrency", |database| async move {
+        at_postgres_stage(
+            "topic edit vs lock",
+            topic_translation_edit_fences_permanent_lock(&database),
+        )
+        .await?;
+        at_postgres_stage(
+            "reply edit vs hide",
+            reply_body_edit_fences_hide_application(&database),
+        )
+        .await?;
+        at_postgres_stage(
+            "exact reply translation fences",
+            reply_translation_respects_category_and_parent_fences(&database),
+        )
+        .await?;
         Ok(())
-    }
-    .await;
-
-    database.cleanup().await?;
-    outcome
+    })
+    .await
 }
 
 async fn topic_translation_edit_fences_permanent_lock(
-    database: &PostgresForumTestDb,
+    database: &OwnedPostgresForumTestDb,
 ) -> TestResult<()> {
     let seed = seed_public_subjects(&database.db).await?;
     let reviewed_revision = topic_revision(&database.db, seed).await?;
@@ -81,16 +89,26 @@ async fn topic_translation_edit_fences_permanent_lock(
     .await?;
     assert_eq!(topic_revision_in(&edit, seed).await?, reviewed_revision + 1);
 
-    let adapter = topic_adapter(database.peer().await?)?;
+    let application_db = database.peer().await?;
+    let application_pid = postgres_backend_pid(&application_db).await?;
+    let adapter = topic_adapter(application_db)?;
     let command = topic_lock_command(seed, reviewed_revision, Uuid::new_v4())?;
     let decision_id = command.decision_id;
-    let mut application = spawn_application(adapter.clone(), seed.tenant_id, command);
+    let edit_pid = postgres_backend_pid(&edit).await?;
+    let mut application = Box::pin(application_call(adapter.clone(), seed.tenant_id, command));
 
-    wait_for_processing_receipt(&database.db, seed.tenant_id, decision_id).await?;
-    assert_application_waits_while_edit_owns_revision(&mut application, "topic").await?;
+    assert_application_waits_while_edit_owns_revision(
+        application.as_mut(),
+        wait_for_processing_receipt(&database.db, seed.tenant_id, decision_id),
+        &database.db,
+        application_pid,
+        edit_pid,
+        "topic",
+    )
+    .await?;
     edit.commit().await?;
 
-    let first_error = application.await?.expect_err(
+    let first_error = application.await.expect_err(
         "overlapping topic edit must prevent lock application against the old revision",
     );
     assert_overlap_error_is_fail_closed(&first_error)?;
@@ -126,7 +144,9 @@ async fn topic_translation_edit_fences_permanent_lock(
     Ok(())
 }
 
-async fn reply_body_edit_fences_hide_application(database: &PostgresForumTestDb) -> TestResult<()> {
+async fn reply_body_edit_fences_hide_application(
+    database: &OwnedPostgresForumTestDb,
+) -> TestResult<()> {
     let seed = seed_public_subjects(&database.db).await?;
     let reviewed_revision = reply_revision(&database.db, seed).await?;
 
@@ -144,16 +164,26 @@ async fn reply_body_edit_fences_hide_application(database: &PostgresForumTestDb)
     .await?;
     assert_eq!(reply_revision_in(&edit, seed).await?, reviewed_revision + 1);
 
-    let adapter = reply_adapter(database.peer().await?)?;
+    let application_db = database.peer().await?;
+    let application_pid = postgres_backend_pid(&application_db).await?;
+    let adapter = reply_adapter(application_db)?;
     let command = reply_hide_command(seed, reviewed_revision, Uuid::new_v4())?;
     let decision_id = command.decision_id;
-    let mut application = spawn_application(adapter.clone(), seed.tenant_id, command);
+    let edit_pid = postgres_backend_pid(&edit).await?;
+    let mut application = Box::pin(application_call(adapter.clone(), seed.tenant_id, command));
 
-    wait_for_processing_receipt(&database.db, seed.tenant_id, decision_id).await?;
-    assert_application_waits_while_edit_owns_revision(&mut application, "reply").await?;
+    assert_application_waits_while_edit_owns_revision(
+        application.as_mut(),
+        wait_for_processing_receipt(&database.db, seed.tenant_id, decision_id),
+        &database.db,
+        application_pid,
+        edit_pid,
+        "reply",
+    )
+    .await?;
     edit.commit().await?;
 
-    let first_error = application.await?.expect_err(
+    let first_error = application.await.expect_err(
         "overlapping reply edit must prevent hide application against the old revision",
     );
     assert_overlap_error_is_fail_closed(&first_error)?;
@@ -190,7 +220,7 @@ async fn reply_body_edit_fences_hide_application(database: &PostgresForumTestDb)
 }
 
 async fn reply_translation_respects_category_and_parent_fences(
-    database: &PostgresForumTestDb,
+    database: &OwnedPostgresForumTestDb,
 ) -> TestResult<()> {
     let seed = seed_public_subjects(&database.db).await?;
     let revision = reply_revision(&database.db, seed).await?;
@@ -271,19 +301,17 @@ async fn reply_translation_respects_category_and_parent_fences(
     Ok(())
 }
 
-fn spawn_application(
+async fn application_call(
     adapter: Arc<dyn ModerationSubjectCommandPort>,
     tenant_id: Uuid,
     command: ApplyModerationDecisionCommand,
-) -> tokio::task::JoinHandle<Result<ModerationDecisionApplication, PortError>> {
-    tokio::spawn(async move {
-        adapter
-            .apply_moderation_decision(
-                application_context(tenant_id, command.decision_id, "overlapping-application"),
-                command,
-            )
-            .await
-    })
+) -> Result<ModerationDecisionApplication, PortError> {
+    adapter
+        .apply_moderation_decision(
+            application_context(tenant_id, command.decision_id, "overlapping-application"),
+            command,
+        )
+        .await
 }
 
 async fn wait_for_processing_receipt(
@@ -317,19 +345,6 @@ async fn wait_for_processing_receipt(
     Err(test_error(
         "Forum moderation application did not reach the owner receipt boundary while edit transaction was open",
     ))
-}
-
-async fn assert_application_waits_while_edit_owns_revision(
-    application: &mut tokio::task::JoinHandle<Result<ModerationDecisionApplication, PortError>>,
-    label: &str,
-) -> TestResult<()> {
-    if let Ok(result) = timeout(Duration::from_millis(50), application).await {
-        let completed = result?;
-        return Err(test_error(format!(
-            "{label} moderation application completed while the concurrent edit still held the subject revision lock: {completed:?}"
-        )));
-    }
-    Ok(())
 }
 
 fn assert_overlap_error_is_fail_closed(error: &PortError) -> TestResult<()> {
@@ -448,6 +463,7 @@ async fn seed_public_subjects(db: &DatabaseConnection) -> TestResult<RaceSeed> {
         db,
         format!(
             r#"
+            INSERT INTO tenants (id) VALUES ('{}');
             INSERT INTO forum_categories
                 (id, tenant_id, moderated, topic_count, reply_count)
             VALUES
@@ -469,6 +485,7 @@ async fn seed_public_subjects(db: &DatabaseConnection) -> TestResult<RaceSeed> {
             VALUES
                 ('{}', '{}', '{}', 'en', 'Reviewed reply body');
             "#,
+            seed.tenant_id,
             seed.category_id,
             seed.tenant_id,
             seed.topic_id,
@@ -617,7 +634,7 @@ async fn count_reply_status_events(db: &DatabaseConnection, seed: RaceSeed) -> T
     scalar_i64(
         db,
         format!(
-            "SELECT COUNT(*)::bigint AS value FROM sys_events WHERE event_type = 'forum.reply.status_changed' AND payload->>'tenant_id' = '{}'",
+            "SELECT COUNT(*)::bigint AS value FROM sys_events WHERE event_type = 'forum.reply.status_changed' AND tenant_id = '{}'",
             seed.tenant_id
         ),
     )

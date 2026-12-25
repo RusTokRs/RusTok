@@ -23,9 +23,9 @@ The adapter double is **not** a replacement for a domain receipt implementation.
 
 ## Database isolation
 
-The target reads `RUSTOK_MODERATION_TEST_DATABASE_URL`, falling back to a PostgreSQL `DATABASE_URL`. Without PostgreSQL it exits successfully with a skip message.
+Set `RUSTOK_MODERATION_TEST_DATABASE_URL` to an explicitly disposable PostgreSQL admin database with CREATE DATABASE privileges. PostgreSQL tests are ignored by default and fail if explicitly selected without valid configuration; SQLite tests remain independent.
 
-Each invocation creates `rustok_moderation_dispatch_<uuid>`, runs the four production Moderation migrations under that `search_path`, uses separate single-connection pools for the multi-host race, and drops the schema with `CASCADE` during cleanup.
+Each invocation exclusively acquires a UUID-named `template0` database, applies the four real Moderation migrations, registers separate single-session pools for concurrent claims, and cleans only its owned database after all work settles.
 
 Direct SQL is used only once to move a retryable operation's `next_attempt_at` into the past before its second dispatcher attempt. All durable state transitions remain owner-service calls.
 
@@ -35,7 +35,7 @@ Intentionally not run while preparing this slice:
 
 ```bash
 RUSTOK_MODERATION_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-moderation --test postgres_dispatch_contract -- --nocapture
+  cargo test -p rustok-moderation --test postgres_dispatch_contract -- --include-ignored --nocapture
 
 node scripts/verify/verify-moderation-postgres-dispatch-contract.mjs
 ```
@@ -53,4 +53,4 @@ A passing run demonstrates that:
 
 This target does not yet prove a real producer receipt replay after a lost response, shared scheduler graceful stop/crash recovery, or a real Forum adapter under concurrent dispatcher hosts.
 
-No tests, Cargo commands, Node verifiers, formatting, migrations against a real database, workflows or CI were executed while preparing this file.
+The original source slice did not claim runtime execution. The new supervised fixture is exercised by the focused Test utilities CI; see its exact run for fresh evidence.

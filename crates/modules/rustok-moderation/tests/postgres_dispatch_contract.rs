@@ -1,6 +1,4 @@
 use std::{
-    env,
-    error::Error,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -19,81 +17,13 @@ use rustok_moderation::{
     ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationSubjectAdapterKey,
     ModerationSubjectAdapterRegistry, ModerationSubjectCommandPort,
 };
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
-};
-use sea_orm_migration::{MigrationTrait, MigratorTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::json;
 use uuid::Uuid;
 
-const DATABASE_ENV: &str = "RUSTOK_MODERATION_TEST_DATABASE_URL";
+mod support;
 
-type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
-
-struct TestMigrator;
-
-#[async_trait::async_trait]
-impl MigratorTrait for TestMigrator {
-    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        rustok_moderation::migrations::migrations()
-    }
-}
-
-struct TestDatabase {
-    control: DatabaseConnection,
-    database_url: String,
-    schema_name: String,
-}
-
-impl TestDatabase {
-    async fn setup() -> TestResult<Option<Self>> {
-        let Some(database_url) = database_url() else {
-            #[allow(clippy::print_stderr)]
-            {
-                eprintln!(
-                    "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Moderation PostgreSQL dispatcher contract"
-                );
-            }
-            return Ok(None);
-        };
-
-        let control = connect(&database_url, "moderation_dispatch_contract_control").await?;
-        let suffix = Uuid::new_v4().simple().to_string();
-        let schema_name = format!("rustok_moderation_dispatch_{suffix}");
-        control
-            .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema_name}""#))
-            .await?;
-        let migration = scoped_connection(
-            &database_url,
-            &schema_name,
-            &format!("moderation_dispatch_migration_{suffix}"),
-        )
-        .await?;
-        TestMigrator::up(&migration, None).await?;
-        migration.close().await?;
-
-        Ok(Some(Self {
-            control,
-            database_url,
-            schema_name,
-        }))
-    }
-
-    async fn connection(&self, name: &str) -> TestResult<DatabaseConnection> {
-        scoped_connection(&self.database_url, &self.schema_name, name).await
-    }
-
-    async fn cleanup(self) -> TestResult<()> {
-        self.control
-            .execute_unprepared(&format!(
-                r#"DROP SCHEMA IF EXISTS "{}" CASCADE"#,
-                self.schema_name
-            ))
-            .await?;
-        self.control.close().await?;
-        Ok(())
-    }
-}
+use support::{TestDatabase, TestResult, with_moderation_databases};
 
 #[derive(Clone, Copy)]
 enum AdapterBehavior {
@@ -199,16 +129,14 @@ fn success_application(command: &ApplyModerationDecisionCommand) -> ModerationDe
 }
 
 #[tokio::test]
+#[ignore = "requires explicit disposable RUSTOK_MODERATION_TEST_DATABASE_URL with CREATE DATABASE"]
 async fn postgres_dispatch_contract_preserves_exact_routing_cas_and_fail_closed_outcomes()
 -> TestResult<()> {
-    let Some(database) = TestDatabase::setup().await? else {
-        return Ok(());
-    };
-
-    let outcome = run_dispatch_contract(&database).await;
-    let cleanup = database.cleanup().await;
-    outcome?;
-    cleanup
+    with_moderation_databases(["rustok_moderation_dispatch"], |[database]| async move {
+        database.migrate().await?;
+        run_dispatch_contract(&database).await
+    })
+    .await
 }
 
 async fn run_dispatch_contract(database: &TestDatabase) -> TestResult<()> {
@@ -684,34 +612,4 @@ async fn count_events(
         .await?
         .ok_or_else(|| std::io::Error::other("moderation event count returned no row"))?;
     Ok(row.try_get("", "value")?)
-}
-
-fn database_url() -> Option<String> {
-    env::var(DATABASE_ENV)
-        .or_else(|_| env::var("DATABASE_URL"))
-        .ok()
-        .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
-}
-
-async fn connect(database_url: &str, application_name: &str) -> TestResult<DatabaseConnection> {
-    let mut options = ConnectOptions::new(database_url.to_owned());
-    options
-        .max_connections(1)
-        .min_connections(1)
-        .sqlx_logging(false);
-    let db = Database::connect(options).await?;
-    db.execute_unprepared(&format!("SET application_name TO '{application_name}'"))
-        .await?;
-    Ok(db)
-}
-
-async fn scoped_connection(
-    database_url: &str,
-    schema_name: &str,
-    application_name: &str,
-) -> TestResult<DatabaseConnection> {
-    let db = connect(database_url, application_name).await?;
-    db.execute_unprepared(&format!(r#"SET search_path TO "{schema_name}""#))
-        .await?;
-    Ok(db)
 }

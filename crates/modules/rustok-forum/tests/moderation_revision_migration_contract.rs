@@ -4,6 +4,9 @@ use rustok_core::MigrationSource;
 use rustok_forum::ForumModule;
 use rustok_outbox::OutboxModule;
 use rustok_taxonomy::TaxonomyModule;
+use rustok_test_utils::{
+    postgres_fixture::with_postgres_databases_from_template0, unique_postgres_database_name,
+};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, Statement};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -20,49 +23,12 @@ struct ForumSeed {
     reply_id: Uuid,
 }
 
-struct PostgresHarness {
-    control: DatabaseConnection,
-    database_url: String,
-}
-
-impl PostgresHarness {
-    async fn setup() -> TestResult<Option<Self>> {
-        let Some(database_url) = postgres_url() else {
-            #[allow(clippy::print_stderr)]
-            {
-                eprintln!(
-                    "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Forum moderation-revision PostgreSQL migration contract"
-                );
-            }
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            control: connect_postgres(&database_url).await?,
-            database_url,
-        }))
-    }
-
-    async fn create_schema(&self, label: &str) -> TestResult<(String, DatabaseConnection)> {
-        let schema = format!(
-            "rustok_forum_moderation_revision_{}_{}",
-            label,
-            Uuid::new_v4().simple()
-        );
-        self.control
-            .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#))
-            .await?;
-        let db = connect_postgres(&self.database_url).await?;
-        db.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
-            .await?;
-        Ok((schema, db))
-    }
-
-    async fn drop_schema(&self, schema: &str) -> TestResult<()> {
-        self.control
-            .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))
-            .await?;
-        Ok(())
-    }
+#[test]
+fn postgres_revision_admission_requires_explicit_disposable_url() {
+    assert!(validate_admin_url(None).is_err());
+    assert!(validate_admin_url(Some("sqlite::memory:".into())).is_err());
+    let url = "postgres://fixture.invalid/postgres";
+    assert_eq!(validate_admin_url(Some(url.into())).unwrap(), url);
 }
 
 #[tokio::test]
@@ -94,42 +60,57 @@ async fn sqlite_clean_install_initializes_moderation_revision_clocks() -> TestRe
 }
 
 #[tokio::test]
+#[ignore = "requires an explicitly disposable PostgreSQL admin URL"]
 async fn postgres_moderation_revision_migration_clean_upgrade_and_trigger_contract()
 -> TestResult<()> {
-    let Some(harness) = PostgresHarness::setup().await? else {
-        return Ok(());
-    };
+    let admin_url = validate_admin_url(env::var(DATABASE_ENV).ok())?;
+    let clean_name = unique_postgres_database_name("rustok_forum_revision_clean");
+    let upgrade_name = unique_postgres_database_name("rustok_forum_revision_upgrade");
+    with_postgres_databases_from_template0(
+        &admin_url,
+        [&clean_name, &upgrade_name],
+        |[clean, upgrade]| async move {
+            let clean_db = clean.connect_single_session().await?;
+            clean_db
+                .execute_unprepared("SET search_path TO public")
+                .await?;
+            install_prerequisites(&clean_db).await?;
+            install_all_forum_migrations(&clean_db).await?;
+            let clean_seed = seed_existing_subjects(&clean_db).await?;
+            assert_new_subject_revisions(&clean_db, clean_seed.topic_id, clean_seed.reply_id)
+                .await?;
 
-    let (upgrade_schema, upgrade_db) = harness.create_schema("upgrade").await?;
-    let upgrade_result = async {
-        install_prerequisites(&upgrade_db).await?;
-        let revision_migration = install_forum_before_revision_migration(&upgrade_db).await?;
-        let seed = seed_existing_subjects(&upgrade_db).await?;
-        revision_migration
-            .up(&SchemaManager::new(&upgrade_db))
-            .await?;
-        assert_backfilled_revisions(&upgrade_db, seed).await?;
-        exercise_revision_triggers(&upgrade_db, seed).await?;
-        assert_new_subject_initialization(&upgrade_db, seed).await
-    }
-    .await;
-    upgrade_db.close().await?;
-    harness.drop_schema(&upgrade_schema).await?;
-    upgrade_result?;
+            let upgrade_db = upgrade.connect_single_session().await?;
+            upgrade_db
+                .execute_unprepared("SET search_path TO public")
+                .await?;
+            install_prerequisites(&upgrade_db).await?;
+            let revision_migration = install_forum_before_revision_migration(&upgrade_db).await?;
+            let seed = seed_existing_subjects(&upgrade_db).await?;
+            revision_migration
+                .up(&SchemaManager::new(&upgrade_db))
+                .await?;
+            assert_backfilled_revisions(&upgrade_db, seed).await?;
 
-    let (clean_schema, clean_db) = harness.create_schema("clean").await?;
-    let clean_result = async {
-        install_prerequisites(&clean_db).await?;
-        install_all_forum_migrations(&clean_db).await?;
-        let seed = seed_existing_subjects(&clean_db).await?;
-        assert_new_subject_revisions(&clean_db, seed.topic_id, seed.reply_id).await
-    }
-    .await;
-    clean_db.close().await?;
-    harness.drop_schema(&clean_schema).await?;
-    clean_result?;
+            // The historical PostgreSQL relation-copy trigger predates the
+            // revision clock and collides with PL/pgSQL's OLD record. Prove
+            // the original revision migration's backfill at its exact
+            // boundary, then advance through the actual remaining owner
+            // history (including the forward alias repair) before testing
+            // the live trigger contract.
+            seed_legacy_category_translation(&upgrade_db, seed).await?;
+            complete_forum_after_revision_migration(&upgrade_db).await?;
+            assert_backfilled_revisions(&upgrade_db, seed).await?;
+            exercise_revision_triggers(&upgrade_db, seed).await?;
+            assert_new_subject_initialization(&upgrade_db, seed).await?;
 
-    harness.control.close().await?;
+            // Revisit the still-live clean database: the upgraded store's
+            // writes and clocks must not appear here.
+            assert_backfilled_revisions(&clean_db, clean_seed).await?;
+            Ok::<(), Box<dyn Error + Send + Sync>>(())
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -147,6 +128,7 @@ async fn install_prerequisites(db: &DatabaseConnection) -> TestResult<()> {
     };
     db.execute_unprepared(&format!(
         r#"
+        CREATE TABLE IF NOT EXISTS tenants (id {id_type} NOT NULL PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS users (
             id {id_type} NOT NULL PRIMARY KEY,
             tenant_id {id_type} NOT NULL
@@ -182,6 +164,34 @@ async fn install_forum_before_revision_migration(
     Ok(revision_migration)
 }
 
+async fn complete_forum_after_revision_migration(db: &DatabaseConnection) -> TestResult<()> {
+    let manager = SchemaManager::new(db);
+    let migrations = ForumModule.migrations();
+    let index = migrations
+        .iter()
+        .position(|m| m.name().contains("add_forum_moderation_subject_revisions"))
+        .ok_or_else(|| test_error("Moderation revision migration not found"))?;
+    for migration in migrations.into_iter().skip(index + 1) {
+        migration.up(&manager).await?;
+    }
+    Ok(())
+}
+
+async fn seed_legacy_category_translation(
+    db: &DatabaseConnection,
+    seed: ForumSeed,
+) -> TestResult<()> {
+    let backend = db.get_database_backend();
+    let id = sql_uuid(backend, Uuid::new_v4());
+    let tenant = sql_uuid(backend, seed.tenant_id);
+    let category = sql_uuid(backend, seed.category_id);
+    db.execute_unprepared(&format!(
+        "INSERT INTO forum_category_translations (id, tenant_id, category_id, locale, name, slug) VALUES ({id}, {tenant}, {category}, 'en', 'Clock category', 'clock-category')"
+    ))
+    .await?;
+    Ok(())
+}
+
 async fn install_all_forum_migrations(db: &DatabaseConnection) -> TestResult<()> {
     let manager = SchemaManager::new(db);
     for migration in ForumModule.migrations() {
@@ -204,6 +214,7 @@ async fn seed_existing_subjects(db: &DatabaseConnection) -> TestResult<ForumSeed
     let rep_id = sql_uuid(backend, seed.reply_id);
     db.execute_unprepared(&format!(
         r#"
+        INSERT INTO tenants (id) VALUES ({tenant_id});
         INSERT INTO forum_categories
             (id, tenant_id, moderated, topic_count, reply_count)
         VALUES
@@ -432,25 +443,23 @@ async fn scalar_i64(db: &DatabaseConnection, sql: &str) -> TestResult<i64> {
 }
 
 async fn sqlite_database() -> TestResult<DatabaseConnection> {
-    let db = Database::connect("sqlite::memory:").await?;
-    db.execute_unprepared("PRAGMA foreign_keys = ON").await?;
-    Ok(db)
-}
-
-fn postgres_url() -> Option<String> {
-    env::var(DATABASE_ENV)
-        .or_else(|_| env::var("DATABASE_URL"))
-        .ok()
-        .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
-}
-
-async fn connect_postgres(database_url: &str) -> TestResult<DatabaseConnection> {
-    let mut options = ConnectOptions::new(database_url.to_owned());
+    let mut options = ConnectOptions::new("sqlite::memory:");
     options
         .max_connections(1)
         .min_connections(1)
         .sqlx_logging(false);
-    Ok(Database::connect(options).await?)
+    let db = Database::connect(options).await?;
+    db.execute_unprepared("PRAGMA foreign_keys = ON").await?;
+    Ok(db)
+}
+
+fn validate_admin_url(url: Option<String>) -> TestResult<String> {
+    url.filter(|value| value.starts_with("postgres://") || value.starts_with("postgresql://"))
+        .ok_or_else(|| {
+            test_error(format!(
+                "{DATABASE_ENV} must name an explicitly disposable PostgreSQL admin database"
+            ))
+        })
 }
 
 fn test_error(message: impl Into<String>) -> Box<dyn Error + Send + Sync> {

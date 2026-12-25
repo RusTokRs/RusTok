@@ -13,7 +13,7 @@ Unlike direct dispatcher tests, this target registers Moderation through the sam
 3. `ModuleWorkRegistrations::register_all` installs the Moderation source/handler into a real `ModuleWorkScheduler`;
 4. scheduler `run_once` / `run_until_stopped` drive the private Moderation work adapter, whose authoritative durable claim remains the existing application-operation CAS.
 
-The test runs the production Moderation migrations in an isolated PostgreSQL schema and covers three runtime contracts.
+The test runs the production Moderation migrations in an exclusively owned PostgreSQL database and covers three runtime contracts.
 
 ## Multi-host convergence
 
@@ -59,13 +59,13 @@ The test adapter is intentionally neutral and side-effect-free: it returns valid
 
 ## Database isolation and maintainer commands
 
-The target reads `RUSTOK_MODERATION_TEST_DATABASE_URL`, falling back to a PostgreSQL `DATABASE_URL`. Without PostgreSQL it exits successfully with a skip message. Every run creates `rustok_moderation_scheduler_<uuid>`, applies the real Moderation migrations under that search path and drops the schema with `CASCADE` afterwards.
+Set `RUSTOK_MODERATION_TEST_DATABASE_URL` to an explicitly disposable PostgreSQL admin database with CREATE DATABASE privileges. PostgreSQL tests are ignored by default and fail if explicitly selected without valid configuration; SQLite tests remain independent.
 
 Intentionally not run while preparing this slice:
 
 ```bash
 RUSTOK_MODERATION_TEST_DATABASE_URL=postgres://... \
-  cargo test -p rustok-moderation --test postgres_scheduler_contract -- --nocapture
+  cargo test -p rustok-moderation --test postgres_scheduler_contract -- --include-ignored --nocapture
 
 node scripts/verify/verify-moderation-postgres-scheduler-contract.mjs
 ```

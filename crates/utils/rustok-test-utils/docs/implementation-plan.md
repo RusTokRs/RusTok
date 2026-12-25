@@ -53,19 +53,20 @@ checkout and record test results there. The checkboxes below are open.
    tests through the crate's public imports. Preserve existing consumers.
    Cover [response failures](#acceptance-cases), identity, database
    isolation, event recording and time. Keep optional features isolated.
-2. [ ] **Prove the helpers in two consumers.** Follow the [adoption order](#adoption-order).
+2. [x] **Prove the helpers in two consumers.** Follow the [adoption order](#adoption-order).
    Keep the same business assertions and run the existing tests before
    and after migration. Demonstrate a failure the original check missed.
    **Post-migration proof passed in both owners;** the maintainer explicitly
    deferred pre-migration runs, so historical baseline execution is not
    claimed. Before/after behavior is compared from source and the negative
    controls in the shared suite.
-3. [ ] **Publish the tested recipe.** Synchronize [CRATE_API.md](../CRATE_API.md),
+3. [x] **Publish the tested recipe.** Synchronize [CRATE_API.md](../CRATE_API.md),
    examples and owner evidence. Inventory actual server fixture callers
    before proposing replacements. Remove duplication only after equivalent
    coverage passes. The tested recipe and handoff link have been published;
-   the remaining owner-specific server fixture migrations are a separate
-   verification boundary.
+   the original 25 direct pre-drop server sites were subsequently migrated.
+   Remaining specialized fixtures and unexecuted owner gates are separate
+   verification boundaries.
 
 ## Fixture safeguards
 
@@ -79,7 +80,7 @@ checkout and record test results there. The checkboxes below are open.
   within 63 bytes and treat successful exclusive creation as ownership.
   A collision must fail or retry with a new name. Never drop a database
   to make room for a test.
-- [ ] Trace existing drop-before-create callers, including [product images](../../../../apps/server/tests/product_image_translation_target_postgres.rs)
+- [x] Trace existing drop-before-create callers, including [product images](../../../../apps/server/tests/product_image_translation_target_postgres.rs)
   and [static settings](../../../../apps/server/tests/static_settings_translation_target_postgres.rs).
   Coordinate their migration with the owners. Test duplicate names, common
   long prefixes, invalid identifiers and URL query preservation locally.

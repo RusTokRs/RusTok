@@ -1,25 +1,15 @@
-use std::{collections::BTreeSet, env, error::Error};
+use std::{collections::BTreeSet, error::Error};
 
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, QueryResult,
-    Statement,
+    ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, QueryResult, Statement,
 };
-use sea_orm_migration::{MigrationTrait, MigratorTrait};
+use sea_orm_migration::MigratorTrait;
 use uuid::Uuid;
 
-const DATABASE_ENV: &str = "RUSTOK_MODERATION_TEST_DATABASE_URL";
 const LEGACY_CREATED_AT: &str = "2026-08-07 12:34:56+00:00";
 
-type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
-
-struct TestMigrator;
-
-#[async_trait::async_trait]
-impl MigratorTrait for TestMigrator {
-    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        rustok_moderation::migrations::migrations()
-    }
-}
+mod support;
+use support::{TestMigrator, TestResult, validate_admin_url, with_moderation_databases};
 
 #[derive(Clone, Copy)]
 struct UpgradeFixture {
@@ -29,53 +19,6 @@ struct UpgradeFixture {
     typed_subject_id: Uuid,
     typed_subject_revision: i64,
     untyped_decision_id: Uuid,
-}
-
-struct PostgresHarness {
-    control: DatabaseConnection,
-    database_url: String,
-}
-
-impl PostgresHarness {
-    async fn setup() -> TestResult<Option<Self>> {
-        let Some(database_url) = postgres_url() else {
-            #[allow(clippy::print_stderr)]
-            {
-                eprintln!(
-                    "{DATABASE_ENV} is not set to a PostgreSQL URL; skipping Moderation application-operation PostgreSQL migration contract"
-                );
-            }
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            control: connect_postgres(&database_url, "moderation_migration_contract_control")
-                .await?,
-            database_url,
-        }))
-    }
-
-    async fn create_schema(&self, label: &str) -> TestResult<(String, DatabaseConnection)> {
-        let schema = format!(
-            "rustok_moderation_migration_{}_{}",
-            label,
-            Uuid::new_v4().simple()
-        );
-        self.control
-            .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#))
-            .await?;
-        let db =
-            connect_postgres(&self.database_url, &format!("moderation_migration_{label}")).await?;
-        db.execute_unprepared(&format!(r#"SET search_path TO "{schema}""#))
-            .await?;
-        Ok((schema, db))
-    }
-
-    async fn drop_schema(&self, schema: &str) -> TestResult<()> {
-        self.control
-            .execute_unprepared(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))
-            .await?;
-        Ok(())
-    }
 }
 
 #[tokio::test]
@@ -98,36 +41,38 @@ async fn sqlite_upgrade_backfills_only_typed_decisions() -> TestResult<()> {
     Ok(())
 }
 
+#[test]
+fn postgres_admission_requires_explicit_disposable_url() {
+    assert!(validate_admin_url(None).is_err());
+    assert!(validate_admin_url(Some("sqlite::memory:".into())).is_err());
+    assert!(validate_admin_url(Some("postgres://fixture@127.0.0.1/postgres".into())).is_ok());
+}
+
 #[tokio::test]
+#[ignore = "requires explicit disposable RUSTOK_MODERATION_TEST_DATABASE_URL with CREATE DATABASE"]
 async fn postgres_clean_and_upgrade_application_operation_migration_contract() -> TestResult<()> {
-    let Some(harness) = PostgresHarness::setup().await? else {
-        return Ok(());
-    };
+    with_moderation_databases(
+        [
+            "rustok_moderation_migration_clean",
+            "rustok_moderation_migration_upgrade",
+        ],
+        |[clean, upgrade]| async move {
+            clean.migrate().await?;
+            let clean_db = clean.connection("moderation_migration_clean").await?;
+            assert_clean_install(&clean_db).await?;
 
-    let (clean_schema, clean_db) = harness.create_schema("clean").await?;
-    let clean_result = async {
-        TestMigrator::up(&clean_db, None).await?;
-        assert_clean_install(&clean_db).await
-    }
-    .await;
-    clean_db.close().await?;
-    harness.drop_schema(&clean_schema).await?;
-    clean_result?;
-
-    let (upgrade_schema, upgrade_db) = harness.create_schema("upgrade").await?;
-    let upgrade_result = async {
-        TestMigrator::up(&upgrade_db, Some(3)).await?;
-        let fixture = seed_legacy_decisions(&upgrade_db).await?;
-        TestMigrator::up(&upgrade_db, None).await?;
-        assert_upgrade_contract(&upgrade_db, fixture).await
-    }
-    .await;
-    upgrade_db.close().await?;
-    harness.drop_schema(&upgrade_schema).await?;
-    upgrade_result?;
-
-    harness.control.close().await?;
-    Ok(())
+            let upgrade_db = upgrade.connection("moderation_migration_upgrade").await?;
+            TestMigrator::up(&upgrade_db, Some(3)).await?;
+            let fixture = seed_legacy_decisions(&upgrade_db).await?;
+            TestMigrator::up(&upgrade_db, None).await?;
+            assert_upgrade_contract(&upgrade_db, fixture).await?;
+            // Re-read the clean database after the seeded upgrade: the typed
+            // decision/application rows must not cross the database boundary.
+            assert_clean_install(&clean_db).await?;
+            Ok(())
+        },
+    )
+    .await
 }
 
 async fn assert_clean_install(db: &DatabaseConnection) -> TestResult<()> {
@@ -448,28 +393,6 @@ async fn scalar_i64(db: &DatabaseConnection, sql: &str) -> TestResult<i64> {
 async fn sqlite_database() -> TestResult<DatabaseConnection> {
     let db = Database::connect("sqlite::memory:").await?;
     db.execute_unprepared("PRAGMA foreign_keys = ON").await?;
-    Ok(db)
-}
-
-fn postgres_url() -> Option<String> {
-    env::var(DATABASE_ENV)
-        .or_else(|_| env::var("DATABASE_URL"))
-        .ok()
-        .filter(|url| url.starts_with("postgres://") || url.starts_with("postgresql://"))
-}
-
-async fn connect_postgres(
-    database_url: &str,
-    application_name: &str,
-) -> TestResult<DatabaseConnection> {
-    let mut options = ConnectOptions::new(database_url.to_owned());
-    options
-        .max_connections(1)
-        .min_connections(1)
-        .sqlx_logging(false);
-    let db = Database::connect(options).await?;
-    db.execute_unprepared(&format!("SET application_name TO '{application_name}'"))
-        .await?;
     Ok(db)
 }
 
