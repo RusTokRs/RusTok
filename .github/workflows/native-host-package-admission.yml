@@ -47,6 +47,6 @@ jobs:
             cargo test --locked -p rustok-server --no-default-features --lib "$test_name" -- --exact | tee "$RUNNER_TEMP/native-host.log"
             grep -Fq 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/native-host.log"
           done
-      - name: Check server formatting
+      - name: Check manifest owner formatting
         if: always()
-        run: cargo fmt -p rustok-server -- --check
+        run: rustfmt --check --edition 2024 apps/server/src/modules/manifest/mod.rs

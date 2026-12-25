@@ -733,7 +733,11 @@ fn native_candidate_requires_product_corequisites_even_without_tenant_defaults()
 
     selection.modules.get_mut("pricing").unwrap().crate_name = "wrong-crate".into();
     let error = ManifestManager::validate_candidate_build_selection(&selection).unwrap_err();
-    assert!(error.to_string().contains("release crate identity mismatch"));
+    assert!(
+        error
+            .to_string()
+            .contains("release crate identity mismatch")
+    );
 }
 
 #[test]

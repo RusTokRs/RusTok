@@ -43,7 +43,11 @@ passed 8/8 tests and `manifest_tests` passed 11/11. The library passed
   and scoped worker formatting.
   Host native candidate preflight now checks all selected package facts,
   including owners disabled by tenant defaults; [host CI](../../../../.github/workflows/native-host-package-admission.yml)
-  is pending. No build dispatch or installed release evidence is implied.
+  [run 51824961923](https://github.com/RusTokRs/RusTok/actions/runs/51824961923)
+  passed all three exact server tests, including disabled-default and Admin
+  parity controls. The broad server fmt check found inherited Search metrics
+  formatting as well as our test assertion; the focused manifest-owner fmt
+  correction and rerun are pending. No installed release evidence is implied.
 - [ ] Use [all shipped inputs](../../../../docs/modules/module-presets-plan.md#module-interaction-review)
   to compare server, worker and client selection. Check omitted and extra
   transitive runtime features. Cover standalone Admin with Automation and
