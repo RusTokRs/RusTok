@@ -373,6 +373,204 @@ async fn unavailable_native_versions_leave_the_serving_snapshot_and_build_queue_
 }
 
 #[tokio::test]
+async fn native_version_upgrade_queues_a_candidate_without_changing_serving_version() {
+    // Membership support is not a version-upgrade allowlist. Both managed
+    // and retained native modules must use the candidate release boundary.
+    for slug in ["forum", "media"] {
+        let mut manifest: ModulesManifest =
+            toml::from_str(include_str!("../../../modules.toml")).unwrap();
+        manifest.modules.get_mut(slug).unwrap().version = Some("0.0.9".into());
+        let db = setup_db_with_manifest(true, &manifest).await;
+        let base = PlatformCompositionService::active_snapshot(&db)
+            .await
+            .unwrap();
+        let registry = preset_fixture_registry(&manifest);
+        let request = PlatformCompositionModuleMutation {
+            context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+            expected_revision: base.revision,
+            change: PlatformCompositionModuleChange::Upgrade {
+                module_slug: slug.into(),
+                version: "0.1.0".into(),
+            },
+        };
+        let stale = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+            &db,
+            Arc::new(NoopBuildEventPublisher),
+            &registry,
+            PlatformCompositionModuleMutation {
+                context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+                expected_revision: base.revision + 1,
+                change: request.change.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            stale,
+            Err(PlatformCompositionBuildError::Composition(
+                PlatformCompositionError::RevisionConflict { .. }
+            ))
+        ));
+        assert_snapshot_unchanged(&db, &base, "stale version upgrade").await;
+        assert_no_builds_enqueued(&db, "stale version upgrade").await;
+        let enqueue = || {
+            PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+                &db,
+                Arc::new(NoopBuildEventPublisher),
+                &registry,
+                request.clone(),
+            )
+        };
+        let outcome = enqueue().await.unwrap();
+        assert_eq!(
+            outcome.build.manifest_ref,
+            format!("platform_candidate:{}", base.revision)
+        );
+        assert_eq!(outcome.build.manifest_revision, base.revision);
+        assert_ne!(outcome.snapshot.manifest_hash, base.manifest_hash);
+        let mut expected = manifest;
+        expected.modules.get_mut(slug).unwrap().version = Some("0.1.0".into());
+        assert_eq!(
+            outcome.build.manifest_snapshot,
+            PlatformCompositionService::manifest_snapshot_json(&expected).unwrap()
+        );
+        let binding = &outcome.build.modules_delta.as_ref().unwrap()["candidate_binding"];
+        assert_eq!(binding["base_revision"], base.revision);
+        assert_eq!(binding["base_manifest_hash"], base.manifest_hash);
+        assert_eq!(
+            binding["target_manifest_hash"],
+            outcome.snapshot.manifest_hash
+        );
+        assert_snapshot_unchanged(&db, &base, "queued version upgrade").await;
+
+        let builds = rustok_build::BuildService::with_event_publisher(
+            db.clone(),
+            Arc::new(NoopBuildEventPublisher),
+        );
+        let input = builds
+            .read_candidate_release_input(outcome.build.id)
+            .await
+            .unwrap();
+        let exported: toml::Value =
+            toml::from_str(std::str::from_utf8(input.manifest_bytes()).unwrap()).unwrap();
+        assert_eq!(exported["modules"][slug]["version"].as_str(), Some("0.1.0"));
+        builds
+            .claim_queued_build(outcome.build.id)
+            .await
+            .unwrap()
+            .unwrap();
+        if slug == "forum" {
+            builds
+                .update_build_status(
+                    outcome.build.id,
+                    rustok_build::build::BuildStatus::Success,
+                    Some(rustok_build::build::BuildStage::Complete),
+                    Some(100),
+                )
+                .await
+                .unwrap();
+        } else {
+            builds
+                .fail_build(outcome.build.id, "fixture compilation failure".into())
+                .await
+                .unwrap();
+        }
+        assert_snapshot_unchanged(&db, &base, "terminal version candidate build").await;
+        let installed = PlatformCompositionService::installed_modules(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            installed
+                .iter()
+                .find(|module| module.slug == slug)
+                .unwrap()
+                .version
+                .as_deref(),
+            Some("0.0.9")
+        );
+        let replay = enqueue().await.unwrap();
+        assert!(replay.replayed);
+        assert_eq!(outcome.build.id, replay.build.id);
+        assert_eq!(BuildEntity::find().all(&db).await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn native_version_upgrade_rejects_drift_in_an_explicit_retained_pin() {
+    let mut manifest: ModulesManifest =
+        toml::from_str(include_str!("../../../modules.toml")).unwrap();
+    manifest.modules.get_mut("forum").unwrap().version = Some("0.0.9".into());
+    manifest.modules.get_mut("media").unwrap().version = Some("0.0.8".into());
+    let db = setup_db_with_manifest(true, &manifest).await;
+    let base = PlatformCompositionService::active_snapshot(&db)
+        .await
+        .unwrap();
+    let result = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+        &db,
+        Arc::new(NoopBuildEventPublisher),
+        &preset_fixture_registry(&manifest),
+        PlatformCompositionModuleMutation {
+            context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+            expected_revision: base.revision,
+            change: PlatformCompositionModuleChange::Upgrade {
+                module_slug: "forum".into(),
+                version: "0.1.0".into(),
+            },
+        },
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(PlatformCompositionBuildError::Composition(
+            PlatformCompositionError::Manifest(
+                ManifestError::RequestedModuleVersionUnavailable { slug, requested, available }
+            )
+        )) if slug == "media" && requested == "0.0.8" && available == "0.1.0"
+    ));
+    assert_snapshot_unchanged(&db, &base, "retained version drift").await;
+    assert_no_builds_enqueued(&db, "retained version drift").await;
+}
+
+#[tokio::test]
+async fn raw_manifest_replacement_cannot_bypass_native_version_candidates() {
+    let mut base: ModulesManifest = toml::from_str(include_str!("../../../modules.toml")).unwrap();
+    base.modules.get_mut("forum").unwrap().version = Some("0.0.9".into());
+    let db = setup_db_with_manifest(true, &base).await;
+    let active = PlatformCompositionService::active_snapshot(&db)
+        .await
+        .unwrap();
+    let registry = preset_fixture_registry(&base);
+    let mut target = base;
+    // The requested version is valid for the local package, yet changing the
+    // serving entry via the generic adapter must still be rejected.
+    let diff = rustok_server::modules::ManifestManager::upgrade_module(
+        &mut target,
+        "forum",
+        "0.1.0".into(),
+    )
+    .unwrap();
+    let result = PlatformCompositionBuildService::update_manifest_and_request_build(
+        &db,
+        Arc::new(NoopBuildEventPublisher),
+        &registry,
+        build_command(
+            active.revision,
+            target,
+            diff,
+            "unreviewed version replacement",
+        ),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(PlatformCompositionBuildError::Composition(
+            PlatformCompositionError::Manifest(ManifestError::InvalidBuildSurface(message))
+        )) if message == "Native module changes require a reviewed candidate build"
+    ));
+    assert_snapshot_unchanged(&db, &active, "raw version replacement").await;
+    assert_no_builds_enqueued(&db, "raw version replacement").await;
+}
+
+#[tokio::test]
 async fn managed_membership_buttons_queue_candidate_builds_without_mutating_the_serving_snapshot() {
     for (slug, currently_installed) in ["blog", "forum"]
         .into_iter()
@@ -946,7 +1144,7 @@ async fn raw_manifest_replacement_cannot_bypass_native_membership_candidates() {
         result,
         Err(PlatformCompositionBuildError::Composition(
             PlatformCompositionError::Manifest(ManifestError::InvalidBuildSurface(message))
-        )) if message == "Native membership changes require a reviewed candidate build"
+        )) if message == "Native module changes require a reviewed candidate build"
     ));
     assert_snapshot_unchanged(&db, &active, "raw replacement").await;
     assert_no_builds_enqueued(&db, "raw replacement").await;

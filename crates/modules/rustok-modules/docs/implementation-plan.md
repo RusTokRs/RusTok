@@ -24,7 +24,21 @@
   Unsupported additions/removals cannot enter the active-snapshot replacement
   path. Direct mutation reads an existing owner composition instead of
   bootstrapping one when no active composition exists. The generic replacement
-  adapter rejects membership changes even if the registry describes the target.
+  adapter rejects any changed module entry even if the registry describes the
+  target. Exact native version upgrades now use the same candidate
+  revision/hash fence, without changing the serving version on queue or build
+  completion. Both Admin hosts distinguish candidate preparation from a
+  serving upgrade. This is not arbitrary version resolution or deployment
+  admission; the local package must already declare each exact target pin,
+  including pins of modules retained by the change.
+  Upgrade follow-up (2026-12-25, base `03defa84`): 14 selected SQLite-backed
+  server tests passed (exact candidate export, success/failure settlement,
+  serving version projection, revision conflicts, replay, retained pin drift
+  and raw replacement denial, plus existing membership and build CAS paths).
+  Next Admin 30 tests and Leptos eight source-contract tests passed. The
+  remediation gate passed on `03defa84` and again on `fcd866ca` for
+  rustok-admin, rustok-modules and rustok-server (strict all-target Clippy).
+  These checks do not establish production release admission or mounted rollout.
   Eight selected SQLite-backed server composition tests passed, including
   individual Blog from Core against the equivalent additive selection,
   unsupported Media installation/removal, raw replacement, missing active
@@ -1832,8 +1846,9 @@ platform-scoped command context with no tenant identity, a non-nil idempotency
 UUID, and a positive expected revision. The owner rejects any tenant-scoped
 context before receipt admission, admits the canonical command in the platform
 receipt namespace before the host reads the durable snapshot, then atomically
-commits the composition CAS, build enqueue, and terminal owner-operation
-receipt. An exact retry replays the original immutable build after later
+checks the serving composition revision/hash and atomically commits the
+candidate build enqueue and terminal owner-operation receipt, without
+replacing the serving snapshot. An exact retry replays the original immutable build after later
 composition changes; at-least-once platform build notification is re-emitted
 with the original actor, correlation, and trace evidence without another build
 record. The admin obtains only the owner-issued composition revision and

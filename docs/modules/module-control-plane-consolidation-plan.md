@@ -3574,7 +3574,12 @@ multi-node reconciliation path consumed by those transports.
   module change to the adapter. The owner admits the command in the platform
   receipt namespace before the adapter obtains the durable snapshot or applies
   the static host-manifest adapter, then controls the
-  composition-CAS/build/receipt transaction. Resolvers no longer load, mutate,
+  candidate base revision/hash fence and build/receipt transaction. Native
+  upgrades bind the exact selected local package version without modifying
+  the serving entry; the candidate verifies every explicit retained pin against
+  local package evidence. The generic manifest adapter rejects changed module
+  entries; verified whole-distribution rollout remains separately required.
+  Resolvers no longer load, mutate,
   validate, serialize, or hash a manifest directly. The
   `installedModules` query also consumes the adapter's owner-backed
   `StaticInstalledModuleView` projection rather than inspecting the manifest

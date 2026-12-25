@@ -1290,7 +1290,11 @@ export function ModulesList({
       lifecycleKeys.current.delete(signature);
       publishActiveBuild(build);
       setBuildHistory((prev) => upsertBuildJob(prev, build));
-      toast.success(`Upgrade queued for ${slug}`);
+      toast.success(
+        build.manifestRef.startsWith('platform_candidate:')
+          ? `Candidate upgrade requested for ${slug}. The running platform is unchanged.`
+          : `Upgrade queued for ${slug}`
+      );
     } catch (err) {
       if (commandGate.current.owns(lease, activeScope.current)) {
         toast.error(
@@ -1708,8 +1712,8 @@ export function ModulesList({
                 </div>
                 {latestBuild.manifestRef.startsWith('platform_candidate:') && (
                   <p className='text-muted-foreground text-xs'>
-                    Candidate build only. A successful build does not install or
-                    remove the module on the running platform.
+                    Candidate build only. A successful build does not install,
+                    remove, or upgrade the module on the running platform.
                   </p>
                 )}
                 <Progress value={latestBuild.progress} />

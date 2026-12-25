@@ -91,12 +91,6 @@ pub enum PlatformCompositionModuleChange {
 }
 
 impl PlatformCompositionModuleChange {
-    fn is_candidate(&self) -> bool {
-        // No native membership mutation is allowed to fall back to replacing
-        // the serving snapshot just because its requested root is unsupported.
-        matches!(self, Self::Install { .. } | Self::Uninstall { .. })
-    }
-
     fn apply_to_manifest(
         &self,
         manifest: &mut ModulesManifest,
@@ -126,9 +120,7 @@ impl PlatformCompositionModuleChange {
                 format!("upgrade module {module_slug}"),
             ),
         };
-        if self.is_candidate() {
-            ManifestManager::validate_native_membership_delta(manifest, &next)?;
-        }
+        ManifestManager::validate_native_membership_delta(manifest, &next)?;
         *manifest = next;
         Ok(result)
     }
@@ -484,9 +476,7 @@ impl PlatformCompositionService {
     ) -> Result<PlatformCompositionDependencyPreview, PlatformCompositionError> {
         let owner = ModuleControlPlane::new(db.clone()).composition();
         let snapshot = Self::snapshot_from_owner(owner.active_snapshot().await?)?;
-        if change.is_candidate() {
-            ManifestManager::validate_with_registry(&snapshot.manifest, registry)?;
-        }
+        ManifestManager::validate_with_registry(&snapshot.manifest, registry)?;
         let mut target = snapshot.manifest;
         let impact = match change {
             PlatformCompositionModuleChange::Install { module_slug, .. } => {
@@ -506,7 +496,7 @@ impl PlatformCompositionService {
         let blocked_error = if impact.blocking_dependents.is_empty() {
             change
                 .apply_to_manifest(&mut target)
-                .and_then(|_| validate_build_manifest(&target, registry, change.is_candidate()))
+                .and_then(|_| validate_build_manifest(&target, registry, true))
                 .err()
         } else {
             None
@@ -815,8 +805,8 @@ impl PlatformCompositionBuildService {
         ))
     }
 
-    /// Adapts a native module mutation and enqueues its build. Managed native
-    /// membership changes prepare a candidate without mutating the serving composition.
+    /// Adapts a native module mutation and enqueues a candidate build without
+    /// changing the serving composition, including for version-only upgrades.
     pub async fn apply_module_mutation_and_request_build(
         db: &DatabaseConnection,
         event_publisher: std::sync::Arc<dyn BuildEventPublisher>,
@@ -839,7 +829,6 @@ impl PlatformCompositionBuildService {
             ModuleCompositionBuildAdmission::Run(lease) => lease,
         };
 
-        let candidate = mutation.change.is_candidate();
         let (command, base_manifest_hash) =
             match Self::adapt_module_mutation(&owner, registry, mutation).await {
                 Ok(command) => command,
@@ -851,7 +840,7 @@ impl PlatformCompositionBuildService {
             &owner,
             lease,
             command,
-            candidate.then_some(base_manifest_hash),
+            Some(base_manifest_hash),
         )
         .await
     }
@@ -912,10 +901,8 @@ impl PlatformCompositionBuildService {
             }
             .into());
         }
-        if mutation.change.is_candidate() {
-            ManifestManager::validate_with_registry(&snapshot.manifest, registry)
-                .map_err(PlatformCompositionError::from)?;
-        }
+        ManifestManager::validate_with_registry(&snapshot.manifest, registry)
+            .map_err(PlatformCompositionError::from)?;
         let base_manifest_hash = snapshot.manifest_hash;
         let mut manifest = snapshot.manifest;
         let (manifest_diff, reason) = mutation
@@ -951,6 +938,7 @@ impl PlatformCompositionBuildService {
         } = command;
         let prepared = async {
             validate_build_manifest(&manifest, registry, candidate_base_hash.is_some())?;
+            let manifest_json = PlatformCompositionService::manifest_snapshot_json(&manifest)?;
             if candidate_base_hash.is_none() {
                 let base = PlatformCompositionService::snapshot_from_owner(
                     owner
@@ -966,22 +954,20 @@ impl PlatformCompositionBuildService {
                         },
                     ));
                 }
-                // The raw manifest/build adapter and version-only upgrades
-                // cannot be used to bypass the reviewed membership path.
+                // The generic composition build cannot replace module entries
+                // (membership, exact version/source, or other package facts).
+                // Compare the persisted representation, not resolved package
+                // metadata that may already describe a newer source tree.
                 // The owner's subsequent revision CAS fences this read.
-                if base.manifest.modules.len() != manifest.modules.len()
-                    || !manifest
-                        .modules
-                        .keys()
-                        .all(|slug| base.manifest.modules.contains_key(slug))
-                {
+                let base_json = PlatformCompositionService::manifest_snapshot_json(&base.manifest)?;
+                if base_json["modules"] != manifest_json["modules"] {
                     return Err(ManifestError::InvalidBuildSurface(
-                        "Native membership changes require a reviewed candidate build".to_owned(),
+                        "Native module changes require a reviewed candidate build".to_owned(),
                     )
                     .into());
                 }
             }
-            PlatformCompositionService::manifest_snapshot_json(&manifest)
+            Ok(manifest_json)
         }
         .await;
         let manifest_json = match prepared {

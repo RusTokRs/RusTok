@@ -2736,14 +2736,18 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   database. An explicitly configured manifest must be readable and valid;
   the embedded default is only used when the implicit on-disk default is absent.
 - Composition install/uninstall/upgrade share owner admission and full manifest
-  validation. A supported native install/uninstall only enqueues an immutable
-  `platform_candidate:<revision>` build against the current serving base.
-  Unsupported membership changes are denied rather than falling back to
-  immediate replacement. A candidate build never switches serving composition.
-  Non-membership composition writes, including the current version-only
-  upgrade path, atomically CAS-update `platform_state` and enqueue a
-  `platform_state:<revision>` build; production upgrade/observed rollout
-  cutover remains pending. Both
+  validation. Native install, uninstall and exact local package version upgrade
+  only enqueue an immutable `platform_candidate:<revision>` build against the
+  current serving base. Unsupported membership changes are denied rather than
+  falling back to immediate replacement. A candidate build never switches
+  serving composition, even when compilation succeeds. Candidate preflight
+  rejects drift in any explicit target package version pin, including retained
+  modules. The generic trusted
+  manifest/build adapter rejects any module-entry difference (including
+  version or source); non-module composition writes can still atomically
+  CAS-update `platform_state` and enqueue a `platform_state:<revision>` build.
+  Verified whole-distribution release admission and observed rollout cutover
+  remain separate requirements. Both
   paths commit build enqueue and the owner receipt together. The authenticated
   transport supplies a positive expected revision and UUID idempotency key;
   exact retries replay the original build. The build request identity is
@@ -2877,7 +2881,7 @@ idempotencyKey)` is the corresponding headless action path. It resolves the
   bounded registry client disables redirects and fails startup if its bounded
   client cannot be constructed; it never falls back to an unbounded default
   client.
-- The repo-side surface for the current `module-system` is considered closed for the purpose of Admin-driven install/uninstall/upgrade/deploy with progress feedback; ongoing work is limited to targeted verification and docs/audit, while rollout of `modules.rustok.dev` remains an external infra task.
+- The current `module-system` exposes Admin-driven native candidate preparation and progress feedback. Physical distribution admission, observed rollout, recovery and complete production verification remain distinct release-owner work; rollout of `modules.rustok.dev` also remains an external infrastructure task.
 - GraphQL control-plane surface publishes a read/write contract for lifecycle recovery: `moduleOperationRecoveryPlan` and `failedModuleOperationRecoveryPlans` return tenant-scoped retryability/action metadata from `module_operations`, and `retryFailedModuleOperationPostHook` / `compensateFailedModuleOperation` route through `ModuleLifecycleService` and `modules:manage`. New recovery actions currently fail closed; the endpoints must not bypass that restriction.
   Recovery plan projection validates both UUIDs and fails the affected field with a sanitized `INTERNAL_ERROR` rather than panicking or silently omitting a malformed plan. The retry command runs before its response is projected: a projection error does not imply that the command was rolled back. Clients should inspect the operation and use the existing idempotency/revision contract when recovering from an ambiguous response.
 - GraphQL auth surface `me.permissions` returns a request-scoped RBAC snapshot for headless/mobile UI gating; this does not replace server-side permission enforcement on mutations/queries.
