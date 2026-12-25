@@ -9,6 +9,8 @@ on:
       - 'xtask/src/module_browser_profile.rs'
       - 'xtask/src/module_commands.rs'
       - 'apps/next-admin/tests/rust-hosts/core-admin-auth.spec.ts'
+      - 'apps/next-admin/tests/auth-session/**'
+      - 'apps/next-admin/playwright.auth-session.config.ts'
       - 'modules.browser-smoke.toml'
   workflow_dispatch:
 
@@ -41,6 +43,7 @@ jobs:
           set -euo pipefail
           for test_name in \
             module_browser_profile::tests::browser_plan_selects_exact_core_embedded_admin_and_refuses_other_clients \
+            module_browser_profile::tests::browser_plan_selects_exact_core_external_next_admin_and_no_embedded_ui \
             module_browser_profile::tests::browser_execution_refuses_unsafe_fixture_and_nonpassing_report
           do
             cargo test --locked -p xtask --bin xtask "$test_name" -- --exact | tee "$RUNNER_TEMP/browser-plan-test.log"
@@ -64,6 +67,26 @@ jobs:
           if cargo run --quiet --locked -p xtask -- module test auth --profile browser --client next-admin --case core_admin_login --dry-run; then exit 1; fi
           if env -u RUSTOK_XTASK_BROWSER_DISPOSABLE cargo run --quiet --locked -p xtask -- module test auth --profile browser --client leptos-admin --case core_admin_login > "$RUNNER_TEMP/rejected-browser.log" 2>&1; then exit 1; fi
           grep -Fq 'Set RUSTOK_XTASK_BROWSER_DISPOSABLE explicitly' "$RUNNER_TEMP/rejected-browser.log"
+          cargo run --quiet --locked -p xtask -- module test auth --profile browser --client next-admin --case core_admin_session_recovery --dry-run > "$RUNNER_TEMP/next-browser-plan.json"
+          python3 - <<'PY'
+          import json, os, tomllib
+          from pathlib import Path
+          plan = json.loads((Path(os.environ["RUNNER_TEMP"]) / "next-browser-plan.json").read_text())
+          manifest = tomllib.loads(plan["host_manifest_toml"])
+          assert len(plan["selected_owners"]) == 13
+          assert manifest["build"]["server"] == {"embed_admin": False, "embed_storefront": False}
+          assert manifest["build"]["admin"]["stack"] == "next" and "storefront" not in manifest["build"]
+          assert plan["client"] == "next-admin" and plan["base_url"] == "http://127.0.0.1:3517"
+          assert plan["backend_url"] == "http://127.0.0.1:5150"
+          assert plan["requires_prepared_host"] and not plan["cli_starts_host"] and plan["runner_starts_client"]
+          assert not plan["admin_feature_roots"] and len(plan["commands"]) == 1
+          argv = plan["commands"][0]["argv"]
+          assert "playwright.auth-session.config.ts" in argv and "tests/auth-session/session-recovery.spec.ts" in argv
+          assert "two tabs recover one session after a lost refresh response, then sign out$" in argv
+          PY
+          if cargo run --quiet --locked -p xtask -- module test auth --profile browser --client leptos-admin --case core_admin_session_recovery --dry-run; then exit 1; fi
+          if RUSTOK_XTASK_BROWSER_DISPOSABLE=1 RUSTOK_XTASK_BROWSER_BASE_URL=http://127.0.0.1:5150 RUSTOK_XTASK_BROWSER_EMAIL=browser-smoke@example.invalid RUSTOK_XTASK_BROWSER_PASSWORD=fixture-password cargo run --quiet --locked -p xtask -- module test auth --profile browser --client next-admin --case core_admin_session_recovery > "$RUNNER_TEMP/rejected-next-browser.log" 2>&1; then exit 1; fi
+          grep -Fq 'explicitly opted-in loopback fixture' "$RUNNER_TEMP/rejected-next-browser.log"
       - name: Check xtask formatting
         if: always()
         run: cargo fmt -p xtask -- --check
@@ -72,3 +95,8 @@ jobs:
     uses: ./.github/workflows/rust-host-browser-smoke.yml
     with:
       core_admin_auth: true
+  browser-next-runtime:
+    needs: browser-plan
+    uses: ./.github/workflows/rust-host-browser-smoke.yml
+    with:
+      core_next_admin_auth: true

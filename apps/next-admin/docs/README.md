@@ -358,9 +358,19 @@ referrers, unchanged sign-in and a token-free confirmation URL.
 The credential form scenario checks that two immediate submissions result in
 only one credentials callback.
 
-The scenarios are authored but no run is recorded here. They use one owner
-instance and do not cover cross-replica timing, a refresh response arriving
-after logout, or failure during local cookie cleanup.
+For scoped delivery validation, the reviewed command
+`cargo xtask module test auth --profile browser --client next-admin --case core_admin_session_recovery`
+selects only the first two-tab lost-refresh case, with an explicitly opted-in
+disposable Next browser origin at `http://127.0.0.1:3517` and fixed backend
+at `http://127.0.0.1:5150`. Its
+[browser workflow](../../../.github/workflows/xtask-browser-profile.yml)
+uses the exact required-owner Core manifest, no embedded Admin or Storefront,
+and selected migrations. It requires exactly one passing, unskipped case;
+raw auth runner output is not uploaded. The auth runner mounts the development
+Next host, not a release-built artifact. Runtime evidence for the reviewed
+case is pending; the rest of the suite remains authored but unverified here.
+These scenarios use one owner instance and do not cover cross-replica timing,
+a refresh response arriving after logout, or failure during local cookie cleanup.
 
 ## Ownership contract for module UI
 

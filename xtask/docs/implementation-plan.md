@@ -246,6 +246,22 @@ monolith, started the host, and completed the exact Chromium case: 1 passed,
 up. This is a mounted Leptos Admin authentication result for that isolated
 Core fixture, not evidence for Next.js, Storefront or installed-release
 lifecycle acceptance.
+
+The second reviewed Browser profile selects
+`auth --profile browser --client next-admin --case core_admin_session_recovery`.
+It derives the same exact Core required owners and a separate external Next
+Admin topology, with both embedded surfaces disabled and no Leptos Admin
+feature roots. The workflow proves the Rust server and selected migration
+roots, starts the disposable backend on port 5150, and invokes the existing
+Next auth runner on port 3517 (with its loopback proxy on 3516). The single
+reviewed case removes the access cookie, drops a successful owner refresh
+response, checks both real authenticated reads and the unchanged lineage,
+then confirms logout. Its test worker receives disposable credentials; the
+Next child is not given the password aliases. It uploads bounded pass counts
+rather than raw auth reports. Plan/refusal and actual Chromium verification
+are separate; mounted Next runtime evidence remains pending. This is one
+live development-server fixture, not a release-built Next artifact, generalized
+browser matrix, cross-replica Auth, or proof of omitted frontend packages.
 [Module Plan 51834828152](https://github.com/RusTokRs/RusTok/actions/runs/51834828152),
 [Inventory 51834828097](https://github.com/RusTokRs/RusTok/actions/runs/51834828097),
 [Cargo Graph 51834828069](https://github.com/RusTokRs/RusTok/actions/runs/51834828069)
