@@ -5238,6 +5238,14 @@ fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
             "/* header\n * Automatically generated\n */\n".to_owned(),
         ),
         (
+            "src/block_plain.rs",
+            "/* header\nAutomatically generated\n*/\n".to_owned(),
+        ),
+        (
+            "src/block_inline.rs",
+            "/* header */ const VALUE: u8 = 0; // Do not edit\n".to_owned(),
+        ),
+        (
             "src/twenty.rs",
             format!("{}// @generated\n", "\n".repeat(19)),
         ),
@@ -5268,10 +5276,10 @@ fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
         );
         assert!(output.status.success(), "{output:?}");
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["selected_files"], 9);
-        assert_eq!(report["ranked_files"], 5);
+        assert_eq!(report["selected_files"], 11);
+        assert_eq!(report["ranked_files"], 6);
         assert_eq!(report["excluded_vendor"], 1);
-        assert_eq!(report["excluded_generated"], 3);
+        assert_eq!(report["excluded_generated"], 4);
         report["files"]
             .as_array()
             .unwrap()
@@ -5280,6 +5288,7 @@ fn hotspots_use_lexical_headers_with_the_selected_snapshot() {
             .collect::<std::collections::BTreeSet<_>>()
     };
     let expected_worktree: std::collections::BTreeSet<_> = [
+        "src/block_inline.rs",
         "src/bom.rs",
         "src/cooked.rs",
         "src/inline.rs",

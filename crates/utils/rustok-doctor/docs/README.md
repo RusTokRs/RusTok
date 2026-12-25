@@ -995,8 +995,11 @@ Files under `vendor`, `vendored`, `vendored-*`, or `vendored_*` directories
 are counted as vendored exclusions. A leading Rust comment on one of the
 first 20 physical lines marks a file as generated when it contains
 `@generated`, `do not edit`, or `automatically generated`. A UTF-8 BOM does
-not hide the comment. Text in a string literal, a trailing comment after
-code, or a marker after line 20 does not count. The check uses the selected
+not hide the comment. Block-comment continuation lines do not require a
+leading asterisk. Only comment text before the first code on that
+physical line counts; a trailing comment after code does not count even
+when an unrelated block comment precedes that code. Text in a string
+literal or a marker after line 20 does not count. The check uses the selected
 snapshot, including index blobs for `--staged`. Classification requires the
 complete first 20 physical lines (or EOF if shorter) within 2 MiB. An
 over-limit header is an operational exit 2, not a guessed classification.
