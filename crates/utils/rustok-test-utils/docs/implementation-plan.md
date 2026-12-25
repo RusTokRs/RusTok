@@ -2361,7 +2361,7 @@ out of scope.
   locked registry versions and reject local package substitutions.
 - [x] Document one-revision Git and path usage, the consumer-root patch
   requirement, and concrete registry packaging blockers.
-- [ ] Execute the Git-only external consumer profile through the targeted public
+- [x] Execute the Git-only external consumer profile through the targeted public
   boundary GitHub Actions workflow, confirm the resolved source identities,
   owner-neutral package graph and all six exact runtime test invocations, and
   record the tested revision and result.
@@ -2383,6 +2383,31 @@ other three direct foundation paths likewise omit versions. Enabling registry
 publication requires a coordinated foundation release and compatible locale
 distribution; neither version-only manifest edits nor a publish command are
 part of this follow-up.
+
+The targeted [public boundary run 51806454408](https://github.com/RusTokRs/RusTok/actions/runs/51806454408)
+on `d02a4238b60f0a6c6621ddfb268952aeb474cc8a` passed **193 Rust
+test invocations**, zero failed or ignored. All seven independently resolved
+Cargo profiles passed, including the six exact Git-only cases:
+
+- default transaction fallback rejection;
+- recorder diagnostic redaction;
+- dispatch fence rejection and cancellation;
+- malformed envelope rejection;
+- strict fixture transaction fallback rejection;
+- caller-owned private schema, typed requests, rollback and response evidence.
+
+The job log confirmed the utility, Core, Events, API and both Fluent patches
+resolved and compiled from the exact pinned Git source, no stock module
+implementation or unapproved registry version entered the graph, and both
+Core and utility fallback features were disabled. Scoped formatting, seven
+Python architecture regressions, dependency and feature graphs, doctests
+and all-feature library Clippy passed. [Workflow Quality](https://github.com/RusTokRs/RusTok/actions/runs/51806454394)
+passed; the separate [repository ruleset run](https://github.com/RusTokRs/RusTok/actions/runs/51806454382)
+was cancelled, not counted as verified. The original 105-item plan and all
+three distribution follow-up items are complete (108 checked items).
+Registry publication and other untested integration scopes remain separate.
+This final plan update is documentation only; the runtime evidence refers to
+the code revision above.
 
 ## Verification
 
