@@ -136,26 +136,32 @@ enum CargoMessage<'a> {
     Other,
 }
 
+// Keep classification-only strings tied to the current JSON record.
+// The retained observation owns its exact lint code independently.
 #[derive(Deserialize)]
 struct Diagnostic<'a> {
-    code: Option<Code>,
-    level: String,
-    #[serde(default)]
-    message: String,
+    #[serde(borrow)]
+    code: Option<Code<'a>>,
+    #[serde(borrow)]
+    level: Cow<'a, str>,
+    #[serde(default, borrow)]
+    message: Cow<'a, str>,
     #[serde(borrow)]
     spans: Vec<Span<'a>>,
-    #[serde(default)]
-    children: Vec<DiagnosticChild>,
+    #[serde(default, borrow)]
+    children: Vec<DiagnosticChild<'a>>,
 }
 
 #[derive(Deserialize)]
-struct DiagnosticChild {
-    message: String,
+struct DiagnosticChild<'a> {
+    #[serde(borrow)]
+    message: Cow<'a, str>,
 }
 
 #[derive(Deserialize)]
-struct Code {
-    code: String,
+struct Code<'a> {
+    #[serde(borrow)]
+    code: Cow<'a, str>,
 }
 
 // Span paths and plain source lines can borrow the current JSON record.
@@ -242,7 +248,7 @@ fn string_map_err_mismatch(message: &Diagnostic<'_>) -> bool {
     message.level == "error"
         && message.children.iter().any(|child| {
             matches!(
-                child.message.as_str(),
+                child.message.as_ref(),
                 "required by a bound in `Result::<T, E>::map_err`"
                     | "required by a bound in `std::result::Result::<T, E>::map_err`"
             )
@@ -602,9 +608,10 @@ impl CargoDiagnostics {
                     let Some(Code { code }) = &message.code else {
                         continue;
                     };
-                    if !matches!(message.level.as_str(), "error" | "warning") {
+                    if !matches!(message.level.as_ref(), "error" | "warning") {
                         continue;
                     }
+                    let code = code.as_ref();
                     let Some(lint) = lint(code, &message) else {
                         continue;
                     };
@@ -630,7 +637,7 @@ impl CargoDiagnostics {
                         let key = ObservationKey {
                             line_start: span.line_start,
                             column_start: span.column_start,
-                            code: code.clone(),
+                            code: code.to_owned(),
                             line_end: span.line_end,
                             text: span
                                 .text
@@ -779,6 +786,51 @@ mod tests {
     }
 
     #[test]
+    fn cargo_message_borrows_classification_strings_and_preserves_defaults() {
+        let plain = r#"{"reason":"compiler-message","message":{"code":{"code":"E0631"},"level":"error","message":"type mismatch","spans":[],"children":[{"message":"required by a bound in `Result::<T, E>::map_err`"},{"message":"found function signature `fn(String) -> String`"}]}}"#;
+        let decoded: CargoMessage<'_> = serde_json::from_str(plain).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        let code = message.code.as_ref().unwrap();
+        assert!(matches!(&code.code, Cow::Borrowed("E0631")));
+        assert!(matches!(&message.level, Cow::Borrowed("error")));
+        assert!(matches!(&message.message, Cow::Borrowed("type mismatch")));
+        assert!(matches!(&message.children[0].message, Cow::Borrowed(_)));
+        assert!(lint(code.code.as_ref(), &message).is_some());
+
+        let escaped = plain
+            .replace("E0631", r"E\u0030631")
+            .replace("error", r"\u0065rror")
+            .replace("type mismatch", r"type\u0020mismatch")
+            .replace("required by", r"required\u0020by");
+        let decoded: CargoMessage<'_> = serde_json::from_str(&escaped).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        let code = message.code.as_ref().unwrap();
+        assert!(matches!(&code.code, Cow::Owned(_)));
+        assert!(matches!(&message.level, Cow::Owned(_)));
+        assert!(matches!(&message.message, Cow::Owned(_)));
+        assert!(matches!(&message.children[0].message, Cow::Owned(_)));
+        assert_eq!(code.code, "E0631");
+        assert_eq!(message.message, "type mismatch");
+        assert!(lint(code.code.as_ref(), &message).is_some());
+
+        let minimal = r#"{"reason":"compiler-message","message":{"level":"warning","spans":[]}}"#;
+        let decoded: CargoMessage<'_> = serde_json::from_str(minimal).unwrap();
+        let CargoMessage::CompilerMessage { message } = decoded else {
+            panic!("expected compiler message");
+        };
+        assert!(message.code.is_none());
+        assert!(message.message.is_empty());
+        assert!(message.children.is_empty());
+
+        let wrong_type = plain.replace(r#""code":"E0631""#, r#""code":42"#);
+        assert!(serde_json::from_str::<CargoMessage<'_>>(&wrong_type).is_err());
+    }
+
+    #[test]
     fn cargo_message_borrows_plain_span_strings_and_decodes_escaped_strings() {
         let plain = r#"{"reason":"compiler-message","message":{"code":null,"level":"warning","spans":[{"file_name":"src/main.rs","line_start":1,"line_end":1,"column_start":1,"is_primary":true,"text":[{"text":"let x = 1;"}]}]}}"#;
         let decoded: CargoMessage<'_> = serde_json::from_str(plain).unwrap();
@@ -793,7 +845,7 @@ mod tests {
             .replace("src/main.rs", r"src\/main.rs")
             .replace("let x = 1;", r"let \u0078 = 1;");
         let decoded: CargoMessage<'_> = serde_json::from_str(&escaped).unwrap();
-        let CargoMessage::CompilerMessage { message } = decoded else {
+        let CargoMessage::CompilerMessage { mut message } = decoded else {
             panic!("expected compiler message");
         };
         let span = &message.spans[0];
@@ -801,8 +853,9 @@ mod tests {
         assert!(matches!(&span.text[0].text, Cow::Owned(_)));
         assert_eq!(span.file_name, "src/main.rs");
         assert_eq!(span.text[0].text, "let x = 1;");
-        let owned = message.spans.into_iter().next().unwrap().text;
+        let owned = message.spans.pop().unwrap().text;
         let text = owned.into_iter().next().unwrap().text.into_owned();
+        drop(message);
         drop(escaped);
         assert_eq!(text, "let x = 1;");
 
@@ -1206,8 +1259,8 @@ mod tests {
         let code = "clippy::cast_possible_truncation";
         let diagnostic = Diagnostic {
             code: None,
-            level: "warning".to_owned(),
-            message: String::new(),
+            level: Cow::Borrowed("warning"),
+            message: Cow::Borrowed(""),
             spans: Vec::new(),
             children: Vec::new(),
         };
@@ -1252,8 +1305,8 @@ mod tests {
         let code = "clippy::cast_possible_truncation";
         let diagnostic = Diagnostic {
             code: None,
-            level: "warning".to_owned(),
-            message: String::new(),
+            level: Cow::Borrowed("warning"),
+            message: Cow::Borrowed(""),
             spans: Vec::new(),
             children: Vec::new(),
         };
@@ -1360,10 +1413,10 @@ mod tests {
     fn unused_results_import_requires_option_and_exact_discarded_ok_span() {
         let message = |ty: &str| Diagnostic {
             code: Some(Code {
-                code: "unused_results".to_owned(),
+                code: Cow::Borrowed("unused_results"),
             }),
-            level: "warning".to_owned(),
-            message: format!("unused result of type `{ty}`"),
+            level: Cow::Borrowed("warning"),
+            message: Cow::Owned(format!("unused result of type `{ty}`")),
             spans: Vec::new(),
             children: Vec::new(),
         };
