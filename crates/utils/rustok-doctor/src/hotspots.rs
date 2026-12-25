@@ -115,6 +115,17 @@ fn count_body_lines(reader: &mut dyn BufRead) -> io::Result<usize> {
 
 type RankedFile = (Reverse<usize>, String, bool);
 
+// The line count is the primary sort key. A strictly shorter candidate
+// cannot replace the worst entry in a full heap, irrespective of its
+// rendered path or test classification. Equal counts still need the
+// complete tuple comparison.
+fn can_enter_top(best: &BinaryHeap<RankedFile>, top: usize, lines: usize) -> bool {
+    if best.len() < top {
+        return true;
+    }
+    best.peek().is_some_and(|worst| Reverse(lines) <= worst.0)
+}
+
 struct RankedFiles<'a>(&'a [RankedFile]);
 
 impl Serialize for RankedFiles<'_> {
@@ -179,6 +190,12 @@ pub(crate) fn run(
             excluded_generated += 1;
             continue;
         }
+        // Count and validate every nonexcluded source before the cheap
+        // rank check, even when its path will never appear in the report.
+        total += 1;
+        if !keep_all && !can_enter_top(&best, top, lines) {
+            continue;
+        }
         let test = target.path.components().any(|part| {
             matches!(
                 part.as_os_str().to_str(),
@@ -194,7 +211,6 @@ pub(crate) fn run(
                     || name.ends_with("_test.rs")
                     || name.ends_with("_tests.rs")
             });
-        total += 1;
         let file = (
             Reverse(lines),
             crate::source::report_path(&target.path),
@@ -254,8 +270,23 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{count_body_lines, generated_header, measure_source};
+    use super::{RankedFile, can_enter_top, count_body_lines, generated_header, measure_source};
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
     use std::io::{Cursor, ErrorKind};
+
+    #[test]
+    fn top_rank_prefilter_preserves_ties_and_unfilled_heaps() {
+        let mut best = BinaryHeap::<RankedFile>::new();
+        assert!(!can_enter_top(&best, 0, 10));
+        assert!(can_enter_top(&best, 2, 0));
+        best.push((Reverse(20), "long.rs".to_owned(), false));
+        assert!(can_enter_top(&best, 2, 1));
+        best.push((Reverse(10), "z.rs".to_owned(), true));
+        assert!(!can_enter_top(&best, 2, 9));
+        assert!(can_enter_top(&best, 2, 10));
+        assert!(can_enter_top(&best, 2, 11));
+    }
 
     #[test]
     fn generated_markers_require_leading_lexical_comments() {

@@ -5265,6 +5265,17 @@ fn hotspots_keeps_only_the_requested_prefix_with_stable_ties() {
         assert_eq!(report["excluded_generated"], 1);
         assert_eq!(report["files"], json!(expected[..length]));
     }
+
+    // A later source still needs full validation even with a much longer
+    // file already occupying the sole ranking slot.
+    fs::write(root.join("00-leader.rs"), "\n".repeat(100)).unwrap();
+    let mut invalid = b"\n".repeat(20);
+    invalid.push(0xff);
+    fs::write(root.join("zz-invalid.rs"), invalid).unwrap();
+    let output = doctor(root, &["hotspots", "--path", ".", "--top", "1", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("zz-invalid.rs"));
 }
 
 #[test]

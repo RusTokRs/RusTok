@@ -1052,7 +1052,9 @@ share one Git batch; a read failure stops the command before it emits a ranking.
 JSON reports include the
 selected and ranked file counts, exclusion
 counts, and each returned file's path, line count, and source or test label.
-The ranking is advisory and exits with 0 on successful inspection.
+For a filled top-N ranking, shorter files are counted and validated but do not
+need rendered paths or source/test labels. Equal line counts still use the full
+stable tie-break. The ranking is advisory and exits with 0 on successful inspection.
 
 ## Verification
 
