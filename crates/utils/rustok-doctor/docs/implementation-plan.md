@@ -6082,6 +6082,30 @@ including compilation. Automatic workspace Rust Formatting and Repository
 Ruleset Contract were cancelled. No full package/workspace tests, Clippy,
 local build or external analyzer was manually initiated.
 
+### D09: copy ordinary text report prefixes directly — 2026-12-25
+
+Input main `4dcda5d4a3b3dc1784703894aaef12b8999054d4`.
+Text report escaping previously scanned the ordinary prefix a second
+time when a display control occurred. Locate the first control at a
+UTF-8 boundary, copy the unchanged prefix as a slice, and escape only
+the remaining characters. Keep plain strings borrowed and preserve
+the shared display-control predicate, exact rendered text and
+machine-readable report semantics. No measured throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51823050003](https://github.com/RusTokRs/RusTok/actions/runs/51823050003)
+(job 160214220711) on `99b04eebd7edb0b974bc3279f0bafd4cee753864`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::human_report_values_escape_controls`,
+`text_reports_keep_untrusted_path_data_on_one_line`, and
+`markdown_escapes_unusual_source_paths`.
+The extended unit control covers empty values, leading and trailing
+controls, and a long multibyte prefix containing ordinary punctuation.
+CLI text and Markdown rendering controls pass. Test commands took about
+18 seconds including compilation. Automatic workspace Rust Formatting
+and Repository Ruleset Contract were cancelled. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
