@@ -5556,6 +5556,31 @@ Ruleset Contract passed. Concurrent owner changes were retained.
 No full package/workspace tests, Clippy, local build or external analyzer
 was manually initiated.
 
+### D09: reuse Cargo diagnostic path lookup storage — 2026-12-25
+
+Input main `22cb4dca5f021f2a4f04415f4927185107763aee`.
+Each primary diagnostic span previously allocated a joined PathBuf even
+for exact paths and repeated cached aliases. Reuse one path scratch
+buffer with the existing Path::join semantics. Look up exact paths and
+cached aliases by borrowed path; copy a cache key only after its entry
+and byte budgets admit it. Preserve exact/canonical precedence,
+positive and negative alias resolution, import limits and findings.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51800798091](https://github.com/RusTokRs/RusTok/actions/runs/51800798091)
+(job 160143305232) on `feb739f7cc6a9fe5346ae63a2c62a7a55d588e24`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_span_lookup_reuses_relative_storage_and_retains_only_cached_keys`,
+`compiler::tests::cargo_alias_cache_accounts_paths_and_slots_without_changing_resolution`,
+and `cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order`.
+The new control verifies storage reuse for ordinary relative paths,
+joining parity for absolute and empty paths and Unicode, and independence
+of admitted alias keys from subsequent scratch changes. Existing cache
+budget and parallel report-order controls pass. Test commands took about
+24 seconds including compilation. Automatic Rust Formatting and Repository
+Ruleset Contract passed. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
