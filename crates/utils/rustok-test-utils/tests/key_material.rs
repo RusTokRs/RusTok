@@ -34,3 +34,38 @@ fn independent_consumer_chooses_key_purposes_and_document_shape() {
     );
     assert!(!document.to_string().contains("PRIVATE KEY"));
 }
+
+#[test]
+fn generated_rsa_pair_round_trips_pkcs8_spki_and_rejects_invalid_private_material() {
+    use aws_lc_rs::{
+        encoding::{AsDer, PublicKeyX509Der},
+        rsa::KeyPair,
+        signature::KeyPair as _,
+    };
+
+    let pair = RsaKeyPairFixture::generate().unwrap();
+    let private = pem::parse(pair.private_pem())
+        .unwrap_or_else(|_| panic!("fixture private PEM could not be parsed"));
+    let public = pem::parse(pair.public_pem())
+        .unwrap_or_else(|_| panic!("fixture public PEM could not be parsed"));
+    assert!(private.tag() == "PRIVATE KEY");
+    assert!(public.tag() == "PUBLIC KEY");
+    let decoded = KeyPair::from_pkcs8(private.contents())
+        .unwrap_or_else(|_| panic!("fixture did not encode a valid RSA private PKCS#8 key"));
+    assert_eq!(decoded.public_modulus_len(), 256);
+    let derived = AsDer::<PublicKeyX509Der>::as_der(decoded.public_key())
+        .unwrap_or_else(|_| panic!("fixture public SPKI derivation failed"));
+    assert!(
+        derived.as_ref() == public.contents(),
+        "fixture pair public identities differ"
+    );
+    assert!(
+        KeyPair::from_pkcs8(public.contents()).is_err(),
+        "public SPKI must not be admitted as private material"
+    );
+    let truncated = &private.contents()[..private.contents().len() - 1];
+    assert!(
+        KeyPair::from_pkcs8(truncated).is_err(),
+        "truncated private DER must reject"
+    );
+}

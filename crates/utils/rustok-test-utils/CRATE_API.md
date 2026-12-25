@@ -14,11 +14,30 @@
 
 ### Primary Modules
 - `db`: Database setup, migration execution, and schema assertions.
-  - `setup_test_db() -> DatabaseConnection`
+  - `setup_test_db() -> DatabaseConnection` and
+    `setup_test_db_with_migrations::<M>() -> DatabaseConnection`
+  - `try_setup_test_db()`, `try_setup_test_db_with_migrations::<M>()`,
+    `try_with_rollback(&db, callback)`: fallible forms returning
+    `DatabaseFixtureError` (Connect, PendingMigrations, ApplyMigrations,
+    Begin, Rollback). Default Display/Debug and error chains are redacted;
+    `driver_error()` exposes the original driver error deliberately.
+    The existing convenience wrappers still fail the test on a fixture error.
+    Callback output, including a returned owner rejection, is returned only
+    after explicit rollback succeeds. Cancellation and callback unwind rely
+    on the driver's transaction drop, not a successful explicit result.
   - `connect_postgres(...) -> DatabaseConnection`
   - `create_postgres_database(...)` / `drop_postgres_database_if_exists(...)`
-  - `unique_postgres_database_name(...)` / `postgres_database_url(...)`
-  - `assert_postgres_table_missing(...)` / `assert_postgres_column_missing(...)` / `assert_postgres_column_contract(...)`
+  - `unique_postgres_database_name(...)` / `postgres_database_url(...)`.
+    URL replacement uses the parsed path and strips all decoded `dbname`
+    overrides while preserving other connection settings; malformed URLs
+    and fragments are rejected without including credentials.
+  - `assert_postgres_table_missing(...)` / `assert_postgres_column_missing(...)`:
+    exact raw names in the public catalog, independent of SQL identifier
+    folding and observer grants. Dropped column slots are not live columns.
+  - `assert_postgres_column_contract(...)` validates information-schema
+    type/nullability; an inaccessible or missing row is a failed assertion.
+  - `wait_for_postgres_blocked_statement(...)` requires a positive blocker
+    PID and a nonblank statement fragment.
 - `postgres_fixture::with_postgres_database(admin_url, name, work)`: supervised
   fixture lifecycle for explicitly disposable PostgreSQL servers. Only successful
   exclusive creation grants ownership. The callback receives `PostgresDatabase`,
@@ -27,7 +46,12 @@
   Use `PostgresDatabase::connect_single_session().await` for a registered
   one-connection pool with bounded connect/acquire timeouts when a lock
   witness needs connection-local identity; `connect().await` remains the
-  general independent replica-pool API.
+  general independent replica-pool API. Each primary/replica connection
+  checks the actual current database against its exclusively owned name
+  before it is exposed. Pool admissions seal before cleanup; in-flight
+  openings settle or cancel while registered pools remain supervised,
+  and escaped handles reject new connections even if the name is reused.
+  The raw URL is not an ownership token and must not be reused after teardown.
   Use `PostgresDatabase::spawn_child(&mut tokio::process::Command)` rather than
   spawning detached children. The returned `PostgresChild` supports cancellable
   `wait`, non-exit-blocking `try_wait` status probes, explicit bounded
@@ -42,6 +66,13 @@
   kills unknown grandchildren. `require_external_completion()` provides
   the same fail-safe retention obligation for opaque owner-managed runtime
   operations; confirm only after verified drain/shutdown.
+  `try_require_external_completion()` rejects closed admission; the existing
+  infallible registration wrapper fails loudly for an expired fixture.
+  Child spawn and external completion admission seal atomically before
+  the supervisor drains registrations. A retained handle cannot register
+  work behind the cleanup snapshot. Status/output observers release the
+  process mutex while waiting, so termination can proceed; ordinary wait
+  closes managed stdin to preserve EOF protocols.
   `wait_with_output_bounded(limit)` drains
   remaining pipes with a per-stream byte limit. Collection is single-use,
   including after overflow or cancellation; retries return `InvalidInput`
@@ -57,7 +88,14 @@
   dumping driver or work payloads; typed primary and cleanup fields remain
   available for deliberate inspection.
   Cancellation aborts the worker and leaves the supervisor responsible for
-  cleanup while the Tokio runtime remains alive. Whole-process/runtime failure
+  cleanup while the Tokio runtime remains alive. Caller cancellation does
+  not interrupt an already submitted CREATE: the supervisor waits for
+  acknowledgement, up to its independent 30-second budget. A
+  `FixtureFailure::CreateTimedOut` means the outcome is uncertain, not
+  successful acquisition or proof of absence. Such a name is excluded from
+  confirmed ownership and automatic DROP; inspect it on the disposable
+  server before any operator recovery. A successful CREATE is confirmed
+  before caller cancellation can trigger cleanup. Whole-process/runtime failure
   can leave resources for operator recovery; the error identifies the fixture
   by name. Never drop a database to make room for creation.
 - `postgres_fixture::with_postgres_databases(admin_url, [name_a, name_b, ...], work)`: one
@@ -65,7 +103,8 @@
   disposable PostgreSQL server. The worker receives a fixed-size array of
   `PostgresDatabase` handles in requested order. Exclusive successful CREATEs are recorded
   separately; partial acquisition rolls back only confirmed names. All handles share a
-  direct-child registry. Reap every child, close all pools, then drop confirmed databases
+  direct-child registry. Seal pool admission, reap every child, close all
+  registered pools, then drop confirmed databases
   in reverse acquisition order. Unconfirmed child reaping retains every confirmed database.
   `PostgresFixtureGroupError` reports requested/confirmed names, failing acquisition name,
   typed primary and named cleanup errors with redacted default diagnostics. Do not nest
@@ -173,18 +212,34 @@
     rotation expectations. No fixed ring schema, embedded private keys,
     global signer cache, production wiring or external executable.
   - A separate external JWT-only profile signs and verifies the consumer's
-    own claims using its own JOSE dev dependency; a different generated key
-    must reject the signature. No signing library is added to the utility.
+    own claims using its own JOSE dev dependency; mismatched keys, tampered
+    signatures, malformed PEM, public-only signing and unapproved algorithms
+    must reject. The utility verifies RSA-2048 PKCS#8/SPKI round-trip and
+    matching public identity in its tests. This is in-memory test material,
+    not a production key store, private-memory erasure guarantee or policy
+    for caller-created copies. No signing library is added to the utility.
 - `translation` (opt-in feature): Shared change-feed and text-bound conformance
   assertions for seeded, quiescent public Translation target provider fixtures.
   The base profiles do not activate `rustok-translation-targets`.
-  - `assert_change_cursor_replay(provider, context)` checks page bounds, provider identity, ordered replay, and durable terminal checkpoints.
+  - `assert_change_cursor_replay(provider, context)` checks page bounds,
+    provider descriptor/identity, cross-page ordered replay and terminal
+    checkpoints. It cannot discover an omission duplicated in both walks
+    without independent expected data. `assert_change_cursor_replay_exact`
+    also compares both walks with the caller-supplied ordered facts.
+  - `assert_progress_facts(provider, context, request, expected)` checks
+    canonical counter invariants and exact seeded facts, including an
+    opaque checkpoint when supplied by the owner.
   - `assert_trimmed_patch_text_bounds(provider, context, patch, field_key,
     max_characters, required)` verifies Unicode trim, required/optional blanks,
     internally consistent validation evidence with exact error severity and
-    field, and apply rejection. Assertion failures do not dump change identities,
-    cursor tokens, owner validation messages or successful apply receipts.
-  - Provider-returned typed port failures propagate unchanged. Owner-specific
+    field, and apply rejection with an exact issue-code token. Invalid
+    descriptor, patch, identity or required context is rejected before the
+    call. Boundary probe allocation is limited to 2 MiB (not owner policy).
+    Assertion failures do not dump change identities, cursor tokens, owner
+    validation messages or successful apply receipts.
+  - Each awaited provider call has the caller's nonzero per-call deadline;
+    pending or late results cannot claim success. Provider-returned typed
+    port failures within the deadline propagate unchanged. Owner-specific
     tests still stage real concurrent transactions and verify late commits.
 - `helpers`: Security context generators, test IDs, and assertion macros.
   - `super_admin_context()`, `admin_context()`, `manager_context()`, `customer_context()`, `user_context(role, id)`

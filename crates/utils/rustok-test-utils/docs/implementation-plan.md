@@ -1948,7 +1948,7 @@ also passed. This closes Slice B, not all repository tests.
   stale handles after finish and key destructor reentry. Extend the dedicated
   trace process to inspect during rejection and clear during successful send;
   use bounded witnesses so deadlock fails rather than hangs indefinitely.
-- [ ] Verify the new regressions, default/fallback independent consumers and
+- [x] Verify the new regressions, default/fallback independent consumers and
   real owner event/transaction scenarios via targeted Actions.
 - [x] Review remaining same-thread comparison reentry and event capacity
   boundaries. Close and reject reentry into an active recorder before taking
@@ -1957,7 +1957,7 @@ also passed. This closes Slice B, not all repository tests.
   Permit unrelated nested recorders and preserve generic keys with no new
   bounds. Prove actual channel lag (accepted history is not delivery) and
   sequential batch failure retaining only its admitted prefix.
-- [ ] Verify the five additional call/reentry and event history regressions
+- [x] Verify the five additional call/reentry and event history regressions
   through exact public Actions and selected typed-port owner cases.
 
 Base `f38fba091558e77168767cf8bb680afa87f26b06`, refreshed
@@ -2005,14 +2005,258 @@ Pinned scoped rustfmt, locked no-deps metadata, seven Python architecture
 regressions, staged remediation/dependency gates, workflow YAML/Bash syntax,
 and diff checks passed. No local Rust tests executed.
 
+The [first reentry/capacity retry 51794025652](https://github.com/RusTokRs/RusTok/actions/runs/51794025652)
+on `1061726b4af7025e9f46655cb592d353ac375523` stopped before any Rust
+tests: pinned Rust 1.100.1 with warnings denied rejects the deprecated
+`AtomicUsize::fetch_update` name (renamed to `try_update`). The
+[Blog owner job](https://github.com/RusTokRs/RusTok/actions/runs/51794025640/job/160121761504)
+reported the identical compiler diagnostic. Use the current atomic API with
+the same saturating closure and memory ordering, without suppressing any
+warning or changing the tests. Exact retry stays open.
+Formatting, workflow quality and ruleset passed on 1061726.
+
+The earlier [event owner profiles 51791533656](https://github.com/RusTokRs/RusTok/actions/runs/51791533656)
+on `091ab61fba8505c1db10d5b10466e72eb189250f` are all green:
+Pages, Order and Taxonomy one invocation each; Outbox eight invocations
+across strict rejection, real commit/rollback and wrapped transport in both
+feature profiles. All eleven passed, zero failed or ignored. The
+[explicit consumer matrix 51791533726](https://github.com/RusTokRs/RusTok/actions/runs/51791533726)
+still has pending jobs; do not close the full owner verification yet.
+
+The [final atomic-API public retry 51794911213](https://github.com/RusTokRs/RusTok/actions/runs/51794911213)
+on `654dff75f6b276acd0d194e4ce59feea72138d5c` passed **165** Rust
+invocations, zero failed or ignored, including all five new regressions,
+six independent profiles, three trace-process witnesses, seven Python
+architecture regressions, formatting within the public job, and all-feature
+Clippy. The [original selected owner cases 51791533787](https://github.com/RusTokRs/RusTok/actions/runs/51791533787)
+are all green (Blog, Commerce, Digital Keys). The corrected revision's
+[owner retry 51794911185](https://github.com/RusTokRs/RusTok/actions/runs/51794911185)
+has two successful jobs (Digital Keys and Blog); Commerce is still pending.
+[Ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51794911202)
+passed; the separate [formatting run](https://github.com/RusTokRs/RusTok/actions/runs/51794911180)
+was cancelled (not success evidence). Both owner verification checkboxes
+remain open until all exact required jobs settle.
+
+The remaining [first Slice C explicit consumer matrix 51791533726](https://github.com/RusTokRs/RusTok/actions/runs/51791533726)
+completed all eight jobs, each exactly one passed, zero failed or ignored
+(Distribution, Commerce Admin, Pricing Admin, Pricing, Product, Migrations,
+Payment and Commerce). The [first selected public owner run 51791533787](https://github.com/RusTokRs/RusTok/actions/runs/51791533787)
+also passed each of Blog, Commerce and Digital Keys (one each).
+Together with the 160 public and eleven actual owner event/transaction
+invocations, this closes the first Slice C verification; the follow-up
+reentry/capacity verification still awaits its corrected Commerce job.
+
+The corrected [selected owner retry 51794911185](https://github.com/RusTokRs/RusTok/actions/runs/51794911185)
+on `654dff75f6b276acd0d194e4ce59feea72138d5c` is now fully green:
+Blog, Digital Keys and Commerce each passed exactly one case, zero
+failed and zero ignored, confirmed from job logs. This closes Slice C.
+
+### Slice D: PostgreSQL identity and pool admission
+
+- [x] Inspect the database URL builder and canonical SQLx parsing, primary
+  and replica acquisition, escaped handles, catalog absence, lock-witness
+  preconditions. Remove all decoded `dbname` query overrides from the
+  replaced database URL, preserve other options, and check actual current
+  database identity before use. Seal replica admission before cleanup so
+  late clones cannot connect to a subsequently recreated name, and register
+  pools before any cancellable identity query. Use exact raw catalog names
+  rather than identifier parsing or privilege-filtered column visibility;
+  reject blank lock fragments and non-positive blocker PIDs.
+- [x] Add independent URL parsing regression and three disposable PostgreSQL
+  regressions: actual primary/replica name despite query override, stale
+  retained handle against a newly created same-name sentinel, and exact
+  mixed-case/dotted relation names, non-visible columns under a restricted
+  observer, dropped columns and schema isolation. Negative lock-witness
+  preconditions fail immediately. Preserve all eight prior fixture tests.
+- [x] Verify exact public and 11 supervised fixture tests on job-local
+  PostgreSQL 16 through the dedicated scoped Actions workflow.
+- [x] Review late child admission and status/output observer locks.
+  Seal child and opaque-runtime completion registration together before
+  cleanup snapshots. Reject post-seal child and external work on escaped
+  handles; preserve current infallible compatibility wrapper plus a typed
+  fallible completion registration. Release the child mutex across pending
+  exit and pipe observations while preserving managed stdin EOF behavior.
+- [x] Review SQLite setup and rollback error reporting. Provide typed
+  fallible setup/migration/rollback variants; convenience wrappers fail
+  with redacted stage/count, and original driver errors remain available
+  only through deliberate inspection. Add actual panic/cancel rollback
+  and callback rejection/closed-pool negative witnesses.
+- [x] Add three child-registry and three SQLite regressions; strengthen
+  existing stale PostgreSQL handle witness to also reject child spawn and
+  opaque-runtime completion, plus an already-pending status observer
+  during caller cancellation. Retain all previous positive/negative tests,
+  using fresh registries for separate lifecycles.
+- [x] Verify the exact child registry, public SQLite and existing disposable
+  PostgreSQL fixture tests through scoped Actions.
+- [x] Review remaining CREATE and cancellation boundaries, bounded cleanup,
+  resource/overflow and operator recovery. Caller cancellation never abandons
+  a submitted CREATE prematurely, but an independently bounded 30-second
+  supervisor wait prevents indefinitely blocked acquisition. Report typed
+  `CreateTimedOut` with uncertain outcome and exclude the failed name from
+  confirmed ownership/automatic DROP; stop later group admission.
+- [x] Author two serial disposable PostgreSQL superuser cases that obtain
+  a real catalog SHARE lock and observe the exact blocked CREATE via its
+  blocker PID: timeout must not claim or drop the uncertain name; cancelling
+  while blocked and then releasing the lock must settle the acknowledged
+  creation, close supervisor sessions, and never acquire a later group member
+  or invoke the work callback. Keep all prior fixture and child tests intact.
+- [x] Verify the blocked-acquisition cases, existing 11 PostgreSQL fixture
+  cases and public boundary through scoped Actions; document remaining
+  whole-runtime/external-administrator limitations.
+
+Base `654dff75f6b276acd0d194e4ce59feea72138d5c`, refreshed
+`3ae9080d2b7a0bc92fd6aa0987aae6638708135f` with no overlapping paths.
+Pinned scoped rustfmt, locked no-deps Cargo metadata, seven Python architecture
+regressions, staged dependency/remediation gates, workflow YAML/Bash syntax
+and diff checks passed. SQLx 0.9.1
+(locked registry source checksum verified) applies `dbname` query values
+after the URL path, so previous manual path replacement could connect to
+the admin database despite confirmed creation of a different fixture.
+Use the existing workspace `url` library (already present in the SDK
+foundation graph) and actual `pg_catalog.current_database()` witness.
+Compare decoded query keys while preserving the raw retained URI query
+encoding (including percent-encoded spaces for libpq clients).
+The pool admission gate is shared per database, supports concurrent
+replica opens, and seals/extracts registered pools before child reap and
+pool close; no arbitrary external process cleanup is added. Raw URL use
+outside supervised acquisition remains caller-owned. The catalog
+assertions use exact server relation/attribute identity instead of SQL
+identifier folding or permission-filtered information_schema absence.
+No local Rust tests are claimed.
+
+The [public boundary run 51795803419](https://github.com/RusTokRs/RusTok/actions/runs/51795803419)
+on `413a36be679e9680e0d01fa2495da841843ae79c` passed **166**
+Rust invocations, zero failed or ignored, including the new decoded
+database override/URI encoding case, six independent consumer profiles,
+seven Python architecture cases, three trace process witnesses and
+all-feature Clippy. The [exact PostgreSQL fixture run 51795803327](https://github.com/RusTokRs/RusTok/actions/runs/51795803327)
+on the same revision passed all **11/11** supervised fixture tests
+on the job-local PostgreSQL 16 server, including all three new cases,
+with zero failed or ignored. [Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51795803395),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51795803305)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51795803402)
+passed. The automatically triggered owner profile run 51795803372
+was not yet complete at verification time; its separate results do not
+replace the exact disposal evidence above. Further cancellation and
+SQLite rollback/diagnostic review remains open.
+
+Second Slice D source review: child registrations and opaque runtime
+completion obligations formerly had separate unsealed vectors. A clone
+could spawn or register work after the supervisor's final snapshot, and
+a pending child/output observer held the process mutex through process
+exit, preventing supervisor termination. Close registration on one lock
+before drain, and observe exit with bounded-interval nonblocking status
+probes. Existing terminate/reap remains the single process authority.
+Cancellation still discards partial output and collection is single-use.
+For SQLite failures, owner-supplied migration names and driver values were
+formatted by panic diagnostics. Typed fallible helpers preserve the driver
+error without accidental formatting; normal rollback returns only after
+explicit settlement. On cancellation/unwind the driver's transaction drop
+has no explicit result; the regression must demonstrate subsequent real
+single-session schema reuse. No new registry dependency or module fixture.
+Base `55a74a55d78089fe79916f99051b9a7e84905469`, refreshed
+`4b59bdf882493cecc183f60d91773be2484c9df0` with no overlapping paths.
+Pinned scoped rustfmt, locked no-deps metadata, seven Python regressions,
+dependency and staged remediation gates, workflow YAML/Bash syntax and
+diff checks passed. No local Rust tests executed.
+
+The [second Slice D public run 51797227422](https://github.com/RusTokRs/RusTok/actions/runs/51797227422)
+on `ca1738ce06a282fc1419d2908efcfb6389e7609a` passed **172** Rust
+invocations, zero failed or ignored, including all six new cases,
+six external profiles, seven Python architecture cases, three dedicated
+trace witnesses, formatting and all-feature Clippy. The [child-only run
+51797227349](https://github.com/RusTokRs/RusTok/actions/runs/51797227349)
+passed **14/14** cases, including all three new observer/admission/EOF
+regressions and strict library Clippy. The [job-local PostgreSQL run
+51797227398](https://github.com/RusTokRs/RusTok/actions/runs/51797227398)
+passed **11/11**, including the strengthened caller-cancellation and
+stale-handle witnesses, zero failed or ignored.
+[Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51797227442),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51797227393)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51797227444)
+passed. The prior automatically triggered [owner event profile
+51795803372](https://github.com/RusTokRs/RusTok/actions/runs/51795803372)
+on `413a36be679e9680e0d01fa2495da841843ae79c` subsequently completed
+four jobs and all eleven exact cases (one each Pages, Order and Taxonomy;
+eight Outbox), zero failed or ignored. This closes the second Slice D
+verification, leaving only its final bounded-acquisition and recovery review.
+
+Third Slice D source review: connect/acquire, identity and close/drop
+already had bounded waits, but exclusive CREATE had no independent deadline
+and an indefinitely blocked server command could strand the supervisor after
+the caller was cancelled. Keep caller cancellation and the supervisor budget
+separate, add a typed uncertain-create timeout, and emit the existing
+redacted operator recovery diagnostic if the waiting caller is gone. No
+automatic retry or deletion of the ambiguous name. The timeout cases hold a
+real catalog lock only in a dedicated serial job-local PostgreSQL service;
+if server-side CREATE finishes after transport timeout, the whole service
+is disposable and the test never claims authority to delete that name.
+Existing child bounds, overflow, one-use capture, registry seal and explicit
+retention checks remain independently verified. This is lifecycle evidence,
+not a guarantee against whole-process death, server/network uncertainty or
+uncoordinated external administrators reusing names while a fixture is live.
+Base `622d90e334a929245dcbacd51d42ad8d905dbc04`, refreshed
+`00fd7a156c36410e195ac1ab67db74f6025ebc85` with no overlapping paths.
+Pinned scoped rustfmt, locked no-deps metadata, seven Python architecture
+regressions, staged dependency/remediation gate, workflow YAML/Bash syntax
+and diff checks passed. No local Rust tests executed.
+
+The [third Slice D public run 51799072855](https://github.com/RusTokRs/RusTok/actions/runs/51799072855)
+on `15b9da051a295d8e2d0d42aecbafb8d3a1574e95` passed **172**
+Rust invocations, zero failed or ignored, six independent profiles,
+seven Python architecture cases and all-feature Clippy. The [exact
+PostgreSQL run 51799072827](https://github.com/RusTokRs/RusTok/actions/runs/51799072827)
+passed **13/13** (eleven fixture tests and two serial blocked-acquisition
+tests), zero failed or ignored. Both new tests observed the actual
+blocked CREATE: bounded failure returned uncertain ownership, and after
+caller cancellation and unlock the supervisor settled its sessions and
+did not acquire the later member. [Formatting](https://github.com/RusTokRs/RusTok/actions/runs/51799072842),
+[workflow quality](https://github.com/RusTokRs/RusTok/actions/runs/51799072872)
+and [ruleset](https://github.com/RusTokRs/RusTok/actions/runs/51799072897)
+passed. Slice D is closed for the scoped live runtime/disposable-server
+contract, not a guarantee against whole-runtime failure or arbitrary
+external administration. Independent owner workloads remain responsible
+for their own external completion evidence.
+
+### Slice E: optional Translation and RSA adapter conformance
+
+- [x] Inspect canonical descriptor, context, patch, cursor and progress contracts.
+  Validate descriptor/capability, exact patch identity/shape, required write
+  idempotency/deadline and bounded probe allocation before owner calls.
+  Enforce the supplied per-call deadline including synchronously late
+  responses; require exact overlong issue-code token rather than substring.
+  Redact assertion diagnostics. Preserve two-walk replay equivalence,
+  additionally offer an exact owner-supplied ordered-journal assertion and
+  exact validated progress facts with opaque cursor identity.
+- [x] Add six independent Translation regressions (equally truncated walks,
+  pending/late deadline, invalid descriptor/context, malformed patch and
+  probe bounds, deceptive apply issue token, incorrect/overflow progress).
+  Adopt exact seeded replay in existing Taxonomy/Pages owner tests and exact
+  operational-no-op progress in Region owner tests, preserving their
+  original assertions and real transaction evidence.
+- [x] Author RSA verification of actual PKCS#8 and SPKI public-key correspondence,
+  RSA-2048 modulus size, rejects public SPKI/truncated DER as private input,
+  and external JOSE invalid key format, public-only signing, modified
+  signature and disallowed algorithm. No crypto/owner dependency added.
+- [ ] Verify exact added Translation and RSA cases in default/opt-in and
+  independent Cargo profiles plus selected real owner cases through scoped
+  Actions. No workspace or full-host suite.
+
+The source review found equal wide/narrow walks can both hide the same
+missing fact; the exact expected journal is supplied by the independent
+consumer, not guessed from cursor tokens. Provider calls previously had
+no actual per-call deadline despite the caller's typed context.
+Patch helper had no pre-admission shape/identity check and accepted
+substring error-code collisions; synthetic negative cases exercise these
+failures. Progress facts are validated via the canonical SPI and compared
+with the owner's seeded expectation. RSA fixture generation already
+delegates to AWS-LC; the new proofs exercise actual DER admission and
+independent signing policy rather than inventing new keyring semantics.
+No production key storage/zeroization promise. Locked AWS-LC and
+jsonwebtoken crate source checksums verified for test APIs/error kinds.
+No dependency changes or local Rust tests.
+
 ### Further slices (not yet claimed)
-- [ ] SQLite and PostgreSQL/child supervision: exclusive acquisition,
-  partial creation, caller cancellation at each await, late pool/child work,
-  timeout/overflow, cleanup failure, registered sessions, operator recovery;
-  use disposable real PostgreSQL and process negative controls.
-- [ ] Optional adapters: Translation cursor/identity/progress and typed
-  validation integrity; RSA generation/negative key admission and diagnostics;
-  external projects with their own schema and request/response types.
 - [ ] Reconcile public docs and actual exports, and publish exact CI evidence
   per checked profile and all remaining limitations. Expand facilities only
   when an owner-neutral missing capability has a demonstrated consumer need.

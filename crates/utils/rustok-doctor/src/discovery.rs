@@ -1,9 +1,12 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+
+use serde::de::{self, Error as _, SeqAccess, Visitor};
 
 use crate::parse_dev_only_crates;
 
@@ -607,19 +610,28 @@ fn baseline_tree_paths<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<BT
     const MAX_ARGUMENT_BYTES: usize = 8 * 1024;
     let mut paths = BTreeSet::new();
     let mut bytes = 0;
+    // Admit each unique path before copying it. Shared manifest ancestors
+    // can occur for every source; reuse one scratch path for those lookups.
+    let mut admit = |path: &Path| -> Option<()> {
+        if paths.contains(path) {
+            return Some(());
+        }
+        let len = path.as_os_str().len().checked_add(1)?;
+        if paths.len() == MAX_PATHS || len > MAX_ARGUMENT_BYTES - bytes {
+            return None;
+        }
+        bytes += len;
+        paths.insert(path.to_path_buf());
+        Some(())
+    };
+    let mut manifest = PathBuf::new();
     for source in sources {
-        let ancestors = source
-            .ancestors()
-            .skip(1)
-            .map(|path| path.join("Cargo.toml"));
-        for path in std::iter::once(source.to_path_buf()).chain(ancestors) {
-            let len = path.as_os_str().len() + 1;
-            if paths.insert(path) {
-                bytes += len;
-                if paths.len() > MAX_PATHS || bytes > MAX_ARGUMENT_BYTES {
-                    return None;
-                }
-            }
+        admit(source)?;
+        for directory in source.ancestors().skip(1) {
+            manifest.clear();
+            manifest.push(directory);
+            manifest.push("Cargo.toml");
+            admit(&manifest)?;
         }
     }
     Some(paths)
@@ -929,18 +941,22 @@ pub(crate) fn walk(root: &Path, path: &Path, selection: &mut PathSelection) -> R
 
 #[derive(serde::Deserialize)]
 struct Workspace {
-    packages: Vec<Package>,
+    packages: PackageInventory,
 }
 
+// Borrow unescaped metadata strings from the complete capture. Escaped
+// JSON strings are decoded into owned text only for the current record.
 #[derive(serde::Deserialize)]
-struct Package {
-    name: String,
-    manifest_path: PathBuf,
+struct Package<'a> {
+    #[serde(borrow)]
+    name: Cow<'a, str>,
+    #[serde(borrow)]
+    manifest_path: Cow<'a, str>,
 }
 
-fn workspace_packages(root: &Path) -> Result<Vec<Package>, String> {
+fn workspace_packages(root: &Path) -> Result<PackageInventory, String> {
     if !root.join("Cargo.toml").is_file() {
-        return Ok(Vec::new());
+        return Ok(PackageInventory::new(MAX_PACKAGE_INVENTORY_BYTES));
     }
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     workspace_packages_from_command(
@@ -965,7 +981,7 @@ fn workspace_packages_from_command(
     command: &mut Command,
     stdout_limit: usize,
     stderr_limit: usize,
-) -> Result<Vec<Package>, String> {
+) -> Result<PackageInventory, String> {
     let output = capture_command(command, "cargo metadata", stdout_limit, stderr_limit)
         .map_err(CommandFailure::message)?;
     if !output.status.success() {
@@ -982,6 +998,59 @@ fn workspace_packages_from_command(
 // The package map has a separate retained-record cost, including entries
 // discovered outside Cargo metadata. Charge both discovery paths together.
 const MAX_PACKAGE_INVENTORY_BYTES: usize = 32 * 1024 * 1024;
+
+struct PackageInventory {
+    packages: BTreeMap<PathBuf, String>,
+    budget: SelectionBudget,
+}
+
+impl PackageInventory {
+    fn new(limit: usize) -> Self {
+        Self {
+            packages: BTreeMap::new(),
+            budget: SelectionBudget::new(limit, "crate inventory"),
+        }
+    }
+}
+
+// Decode the complete captured metadata, but admit package records one
+// at a time. Do not retain a second inventory-sized decoded array.
+struct PackageInventoryVisitor {
+    limit: usize,
+}
+
+impl<'de> Visitor<'de> for PackageInventoryVisitor {
+    type Value = PackageInventory;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a sequence of Cargo packages")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut inventory = PackageInventory::new(self.limit);
+        while let Some(package) = seq.next_element::<Package<'de>>()? {
+            let path = Path::new(package.manifest_path.as_ref())
+                .parent()
+                .ok_or_else(|| A::Error::custom("missing package directory"))?;
+            retain_package(
+                &mut inventory.packages,
+                &mut inventory.budget,
+                path,
+                &package.name,
+            )
+            .map_err(A::Error::custom)?;
+        }
+        Ok(inventory)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PackageInventory {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_seq(PackageInventoryVisitor {
+            limit: MAX_PACKAGE_INVENTORY_BYTES,
+        })
+    }
+}
 
 fn package_entry_bytes(path: &Path, name: &str) -> usize {
     std::mem::size_of::<(PathBuf, String)>()
@@ -1007,15 +1076,10 @@ fn retain_package(
 }
 
 pub(crate) fn crates(root: &Path, names: &str) -> Result<Vec<PathBuf>, String> {
-    let mut packages = BTreeMap::new();
-    let mut budget = SelectionBudget::new(MAX_PACKAGE_INVENTORY_BYTES, "crate inventory");
-    for package in workspace_packages(root)? {
-        let path = package
-            .manifest_path
-            .parent()
-            .ok_or("missing package directory")?;
-        retain_package(&mut packages, &mut budget, path, &package.name)?;
-    }
+    let PackageInventory {
+        mut packages,
+        mut budget,
+    } = workspace_packages(root)?;
     // Standalone packages can be excluded from the root Cargo workspace.
     for base in [
         "crates/modules",
@@ -1850,6 +1914,75 @@ mod tests {
         assert!(packages.is_empty());
     }
 
+    #[test]
+    fn cargo_metadata_fields_borrow_plain_strings_and_decode_escaped_strings() {
+        let plain = r#"{"name":"demo","manifest_path":"nested/Cargo.toml"}"#;
+        let package: Package<'_> = serde_json::from_str(plain).unwrap();
+        assert!(matches!(package.name, Cow::Borrowed("demo")));
+        assert!(matches!(
+            package.manifest_path,
+            Cow::Borrowed("nested/Cargo.toml")
+        ));
+
+        let escaped = r#"{"name":"d\u0065mo","manifest_path":"nested\/Cargo.toml"}"#;
+        let package: Package<'_> = serde_json::from_str(escaped).unwrap();
+        assert!(matches!(&package.name, Cow::Owned(_)));
+        assert!(matches!(&package.manifest_path, Cow::Owned(_)));
+        assert_eq!(package.name, "demo");
+        let path = Path::new(package.manifest_path.as_ref());
+        assert_eq!(path, Path::new("nested/Cargo.toml"));
+
+        let metadata = format!(r#"{{"packages":[{plain},{escaped}]}}"#);
+        let workspace: Workspace = serde_json::from_str(&metadata).unwrap();
+        let inventory = workspace.packages;
+        assert_eq!(inventory.packages.len(), 1);
+        assert_eq!(inventory.packages[Path::new("nested")], "demo");
+        let charged = package_entry_bytes(Path::new("nested"), "demo");
+        assert_eq!(
+            inventory.budget.remaining,
+            MAX_PACKAGE_INVENTORY_BYTES - charged
+        );
+
+        let wrong_type = r#"{"packages":[{"name":"demo","manifest_path":42}]}"#;
+        assert!(serde_json::from_str::<Workspace>(wrong_type).is_err());
+    }
+
+    #[test]
+    fn cargo_metadata_admits_packages_during_sequence_decoding() {
+        let metadata = r#"[{"name":"a","manifest_path":"one/Cargo.toml"},{"name":"a","manifest_path":"one/Cargo.toml"},{"name":"b","manifest_path":"two/Cargo.toml"}]"#;
+        let first = package_entry_bytes(Path::new("one"), "a");
+        let second = package_entry_bytes(Path::new("two"), "b");
+        let limit = first + second;
+        let decode = |data: &str, limit| {
+            let mut decoder = serde_json::Deserializer::from_str(data);
+            let visitor = PackageInventoryVisitor { limit };
+            let inventory = de::Deserializer::deserialize_seq(&mut decoder, visitor)?;
+            decoder.end()?;
+            Ok::<_, serde_json::Error>(inventory)
+        };
+        let inventory = decode(metadata, limit).unwrap();
+        assert_eq!(inventory.packages.len(), 2);
+        assert_eq!(inventory.packages[Path::new("one")], "a");
+        assert_eq!(inventory.packages[Path::new("two")], "b");
+        assert_eq!(inventory.budget.remaining, 0);
+
+        let error = decode(metadata, limit - 1).err().unwrap();
+        let message = error.to_string();
+        assert!(message.contains("crate inventory selection exceeds"));
+        let conflict = metadata.replace(r#""name":"b""#, r#""name":"c""#);
+        let conflict = conflict.replace("two/Cargo.toml", "one/Cargo.toml");
+        let error = decode(&conflict, limit).err().unwrap();
+        assert!(error.to_string().contains("conflicting package names"));
+        let malformed = format!("{metadata} trailing");
+        assert!(decode(&malformed, limit).is_err());
+
+        let workspace = format!(r#"{{"packages":{metadata},"ignored":true}}"#);
+        let workspace: Workspace = serde_json::from_str(&workspace).unwrap();
+        assert_eq!(workspace.packages.packages, inventory.packages);
+        let duplicate = r#"{"packages":[],"packages":[]}"#;
+        assert!(serde_json::from_str::<Workspace>(duplicate).is_err());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn cargo_metadata_requires_complete_bounded_capture() {
@@ -1860,10 +1993,9 @@ mod tests {
             command
         };
         let mut exact = command("printf '%s' \"$1\"");
-        let packages = workspace_packages_from_command(&mut exact, metadata.len(), 0).unwrap();
-        assert_eq!(packages.len(), 1);
-        assert_eq!(packages[0].name, "demo");
-        assert_eq!(packages[0].manifest_path, Path::new("/demo/Cargo.toml"));
+        let inventory = workspace_packages_from_command(&mut exact, metadata.len(), 0).unwrap();
+        assert_eq!(inventory.packages.len(), 1);
+        assert_eq!(inventory.packages[Path::new("/demo")], "demo");
 
         for (script, stdout, stderr, expected) in [
             (
@@ -1941,6 +2073,28 @@ mod tests {
             with_cleanup_context(primary.to_owned(), Err("cannot stop child".to_owned())),
             "src/lib.rs: incomplete Git blob; Git cleanup also failed: cannot stop child"
         );
+    }
+
+    #[test]
+    fn targeted_baseline_paths_charge_unique_shared_ancestors_at_exact_limits() {
+        let sources: Vec<_> = (0..127)
+            .map(|index| PathBuf::from(format!("{index}.rs")))
+            .collect();
+        let repeated = sources.iter().chain(&sources).map(PathBuf::as_path);
+        let paths = baseline_tree_paths(repeated).unwrap();
+        assert_eq!(paths.len(), 128);
+        assert!(paths.contains(Path::new("Cargo.toml")));
+        let extra = Path::new("extra.rs");
+        let over = sources.iter().map(PathBuf::as_path).chain([extra]);
+        assert!(baseline_tree_paths(over).is_none());
+
+        let exact = PathBuf::from("x".repeat(8177) + ".rs");
+        let repeated = [exact.as_path(), exact.as_path()].into_iter();
+        let paths = baseline_tree_paths(repeated).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.contains(&exact));
+        let too_long = PathBuf::from("x".repeat(8178) + ".rs");
+        assert!(baseline_tree_paths([too_long.as_path()].into_iter()).is_none());
     }
 
     #[test]

@@ -1,0 +1,402 @@
+// Disposable selected-distribution API harness. Production Index/Search and
+// Channel providers, real persisted owner facts, no default host or broker.
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
+
+use async_graphql::{
+    EmptyMutation, EmptySubscription, FieldError, Request as GraphqlRequest,
+    Response as GraphqlResponse, Schema, Variables,
+};
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+    response::IntoResponse,
+};
+use leptos::prelude::provide_context;
+use rustok_api::{
+    ChannelContext, ChannelContextExtension, ChannelResolutionSource, HostRuntimeContext,
+    RequestContext, ResolvedRequestLocale, Resource, SharedStaticModuleSettingsReader,
+    TenantContext, TenantContextExtension,
+    graphql::{GraphqlRuntimeInputs, PublicSearchGuard},
+    module_policy::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+        ModuleEffectivePolicyReaderError, ModuleEffectivePolicySelectionSource,
+        ModuleEffectivePolicyView, SharedModuleEffectivePolicyReader,
+    },
+};
+use rustok_core::{
+    MigrationSource, ModuleEventListenerContext, ModuleEventListenerRegistry, RusToKModule,
+    SecurityContext,
+    events::{EventHandler, TransactionalEventBus},
+};
+use rustok_events::{
+    ContractEventEnvelope, DomainEvent, EventEnvelope, LOCALIZED_INDEX_REFRESH_EVENT_TYPE,
+};
+use rustok_index::{
+    IndexModule, materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
+    public_localized_browse::SharedPublicLocalizedBrowsePort,
+};
+use rustok_modules::{DatabaseStaticModuleSettingsReader, ModulesModule};
+use rustok_outbox_storage::{OutboxTransport, SysEvents, SysEventsMigration};
+use rustok_scaffold_matrix_projection_api::{
+    ProductService, SaveProductTitle, ScaffoldMatrixProjectionApiModule,
+    graphql::{ScaffoldMatrixProjectionApiQuery, attach_schema_data},
+};
+// The generated SSR crate contributes the registered server function.
+use rustok_scaffold_matrix_projection_api_storefront as _;
+use rustok_search::{
+    SearchAudienceClass, SearchAudienceRegistry, SearchModule,
+    public_ranked_search::in_process_public_ranked_search,
+};
+use rustok_test_utils::{
+    db::unique_postgres_database_name,
+    postgres_fixture::with_postgres_database,
+    response::{GraphqlCheck, axum::collect},
+};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Statement};
+use sea_orm_migration::{MigrationTrait, SchemaManager};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const MODULE: &str = "scaffold_matrix_projection_api";
+const ENDPOINT: &str = "/api/scaffold_matrix_projection_api/storefront-records";
+const RECORDS: &str = "/storefrontScaffoldMatrixProjectionApiRecords";
+const DETAIL: &str = "/storefrontScaffoldMatrixProjectionApiRecord";
+const LIST_DOCUMENT: &str = include_str!(
+    "../../../ws/crates/modules/rustok-scaffold-matrix-projection-api/contracts/graphql/storefront_records.graphql"
+);
+const DETAIL_DOCUMENT: &str = include_str!(
+    "../../../ws/crates/modules/rustok-scaffold-matrix-projection-api/contracts/graphql/storefront_record.graphql"
+);
+type PublicSchema = Schema<ScaffoldMatrixProjectionApiQuery, EmptyMutation, EmptySubscription>;
+
+// The test explicitly supplies effective module policy (not the host policy
+// resolver). Admission still uses the actual database settings and Channel port.
+struct FixturePolicy(SharedStaticModuleSettingsReader);
+
+#[async_trait::async_trait]
+impl ModuleEffectivePolicyReader for FixturePolicy {
+    async fn resolve(
+        &self,
+        tenant: Uuid,
+    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+        let enabled = self
+            .0
+            .settings(tenant, MODULE)
+            .await
+            .map_err(|_| ModuleEffectivePolicyReaderError::Unavailable)?
+            .is_some_and(|snapshot| snapshot.enabled == Some(true));
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "fixture".into(),
+            decisions: vec![ModuleEffectivePolicyDecisionView {
+                module_slug: MODULE.into(),
+                enabled,
+                selection_source: ModuleEffectivePolicySelectionSource::TenantOverride,
+                policy_revision: "fixture".into(),
+                denial_reasons: vec![],
+            }],
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct WireRecord {
+    id: Uuid,
+    title: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WirePage {
+    items: Vec<WireRecord>,
+    has_more: bool,
+    next_cursor: Option<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+enum WireView {
+    List(WirePage),
+    Record(Option<WireRecord>),
+}
+
+fn schema(host: HostRuntimeContext, guard: Option<PublicSearchGuard>) -> PublicSchema {
+    let builder = Schema::build(
+        ScaffoldMatrixProjectionApiQuery::default(),
+        EmptyMutation,
+        EmptySubscription,
+    )
+    .data(attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap());
+    match guard {
+        Some(guard) => builder.data(guard).finish(),
+        None => builder.finish(),
+    }
+}
+
+fn tenant_context(id: Uuid) -> TenantContext {
+    TenantContext {
+        id,
+        name: "Projection fixture".into(),
+        slug: id.to_string(),
+        domain: None,
+        settings: json!({}),
+        default_locale: "en".into(),
+        is_active: true,
+    }
+}
+
+fn context(tenant: Uuid, channel: Option<Uuid>) -> RequestContext {
+    RequestContext {
+        tenant_id: tenant,
+        user_id: None,
+        channel_id: channel,
+        channel_slug: channel.map(|id| id.to_string()),
+        channel_resolution_source: None,
+        locale: "en".into(),
+        correlation_id: "projection-fixture".into(),
+    }
+}
+
+fn list_request(tenant: Uuid, channel: Option<Uuid>, vars: Value) -> GraphqlRequest {
+    GraphqlRequest::new(LIST_DOCUMENT)
+        .variables(Variables::from_json(vars))
+        .data(tenant_context(tenant))
+        .data(context(tenant, channel))
+}
+
+fn detail_request(tenant: Uuid, channel: Uuid, id: Uuid) -> GraphqlRequest {
+    GraphqlRequest::new(DETAIL_DOCUMENT)
+        .variables(Variables::from_json(json!({"id":id,"locale":"fr"})))
+        .data(tenant_context(tenant))
+        .data(context(tenant, Some(channel)))
+}
+
+fn success<T: serde::de::DeserializeOwned>(response: GraphqlResponse, path: &'static str) -> T {
+    let envelope = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(path, &envelope)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_at(path)
+        .unwrap()
+}
+
+fn null_detail(response: GraphqlResponse) {
+    let envelope = serde_json::to_value(response).unwrap();
+    GraphqlCheck::new(DETAIL, &envelope)
+        .unwrap()
+        .assert_no_errors()
+        .unwrap()
+        .data_null(DETAIL)
+        .unwrap();
+}
+
+fn title_map(page: WirePage) -> BTreeMap<Uuid, String> {
+    let count = page.items.len();
+    let result: BTreeMap<_, _> = page
+        .items
+        .into_iter()
+        .map(|row| (row.id, row.title))
+        .collect();
+    assert_eq!(
+        result.len(),
+        count,
+        "a public page cannot contain duplicate rows"
+    );
+    result
+}
+
+fn empty(page: WirePage) {
+    assert_eq!(
+        page,
+        WirePage {
+            items: vec![],
+            has_more: false,
+            next_cursor: None
+        }
+    );
+}
+
+async fn http(
+    host: HostRuntimeContext,
+    tenant: Uuid,
+    channel: Option<Uuid>,
+    route: Value,
+    expected: StatusCode,
+) -> rustok_test_utils::response::axum::CollectedResponse {
+    let mut request = Request::post(ENDPOINT)
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .body(Body::from(json!({"route":route,"locale":"fr"}).to_string()))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(TenantContextExtension(tenant_context(tenant)));
+    if let Some(id) = channel {
+        request
+            .extensions_mut()
+            .insert(ChannelContextExtension(ChannelContext {
+                id,
+                tenant_id: tenant,
+                slug: id.to_string(),
+                name: "Fixture".into(),
+                is_active: true,
+                status: "active".into(),
+                target_type: None,
+                target_value: None,
+                settings: json!({}),
+                resolution_source: ChannelResolutionSource::Host,
+                resolution_trace: Vec::new(),
+            }));
+    }
+    request.extensions_mut().insert(ResolvedRequestLocale {
+        requested_locale: Some("en".into()),
+        effective_locale: "en".into(),
+    });
+    let response =
+        leptos_axum::handle_server_fns_with_context(move || provide_context(host.clone()), request)
+            .await
+            .into_response();
+    collect(ENDPOINT, expected, response, 64 * 1024)
+        .await
+        .unwrap()
+}
+
+async fn mounted_page(
+    host: HostRuntimeContext,
+    tenant: Uuid,
+    channel: Option<Uuid>,
+    route: Value,
+) -> WirePage {
+    let collected = http(host, tenant, channel, route, StatusCode::OK).await;
+    let WireView::List(page) = collected.check().json().unwrap() else {
+        panic!("expected mounted collection page");
+    };
+    page
+}
+
+async fn migrate(db: &DatabaseConnection) {
+    let manager = SchemaManager::new(db);
+    SysEventsMigration.up(&manager).await.unwrap();
+    for migration in rustok_migrations::identity::migrations()
+        .into_iter()
+        .chain(ScaffoldMatrixProjectionApiModule.migrations())
+        .chain(IndexModule.migrations())
+        .chain(SearchModule.migrations())
+    {
+        migration
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", migration.name()));
+    }
+    ModulesModule
+        .migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20250101_000060_create_tenant_modules")
+        .unwrap()
+        .up(&manager)
+        .await
+        .unwrap();
+    let mut channels = rustok_channel::ChannelModule.migrations();
+    for name in [
+        "m20260325_000001_create_channels",
+        "m20260730_000010_add_channel_index_revision",
+    ] {
+        let at = channels
+            .iter()
+            .position(|migration| migration.name() == name)
+            .unwrap();
+        channels.remove(at).up(&manager).await.unwrap();
+    }
+}
+
+async fn seed_scope(db: &DatabaseConnection, tenant: Uuid) -> Uuid {
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO tenants (id,name,slug) VALUES ($1,$2,$3)",
+        [
+            tenant.into(),
+            "Projection fixture".into(),
+            tenant.to_string().into(),
+        ],
+    ))
+    .await
+    .unwrap();
+    db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+        "INSERT INTO tenant_modules (id,tenant_id,module_slug,enabled,settings) VALUES ($1,$2,$3,true,$4)",
+        [Uuid::new_v4().into(),tenant.into(),MODULE.into(),json!({"public_discovery_enabled":true}).into()])).await.unwrap();
+    let id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "INSERT INTO channels (id,tenant_id,slug,name,is_active) VALUES ($1,$2,$3,'Fixture',true)",
+        [id.into(), tenant.into(), id.to_string().into()],
+    ))
+    .await
+    .unwrap();
+    id
+}
+
+async fn discovery(db: &DatabaseConnection, tenant: Uuid, enabled: bool) {
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE tenant_modules SET enabled=$1,settings=$2 WHERE tenant_id=$3 AND module_slug=$4",
+        [
+            enabled.into(),
+            json!({"public_discovery_enabled":enabled}).into(),
+            tenant.into(),
+            MODULE.into(),
+        ],
+    ))
+    .await
+    .unwrap();
+}
+
+// Deliver only the genuine persisted owner envelopes to the actual registered
+// Index and Search listeners. No mock projection or fabricated row; this is
+// direct replay, not a claim of broker/relay acknowledgement or retry behavior.
+async fn replay(
+    db: &DatabaseConnection,
+    handlers: &[Arc<dyn EventHandler>],
+    seen: &mut HashSet<Uuid>,
+) {
+    for row in SysEvents::find().all(db).await.unwrap() {
+        if !seen.insert(row.id) {
+            continue;
+        }
+        if row.event_type == LOCALIZED_INDEX_REFRESH_EVENT_TYPE {
+            let envelope: ContractEventEnvelope = serde_json::from_value(row.payload).unwrap();
+            let payload = envelope.payload().unwrap();
+            let matched = handlers
+                .iter()
+                .filter(|handler| handler.handles_contract(payload))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                matched.len(),
+                1,
+                "exactly one registered Index owner listener"
+            );
+            matched[0].handle_contract(&envelope).await.unwrap();
+        } else if row.event_type == "index.reindex_requested" {
+            let envelope: EventEnvelope = serde_json::from_value(row.payload).unwrap();
+            assert!(matches!(
+                &envelope.event,
+                DomainEvent::ReindexRequested { .. }
+            ));
+            let matched = handlers
+                .iter()
+                .filter(|handler| handler.handles(&envelope.event))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                matched.len(),
+                1,
+                "exactly one registered Search owner listener"
+            );
+            matched[0].handle(&envelope).await.unwrap();
+        } else {
+            panic!("unexpected owner projection fact kind");
+        }
+    }
+}

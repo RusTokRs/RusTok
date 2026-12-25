@@ -5397,6 +5397,190 @@ Repository Ruleset Contract passed; automatic Rust Formatting was
 still running at last inspection. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: limit imported diagnostic source-line indexing — 2026-12-25
+
+Input main `654dff75f6b276acd0d194e4ce59feea72138d5c`.
+Compiler evidence verification formerly indexed every line in a selected
+source even when all retained observations ended near its beginning.
+Index only through the maximum selected span end (not the end of the
+last key in location order), or actual EOF if shorter. Preserve BOM and
+CRLF normalization, complete source admission, overlapping multiline
+verification, stale evidence rejection and finding-accounting behavior.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51794968161](https://github.com/RusTokRs/RusTok/actions/runs/51794968161)
+(job 160124752778) on `c36f47bf89a0593d61d489c64efd09eeb7be278c`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_source_line_index_stops_at_furthest_observation_end`,
+`compiler::tests::imported_finding_budget_charges_rendered_path_and_deduplicates_verified_spans`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new unit control indexes only three lines of a source with 10,000
+unused trailing lines, verifies overlapping spans with BOM, CRLF and
+Unicode, and rejects an end beyond EOF without allocating to that end.
+Existing evidence budget/deduplication and integration controls pass.
+Test commands took about 44 seconds including compilation, excluding
+queue and cache cleanup. Automatic Rust Formatting and Repository
+Ruleset Contract passed. Concurrent owner changes were retained.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
+### D09: admit Cargo inventory during package sequence decoding — 2026-12-25
+
+Input main `298cfb81f59e14804c7f80e9c9f81bd1628527ae`.
+Cargo metadata decoding previously materialized a full vector of package
+records before building the bounded inventory. Deserialize the captured
+package sequence one record at a time directly into the retained
+directory/name map. Charge existing unique-record accounting before
+insertion and carry the remaining 32 MiB budget into standalone package
+discovery. Preserve duplicate/conflict handling, complete JSON and
+capture validation, selection ordering and existing capture byte limits.
+This removes the intermediate decoded array, not a measured RSS ceiling
+or throughput improvement.
+
+**Verification:** [Doctor Focused Tests run 51795533233](https://github.com/RusTokRs/RusTok/actions/runs/51795533233)
+(job 160126559309) on `3ae9080d2b7a0bc92fd6aa0987aae6638708135f`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::cargo_metadata_admits_packages_during_sequence_decoding`,
+`discovery::tests::cargo_metadata_requires_complete_bounded_capture`,
+and `crate_selection_uses_package_names_and_rejects_non_packages`.
+The new unit control verifies exact and below-budget sequence admission,
+duplicate entries, conflicting names, malformed trailing data and
+duplicate package fields. The existing capture control and crate
+selection integration fixture pass. Test commands took about 20 seconds
+including compilation. Automatic Rust Formatting and Repository Ruleset
+Contract passed. No full package/workspace tests, Clippy, local build
+or external analyzer was manually initiated.
+
+### D09: borrow unescaped Cargo package metadata fields — 2026-12-25
+
+Input main `b27e9d84aa6402a9012146e97d0cc7b19f8964c2`.
+The bounded package-sequence decoder formerly allocated a temporary name
+and manifest PathBuf for each record before inventory admission.
+Borrow unescaped JSON strings from the bounded metadata capture; escaped
+strings decode into owned text for the current record only. Resolve
+manifest parent paths from the decoded string and retain only admitted
+directory/name records. Preserve the shared inventory budget, duplicate
+and conflict rules, path interpretation and full JSON validation.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51796495856](https://github.com/RusTokRs/RusTok/actions/runs/51796495856)
+(job 160129615210) on `55a74a55d78089fe79916f99051b9a7e84905469`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::cargo_metadata_fields_borrow_plain_strings_and_decode_escaped_strings`,
+`discovery::tests::cargo_metadata_admits_packages_during_sequence_decoding`,
+and `crate_selection_uses_package_names_and_rejects_non_packages`.
+The new control verifies borrowed plain names and paths, owned escaped
+strings, equivalent decoded identities charging one inventory slot, and
+malformed field-type rejection. Existing exact budget and crate selection
+controls pass. Test commands took about 23 seconds including compilation.
+Automatic Rust Formatting and Repository Ruleset Contract passed.
+Concurrent owner changes were retained. No full package/workspace tests,
+Clippy, local build or external analyzer was manually initiated.
+
+### D09: reuse narrow baseline manifest path scratch — 2026-12-25
+
+Input main `ca1738ce06a282fc1419d2908efcfb6389e7609a`.
+Repeated source paths and shared ancestor manifests formerly allocated
+owned path candidates even when already present in the narrow Git tree
+query. Reuse one manifest path scratch buffer, look up borrowed source
+and manifest paths, and admit each unique argument before copying it
+into the retained set. Preserve sorted exact pathspecs, the 128-path
+and 8 KiB argument-byte thresholds, the full-tree fallback, and existing
+baseline selection semantics. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51798335801](https://github.com/RusTokRs/RusTok/actions/runs/51798335801)
+(job 160135450846) on `ff9cd1dd87d92a68cc0d36c446cefbd12addfc1e`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::targeted_baseline_paths_charge_unique_shared_ancestors_at_exact_limits`,
+`discovery::tests::targeted_baseline_paths_are_bounded_and_include_all_manifest_ancestors`,
+and `targeted_baseline_uses_the_old_manifest_for_literal_renamed_paths`.
+The new unit control checks repeated paths at exactly 128 distinct
+arguments and the exact 8 KiB byte limit; crossing either limit still
+selects the full-tree fallback. Existing nested ancestor and literal
+rename/old manifest controls pass. Test commands took about 25 seconds
+including compilation. Automatic Rust Formatting passed; Repository
+Ruleset Contract was cancelled. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
+### D09: borrow unescaped Cargo diagnostic span strings — 2026-12-25
+
+Input main `00fd7a156c36410e195ac1ab67db74f6025ebc85`.
+The per-record diagnostic decoder previously owned every span filename
+and source line, including unselected and non-primary spans. Borrow plain
+JSON strings from the current bounded record; escaped strings decode
+into owned text. Convert selected verification lines to owned strings
+when constructing their observation keys. Preserve complete record
+validation, all import limits, source identity, duplicate/conflicting
+witness handling and report schemas. No measured RSS or throughput
+improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51799005981](https://github.com/RusTokRs/RusTok/actions/runs/51799005981)
+(job 160137582215) on `7dcdabf8dba303e0947b4937ef22de360146604c`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_message_borrows_plain_span_strings_and_decodes_escaped_strings`,
+`compiler::tests::cargo_import_budgets_unique_evidence_without_losing_conflicts`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new control checks borrowing through the tagged message decoder,
+escaped decoding, owned evidence after dropping its input and rejection
+of a non-string span line. Existing import-budget/conflict and joined
+report controls pass. Test commands took about 26 seconds including
+compilation. Repository Ruleset Contract passed; automatic workspace
+Rust Formatting was cancelled. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
+### D09: borrow Cargo diagnostic classification strings — 2026-12-25
+
+Input main `97c8368abde971e237cb8dc8aec301c6ce736216`.
+After borrowing span strings, the diagnostic decoder still owned the
+message, severity level, lint code and child messages for each record,
+including diagnostics discarded during classification. Borrow plain
+strings from the current JSON record, decode escaped strings into
+owned text, and preserve the owned exact lint code in retained
+observation keys. Missing optional/defaulted fields, complete JSON
+validation, typed matching, import limits and report schemas remain
+unchanged. No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51799680413](https://github.com/RusTokRs/RusTok/actions/runs/51799680413)
+(job 160139749997) on `e7c285e001d90170eedc692c3e2113942591e724`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_message_borrows_classification_strings_and_preserves_defaults`,
+`compiler::tests::cargo_message_borrows_plain_span_strings_and_decodes_escaped_strings`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new control checks borrowed and escaped classification strings,
+identical typed E0631 matching, absent optional/defaulted fields and
+malformed field-type rejection. Existing span lifetime and report
+integration controls pass. Test commands took about 24 seconds
+including compilation. Automatic Rust Formatting and Repository
+Ruleset Contract passed. Concurrent owner changes were retained.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
+### D09: reuse Cargo diagnostic path lookup storage — 2026-12-25
+
+Input main `22cb4dca5f021f2a4f04415f4927185107763aee`.
+Each primary diagnostic span previously allocated a joined PathBuf even
+for exact paths and repeated cached aliases. Reuse one path scratch
+buffer with the existing Path::join semantics. Look up exact paths and
+cached aliases by borrowed path; copy a cache key only after its entry
+and byte budgets admit it. Preserve exact/canonical precedence,
+positive and negative alias resolution, import limits and findings.
+No measured RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51800798091](https://github.com/RusTokRs/RusTok/actions/runs/51800798091)
+(job 160143305232) on `feb739f7cc6a9fe5346ae63a2c62a7a55d588e24`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_span_lookup_reuses_relative_storage_and_retains_only_cached_keys`,
+`compiler::tests::cargo_alias_cache_accounts_paths_and_slots_without_changing_resolution`,
+and `cargo_diagnostics_normalize_aliases_and_preserve_parallel_report_order`.
+The new control verifies storage reuse for ordinary relative paths,
+joining parity for absolute and empty paths and Unicode, and independence
+of admitted alias keys from subsequent scratch changes. Existing cache
+budget and parallel report-order controls pass. Test commands took about
+24 seconds including compilation. Automatic Rust Formatting and Repository
+Ruleset Contract passed. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.

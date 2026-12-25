@@ -436,6 +436,24 @@ the default form codec serializes `Browse { after: None }` without a route,
 so a fresh browse could fail before dispatch. The focused matrix also runs
 the two affected detail/codec cases once on SQLite, not the general suite.
 
+For real selected native public projections use
+`cargo xtask module verify-scaffold --generated-selected-public-projection-api-tests-only --postgres`.
+This creates an external integration crate with the generated owner selected
+in the actual Distribution and its native storefront SSR, not the default
+host. It uses actual PostgreSQL Index, Search and Channel query providers
+and delivers the persisted owner publication facts to their registered
+listeners directly. The named GraphQL and mounted JSON contract covers
+real continuation, ranked pages, tenant/Channel admission, stale projection
+visibility, withdrawal and replay, with explicit fixture effective policy.
+The native generated Search source carries the owner revision and verifies
+locale, revision and title through its exact owner reader before exposing a
+projection hit; ID-only candidates cannot establish visibility.
+The dependency graph excludes unrelated owners and non-durable test fallback.
+The negative control changes the generated mounted title mapping.
+Use `--dry-run` to inspect the exact test, dependency graph and disposable
+PostgreSQL requirements (`pg_trgm`). This does not test broker
+delivery, host middleware or remote projection providers.
+
 Use `cargo xtask module verify-scaffold --generated-remote-port-api-tests-only --postgres`
 for the portable generated RecordPort consumer bound through its real
 published gRPC client, using an independently acquired disposable PostgreSQL

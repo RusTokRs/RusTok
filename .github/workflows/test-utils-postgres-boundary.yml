@@ -1,0 +1,84 @@
+name: Public PostgreSQL fixture boundary
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/utils/rustok-test-utils/src/db.rs"
+      - "crates/utils/rustok-test-utils/src/postgres_fixture.rs"
+      - "crates/utils/rustok-test-utils/src/postgres_fixture/**"
+      - "crates/utils/rustok-test-utils/tests/postgres_fixture.rs"
+      - "crates/utils/rustok-test-utils/tests/postgres_acquisition.rs"
+      - "crates/utils/rustok-test-utils/Cargo.toml"
+      - ".github/workflows/test-utils-postgres-boundary.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-utils-postgres-boundary-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+  RUSTFLAGS: "-Dwarnings"
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  disposable-postgres:
+    name: Exact disposable PostgreSQL fixture ownership and catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUSTOK_TEST_UTILS_POSTGRES_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert exact checked-out SHA
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test-utils-disposable-postgres
+      - name: Verify only supervised fixture contracts on job-local PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --no-default-features --test postgres_fixture -- --ignored | tee "$RUNNER_TEMP/test-utils-postgres.log"
+          grep -Eq '^running 11 tests$' "$RUNNER_TEMP/test-utils-postgres.log"
+          grep -Eq '^test result: ok\. 11 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/test-utils-postgres.log"
+          for scenario in database_path_override_cannot_redirect_fixture_connections escaped_database_handle_cannot_attach_to_a_recreated_name absence_requires_exact_catalog_identity_even_for_restricted_observer; do
+            grep -F "test $scenario ... ok" "$RUNNER_TEMP/test-utils-postgres.log"
+          done
+      - name: Verify blocked acquisition and cancellation serially
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p rustok-test-utils --no-default-features --test postgres_acquisition -- --ignored --test-threads=1 | tee "$RUNNER_TEMP/test-utils-postgres-acquisition.log"
+          grep -Eq '^running 2 tests$' "$RUNNER_TEMP/test-utils-postgres-acquisition.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/test-utils-postgres-acquisition.log"
+          for scenario in blocked_create_timeout_never_claims_the_uncertain_name cancellation_while_create_is_blocked_stops_later_group_admission; do
+            grep -F "test $scenario ... ok" "$RUNNER_TEMP/test-utils-postgres-acquisition.log"
+          done

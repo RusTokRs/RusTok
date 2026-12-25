@@ -453,3 +453,187 @@ async fn later_predicate_cannot_return_success_after_deadline() {
     // A missed scheduler wake alone cannot satisfy this negative control.
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn postgres_url_removes_decoded_database_overrides_without_erasing_other_options() {
+    let result = postgres_database_url(
+        "postgresql://user:p%40ss@[::1]:5432/admin?%64bname=foreign&sslmode=require&dbname=other&application_name=fixture%20client&hostaddr=127.0.0.1",
+        "owned_fixture",
+    );
+    let parsed = url::Url::parse(&result).unwrap();
+    assert_eq!(parsed.path(), "/owned_fixture");
+    assert_eq!(parsed.username(), "user");
+    assert_eq!(parsed.password(), Some("p%40ss"));
+    assert_eq!(parsed.port(), Some(5432));
+    assert_eq!(
+        parsed.query(),
+        Some("sslmode=require&application_name=fixture%20client&hostaddr=127.0.0.1")
+    );
+    let pairs = parsed.query_pairs().into_owned().collect::<Vec<_>>();
+    assert_eq!(
+        pairs,
+        [
+            ("sslmode".to_owned(), "require".to_owned()),
+            ("application_name".to_owned(), "fixture client".to_owned()),
+            ("hostaddr".to_owned(), "127.0.0.1".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn migration_failure_diagnostics_are_redacted_but_driver_error_is_available() {
+    use rustok_test_utils::db::{
+        DatabaseFixtureError, setup_test_db_with_migrations, try_setup_test_db_with_migrations,
+    };
+    use sea_orm::DbErr;
+    use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager};
+    const SECRET: &str = "synthetic-private-migration-value";
+
+    struct FailingSecretMigration;
+    impl MigrationName for FailingSecretMigration {
+        fn name(&self) -> &str {
+            SECRET
+        }
+    }
+    #[async_trait::async_trait]
+    impl MigrationTrait for FailingSecretMigration {
+        async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+            manager
+                .get_connection()
+                .execute_unprepared("CREATE TABLE partial_fixture (id INTEGER)")
+                .await?;
+            Err(DbErr::Custom(SECRET.into()))
+        }
+    }
+    struct SecretMigrator;
+    #[async_trait::async_trait]
+    impl MigratorTrait for SecretMigrator {
+        fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+            vec![Box::new(FailingSecretMigration)]
+        }
+    }
+
+    let error = try_setup_test_db_with_migrations::<SecretMigrator>()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        &error,
+        DatabaseFixtureError::ApplyMigrations { pending: 1, .. }
+    ));
+    assert!(error.driver_error().to_string().contains(SECRET));
+    assert!(!format!("{error} {error:?} {error:#?}").contains(SECRET));
+    assert!(std::error::Error::source(&error).is_none());
+
+    let panic = tokio::spawn(setup_test_db_with_migrations::<SecretMigrator>())
+        .await
+        .unwrap_err()
+        .into_panic();
+    let text = panic.downcast::<String>().unwrap();
+    assert!(text.contains("Failed to run pending migrations"));
+    assert!(!text.contains(SECRET));
+    let good = setup_test_db_with_migrations::<FixtureMigrator>().await;
+    assert!(
+        good.execute_unprepared("SELECT * FROM fixture")
+            .await
+            .is_ok()
+    );
+    assert!(
+        good.execute_unprepared("SELECT * FROM partial_fixture")
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn cancelled_and_panicking_rollback_callbacks_leave_the_schema_reusable() {
+    use rustok_test_utils::db::{setup_test_db_with_migrations, with_rollback};
+    use sea_orm::{DbBackend, Statement};
+    let db = setup_test_db_with_migrations::<FixtureMigrator>().await;
+    db.execute_unprepared("INSERT INTO fixture VALUES (1)")
+        .await
+        .unwrap();
+
+    let (started, written) = tokio::sync::oneshot::channel();
+    let worker_db = db.clone();
+    let worker = tokio::spawn(async move {
+        with_rollback(&worker_db, async move |txn| {
+            txn.execute_unprepared("INSERT INTO fixture VALUES (2)")
+                .await
+                .unwrap();
+            assert!(started.send(()).is_ok());
+            std::future::pending::<()>().await;
+        })
+        .await;
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), written)
+        .await
+        .unwrap()
+        .unwrap();
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+
+    let worker_db = db.clone();
+    let worker = tokio::spawn(async move {
+        with_rollback(&worker_db, async |txn| -> () {
+            txn.execute_unprepared("INSERT INTO fixture VALUES (3)")
+                .await
+                .unwrap();
+            panic!("synthetic callback unwind");
+        })
+        .await;
+    });
+    assert!(worker.await.unwrap_err().is_panic());
+
+    // The migrated fixture has one connection. Reacquiring it proves the
+    // driver's transaction drop has rolled back before ordinary reuse.
+    let row = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        db.query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS total, SUM(id) AS sum FROM fixture",
+        )),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert_eq!(row.try_get::<i64>("", "total").unwrap(), 1);
+    assert_eq!(row.try_get::<i64>("", "sum").unwrap(), 1);
+    db.execute_unprepared("INSERT INTO fixture VALUES (4)")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn fallible_rollback_preserves_callback_rejection_and_reports_failed_begin() {
+    use rustok_test_utils::db::{DatabaseFixtureError, try_setup_test_db, try_with_rollback};
+    let db = try_setup_test_db().await.unwrap();
+    db.execute_unprepared("CREATE TABLE fixture (id INTEGER)")
+        .await
+        .unwrap();
+    let value = try_with_rollback(&db, async |txn| {
+        txn.execute_unprepared("INSERT INTO fixture VALUES (1)")
+            .await
+            .unwrap();
+        Err::<(), _>("synthetic owner rejection")
+    })
+    .await
+    .unwrap();
+    assert_eq!(value, Err("synthetic owner rejection"));
+    let row = db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT COUNT(*) AS total FROM fixture",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<i64>("", "total").unwrap(), 0);
+    db.clone().close().await.unwrap();
+    let error = try_with_rollback(&db, async |_| -> () {
+        panic!("closed database must not execute callback");
+    })
+    .await
+    .unwrap_err();
+    assert!(matches!(error, DatabaseFixtureError::Begin(_)));
+}

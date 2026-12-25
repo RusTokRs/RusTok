@@ -163,6 +163,10 @@ jobs:
           grep -F 'test comparison_guard_distinguishes_independent_and_cyclic_recorders ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test recorder_history_does_not_hide_subscriber_capacity_loss ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test failed_batch_records_only_its_admitted_prefix ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test postgres_url_removes_decoded_database_overrides_without_erasing_other_options ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test migration_failure_diagnostics_are_redacted_but_driver_error_is_available ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test cancelled_and_panicking_rollback_callbacks_leave_the_schema_reusable ... ok' "$RUNNER_TEMP/public-contracts.log"
+          grep -F 'test fallible_rollback_preserves_callback_rejection_and_reports_failed_begin ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test duplicate_json_members_cannot_be_collapsed_into_a_successful_assertion ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test absence_does_not_hide_malformed_array_indices_or_wrong_container_types ... ok' "$RUNNER_TEMP/public-contracts.log"
           grep -F 'test media_type_rejects_ambiguous_and_malformed_headers ... ok' "$RUNNER_TEMP/public-contracts.log"
@@ -185,7 +189,13 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p rustok-test-utils --no-default-features --features translation --test translation_contract | tee "$RUNNER_TEMP/translation-contract.log"
-          grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/translation-contract.log"
+          grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test exact_replay_detects_identically_truncated_walks ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test pending_and_late_provider_calls_cannot_claim_deadline_success ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test invalid_descriptor_and_missing_context_fail_before_provider_call ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test invalid_patch_identity_duplicate_fields_and_probe_budget_fail_before_calls ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test overlong_apply_rejection_requires_an_exact_issue_code_token ... ok' "$RUNNER_TEMP/translation-contract.log"
+          grep -F 'test exact_progress_rejects_overflow_and_wrong_but_valid_counts ... ok' "$RUNNER_TEMP/translation-contract.log"
       - name: Public opt-in HTTP and key material contracts
         shell: bash
         run: |
@@ -196,7 +206,8 @@ jobs:
           cargo test --locked -p rustok-test-utils --no-default-features --features jwt --lib jwt::tests::independent_rsa_key_pairs_are_fresh_and_pem_encoded -- --exact | tee "$RUNNER_TEMP/jwt-library.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-library.log"
           cargo test --locked -p rustok-test-utils --no-default-features --features jwt --test key_material | tee "$RUNNER_TEMP/jwt-contract.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-contract.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jwt-contract.log"
+          grep -F 'test generated_rsa_pair_round_trips_pkcs8_spki_and_rejects_invalid_private_material ... ok' "$RUNNER_TEMP/jwt-contract.log"
       - name: Run as an independent Cargo project outside the workspace
         shell: bash
         run: |
@@ -253,7 +264,7 @@ jobs:
           local_features = '[features]\ntest-transport-fallback = ["rustok-test-utils/test-transport-fallback"]\n'
           common = (
               f'sea-orm = {{ version = "{pinned("sea-orm")}", default-features = false, features = ["sqlx-sqlite", "runtime-tokio-rustls"] }}\n'
-              f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt"] }}\n'
+              f'tokio = {{ version = "{pinned("tokio")}", features = ["macros", "rt", "time"] }}\n'
               f'uuid = {{ version = "{pinned("uuid")}", features = ["v4", "serde"] }}\n'
               f'serde_json = "{pinned("serde_json")}"\n'
           )
@@ -351,7 +362,7 @@ jobs:
           PY
           if test "$profile" = translation; then
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test translation_contract | tee "$RUNNER_TEMP/independent-translation.log"
-            grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-translation.log"
+            grep -Eq '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-translation.log"
           elif test "$profile" = fallback; then
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" "${feature_flags[@]}" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-fallback.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-fallback.log"
@@ -362,8 +373,12 @@ jobs:
           elif test "$profile" = axum || test "$profile" = jwt || test "$profile" = mixed-core; then
             expected=1
             if test "$profile" = axum; then expected=3; fi
+            if test "$profile" = jwt; then expected=2; fi
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test "$target" | tee "$RUNNER_TEMP/independent-$profile.log"
             grep -Eq "^test result: ok\. $expected passed; 0 failed; 0 ignored;" "$RUNNER_TEMP/independent-$profile.log"
+            if test "$profile" = jwt; then
+              grep -F 'test independent_consumer_rejects_public_signing_malformed_key_and_tampered_algorithm ... ok' "$RUNNER_TEMP/independent-$profile.log"
+            fi
           else
             CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo test --locked --manifest-path "$fixture/Cargo.toml" --test events mock_transactional_fallback_matches_requested_feature -- --exact | tee "$RUNNER_TEMP/independent-default-events.log"
             grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/independent-default-events.log"

@@ -7,7 +7,7 @@ use rustok_pages::{
     CreatePageInput, PageService, PageTranslationInput, PagesMetadataTranslationTargetProvider,
     PagesModule,
 };
-use rustok_test_utils::translation::assert_change_cursor_replay;
+use rustok_test_utils::translation::assert_change_cursor_replay_exact;
 use rustok_translation_targets::{
     OpaqueCursor, ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
@@ -157,7 +157,13 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
         .await?;
     assert_eq!(legacy.changes.len(), 2);
     assert_eq!(legacy.next_cursor, second.next_cursor);
-    assert_change_cursor_replay(&provider, read_context(tenant_id, "cursor-replay")).await?;
+    let expected = [first.changes[0].clone(), second.changes[0].clone()];
+    assert_change_cursor_replay_exact(
+        &provider,
+        read_context(tenant_id, "cursor-replay"),
+        &expected,
+    )
+    .await?;
     observer.close().await?;
     slow_connection.close().await?;
     fast_connection.close().await?;

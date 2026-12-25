@@ -335,8 +335,8 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           cargo test --locked -p rustok-test-utils --no-default-features --test postgres_fixture -- --ignored | tee postgres-fixture.log
-          grep -Eq '^running 8 tests$' postgres-fixture.log
-          grep -Eq 'test result: ok\. 8 passed; 0 failed; 0 ignored' postgres-fixture.log
+          grep -Eq '^running 11 tests$' postgres-fixture.log
+          grep -Eq 'test result: ok\. 11 passed; 0 failed; 0 ignored' postgres-fixture.log
 
       - name: Verify isolated Taxonomy journal late-commit fixture
         env:

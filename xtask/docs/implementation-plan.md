@@ -309,6 +309,25 @@ detail/codec regressions and independent GraphQL/HTTP title mutations.
 Actual production Index and Search relevance, cursor signing, remote
 projection readers and host admission remain distinct acceptance gates.
 
+**Selected native public projection transport increment.** Compose the
+generated native owner through the actual selected Distribution in an
+external PostgreSQL integration crate, without the default host or
+Distribution dev-dependencies. Use real Index and Search projection
+providers and their registered listeners with the genuine persisted owner
+publication facts, actual Channel and database settings. Assert the emitted
+GraphQL documents and mounted JSON consumer agree on visible localized
+rows and continuation, ranked search pagination, tenant and channel
+boundaries, stale projection exclusion, withdrawal and refreshed visibility.
+Native generated Search now records the owner revision in its projection
+payload and uses the same exact localized owner reader as Index to reject
+stale revision/title copies. ID-only candidates cannot grant read authority,
+matching the existing remote localized Search contract.
+The profile `--generated-selected-public-projection-api-tests-only --postgres`
+previews and executes only this contract and its mounted title negative
+control. Fixture effective policy and direct delivery of durable envelopes
+are explicit boundaries: broker acknowledgement/retry, full host middleware,
+remote projection readers and FBA actual-provider composition remain separate.
+
 After [two consumers](../../crates/utils/rustok-test-utils/docs/implementation-plan.md#mounted-consumer-tests)
 verify the shared helpers, extend the current scaffold and integration profile.
 

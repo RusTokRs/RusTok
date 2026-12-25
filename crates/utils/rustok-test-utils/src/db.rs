@@ -3,11 +3,58 @@
 //! Provides functions for setting up test databases with migrations.
 
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, Statement,
     TransactionTrait,
 };
-use std::time::Duration;
+use std::{fmt, time::Duration};
 use uuid::Uuid;
+
+/// A database fixture stage failed. Default diagnostics never format
+/// driver errors or caller-owned migration names. Inspect the typed error
+/// deliberately through [Self::driver_error] when testing failure details.
+pub enum DatabaseFixtureError {
+    Connect(DbErr),
+    PendingMigrations(DbErr),
+    ApplyMigrations { pending: usize, error: DbErr },
+    Begin(DbErr),
+    Rollback(DbErr),
+}
+
+impl DatabaseFixtureError {
+    pub fn driver_error(&self) -> &DbErr {
+        match self {
+            Self::Connect(error)
+            | Self::PendingMigrations(error)
+            | Self::ApplyMigrations { error, .. }
+            | Self::Begin(error)
+            | Self::Rollback(error) => error,
+        }
+    }
+}
+
+impl fmt::Display for DatabaseFixtureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Connect(_) => f.write_str("Failed to connect to test database"),
+            Self::PendingMigrations(_) => f.write_str("Failed to load pending migrations"),
+            Self::ApplyMigrations { pending, .. } => {
+                write!(f, "Failed to run pending migrations ({pending} pending)")
+            }
+            Self::Begin(_) => f.write_str("Failed to begin transaction"),
+            Self::Rollback(_) => f.write_str("Failed to roll back transaction"),
+        }
+    }
+}
+
+impl fmt::Debug for DatabaseFixtureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+// Do not expose driver payloads through Error::source: callers may inspect
+// driver_error explicitly, while generic error-chain formatting stays safe.
+impl std::error::Error for DatabaseFixtureError {}
 
 /// Witness a real PostgreSQL lock wait on a specific statement and blocker.
 pub async fn wait_for_postgres_blocked_statement(
@@ -16,6 +63,11 @@ pub async fn wait_for_postgres_blocked_statement(
     statement_fragment: &str,
 ) {
     assert_eq!(observer.get_database_backend(), DbBackend::Postgres);
+    assert!(blocker > 0, "PostgreSQL blocker PID must be positive");
+    assert!(
+        !statement_fragment.trim().is_empty(),
+        "PostgreSQL lock witness requires a statement fragment"
+    );
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let row = observer.query_one_raw(Statement::from_sql_and_values(
@@ -60,17 +112,19 @@ pub async fn seed_sqlite_field_generation_fixture(db: &DatabaseConnection) {
 /// }
 /// ```
 pub async fn setup_test_db() -> DatabaseConnection {
+    try_setup_test_db()
+        .await
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Fallible form of [setup_test_db] with redacted stage diagnostics and
+/// explicit typed driver-error inspection.
+pub async fn try_setup_test_db() -> Result<DatabaseConnection, DatabaseFixtureError> {
     // Retain the plain fixture's multi-connection API for concurrent consumers.
     // A UUID-named shared-cache memory database gives its pool one schema.
-    let db = Database::connect(in_memory_sqlite_options(5))
+    Database::connect(in_memory_sqlite_options(5))
         .await
-        .expect("Failed to connect to test database");
-
-    // Intentionally no automatic migrations here.
-    // Tests can opt in to module-specific migrations via
-    // `setup_test_db_with_migrations::<M>()`.
-
-    db
+        .map_err(DatabaseFixtureError::Connect)
 }
 
 fn in_memory_sqlite_options(max_connections: u32) -> ConnectOptions {
@@ -136,28 +190,32 @@ pub async fn setup_test_db_with_migrations<M>() -> DatabaseConnection
 where
     M: sea_orm_migration::MigratorTrait,
 {
+    try_setup_test_db_with_migrations::<M>()
+        .await
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Fallible migrated fixture setup. The database is returned only after all
+/// pending migrations succeed; diagnostics include the stage/count, not
+/// caller-owned migration names or the driver payload.
+pub async fn try_setup_test_db_with_migrations<M>()
+-> Result<DatabaseConnection, DatabaseFixtureError>
+where
+    M: sea_orm_migration::MigratorTrait,
+{
     let db = Database::connect(in_memory_sqlite_options(1))
         .await
-        .expect("Failed to connect to test database");
-
+        .map_err(DatabaseFixtureError::Connect)?;
     let pending = M::get_pending_migrations(&db)
         .await
-        .expect("Failed to load pending migrations");
-    let pending_names: Vec<String> = pending
-        .into_iter()
-        .map(|migration| migration.name().to_string())
-        .collect();
-
-    if !pending_names.is_empty() {
-        M::up(&db, None).await.unwrap_or_else(|error| {
-            panic!(
-                "Failed to run pending migrations {:?}: {error:?}",
-                pending_names
-            )
-        });
+        .map_err(DatabaseFixtureError::PendingMigrations)?
+        .len();
+    if pending != 0 {
+        M::up(&db, None)
+            .await
+            .map_err(|error| DatabaseFixtureError::ApplyMigrations { pending, error })?;
     }
-
-    db
+    Ok(db)
 }
 
 /// Connects to a PostgreSQL database with bounded test-friendly timeouts.
@@ -223,28 +281,34 @@ pub async fn drop_postgres_database_if_exists(
 }
 
 /// Replaces the database path in an admin PostgreSQL URL.
+/// Removes every decoded `dbname` query override (both SQLx and libpq
+/// can give it precedence over the path); preserves other connection options.
 pub fn postgres_database_url(admin_url: &str, database_name: &str) -> String {
     assert_postgres_url(admin_url);
     assert_valid_postgres_database_name(database_name);
-    let (base, suffix) = admin_url
-        .split_once('?')
-        .map(|(base, query)| (base, format!("?{query}")))
-        .unwrap_or((admin_url, String::new()));
-    let scheme_end = base
-        .find("://")
-        .expect("PostgreSQL URL must include a scheme separator")
-        + 3;
-    let authority_end = base[scheme_end..]
-        .find('/')
-        .map(|offset| scheme_end + offset)
-        .unwrap_or(base.len());
-    format!(
-        "{}{}/{}{}",
-        &base[..authority_end],
-        "",
-        database_name,
-        suffix
-    )
+    let mut url =
+        url::Url::parse(admin_url).unwrap_or_else(|_| panic!("invalid PostgreSQL fixture URL"));
+    assert!(
+        url.fragment().is_none(),
+        "PostgreSQL fixture URL must not have a fragment"
+    );
+    url.set_path(&format!("/{database_name}"));
+    if let Some(query) = url.query() {
+        // Decode the key for comparison, not the retained values. SQLx
+        // understands form encoding while libpq expects URI percent escapes;
+        // rewriting a retained space as '+' can alter a connection option.
+        let retained = query
+            .split('&')
+            .filter(|pair| {
+                !url::form_urlencoded::parse(pair.as_bytes()).any(|(key, _)| key == "dbname")
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        if retained != query {
+            url.set_query((!retained.is_empty()).then_some(retained.as_str()));
+        }
+    }
+    url.into()
 }
 
 /// Generates a fresh UUID-suffixed PostgreSQL test database name.
@@ -291,7 +355,9 @@ pub fn assert_valid_postgres_database_name(database_name: &str) {
     );
 }
 
-/// Verifies that a table is absent from the PostgreSQL `public` schema.
+/// Verifies exact relation-name absence from the PostgreSQL `public` schema.
+/// Pass the raw identifier, not a pre-quoted SQL identifier. Catalog identity
+/// does not fold case or depend on the caller's table privileges.
 pub async fn assert_postgres_table_missing(
     db: &DatabaseConnection,
     table: &str,
@@ -299,8 +365,14 @@ pub async fn assert_postgres_table_missing(
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT to_regclass($1) IS NULL AS missing",
-            [format!("public.{table}").into()],
+            r#"
+SELECT NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_class AS relation
+    JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+    WHERE namespace.nspname = 'public' AND relation.relname::text = $1
+) AS missing
+"#,
+            [table.to_owned().into()],
         ))
         .await?
         .ok_or_else(|| {
@@ -315,7 +387,9 @@ pub async fn assert_postgres_table_missing(
     Ok(())
 }
 
-/// Verifies that a column is absent from a PostgreSQL `public` schema table.
+/// Verifies exact user-column absence from a PostgreSQL `public` relation.
+/// Unlike information_schema.columns, the catalog is not filtered by the
+/// observer's table/column privileges. Dropped column slots are not live.
 pub async fn assert_postgres_column_missing(
     db: &DatabaseConnection,
     table: &str,
@@ -326,11 +400,14 @@ pub async fn assert_postgres_column_missing(
             DbBackend::Postgres,
             r#"
 SELECT NOT EXISTS (
-    SELECT 1
-    FROM information_schema.columns
-    WHERE table_schema = 'public'
-      AND table_name = $1
-      AND column_name = $2
+    SELECT 1 FROM pg_catalog.pg_attribute AS attribute
+    JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
+    JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+    WHERE namespace.nspname = 'public'
+      AND relation.relname::text = $1
+      AND attribute.attname::text = $2
+      AND attribute.attnum > 0
+      AND NOT attribute.attisdropped
 ) AS missing
 "#,
             [table.to_owned().into(), column.to_owned().into()],
@@ -428,12 +505,29 @@ pub async fn with_rollback<F, R>(db: &DatabaseConnection, f: F) -> R
 where
     F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
 {
-    let txn = db.begin().await.expect("Failed to begin transaction");
+    try_with_rollback(db, f)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Fallible rollback helper. The callback output is returned only after
+/// successful explicit rollback, including when the callback returns an Err
+/// as its value. If the future is cancelled or the callback unwinds, the
+/// driver's transaction Drop owns rollback; do not interpret that as an
+/// explicit rollback result.
+pub async fn try_with_rollback<F, R>(
+    db: &DatabaseConnection,
+    f: F,
+) -> Result<R, DatabaseFixtureError>
+where
+    F: for<'a> AsyncFnOnce(&'a sea_orm::DatabaseTransaction) -> R,
+{
+    let txn = db.begin().await.map_err(DatabaseFixtureError::Begin)?;
     let result = f(&txn).await;
     txn.rollback()
         .await
-        .expect("Failed to roll back transaction");
-    result
+        .map_err(DatabaseFixtureError::Rollback)?;
+    Ok(result)
 }
 
 #[cfg(test)]

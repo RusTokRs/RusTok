@@ -374,7 +374,11 @@ a failed or over-limit capture rejects crate selection before reporting.
 These limits bound captured output, not Cargo runtime or process memory.
 The combined package inventory, including standalone manifests outside
 the workspace, admits at most 32 MiB of accounted package-directory
-paths, names and record slots. Identical entries are charged once;
+paths, names and record slots. Decode Cargo package records directly into
+the bounded inventory rather than a separate decoded array; plain package
+names and manifest paths borrow the capture, and escaped JSON strings are
+decoded only for the current record. Standalone packages share the remaining
+budget. Identical entries are charged once;
 conflicting names for one directory or an over-limit inventory fail
 crate selection before source reading.
 Filesystem discovery
@@ -1024,7 +1028,9 @@ compiler code bytes. Repeating a long selected path or adding rendered lint
 text cannot bypass the observation budget. Charge only unique verified report
 locations before cloning; ordered observations are emitted directly with
 adjacent location deduplication, without a second ordered finding map.
-Validate even duplicate or over-budget span identities so stale capture
+Index only the source-line prefix through the furthest selected span end,
+without indexing unused trailing lines. Validate even duplicate or over-budget
+span identities so stale capture
 evidence is still rejected. Exhaustion returns exit 2 with the
 selected path before writing any report, regardless of report filtering.
 The optional highlighted-statement import requires a continuous highlight:
