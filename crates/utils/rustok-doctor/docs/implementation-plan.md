@@ -5503,6 +5503,32 @@ including compilation. Automatic Rust Formatting passed; Repository
 Ruleset Contract was cancelled. No full package/workspace tests, Clippy,
 local build or external analyzer was manually initiated.
 
+### D09: borrow unescaped Cargo diagnostic span strings — 2026-12-25
+
+Input main `00fd7a156c36410e195ac1ab67db74f6025ebc85`.
+The per-record diagnostic decoder previously owned every span filename
+and source line, including unselected and non-primary spans. Borrow plain
+JSON strings from the current bounded record; escaped strings decode
+into owned text. Convert selected verification lines to owned strings
+when constructing their observation keys. Preserve complete record
+validation, all import limits, source identity, duplicate/conflicting
+witness handling and report schemas. No measured RSS or throughput
+improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51799005981](https://github.com/RusTokRs/RusTok/actions/runs/51799005981)
+(job 160137582215) on `7dcdabf8dba303e0947b4937ef22de360146604c`
+passed Doctor formatting and exactly three tests with zero failures:
+`compiler::tests::cargo_message_borrows_plain_span_strings_and_decodes_escaped_strings`,
+`compiler::tests::cargo_import_budgets_unique_evidence_without_losing_conflicts`,
+and `cargo_diagnostics_join_selected_sources_and_existing_reports`.
+The new control checks borrowing through the tagged message decoder,
+escaped decoding, owned evidence after dropping its input and rejection
+of a non-string span line. Existing import-budget/conflict and joined
+report controls pass. Test commands took about 26 seconds including
+compilation. Repository Ruleset Contract passed; automatic workspace
+Rust Formatting was cancelled. No full package/workspace tests, Clippy,
+local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
