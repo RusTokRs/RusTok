@@ -68,7 +68,11 @@ pub(crate) fn render_backend(
         let relay_test = if opts.flex_resource.is_some() {
             "flex = { workspace = true, features = [\"attached\"] }\nrustok-outbox-storage.workspace = true\n"
         } else if opts.local_records {
-            ""
+            if opts.fba_embedded {
+                "rustok-test-utils.workspace = true\n"
+            } else {
+                ""
+            }
         } else {
             "rustok-outbox.workspace = true\nrustok-test-utils.workspace = true\n"
         };
@@ -1227,6 +1231,17 @@ mod tests {
         assert!(super::super::fba::render(&opts, "Example").is_empty());
         opts.fba_resource = Some("Posts".into());
         opts.fba_embedded = true;
+        let backend = render_backend(&opts, "Example", Some("m20261126_000001"));
+        let manifest = backend
+            .iter()
+            .find(|(path, _)| path == std::path::Path::new("Cargo.toml"))
+            .unwrap();
+        let cargo: toml::Table = toml::from_str(&manifest.1).unwrap();
+        assert!(cargo["dependencies"].get("rustok-test-utils").is_none());
+        assert_eq!(
+            cargo["dev-dependencies"]["rustok-test-utils"]["workspace"].as_bool(),
+            Some(true)
+        );
         let files = super::super::fba::render(&opts, "Example");
         let consumer = files
             .iter()
