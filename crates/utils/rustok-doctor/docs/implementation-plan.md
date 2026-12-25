@@ -6277,6 +6277,31 @@ workspace Rust Formatting was still running at verification.
 Concurrent owner changes were retained. No full package/workspace tests,
 Clippy, local build or external analyzer was manually initiated.
 
+### D09: reuse working patch preflight path storage — 2026-12-25
+
+Input main `a1bb74a9f570bc0c663e45d054bd7675f45d2f66`.
+Working-tree patch preparation previously allocated a fresh root path
+for every file group. Reuse one transient path buffer, reset to the
+repository root for each file. Every component is still checked with
+fresh filesystem metadata; do not cache or relax admission checks.
+Preserve staged blob semantics, missing file error paths, sorting
+and advisory patch bytes. No measured RSS or throughput improvement
+is claimed.
+
+**Verification:** [Doctor Focused Tests run 51828520432](https://github.com/RusTokRs/RusTok/actions/runs/51828520432)
+(job 160231667764) on `b5e575a48ae762a2aa39cc34191468b3c3638883`
+passed Doctor formatting and exactly three tests with zero failures:
+`report::tests::working_patch_preflight_reuses_path_across_distinct_files`,
+`patch_rejects_working_tree_symlinks_but_preserves_staged_blob_semantics`,
+and `patch_preserves_crlf_and_missing_final_newline`.
+The new real-file control verifies nested and shorter paths, refreshed
+missing-file admission and independent staged data. Existing symlink
+checks and isolated Git apply controls pass. Test commands took about
+16 seconds including compilation. Repository Ruleset Contract passed;
+automatic workspace Rust Formatting was queued at verification.
+No full package/workspace tests, Clippy, local build or external analyzer
+was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
