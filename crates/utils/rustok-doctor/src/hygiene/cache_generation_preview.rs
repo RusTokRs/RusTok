@@ -724,11 +724,40 @@ fn observe_locale_filter(path: &Path, original: &str) -> LocaleObservation {
 }
 
 #[test]
-fn locale_filter_observes_the_real_immediate_option_filter() {
+fn locale_filter_observes_the_historical_immediate_option_filter() {
     let path = Path::new(LOCALE_CACHE_OWNER);
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let source = std::fs::read_to_string(workspace.join(path)).expect("read locale cache owner");
-    let observed = observe_locale_filter(path, &source);
+    // Relevant unmodified declaration and method from accepted revision
+    // f0ba9d7; the live owner now uses SnapshotCache, not this LocalCache shape.
+    let source = r#"use rustok_cache::LocalCache;
+#[derive(Clone)]
+struct TenantLocaleCache {
+    cache: LocalCache<TenantLocaleCacheKey, Arc<TenantLocaleSnapshot>>,
+    versions: TenantCacheVersions,
+    hits: Arc<AtomicU64>,
+    misses: Arc<AtomicU64>,
+    db_queries: Arc<AtomicU64>,
+    invalidations: Arc<AtomicU64>,
+}
+impl TenantLocaleCache {
+    async fn get(&self, tenant_id: Uuid) -> Option<Arc<TenantLocaleSnapshot>> {
+        let Some(version) = self.tenant_version(tenant_id) else {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
+        let cached = self.cache.get(&self.cache_key(tenant_id, version)).await;
+        // An invalidation may have advanced the token while the cache lookup
+        // was pending. A hit is only admissible under its original token.
+        let cached = cached.filter(|_| self.tenant_version(tenant_id) == Some(version));
+        if cached.is_some() {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+        }
+        cached
+    }
+}
+"#;
+    let observed = observe_locale_filter(path, source);
     let [read] = observed.reads.as_slice() else {
         panic!("expected one locale read: {observed:?}");
     };
@@ -754,6 +783,16 @@ fn locale_filter_observes_the_real_immediate_option_filter() {
     // Report the static filter origin but retain unknown effects from the
     // intervening calls rather than certifying value preservation.
     assert!(returned.uncertain && !returned.conditional);
+
+    // Keep the current owner in the control and explicitly acknowledge
+    // that the narrower historical observer does not assess this shape.
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let current = std::fs::read_to_string(workspace.join(path)).expect("read locale cache owner");
+    assert!(current.contains("cache: SnapshotCache<"));
+    assert!(current.contains("async fn get_or_load_with"));
+    let observed = observe_locale_filter(path, &current);
+    assert!(observed.reads.is_empty() && observed.returns.is_empty());
+    assert!(!observed.incomplete);
 }
 
 fn locale_fixture(recheck: &str) -> String {

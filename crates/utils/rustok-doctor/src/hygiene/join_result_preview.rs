@@ -173,14 +173,65 @@ async fn f() -> Result<(), E> {
     assert!(observe(Path::new("src/service.rs"), "fn broken(").1);
 }
 
+fn assert_join_owner_control(path: &Path, source: &str, method: &str) {
+    let syntax = syn::parse_file(source).expect("parse join owner control");
+    let map = SourceMap::new(source, &syntax).expect("map owner source");
+    let declaration = syntax
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == method => Some(function.span()),
+            syn::Item::Impl(item) => item.items.iter().find_map(|item| match item {
+                syn::ImplItem::Fn(function) if function.sig.ident == method => Some(function.span()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("owner method exists");
+    let range = map.range(declaration).expect("owner method source");
+    let (witnesses, _) = observe(path, source);
+    assert!(
+        witnesses.iter().all(|w| !range.contains(&w.anchor)),
+        "{path:?}: {witnesses:?}"
+    );
+    let start = source[..range.start]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1;
+    let end = start + source[range].bytes().filter(|byte| *byte == b'\n').count();
+    assert!(
+        super::scan_source(path, source)
+            .iter()
+            .all(|f| f.pattern_id != RUST_JOIN_INNER_RESULT_DISCARDED.id()
+                || !(start..=end).contains(&f.line))
+    );
+}
+
 #[test]
 fn join_result_retains_the_live_materializer_and_shutdown_controls() {
+    // The former materializer helper from accepted revision f0ba9d7 remains
+    // a fixed negative control; the live worker now uses run_process.
+    let relative = "crates/workers/rustok-module-build-worker/src/materializer.rs";
+    let historical = r#"async fn collect_materializer_output(
+    task: tokio::task::JoinHandle<Result<Vec<u8>, DependencyMaterializationError>>,
+) -> Result<Vec<u8>, DependencyMaterializationError> {
+    task.await.map_err(|error| {
+        DependencyMaterializationError::Internal(format!(
+            "dependency materializer output reader failed: {error}"
+        ))
+    })?
+}
+"#;
+    assert_join_owner_control(
+        Path::new(relative),
+        historical,
+        "collect_materializer_output",
+    );
+
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     for (relative, method) in [
-        (
-            "crates/workers/rustok-module-build-worker/src/materializer.rs",
-            "collect_materializer_output",
-        ),
+        (relative, "materialize"),
         (
             "apps/server/src/services/event_transport_factory.rs",
             "settle_for_shutdown",
@@ -189,39 +240,6 @@ fn join_result_retains_the_live_materializer_and_shutdown_controls() {
         let path = Path::new(relative);
         let source =
             std::fs::read_to_string(workspace.join(path)).expect("read join owner control");
-        let syntax = syn::parse_file(&source).expect("parse join owner control");
-        let map = SourceMap::new(&source, &syntax).expect("map owner source");
-        let declaration = syntax
-            .items
-            .iter()
-            .find_map(|item| match item {
-                syn::Item::Fn(function) if function.sig.ident == method => Some(function.span()),
-                syn::Item::Impl(item) => item.items.iter().find_map(|item| match item {
-                    syn::ImplItem::Fn(function) if function.sig.ident == method => {
-                        Some(function.span())
-                    }
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .expect("owner method exists");
-        let range = map.range(declaration).expect("owner method source");
-        let (witnesses, _) = observe(path, &source);
-        assert!(
-            witnesses.iter().all(|w| !range.contains(&w.anchor)),
-            "{relative}: {witnesses:?}"
-        );
-        let start = source[..range.start]
-            .bytes()
-            .filter(|byte| *byte == b'\n')
-            .count()
-            + 1;
-        let end = start + source[range].bytes().filter(|byte| *byte == b'\n').count();
-        assert!(
-            super::scan_source(path, &source)
-                .iter()
-                .all(|f| f.pattern_id != RUST_JOIN_INNER_RESULT_DISCARDED.id()
-                    || !(start..=end).contains(&f.line))
-        );
+        assert_join_owner_control(path, &source, method);
     }
 }
