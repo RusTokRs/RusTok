@@ -6006,6 +6006,32 @@ workspace Rust Formatting failed while scoped Doctor formatting passed.
 No full package/workspace tests, Clippy, local build or external
 analyzer was manually initiated.
 
+### D09: defer joining paths in filesystem walks — 2026-12-25
+
+Input main `7fae601b0e33d34151f8fff071c2861b942bfcae`.
+Filesystem discovery previously built a complete PathBuf for every
+directory entry, including irrelevant files and excluded directories.
+Inspect file type and final name first; join only admitted directory
+paths and use shared scratch storage for candidate Rust paths. Retain
+owned paths only through the existing selection budget. Preserve
+explicit-path behavior, exact extension and excluded-directory names,
+nonregular entry handling and sorted target identity. No measured
+RSS or throughput improvement is claimed.
+
+**Verification:** [Doctor Focused Tests run 51820786406](https://github.com/RusTokRs/RusTok/actions/runs/51820786406)
+(job 160207007500) on `55bf5cd732fb2a757dc224d59a21aac5afdfcadb`
+passed Doctor formatting and exactly three tests with zero failures:
+`discovery::tests::filesystem_walk_preserves_extension_and_directory_selection`,
+`discovery::tests::filesystem_selection_budget_charges_unique_targets_and_pending_directories`,
+and `hotspots_rank_selected_files_and_exclude_generated_and_vendored`.
+The new real-tree control checks nested directories, exact extension
+case, dot files, Unicode, excluded directory names, nonexcluded
+similarly named directories and Unix symlinks. Existing path budget
+and hotspots ranking controls pass. Test commands took about 25 seconds
+including compilation. Repository Ruleset Contract passed; automatic
+workspace Rust Formatting was cancelled. No full package/workspace
+tests, Clippy, local build or external analyzer was manually initiated.
+
 ### Verified state
 
 - The first internal release was accepted on 2026-12-20 at `f2fb4367`.
